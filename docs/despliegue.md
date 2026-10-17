@@ -49,12 +49,32 @@ Solo se aceptan los orígenes de `CORS_ORIGINS`, con métodos GET, POST, PUT,
 DELETE y OPTIONS, y cabeceras `Authorization` y `Content-Type`. Si el frontend
 cambia de dominio hay que actualizar esa variable.
 
+## Prueba del servidor FTP (2026-10-17, desde la PC de desarrollo)
+- Servidor: Pure-FTPd con TLS en hosting de Neubox (`svgs422.serverneubox.com.mx`,
+  IP pública 198.59.144.210; `ftp.bi-grupogranauto.mx` apunta a la misma IP).
+  Límite del banner: 50 conexiones simultáneas.
+- **FTPS explícito (AUTH TLS en el puerto 21): SÍ lo soporta** (TLS 1.3). FTPS
+  implícito (990) y SFTP (22): no disponibles.
+- **Certificado:** Let's Encrypt válido hasta 2026-12-11, pero emitido para
+  `svgs422.serverneubox.com.mx`, **no** para `ftp.bi-grupogranauto.mx`. Con ese
+  nombre falla la validación ("Hostname mismatch"). Conectando con el nombre
+  `svgs422.serverneubox.com.mx` (misma IP) la validación completa funciona: login,
+  canal de datos cifrado, listado y acceso a las rutas de fotos de las
+  organizaciones. Cambiar a FTPS sería, en la práctica, usar `FTP_TLS` en
+  `ftp_service.py` y poner ese nombre en `FTP_HOST` (o pedir a Neubox un
+  certificado para `ftp.bi-grupogranauto.mx`).
+- **Restricción por IP:** el servidor es público y aceptó la conexión desde una IP
+  de proveedor de internet (189.173.110.5), lo que sugiere que no hay lista
+  blanca estricta, pero **una sola prueba no lo demuestra** (esa IP podría ser la
+  fija de la oficina). Confirmar desde otra red (datos del celular) o desde
+  Cloud Shell (`nc -vz -w 8 ftp.bi-grupogranauto.mx 21`). En hosting compartido
+  también puede haber bloqueo automático por intentos fallidos (CSF/LFD).
+
 ## Riesgos y decisiones abiertas
-- **FTP sin cifrar:** `ftp_service.py` usa `ftplib.FTP` (texto plano). Si el
-  servidor soporta FTPS, conviene migrar a `FTP_TLS`. Pendiente de confirmar con
-  quien administra el servidor.
-- **IP de salida:** si el servidor FTP restringe por IP, Cloud Run necesita IP de
-  salida fija (conector VPC + Cloud NAT). Confirmar antes de desplegar.
+- **FTP sin cifrar:** `ftp_service.py` usa `ftplib.FTP` (texto plano). El servidor
+  sí soporta FTPS: ver la sección anterior. Pendiente: aprobar el cambio de código.
+- **IP de salida:** confirmar con la prueba de otra red (arriba). Si el servidor
+  restringe por IP, Cloud Run necesita IP de salida fija (conector VPC + Cloud NAT).
 - **Ruta `/images/ftp-test`:** es una sonda de infraestructura; ya exige
   SUPER_ADMIN. Se puede retirar del todo antes de abrir la app a más usuarios.
 - **Firebase:** agregar el dominio de producción a "Dominios autorizados" de
