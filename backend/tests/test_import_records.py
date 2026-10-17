@@ -49,10 +49,20 @@ class FakeClient:
         self.calls = []
 
     def query(self, sql, job_config=None):
-        params = {
-            p.name: p.value
-            for p in (job_config.query_parameters if job_config else [])
-        }
+        params = {}
+
+        if job_config is not None:
+            try:
+                params = {p.name: p.value for p in job_config.query_parameters}
+            except ValueError:
+                # Leer los parametros ya tipados reconvierte DATETIME con un
+                # formato estricto que el servicio real no aplica; en ese caso
+                # se toman los valores tal como se enviarian (texto).
+                params = {
+                    p["name"]: p["parameterValue"]["value"]
+                    for p in job_config.to_api_repr()["query"]["queryParameters"]
+                }
+
         self.calls.append((sql, params))
 
         if sql.strip().startswith("SELECT registro_id"):
@@ -454,23 +464,18 @@ class DuplicateRules(ImportBase):
         self.assertIn("SELECT registro_id, ID FROM `p.d.t`", sql)
 
 
-class KnownGaps(ImportBase):
-    """Casos donde el comportamiento actual pierde precision o informacion.
-    Estan marcados como fallo esperado: al corregirlos, la prueba pasara a
-    verde y habra que quitar la marca."""
+class PrecisionRules(ImportBase):
+    """Precision de enteros, hora de Excel y comparacion numerica de claves."""
 
-    @unittest.expectedFailure
     def test_entero_grande_no_pierde_precision(self):
         # 9007199254740993 = 2**53 + 1 no cabe exacto en un float.
         value, _ = parse_value_strict("9007199254740993", "INT64")
         self.assertEqual(value, 9007199254740993)
 
-    @unittest.expectedFailure
     def test_fecha_y_hora_de_excel_conserva_la_hora(self):
         text = cell_to_text(datetime.datetime(2026, 1, 31, 14, 30, 5))
         self.assertEqual(text, "2026-01-31 14:30:05")
 
-    @unittest.expectedFailure
     def test_clave_numeric_se_compara_por_valor_no_por_texto(self):
         self.fields = [field("PRECIO", "NUMERIC", True)] + [
             f for f in FIELDS if f["nombre_campo"] != "ID"
@@ -482,6 +487,69 @@ class KnownGaps(ImportBase):
             key_fields=["PRECIO"], existing=existing,
         )
         self.assertEqual(r["duplicados_omitidos"], 1)
+
+
+    def test_enteros_en_distintas_notaciones(self):
+        for text, expected in [("123", 123), ("-5", -5), ("123.0", 123),
+                               ("1e3", 1000), ("  42 ".strip(), 42)]:
+            self.assertEqual(parse_value_strict(text, "INT64")[0], expected, text)
+
+        for bad in ("1.5", "abc", "", "1e-1", "NaN"):
+            with self.assertRaises(ValueError, msg=bad):
+                parse_value_strict(bad, "INT64")
+
+    def test_celda_de_excel_a_medianoche_sigue_siendo_solo_el_dia(self):
+        self.assertEqual(cell_to_text(datetime.datetime(2026, 1, 31)), "2026-01-31")
+        self.assertEqual(cell_to_text(datetime.date(2026, 1, 31)), "2026-01-31")
+
+    def test_datetime_conserva_la_hora_al_importar(self):
+        self.fields = [field("ID", "STRING", True), field("CUANDO", "DATETIME")]
+        self.run_import(
+            [["1", "2026-01-31 14:30:05"]], headers=["ID", "CUANDO"]
+        )
+        self.assertEqual(
+            str(self.inserted_params()[0][1]), "2026-01-31 14:30:05"
+        )
+
+    def test_date_con_hora_conserva_solo_el_dia(self):
+        value, bq_type = parse_value_strict("2026-01-31 14:30:05", "DATE")
+        self.assertEqual((value, bq_type), ("2026-01-31", "DATE"))
+        value, _ = parse_value_strict("2026-01-31T08:00:00", "DATE")
+        self.assertEqual(value, "2026-01-31")
+
+        with self.assertRaises(ValueError):
+            parse_value_strict("31/01/2026", "DATE")
+
+    def test_xlsx_con_fecha_y_hora_llega_completa_a_datetime(self):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["ID", "CUANDO"])
+        ws.append(["1", datetime.datetime(2026, 1, 31, 14, 30, 5)])
+        buffer = io.BytesIO()
+        wb.save(buffer)
+
+        self.fields = [field("ID", "STRING", True), field("CUANDO", "DATETIME")]
+        r = self.run_import(None, filename="d.xlsx", content=buffer.getvalue())
+        self.assertEqual(r["registros_insertados"], 1)
+        self.assertEqual(
+            str(self.inserted_params()[0][1]), "2026-01-31 14:30:05"
+        )
+
+    def test_clave_entera_se_compara_por_valor(self):
+        self.fields = [field("FOLIO", "INT64", True), field("NOMBRE", "STRING", True)]
+        existing = [{"registro_id": "r1", "FOLIO": 7}]
+        r = self.run_import(
+            [["007", "Ana"], ["8", "Beto"]],
+            headers=["FOLIO", "NOMBRE"], key_fields=["FOLIO"], existing=existing,
+        )
+        self.assertEqual(r["duplicados_omitidos"], 1)
+        self.assertEqual(r["registros_insertados"], 1)
+
+    def test_creacion_de_catalogo_tambien_conserva_enteros_grandes(self):
+        value, _ = mod.cast_value("9007199254740993", "INT64")
+        self.assertEqual(value, 9007199254740993)
+        self.assertEqual(mod.cast_value("42.0", "INT64")[0], 42)
+        self.assertEqual(mod.cast_value("abc", "INT64")[0], None)
 
 
 if __name__ == "__main__":

@@ -33,7 +33,8 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 
 ## Paso 3 · Cierre de huecos funcionales conocidos
 - [x] Matriz de pruebas del import (`backend/tests/test_import_records.py`, `python -m unittest discover -s tests -v`): 37 casos sin tocar BigQuery (cliente falso). 34 pasan: cabeceras (exactas, por etiqueta, desordenadas, faltantes, de más, imágenes opcionales), valores (obligatorios, tipos inválidos, bool, filas vacías, fórmulas como texto, lotes de 200, xlsx), duplicados (sin clave, omitir, actualizar, clave repetida, clave vacía, varios campos, mayúsculas/espacios, lotes de 50).
-- Hallazgos (3 casos marcados `expectedFailure` hasta corregirlos): (1) enteros de más de 15 dígitos pierden precisión (`float`); (2) celdas de fecha+hora de Excel pierden la hora (solo se guarda el día); (3) una clave NUMERIC se compara como texto (`1.50` ≠ `1.5`).
+- [x] Hallazgos corregidos (suite actual: 44 casos, todos OK): (1) enteros exactos sin pasar por `float` (también en la creación de catálogo desde archivo); (2) las celdas de fecha+hora de Excel conservan la hora (medianoche sigue guardándose como solo el día; en columnas DATE se conserva solo el día, como antes); (3) las claves INT64/NUMERIC se comparan por valor (`1.50` = `1.5`, `007` = `7`).
+- Por verificar en vivo: importar un archivo con una columna DATETIME/TIMESTAMP en formato `AAAA-MM-DD HH:MM:SS` (el cliente de BigQuery lo envía como texto; las pruebas no pueden confirmar que el servicio lo acepte).
 - Import en modo "actualizar" no renombra la foto en el FTP cuando cambia el campo que nombra la imagen.
 - Asignar roles a personas que aún no han iniciado sesión (hoy exige un primer login).
 - Vista global de solicitudes de borrado pendientes (todas las organizaciones).

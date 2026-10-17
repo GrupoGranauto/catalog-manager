@@ -49,12 +49,53 @@ def cell_to_text(value) -> str | None:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
 
-    if isinstance(value, (datetime.datetime, datetime.date)):
+    if isinstance(value, datetime.datetime):
+        # Una fecha de Excel trae hora 00:00:00: se guarda solo el dia. Si la
+        # celda tiene hora de verdad, se conserva (columnas DATETIME/TIMESTAMP).
+        if value.time() == datetime.time(0, 0):
+            return value.strftime("%Y-%m-%d")
+
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+
+    if isinstance(value, datetime.date):
         return value.strftime("%Y-%m-%d")
 
     text = str(value).strip()
 
     return text if text else None
+
+
+def parse_exact_int(text: str) -> int | None:
+    """Entero exacto (sin pasar por float, que pierde precision con mas de ~15
+    digitos). Acepta '123', '-5', '123.0' y '1e3'; None si no es entero."""
+
+    try:
+        return int(text)
+    except ValueError:
+        pass
+
+    try:
+        number = decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return None
+
+    if not number.is_finite() or number != number.to_integral_value():
+        return None
+
+    return int(number)
+
+
+def key_part(value, field_type: str) -> str:
+    """Texto comparable de un valor de clave: los numeros se comparan por valor
+    (1.50 == 1.5), el resto sin importar mayusculas ni espacios."""
+
+    if field_type.upper() in ("INT64", "NUMERIC"):
+        try:
+            return format(decimal.Decimal(str(value).strip()).normalize(), "f")
+        except decimal.InvalidOperation:
+            pass
+
+    return str(value).strip().lower()
 
 
 def parse_file(filename: str, content: bytes):
@@ -109,7 +150,13 @@ def cast_value(text: str | None, field_type: str):
         return None, bq_type
 
     if field_type == "INT64":
+        exact = parse_exact_int(text)
+
+        if exact is not None:
+            return exact, bq_type
+
         try:
+            # Comportamiento previo para valores con decimales: se trunca.
             return int(float(text)), bq_type
         except ValueError:
             return None, bq_type
@@ -142,15 +189,12 @@ def parse_value_strict(text: str, field_type: str):
         return text, "STRING"
 
     if field_type == "INT64":
-        try:
-            number = float(text)
-        except ValueError:
+        exact = parse_exact_int(text)
+
+        if exact is None:
             raise ValueError(f"'{text}' no es un entero")
 
-        if not number.is_integer():
-            raise ValueError(f"'{text}' no es un entero")
-
-        return int(number), "INT64"
+        return exact, "INT64"
 
     if field_type == "NUMERIC":
         try:
@@ -170,12 +214,16 @@ def parse_value_strict(text: str, field_type: str):
         raise ValueError(f"'{text}' no es un valor Si/No")
 
     if field_type == "DATE":
+        # Una celda de Excel con fecha y hora en una columna DATE conserva
+        # solo el dia (como antes de guardar la hora en DATETIME/TIMESTAMP).
+        day = text[:10] if text[10:11] in (" ", "T") else text
+
         try:
-            datetime.date.fromisoformat(text)
+            datetime.date.fromisoformat(day)
         except ValueError:
             raise ValueError(f"'{text}' no es una fecha valida (usa AAAA-MM-DD)")
 
-        return text, "DATE"
+        return day, "DATE"
 
     if field_type in ("DATETIME", "TIMESTAMP"):
         try:
@@ -499,7 +547,10 @@ class CatalogImportService:
                     continue
 
                 existing_keys.setdefault(
-                    tuple(str(p).strip().lower() for p in parts),
+                    tuple(
+                        key_part(p, fields[i]["tipo"])
+                        for p, i in zip(parts, key_indexes)
+                    ),
                     existing["registro_id"],
                 )
 
@@ -523,7 +574,9 @@ class CatalogImportService:
                 errors.append(f"Fila {row_index}: el campo clave esta vacio")
                 continue
 
-            key = tuple(str(parsed[i][0]).strip().lower() for i in key_indexes)
+            key = tuple(
+                key_part(parsed[i][0], fields[i]["tipo"]) for i in key_indexes
+            )
 
             if key in seen_keys:
                 duplicates.append(
