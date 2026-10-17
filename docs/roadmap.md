@@ -19,6 +19,16 @@ Detalle técnico en `docs/despliegue.md`.
 - [x] Variables, secretos y credenciales de BigQuery documentados (cuenta de servicio con permisos mínimos); se aplican en el Paso 4.
 - [ ] Decisiones abiertas para el Paso 4: ¿el servidor FTP soporta FTPS?, ¿restringe por IP?, dominio del frontend.
 
+## Paso 2.5 · Rendimiento (lentitud al cambiar de página)
+Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tarda
+~0.7–1.0 s y, además, cada petición autenticada repite verificación del token
+(~0.2 s) + 2 consultas (usuario y roles, ~1.6 s) antes de hacer su trabajo.
+`JOB_CREATION_OPTIONAL` no mejoró los tiempos (descartado).
+- [ ] Backend: caché corta (≈60 s) de la resolución de usuario/roles, invalidada al asignar o revocar roles.
+- [ ] Backend: caché corta (≈30 s) de metadatos (organizaciones, catálogo, campos), vaciada tras cualquier POST/PUT/DELETE.
+- [ ] Frontend: pedir en paralelo esquema y registros en la página del catálogo (hoy van en serie).
+- Nota: `npm run dev` es más lento que producción (compila cada ruta al visitarla; el indicador "Rendering…" es de Next en desarrollo).
+
 ## Paso 3 · Cierre de huecos funcionales conocidos
 - Matriz de pruebas del import aún no ejercitada en vivo: omitir duplicados, claves repetidas en el archivo, fila con clave vacía, clave de varios campos, mensajes de cabeceras mal ordenadas.
 - Import en modo "actualizar" no renombra la foto en el FTP cuando cambia el campo que nombra la imagen.
