@@ -32,7 +32,8 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 - Nota: `npm run dev` es más lento que producción (compila cada ruta al visitarla; el indicador "Rendering…" es de Next en desarrollo).
 
 ## Paso 3 · Cierre de huecos funcionales conocidos
-- Matriz de pruebas del import aún no ejercitada en vivo: omitir duplicados, claves repetidas en el archivo, fila con clave vacía, clave de varios campos, mensajes de cabeceras mal ordenadas.
+- [x] Matriz de pruebas del import (`backend/tests/test_import_records.py`, `python -m unittest discover -s tests -v`): 37 casos sin tocar BigQuery (cliente falso). 34 pasan: cabeceras (exactas, por etiqueta, desordenadas, faltantes, de más, imágenes opcionales), valores (obligatorios, tipos inválidos, bool, filas vacías, fórmulas como texto, lotes de 200, xlsx), duplicados (sin clave, omitir, actualizar, clave repetida, clave vacía, varios campos, mayúsculas/espacios, lotes de 50).
+- Hallazgos (3 casos marcados `expectedFailure` hasta corregirlos): (1) enteros de más de 15 dígitos pierden precisión (`float`); (2) celdas de fecha+hora de Excel pierden la hora (solo se guarda el día); (3) una clave NUMERIC se compara como texto (`1.50` ≠ `1.5`).
 - Import en modo "actualizar" no renombra la foto en el FTP cuando cambia el campo que nombra la imagen.
 - Asignar roles a personas que aún no han iniciado sesión (hoy exige un primer login).
 - Vista global de solicitudes de borrado pendientes (todas las organizaciones).
