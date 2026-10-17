@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import re
 import time
 import uuid
 
@@ -14,6 +15,8 @@ from google.cloud import bigquery
 
 
 ASSIGNABLE_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class AuthService:
@@ -48,7 +51,19 @@ class AuthService:
         )
 
         if rows:
-            return dict(rows[0].items())
+            user = dict(rows[0].items())
+
+            # Usuario pre-registrado por un administrador (su nombre es su
+            # correo): al iniciar sesion por primera vez se completa el nombre.
+            if (
+                nombre
+                and nombre.lower() != email
+                and str(user.get("nombre", "")).strip().lower() == email
+            ):
+                self._update_user_name(user["usuario_id"], nombre)
+                user["nombre"] = nombre
+
+            return user
 
         usuario_id = str(uuid.uuid4())
 
@@ -75,6 +90,56 @@ class AuthService:
             "usuario_id": usuario_id,
             "email": email,
             "nombre": nombre,
+            "activo": True,
+        }
+
+    def _update_user_name(self, usuario_id: str, nombre: str) -> None:
+        bigquery_service.client.query(
+            f"""
+            UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
+            SET nombre = @nombre, fecha_actualizacion = CURRENT_TIMESTAMP()
+            WHERE usuario_id = @usuario_id
+            """,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter("nombre", "STRING", nombre),
+                    bigquery.ScalarQueryParameter(
+                        "usuario_id", "STRING", usuario_id
+                    ),
+                ]
+            ),
+        ).result()
+
+    def create_pending_user(self, email: str) -> dict:
+        """Registra a una persona que aun no ha iniciado sesion, para poder
+        asignarle rol antes. Cuando entre con Google se reconoce por su correo
+        (get_or_create_user) y se completa su nombre."""
+
+        email = email.strip().lower()
+        usuario_id = str(uuid.uuid4())
+
+        bigquery_service.client.query(
+            f"""
+            INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
+            (usuario_id, email, nombre, activo, fecha_creacion, fecha_actualizacion)
+            VALUES
+            (@usuario_id, @email, @nombre, TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())
+            """,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter(
+                        "usuario_id", "STRING", usuario_id
+                    ),
+                    bigquery.ScalarQueryParameter("email", "STRING", email),
+                    bigquery.ScalarQueryParameter("nombre", "STRING", email),
+                ]
+            ),
+        ).result()
+
+        return {
+            "usuario_id": usuario_id,
+            "email": email,
+            "nombre": email,
             "activo": True,
         }
 
@@ -212,16 +277,22 @@ class AuthService:
                 detail=f"Rol no soportado: {rol}. Debe ser uno de {sorted(ASSIGNABLE_ROLES)}",
             )
 
+        email = email.strip().lower()
+
+        if not EMAIL_PATTERN.fullmatch(email):
+            raise HTTPException(
+                status_code=400,
+                detail="El correo no es valido",
+            )
+
         user = self.find_user_by_email(email)
+        pending_user_created = False
 
         if not user:
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    "El usuario debe iniciar sesion en la app al menos "
-                    "una vez antes de asignarle un rol"
-                ),
-            )
+            # La persona aun no ha entrado a la app: se pre-registra para que
+            # el rol ya este asignado cuando inicie sesion con Google.
+            user = self.create_pending_user(email)
+            pending_user_created = True
 
         query = f"""
         SELECT usuario_organizacion_id
@@ -277,6 +348,7 @@ class AuthService:
                 "status": "ok",
                 "message": "Rol actualizado correctamente",
                 "usuario_organizacion_id": usuario_organizacion_id,
+                "usuario_pendiente": pending_user_created,
             }
 
         usuario_organizacion_id = str(uuid.uuid4())
@@ -309,8 +381,14 @@ class AuthService:
 
         return {
             "status": "ok",
-            "message": "Rol asignado correctamente",
+            "message": (
+                "Rol asignado. La persona aun no ha iniciado sesion: "
+                "tendra acceso en cuanto entre con su cuenta de Google"
+                if pending_user_created
+                else "Rol asignado correctamente"
+            ),
             "usuario_organizacion_id": usuario_organizacion_id,
+            "usuario_pendiente": pending_user_created,
         }
 
     @invalidates_users

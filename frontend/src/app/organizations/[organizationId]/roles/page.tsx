@@ -53,7 +53,7 @@ export default async function RolesPage({
     <PageContainer>
       <PageHeader
         title="Roles y usuarios"
-        description="Gestiona los usuarios y sus roles dentro de esta organización. Solo SUPER_ADMIN puede asignar roles y el usuario debe haber iniciado sesión al menos una vez."
+        description="Gestiona los usuarios y sus roles dentro de esta organización. Solo SUPER_ADMIN puede asignar roles. Puedes asignar un rol a quien aún no ha entrado: lo tendrá en cuanto inicie sesión con Google."
       />
 
       {forbidden ? (
@@ -107,6 +107,12 @@ export default async function RolesPage({
                             </span>
 
                             {role.nombre}
+
+                            {role.nombre === role.email && (
+                              <span title="Aún no ha iniciado sesión (el nombre se completa en su primer inicio de sesión)">
+                                <Badge tone="neutral">Pendiente</Badge>
+                              </span>
+                            )}
                           </div>
                         </td>
 

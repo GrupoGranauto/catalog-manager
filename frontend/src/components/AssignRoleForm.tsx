@@ -24,12 +24,14 @@ export default function AssignRoleForm({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setSaving(true);
     setError(null);
+    setNotice(null);
 
     try {
       const form = event.currentTarget;
@@ -56,6 +58,12 @@ export default function AssignRoleForm({
           errorData.detail || "No se pudo asignar el rol"
         );
       }
+
+      const result = await response.json();
+
+      // Si la persona aún no había iniciado sesión, se avisa que el rol queda
+      // listo para cuando entre.
+      setNotice(result.usuario_pendiente ? result.message : null);
 
       form.reset();
       router.refresh();
@@ -110,6 +118,15 @@ export default function AssignRoleForm({
           {saving ? "Asignando..." : "Asignar rol"}
         </button>
       </div>
+
+      {notice && (
+        <p
+          role="status"
+          className="mt-4 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary"
+        >
+          {notice}
+        </p>
+      )}
 
       {error && (
         <p className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
