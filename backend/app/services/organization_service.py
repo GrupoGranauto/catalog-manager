@@ -1,0 +1,192 @@
+import re
+import uuid
+
+from fastapi import HTTPException
+from google.cloud import bigquery
+
+from app.config import settings
+from app.services.bigquery_service import bigquery_service
+
+
+def validate_codigo(value: str) -> str:
+    value = (value or "").strip().upper()
+
+    if not re.fullmatch(r"[A-Z0-9_-]+", value):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Codigo no valido: {value}",
+        )
+
+    return value
+
+
+class OrganizationService:
+
+    def _check_duplicates(
+        self,
+        nombre: str,
+        codigo: str,
+        exclude_organization_id: str | None = None,
+    ) -> None:
+        query = f"""
+        SELECT organizacion_id, nombre, codigo
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+        WHERE activo = TRUE
+          AND (LOWER(nombre) = LOWER(@nombre) OR UPPER(codigo) = UPPER(@codigo))
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("nombre", "STRING", nombre),
+                bigquery.ScalarQueryParameter("codigo", "STRING", codigo),
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query, job_config=job_config
+        ).result()
+
+        for row in rows:
+            if row["organizacion_id"] == exclude_organization_id:
+                continue
+
+            if row["nombre"].lower() == nombre.lower():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe una organizacion con el nombre '{nombre}'",
+                )
+
+            if row["codigo"].upper() == codigo.upper():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe una organizacion con el codigo '{codigo}'",
+                )
+
+    def create_organization(
+        self,
+        nombre: str,
+        codigo: str,
+        proyecto_bigquery: str,
+        dataset_catalogos: str,
+        ruta_ftp_base: str | None,
+        url_publica_base: str | None,
+    ) -> dict:
+        codigo = validate_codigo(codigo)
+
+        self._check_duplicates(nombre, codigo)
+
+        organizacion_id = str(uuid.uuid4())
+
+        query = f"""
+        INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+        (organizacion_id, nombre, codigo, proyecto_bigquery, dataset_catalogos,
+         activo, fecha_creacion, fecha_actualizacion, ruta_ftp_base, url_publica_base)
+        VALUES
+        (@organizacion_id, @nombre, @codigo, @proyecto_bigquery, @dataset_catalogos,
+         TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), @ruta_ftp_base, @url_publica_base)
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "organizacion_id", "STRING", organizacion_id
+                ),
+                bigquery.ScalarQueryParameter("nombre", "STRING", nombre),
+                bigquery.ScalarQueryParameter("codigo", "STRING", codigo),
+                bigquery.ScalarQueryParameter(
+                    "proyecto_bigquery", "STRING", proyecto_bigquery
+                ),
+                bigquery.ScalarQueryParameter(
+                    "dataset_catalogos", "STRING", dataset_catalogos
+                ),
+                bigquery.ScalarQueryParameter(
+                    "ruta_ftp_base", "STRING", ruta_ftp_base
+                ),
+                bigquery.ScalarQueryParameter(
+                    "url_publica_base", "STRING", url_publica_base
+                ),
+            ]
+        )
+
+        bigquery_service.client.query(
+            query, job_config=job_config
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": "Organizacion creada correctamente",
+            "organizacion_id": organizacion_id,
+        }
+
+    def update_organization(
+        self,
+        organizacion_id: str,
+        nombre: str,
+        codigo: str,
+        proyecto_bigquery: str,
+        dataset_catalogos: str,
+        ruta_ftp_base: str | None,
+        url_publica_base: str | None,
+    ) -> dict:
+        codigo = validate_codigo(codigo)
+
+        self._check_duplicates(
+            nombre, codigo, exclude_organization_id=organizacion_id
+        )
+
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+        SET
+            nombre = @nombre,
+            codigo = @codigo,
+            proyecto_bigquery = @proyecto_bigquery,
+            dataset_catalogos = @dataset_catalogos,
+            ruta_ftp_base = @ruta_ftp_base,
+            url_publica_base = @url_publica_base,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE organizacion_id = @organizacion_id
+          AND activo = TRUE
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "organizacion_id", "STRING", organizacion_id
+                ),
+                bigquery.ScalarQueryParameter("nombre", "STRING", nombre),
+                bigquery.ScalarQueryParameter("codigo", "STRING", codigo),
+                bigquery.ScalarQueryParameter(
+                    "proyecto_bigquery", "STRING", proyecto_bigquery
+                ),
+                bigquery.ScalarQueryParameter(
+                    "dataset_catalogos", "STRING", dataset_catalogos
+                ),
+                bigquery.ScalarQueryParameter(
+                    "ruta_ftp_base", "STRING", ruta_ftp_base
+                ),
+                bigquery.ScalarQueryParameter(
+                    "url_publica_base", "STRING", url_publica_base
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query, job_config=job_config
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Organizacion no encontrada",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Organizacion actualizada correctamente",
+            "organizacion_id": organizacion_id,
+        }
+
+
+organization_service = OrganizationService()

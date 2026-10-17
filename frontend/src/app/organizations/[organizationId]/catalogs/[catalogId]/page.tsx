@@ -1,0 +1,199 @@
+import { Columns3, Database, Plus, TableProperties, Upload } from "lucide-react";
+import Link from "next/link";
+
+import CreateTableButton from "@/components/CreateTableButton";
+import ExportButton from "@/components/ExportButton";
+import RecordsTable from "@/components/RecordsTable";
+import { RecordsViewProvider } from "@/components/RecordsViewProvider";
+import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import Card from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
+import PageContainer from "@/components/ui/PageContainer";
+import PageHeader from "@/components/ui/PageHeader";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+
+import { getCatalogSchema } from "@/services/catalogSchema";
+import { getRecords, type RecordsResponse } from "@/services/records";
+import { isRedirectError } from "@/services/api";
+
+
+interface CatalogPageProps {
+  params: Promise<{
+    organizationId: string;
+    catalogId: string;
+  }>;
+}
+
+export default async function CatalogPage({
+  params,
+}: CatalogPageProps) {
+  const { organizationId, catalogId } = await params;
+
+  const schemaResponse = await getCatalogSchema(catalogId);
+
+  let recordsResponse: RecordsResponse | null = null;
+  let tableMissing = false;
+
+  try {
+    recordsResponse = await getRecords(catalogId);
+  } catch (error) {
+    if (isRedirectError(error)) {
+      throw error;
+    }
+
+    // Un 403 (sin permiso) no es lo mismo que "tabla no creada todavia" —
+    // deja que el error.tsx de arriba lo maneje con el mensaje correcto.
+    if (error instanceof Error && /Error API: 403/.test(error.message)) {
+      throw error;
+    }
+
+    tableMissing = true;
+  }
+
+  const fields = schemaResponse.fields
+    .filter((field) => field.activo)
+    .sort((a, b) => a.orden - b.orden);
+
+  const hasEstadoFields =
+    fields.some((field) => field.nombre_campo === "ESTATUS") &&
+    fields.some((field) => field.nombre_campo === "FECHA_BAJA");
+
+  // El backend ya devuelve la tabla física dentro de "catalog"; el tipo del
+  // servicio solo no la declara.
+  const tablaBigquery = (
+    schemaResponse.catalog as { tabla_bigquery?: string | null }
+  ).tabla_bigquery;
+
+  return (
+    <RecordsViewProvider>
+      <BreadcrumbLabel
+        labelKey={`catalog:${catalogId}`}
+        label={schemaResponse.catalog.nombre}
+      />
+
+      <PageContainer>
+        <PageHeader
+          title={schemaResponse.catalog.nombre}
+          description={
+            <>
+              {schemaResponse.catalog.descripcion ||
+                "Administración de registros del catálogo."}
+
+              {(tablaBigquery || recordsResponse) && (
+                <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted/90">
+                  {tablaBigquery && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                      Tabla: {tablaBigquery}
+                    </span>
+                  )}
+
+                  {recordsResponse && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <TableProperties
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      {recordsResponse.total.toLocaleString("es-MX")} registros
+                    </span>
+                  )}
+                </span>
+              )}
+            </>
+          }
+          actions={
+            <>
+              {!tableMissing && (
+                <ExportButton
+                  catalogId={catalogId}
+                  catalogName={schemaResponse.catalog.nombre}
+                  columns={fields.map((field) => ({
+                    nombre_campo: field.nombre_campo,
+                    etiqueta: field.etiqueta,
+                    tipo: field.tipo,
+                  }))}
+                />
+              )}
+
+              <Link
+                href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
+                className={btnSecondary}
+              >
+                <Columns3 className="h-4 w-4" aria-hidden="true" />
+                Campos
+              </Link>
+
+              {!tableMissing && (
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/${catalogId}/import`}
+                  className={btnSecondary}
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  Importar
+                </Link>
+              )}
+
+              {!tableMissing && (
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                  className={btnPrimary}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Nuevo registro
+                </Link>
+              )}
+            </>
+          }
+        />
+
+        <Card padded={false} className="overflow-hidden">
+          {tableMissing ? (
+            <EmptyState
+              icon={Database}
+              title="La tabla física todavía no existe."
+              description={
+                <>
+                  Este catálogo aún no tiene tabla en BigQuery. Revisa su
+                  estructura en{" "}
+                  <Link
+                    href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
+                    className="font-semibold text-primary underline-offset-2 hover:underline"
+                  >
+                    Campos
+                  </Link>{" "}
+                  o créala directamente aquí:
+                </>
+              }
+              action={
+                <CreateTableButton catalogId={catalogId} tableExists={false} />
+              }
+            />
+          ) : recordsResponse && recordsResponse.total === 0 ? (
+            <EmptyState
+              icon={TableProperties}
+              title="Este catálogo todavía no tiene registros."
+              description="Agrega el primero o importa varios desde un archivo."
+              action={
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                  className={btnPrimary}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Nuevo registro
+                </Link>
+              }
+            />
+          ) : recordsResponse ? (
+            <RecordsTable
+              organizationId={organizationId}
+              catalogId={catalogId}
+              fields={fields}
+              records={recordsResponse.data}
+              hasEstadoFields={hasEstadoFields}
+            />
+          ) : null}
+        </Card>
+      </PageContainer>
+    </RecordsViewProvider>
+  );
+}

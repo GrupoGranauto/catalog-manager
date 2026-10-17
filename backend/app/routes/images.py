@@ -1,0 +1,293 @@
+import os
+import re
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+)
+
+from app.services.audit_service import audit_service
+from app.services.catalog_service import catalog_service
+from app.services.ftp_service import ftp_service
+from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+
+EDITOR_ROLES = {"ADMIN", "EDITOR"}
+ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+
+router = APIRouter(
+    prefix="/images",
+    tags=["Images"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+@router.get("/ftp-test", dependencies=[Depends(require_super_admin)])
+def ftp_test():
+    try:
+        files = ftp_service.list_directory(
+            "/public_html/Fotos/"
+        )
+
+        return {
+            "status": "ok",
+            "message": "Conexion FTP correcta",
+            "files": files
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+@router.post(
+    "/catalogs/{catalog_id}/records/{registro_id}"
+)
+async def upload_record_image(
+    catalog_id: str,
+    registro_id: str,
+    field_name: str = Form(...),
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(catalog_id)
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], EDITOR_ROLES
+    )
+
+    organization = catalog_service.get_organization(
+        catalog["organizacion_id"]
+    )
+
+    fields = catalog_service.get_catalog_fields(
+        catalog_id
+    )
+
+    image_fields = {
+        field["nombre_campo"]
+        for field in fields
+        if field["tipo"].upper() == "IMAGEN"
+    }
+
+    if field_name not in image_fields:
+        raise HTTPException(
+            status_code=400,
+            detail="Campo de imagen no valido",
+        )
+
+    allowed_extensions = {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+    }
+
+    extension = os.path.splitext(
+        file.filename or ""
+    )[1].lower()
+
+    if extension not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail="Formato de imagen no permitido",
+        )
+
+    content = await file.read()
+
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail="La imagen supera el limite de 5 MB",
+        )
+
+    # Campo configurado para definir el nombre de la imagen
+    name_field = catalog.get("campo_nombre_imagen")
+
+    if not name_field:
+        raise HTTPException(
+            status_code=400,
+            detail="El catalogo no tiene configurado campo_nombre_imagen",
+        )
+
+    # Obtener el registro actual
+    record = catalog_service.get_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    # Obtener el valor del campo que define el nombre
+    image_name = record.get(name_field)
+
+    if not image_name:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El registro no tiene valor en {name_field}",
+        )
+
+    # Limpiar el nombre para que sea seguro como archivo
+    safe_name = re.sub(
+        r"[^A-Za-z0-9_-]",
+        "_",
+        str(image_name).strip(),
+    )
+
+    if not safe_name:
+        raise HTTPException(
+            status_code=400,
+            detail="El nombre de imagen no es valido",
+        )
+
+    filename = f"{safe_name}{extension}"
+
+    # Usar ruta especifica del catalogo si existe.
+    # Si no, usar ruta base de la organizacion.
+    ftp_path = (
+        catalog["ruta_imagenes"]
+        or organization["ruta_ftp_base"]
+    )
+
+    if not ftp_path:
+        raise HTTPException(
+            status_code=400,
+            detail="La organizacion no tiene ruta FTP configurada",
+        )
+
+    try:
+        ftp_service.upload_image(
+            ftp_path,
+            filename,
+            content,
+        )
+
+        catalog_service.update_image_field(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+            field_name=field_name,
+            filename=filename,
+        )
+
+        audit_service.log(
+            usuario_id=current_user["usuario_id"],
+            accion="UPLOAD_IMAGE",
+            organizacion_id=catalog["organizacion_id"],
+            catalogo_id=catalog_id,
+            registro_id=registro_id,
+            campo=field_name,
+            valor_nuevo=filename,
+        )
+
+        return {
+            "status": "ok",
+            "message": "Imagen subida correctamente",
+            "filename": filename,
+            "ftp_path": ftp_path,
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error),
+        )
+
+@router.get(
+    "/catalogs/{catalog_id}/records/{registro_id}/exists"
+)
+def check_record_image_exists(
+    catalog_id: str,
+    registro_id: str,
+    field_name: str,
+    current_user: dict = Depends(get_current_user),
+):
+    # Obtener configuración del catálogo
+    catalog = catalog_service.get_catalog(
+        catalog_id
+    )
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], ANY_ROLES
+    )
+
+    # Obtener organización
+    organization = catalog_service.get_organization(
+        catalog["organizacion_id"]
+    )
+
+    # Validar que field_name realmente sea un campo IMAGEN
+    fields = catalog_service.get_catalog_fields(
+        catalog_id
+    )
+
+    image_fields = {
+        field["nombre_campo"]
+        for field in fields
+        if field["tipo"].upper() == "IMAGEN"
+    }
+
+    if field_name not in image_fields:
+        raise HTTPException(
+            status_code=400,
+            detail="Campo de imagen no valido",
+        )
+
+    # Obtener registro
+    record = catalog_service.get_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    # Obtener nombre del archivo guardado en BigQuery
+    filename = record.get(field_name)
+
+    # Si BigQuery no tiene archivo registrado
+    if not filename:
+        return {
+            "exists": False,
+            "status": "not_registered",
+            "filename": None,
+        }
+
+    # Obtener ruta FTP
+    ftp_path = (
+        catalog["ruta_imagenes"]
+        or organization["ruta_ftp_base"]
+    )
+
+    if not ftp_path:
+        raise HTTPException(
+            status_code=400,
+            detail="La organizacion no tiene ruta FTP configurada",
+        )
+
+    try:
+        # Validar existencia física en FTP
+        exists = ftp_service.file_exists(
+            ftp_path,
+            str(filename),
+        )
+
+        return {
+            "exists": exists,
+            "status": (
+                "available"
+                if exists
+                else "missing"
+            ),
+            "filename": filename,
+            "ftp_path": ftp_path,
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error),
+        )

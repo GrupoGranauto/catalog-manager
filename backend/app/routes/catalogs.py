@@ -1,0 +1,853 @@
+import datetime
+import json
+
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
+
+from app.services.audit_service import audit_service
+from app.services.catalog_export_service import catalog_export_service
+from app.services.catalog_import_service import catalog_import_service
+from app.services.catalog_service import catalog_service
+from app.services.ftp_service import ftp_service
+from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+
+ADMIN_ROLES = {"ADMIN"}
+EDITOR_ROLES = {"ADMIN", "EDITOR"}
+ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+
+router = APIRouter(
+    prefix="/catalogs",
+    tags=["Catalogs"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+@router.get("")
+def get_catalogs(
+    organization_id: str,
+    activo: bool = True,
+    current_user: dict = Depends(get_current_user),
+):
+    check_org_permission(current_user, organization_id, ANY_ROLES)
+
+    catalogs = catalog_service.get_catalogs(
+        organization_id,
+        activo=activo,
+    )
+
+    return {
+        "total": len(catalogs),
+        "data": catalogs,
+    }
+
+
+@router.get("/{catalog_id}")
+def get_catalog(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(
+        catalog_id
+    )
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], ANY_ROLES
+    )
+
+    return catalog
+
+
+@router.get("/{catalog_id}/schema")
+def get_catalog_schema(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(
+        catalog_id
+    )
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], ANY_ROLES
+    )
+
+    fields = catalog_service.get_catalog_fields(
+        catalog_id
+    )
+
+    return {
+        "catalog": catalog,
+        "fields": fields,
+    }
+
+
+@router.post("/{catalog_id}/create-table")
+def create_catalog_table(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.create_physical_table(
+        catalog_id
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="CREATE_OR_UPDATE_TABLE",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        valor_nuevo=result.get("added_columns"),
+    )
+
+    return result
+
+
+@router.get("/{catalog_id}/table-status")
+def get_catalog_table_status(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ANY_ROLES)
+
+    return {
+        "exists": catalog_service.table_exists(catalog_id)
+    }
+
+
+@router.put("/{catalog_id}/fields/{campo_id}")
+def update_catalog_field(
+    catalog_id: str,
+    campo_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.update_catalog_field(
+        catalog_id=catalog_id,
+        campo_id=campo_id,
+        etiqueta=data["etiqueta"],
+        tipo=data["tipo"],
+        obligatorio=data.get("obligatorio", False),
+        orden=data["orden"],
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="UPDATE_FIELD",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        campo=campo_id,
+    )
+
+    return result
+
+
+@router.delete("/{catalog_id}/fields/{campo_id}")
+def delete_catalog_field(
+    catalog_id: str,
+    campo_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.deactivate_catalog_field(
+        catalog_id=catalog_id,
+        campo_id=campo_id,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="DELETE_FIELD",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        campo=campo_id,
+    )
+
+    return result
+
+
+@router.delete("/{catalog_id}")
+def delete_catalog(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.deactivate_catalog(catalog_id)
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="DEACTIVATE_CATALOG",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+    )
+
+    return result
+
+
+@router.post("/{catalog_id}/reactivate")
+def reactivate_catalog(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.reactivate_catalog(catalog_id)
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="REACTIVATE_CATALOG",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+    )
+
+    return result
+
+
+@router.post("/{catalog_id}/request-deletion")
+def request_catalog_deletion(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.request_permanent_deletion(
+        catalog_id, current_user["email"]
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="REQUEST_DELETE_CATALOG",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+    )
+
+    return result
+
+
+@router.post(
+    "/{catalog_id}/approve-deletion",
+    dependencies=[Depends(require_super_admin)],
+)
+def approve_catalog_deletion(
+    catalog_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    delete_physical_table = data.get("delete_physical_table", False)
+
+    result = catalog_service.approve_permanent_deletion(
+        catalog_id,
+        delete_physical_table=delete_physical_table,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="APPROVE_DELETE_CATALOG",
+        catalogo_id=catalog_id,
+        valor_nuevo=f"delete_physical_table={delete_physical_table}",
+    )
+
+    return result
+
+
+@router.delete(
+    "/{catalog_id}/deletion-request",
+    dependencies=[Depends(require_super_admin)],
+)
+def reject_catalog_deletion(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    result = catalog_service.reject_permanent_deletion(catalog_id)
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="REJECT_DELETE_CATALOG",
+        catalogo_id=catalog_id,
+    )
+
+    return result
+
+
+@router.get("/{catalog_id}/records")
+def get_catalog_records(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ANY_ROLES)
+
+    records = catalog_service.get_records(
+        catalog_id
+    )
+
+    return {
+        "total": len(records),
+        "data": records,
+    }
+
+
+@router.get("/{catalog_id}/export")
+def export_catalog_records(
+    catalog_id: str,
+    format: str = "xlsx",
+    columns: str | None = None,
+    filters: str | None = None,
+    search: str | None = None,
+    current_user: dict = Depends(get_current_user),
+):
+    if format not in ("xlsx", "csv"):
+        raise HTTPException(
+            status_code=400,
+            detail="El formato debe ser 'xlsx' o 'csv'",
+        )
+
+    catalog = catalog_service.get_catalog(catalog_id)
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], ANY_ROLES
+    )
+
+    fields = catalog_service.get_catalog_fields(catalog_id)
+    all_fields = fields
+
+    parsed_filters = []
+
+    if filters:
+        try:
+            parsed_filters = json.loads(filters)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=400, detail="Los filtros no son validos")
+
+        if not isinstance(parsed_filters, list):
+            raise HTTPException(status_code=400, detail="Los filtros no son validos")
+
+    if columns:
+        requested = {c.strip().upper() for c in columns.split(",") if c.strip()}
+        known = {f["nombre_campo"].upper() for f in fields}
+        unknown = requested - known
+
+        if unknown:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Columnas no validas: {', '.join(sorted(unknown))}",
+            )
+
+        # Se respeta el orden del catalogo, no el orden en que se eligieron.
+        fields = [f for f in fields if f["nombre_campo"].upper() in requested]
+
+        if not fields:
+            raise HTTPException(
+                status_code=400,
+                detail="Elige al menos una columna para exportar",
+            )
+
+    # get_records devuelve lo mas reciente primero; el archivo va en orden de creacion.
+    records = list(reversed(catalog_service.get_records(catalog_id)))
+
+    search_term = (search or "").strip()
+
+    if parsed_filters:
+        records = catalog_export_service.apply_filters(
+            records, all_fields, parsed_filters
+        )
+
+    if search_term:
+        records = catalog_export_service.apply_search(
+            records, all_fields, search_term
+        )
+
+    if (parsed_filters or search_term) and not records:
+        raise HTTPException(
+            status_code=400,
+            detail="Ningun registro coincide con la busqueda y los filtros elegidos",
+        )
+
+    if format == "csv":
+        content = catalog_export_service.build_csv(fields, records)
+        media_type = "text/csv; charset=utf-8"
+    else:
+        content = catalog_export_service.build_xlsx(fields, records)
+        media_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="EXPORT_RECORDS",
+        organizacion_id=catalog["organizacion_id"],
+        catalogo_id=catalog_id,
+        valor_nuevo=(
+            f"{len(records)} registros, {len(fields)} columnas ({format})"
+            + (f"; filtros: {json.dumps(parsed_filters, ensure_ascii=False)}" if parsed_filters else "")
+            + (f"; busqueda: {search_term}" if search_term else "")
+        ),
+    )
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="export_{datetime.date.today().isoformat()}.{format}"'
+            )
+        },
+    )
+
+
+@router.get("/{catalog_id}/records/{registro_id}")
+def get_catalog_record(
+    catalog_id: str,
+    registro_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ANY_ROLES)
+
+    return catalog_service.get_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+
+@router.post("/{catalog_id}/records")
+def create_catalog_record(
+    catalog_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, EDITOR_ROLES)
+
+    result = catalog_service.create_record(
+        catalog_id=catalog_id,
+        data=data,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="CREATE_RECORD",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        registro_id=result.get("registro_id"),
+    )
+
+    return result
+
+
+@router.put("/{catalog_id}/records/{registro_id}")
+def update_catalog_record(
+    catalog_id: str,
+    registro_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(
+        catalog_id
+    )
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], EDITOR_ROLES
+    )
+
+    organization = catalog_service.get_organization(
+        catalog["organizacion_id"]
+    )
+
+    current_record = catalog_service.get_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    name_field = catalog.get(
+        "campo_nombre_imagen"
+    )
+
+    image_fields = [
+        field["nombre_campo"]
+        for field in catalog_service.get_catalog_fields(
+            catalog_id
+        )
+        if field["tipo"].upper() == "IMAGEN"
+    ]
+
+    old_name_value = (
+        current_record.get(name_field)
+        if name_field
+        else None
+    )
+
+    new_name_value = (
+        data.get(name_field)
+        if name_field
+        else None
+    )
+
+    result = catalog_service.update_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+        data=data,
+    )
+
+    for field_name, new_value in data.items():
+        old_value = current_record.get(field_name)
+
+        if str(old_value) != str(new_value):
+            audit_service.log(
+                usuario_id=current_user["usuario_id"],
+                accion="UPDATE_RECORD",
+                organizacion_id=catalog["organizacion_id"],
+                catalogo_id=catalog_id,
+                registro_id=registro_id,
+                campo=field_name,
+                valor_anterior=old_value,
+                valor_nuevo=new_value,
+            )
+
+    if (
+        name_field
+        and old_name_value
+        and new_name_value
+        and str(old_name_value) != str(new_name_value)
+        and image_fields
+    ):
+        ftp_path = (
+            catalog["ruta_imagenes"]
+            or organization["ruta_ftp_base"]
+        )
+
+        if ftp_path:
+            for image_field in image_fields:
+                old_filename = current_record.get(
+                    image_field
+                )
+
+                if not old_filename:
+                    continue
+
+                old_filename = str(old_filename)
+
+                extension = ""
+
+                if "." in old_filename:
+                    extension = (
+                        "."
+                        + old_filename
+                        .rsplit(".", 1)[1]
+                    )
+
+                new_filename = (
+                    f"{new_name_value}{extension}"
+                )
+
+                try:
+                    renamed = ftp_service.rename_file(
+                        ftp_path,
+                        old_filename,
+                        new_filename,
+                    )
+
+                    if renamed:
+                        catalog_service.update_image_filename(
+                            catalog_id=catalog_id,
+                            registro_id=registro_id,
+                            field_name=image_field,
+                            filename=new_filename,
+                        )
+
+                except FileExistsError as error:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=str(error),
+                    )
+
+    return result
+@router.post("")
+def create_catalog(
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    check_org_permission(
+        current_user, data["organizacion_id"], ADMIN_ROLES
+    )
+
+    result = catalog_service.create_catalog(
+        organization_id=data["organizacion_id"],
+        nombre=data["nombre"],
+        descripcion=data.get("descripcion", ""),
+        tabla_bigquery=data["tabla_bigquery"],
+        permite_imagenes=data.get(
+            "permite_imagenes",
+            False,
+        ),
+        campo_nombre_imagen=data.get(
+            "campo_nombre_imagen"
+        ),
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="CREATE_CATALOG",
+        organizacion_id=data["organizacion_id"],
+        catalogo_id=result.get("catalogo_id"),
+        valor_nuevo=data["nombre"],
+    )
+
+    return result
+
+
+@router.get("/{catalog_id}/import-template")
+def download_import_template(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(catalog_id)
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], EDITOR_ROLES
+    )
+
+    fields = catalog_service.get_catalog_fields(catalog_id)
+
+    return Response(
+        content=catalog_import_service.build_template(catalog, fields),
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={
+            "Content-Disposition": 'attachment; filename="plantilla.xlsx"'
+        },
+    )
+
+
+@router.post("/{catalog_id}/import-records")
+async def import_records_into_catalog(
+    catalog_id: str,
+    file: UploadFile = File(...),
+    key_fields: str | None = Form(None),
+    on_duplicate: str = Form("skip"),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, EDITOR_ROLES)
+
+    content = await file.read()
+
+    parsed_key_fields = json.loads(key_fields) if key_fields else []
+
+    result = catalog_import_service.import_records_into_catalog(
+        catalog_id=catalog_id,
+        filename=file.filename or "",
+        content=content,
+        user=current_user["email"],
+        key_fields=parsed_key_fields,
+        on_duplicate=on_duplicate,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="IMPORT_RECORDS",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        valor_nuevo=(
+            f"{result['registros_insertados']} insertados, "
+            f"{result['registros_actualizados']} actualizados, "
+            f"{result['duplicados_omitidos']} duplicados omitidos, "
+            f"{result['filas_omitidas']} con error "
+            f"(clave: {', '.join(parsed_key_fields) or 'ninguna'}; "
+            f"duplicados: {on_duplicate})"
+        ),
+    )
+
+    return result
+
+
+@router.post("/preview-file")
+async def preview_catalog_file(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    content = await file.read()
+
+    return catalog_import_service.preview_file(
+        filename=file.filename or "",
+        content=content,
+    )
+
+
+@router.post("/import-file")
+async def import_catalog_from_file(
+    organization_id: str = Form(...),
+    nombre: str = Form(...),
+    descripcion: str = Form(""),
+    tabla_bigquery: str = Form(...),
+    permite_imagenes: bool = Form(False),
+    campo_nombre_imagen: str | None = Form(None),
+    field_types: str | None = Form(None),
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    content = await file.read()
+
+    parsed_field_types = json.loads(field_types) if field_types else {}
+
+    result = catalog_import_service.import_from_file(
+        organization_id=organization_id,
+        nombre=nombre,
+        descripcion=descripcion,
+        tabla_bigquery=tabla_bigquery,
+        permite_imagenes=permite_imagenes,
+        campo_nombre_imagen=campo_nombre_imagen or None,
+        filename=file.filename or "",
+        content=content,
+        user=current_user["email"],
+        field_types=parsed_field_types,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="IMPORT_CATALOG_FROM_FILE",
+        organizacion_id=organization_id,
+        catalogo_id=result["catalogo_id"],
+        valor_nuevo=(
+            f"{len(result['campos_creados'])} campos, "
+            f"{result['registros_insertados']} registros"
+        ),
+    )
+
+    return result
+
+
+@router.post("/{catalog_id}/fields")
+def create_catalog_field(
+    catalog_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = catalog_service.get_catalog_organization_id(
+        catalog_id
+    )
+    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+
+    result = catalog_service.create_catalog_field(
+        catalog_id=catalog_id,
+        nombre_campo=data["nombre_campo"],
+        etiqueta=data["etiqueta"],
+        tipo=data["tipo"],
+        obligatorio=data.get(
+            "obligatorio",
+            False,
+        ),
+        orden=data["orden"],
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="CREATE_FIELD",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        campo=data["nombre_campo"],
+    )
+
+    return result
+
+@router.delete("/{catalog_id}/records/{registro_id}")
+def delete_catalog_record(
+    catalog_id: str,
+    registro_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    catalog = catalog_service.get_catalog(
+        catalog_id
+    )
+
+    check_org_permission(
+        current_user, catalog["organizacion_id"], EDITOR_ROLES
+    )
+
+    organization = catalog_service.get_organization(
+        catalog["organizacion_id"]
+    )
+
+    image_files = catalog_service.get_record_image_files(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    ftp_path = (
+        catalog["ruta_imagenes"]
+        or organization["ruta_ftp_base"]
+    )
+
+    deleted_images = []
+    missing_images = []
+
+    if ftp_path:
+        for image in image_files:
+            filename = image["filename"]
+
+            try:
+                deleted = ftp_service.delete_image(
+                    ftp_path,
+                    filename,
+                )
+
+                if deleted:
+                    deleted_images.append(filename)
+                else:
+                    missing_images.append(filename)
+
+            except Exception:
+                missing_images.append(filename)
+
+    result = catalog_service.delete_record(
+        catalog_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="DELETE_RECORD",
+        organizacion_id=catalog["organizacion_id"],
+        catalogo_id=catalog_id,
+        registro_id=registro_id,
+    )
+
+    return {
+        **result,
+        "deleted_images": deleted_images,
+        "missing_images": missing_images,
+    }

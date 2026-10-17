@@ -1,0 +1,24 @@
+import type { ReactNode } from "react";
+
+// Contenedor de contenido para las páginas ya migradas al nuevo diseño.
+export default function PageContainer({
+  children,
+  className = "",
+  narrow = false,
+  medium = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  narrow?: boolean;
+  medium?: boolean;
+}) {
+  return (
+    <main
+      className={`mx-auto w-full space-y-6 px-4 py-6 sm:px-8 sm:py-8 ${
+        narrow ? "max-w-3xl" : medium ? "max-w-5xl" : "max-w-7xl"
+      } ${className}`}
+    >
+      {children}
+    </main>
+  );
+}

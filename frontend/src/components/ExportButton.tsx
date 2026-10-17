@@ -1,0 +1,311 @@
+"use client";
+
+import { Download } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { useRecordsView } from "@/components/RecordsViewProvider";
+import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { authFetch } from "@/lib/authFetch";
+import {
+  describeFilter,
+  isFilterActive,
+  type FilterableColumn,
+} from "@/lib/columnFilters";
+
+interface ExportButtonProps {
+  catalogId: string;
+  catalogName: string;
+  columns: FilterableColumn[];
+}
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+export default function ExportButton({
+  catalogId,
+  catalogName,
+  columns,
+}: ExportButtonProps) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string[]>(
+    columns.map((c) => c.nombre_campo)
+  );
+  const { search, setSearch, filters, setFilters } = useRecordsView();
+  const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const allSelected = selected.length === columns.length;
+  const activeFilters = filters.filter(isFilterActive);
+
+  // Solo posición del panel: se alinea al botón sin salirse de la pantalla.
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [layout, setLayout] = useState({ left: 0, width: 416 });
+
+  function toggleOpen() {
+    if (!open) {
+      const rect = buttonRef.current?.getBoundingClientRect();
+
+      if (rect) {
+        const width = Math.min(416, window.innerWidth - 16);
+        const desired = Math.max(
+          8,
+          Math.min(rect.left, window.innerWidth - width - 8)
+        );
+
+        setLayout({ left: desired - rect.left, width });
+      }
+    }
+
+    setOpen(!open);
+  }
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKey);
+
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open]);
+
+  function toggle(name: string) {
+    setSelected((current) =>
+      current.includes(name)
+        ? current.filter((n) => n !== name)
+        : [...current, name]
+    );
+  }
+
+  async function handleDownload() {
+    setDownloading(true);
+    setError(null);
+
+    try {
+      const params = new URLSearchParams({ format });
+
+      if (!allSelected) {
+        params.set("columns", selected.join(","));
+      }
+
+      if (activeFilters.length > 0) {
+        params.set("filters", JSON.stringify(activeFilters));
+      }
+
+      if (search.trim()) {
+        params.set("search", search.trim());
+      }
+
+      const response = await authFetch(
+        `${API_URL}/catalogs/${catalogId}/export?${params.toString()}`
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.detail || "No se pudo exportar");
+      }
+
+      const blob = await response.blob();
+
+      const safeName =
+        catalogName
+          .normalize("NFD")
+          .replace(/[̀-ͯ]/g, "")
+          .replace(/[^A-Za-z0-9_-]+/g, "_")
+          .replace(/^_+|_+$/g, "") || "catalogo";
+
+      const date = new Date().toISOString().slice(0, 10);
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = `${safeName}_${date}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      URL.revokeObjectURL(url);
+      setOpen(false);
+
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Ocurrió un error inesperado"
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+
+  return (
+    <div className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={toggleOpen}
+        aria-expanded={open}
+        className={btnSecondary}
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />
+        Exportar
+      </button>
+
+      {open && (
+        <div
+          style={{ left: layout.left, width: layout.width }}
+          className="absolute z-40 mt-2 max-h-[80vh] overflow-y-auto rounded-xl border border-line bg-surface p-4 text-left shadow-lg"
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-ink">
+              Columnas a exportar
+            </p>
+
+            <button
+              type="button"
+              onClick={() =>
+                setSelected(
+                  allSelected ? [] : columns.map((c) => c.nombre_campo)
+                )
+              }
+              className="text-xs font-semibold text-primary underline-offset-2 hover:underline"
+            >
+              {allSelected ? "Quitar todas" : "Seleccionar todas"}
+            </button>
+          </div>
+
+          <div className="mt-3 max-h-48 space-y-2 overflow-y-auto pr-1">
+            {columns.map((column) => (
+              <label
+                key={column.nombre_campo}
+                className="flex items-center gap-2 text-sm text-ink"
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.includes(column.nombre_campo)}
+                  onChange={() => toggle(column.nombre_campo)}
+                  className="h-4 w-4 rounded border-line accent-primary"
+                />
+                <span>
+                  {column.etiqueta}{" "}
+                  <span className="text-xs text-muted">
+                    {column.nombre_campo}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <div className="mt-4 border-t border-line pt-3">
+            <p className="text-sm font-semibold text-ink">Filas</p>
+
+            {activeFilters.length === 0 && !search.trim() ? (
+              <p className="mt-1 text-xs text-muted">
+                Se exportan todos los registros. Para exportar solo una parte,
+                filtra la tabla desde las cabeceras (el icono de embudo) y
+                vuelve aquí: se exporta lo que ves en pantalla.
+              </p>
+            ) : (
+              <div className="mt-2 space-y-1 rounded-lg bg-primary-soft px-3 py-2 text-xs text-ink">
+                <p className="text-muted">
+                  Se exportan todos los registros que cumplen la búsqueda y los
+                  filtros (no solo la página visible):
+                </p>
+
+                {search.trim() && <p>Búsqueda: &quot;{search.trim()}&quot;</p>}
+
+                {activeFilters.map((filter) => {
+                  const column = columns.find(
+                    (c) => c.nombre_campo === filter.field
+                  );
+
+                  return column ? (
+                    <p key={filter.field}>{describeFilter(filter, column)}</p>
+                  ) : null;
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setFilters([]);
+                  }}
+                  className="pt-1 font-semibold text-primary underline-offset-2 hover:underline"
+                >
+                  Quitar búsqueda y filtros
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 border-t border-line pt-3">
+            <p className="text-sm font-semibold text-ink">Formato</p>
+
+            <div className="mt-2 flex gap-4 text-sm text-ink">
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="export_format"
+                  checked={format === "xlsx"}
+                  onChange={() => setFormat("xlsx")}
+                  className="accent-primary"
+                />
+                Excel (.xlsx)
+              </label>
+
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="export_format"
+                  checked={format === "csv"}
+                  onChange={() => setFormat("csv")}
+                  className="accent-primary"
+                />
+                CSV
+              </label>
+            </div>
+          </div>
+
+          {!allSelected && (
+            <p className="mt-3 text-xs text-muted">
+              Para volver a importar el archivo con &quot;actualizar&quot;, exporta todas las columnas.
+            </p>
+          )}
+
+          {error && (
+            <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+              {error}
+            </p>
+          )}
+
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              disabled={downloading}
+              className={`${btnSecondary} ${btnSmall}`}
+            >
+              Cancelar
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading || selected.length === 0}
+              className={`${btnPrimary} ${btnSmall}`}
+            >
+              {downloading ? "Generando..." : "Descargar"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

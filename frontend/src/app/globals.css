@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+/* Identidad Auto Insights. Los HEX viven solo aquí; el resto de la app usa
+   los colores semánticos (bg-primary, text-muted, border-line, ...). */
+:root {
+  --ai-primary: #493f91; /* Marian Blue */
+  --ai-primary-dark: #51368d; /* Tekhelet */
+  --ai-black: #1c1c19; /* Eerie Black */
+  --ai-white: #ffffff;
+  --ai-gray: #6f6f6a; /* Dim Gray */
+  --ai-accent: #bfc761; /* Citron */
+
+  --ai-background: #f5f5f9;
+  --ai-line: #e6e5ee;
+  --ai-primary-soft: #eeedf7;
+  --ai-table-head: #f7f6fb;
+
+  --ai-success: #2f7d4f;
+  --ai-success-soft: #e6f4ea;
+  --ai-warning: #9a5000;
+  --ai-warning-soft: #fdf0e0;
+  --ai-danger: #b3362b;
+  --ai-danger-soft: #fbeae8;
+}
+
+@theme inline {
+  --font-sans: var(--font-maven), ui-sans-serif, system-ui, sans-serif;
+
+  --color-primary: var(--ai-primary);
+  --color-primary-hover: var(--ai-primary-dark);
+  --color-primary-soft: var(--ai-primary-soft);
+  --color-table-head: var(--ai-table-head);
+  --color-ink: var(--ai-black);
+  --color-muted: var(--ai-gray);
+  --color-accent: var(--ai-accent);
+  --color-background: var(--ai-background);
+  --color-surface: var(--ai-white);
+  --color-line: var(--ai-line);
+  --color-success: var(--ai-success);
+  --color-success-soft: var(--ai-success-soft);
+  --color-warning: var(--ai-warning);
+  --color-warning-soft: var(--ai-warning-soft);
+  --color-danger: var(--ai-danger);
+  --color-danger-soft: var(--ai-danger-soft);
+}
+
+/* Degradado oscuro de marca (sidebar y panel del login). */
+@utility bg-brand-gradient {
+  background-image: linear-gradient(
+    165deg,
+    var(--ai-black) 0%,
+    color-mix(in srgb, var(--ai-black) 40%, var(--ai-primary)) 55%,
+    var(--ai-primary-dark) 100%
+  );
+}
+
+/* Foco visible y coherente. En "base" para que las utilidades (p. ej. los
+   inputs con outline-none + ring) puedan sobrescribirlo. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ai-primary);
+    outline-offset: 2px;
+  }
+
+  /* El sidebar es oscuro: el foco va en Citron para que se vea. */
+  aside :focus-visible {
+    outline-color: var(--ai-accent);
+  }
+}
+
+body {
+  background: var(--ai-background);
+  color: var(--ai-black);
+  font-family: var(--font-maven), ui-sans-serif, system-ui, sans-serif;
+}

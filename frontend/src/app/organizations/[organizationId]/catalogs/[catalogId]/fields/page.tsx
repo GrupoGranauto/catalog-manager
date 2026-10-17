@@ -1,0 +1,147 @@
+import { Columns3, Pencil, Plus } from "lucide-react";
+import Link from "next/link";
+
+import CreateTableButton from "@/components/CreateTableButton";
+import DeleteCatalogFieldButton from "@/components/DeleteCatalogFieldButton";
+import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import Badge from "@/components/ui/Badge";
+import Card from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
+import FieldTypeBadge from "@/components/ui/FieldTypeBadge";
+import PageContainer from "@/components/ui/PageContainer";
+import PageHeader from "@/components/ui/PageHeader";
+import { btnPrimary } from "@/components/ui/buttons";
+import {
+  tableClass,
+  tbodyClass,
+  tdClass,
+  tdMutedClass,
+  theadClass,
+  thClass,
+  trClass,
+} from "@/components/ui/table";
+import { getCatalogSchema } from "@/services/catalogSchema";
+import { getTableStatus } from "@/services/catalogs";
+
+interface CatalogFieldsPageProps {
+  params: Promise<{
+    organizationId: string;
+    catalogId: string;
+  }>;
+}
+
+export default async function CatalogFieldsPage({
+  params,
+}: CatalogFieldsPageProps) {
+  const { organizationId, catalogId } = await params;
+
+  const [schema, tableStatus] = await Promise.all([
+    getCatalogSchema(catalogId),
+    getTableStatus(catalogId),
+  ]);
+
+  const fields = schema.fields
+    .filter((field) => field.activo)
+    .sort((a, b) => a.orden - b.orden);
+
+  const newFieldHref = `/organizations/${organizationId}/catalogs/${catalogId}/fields/new`;
+
+  return (
+    <PageContainer>
+      <BreadcrumbLabel
+        labelKey={`catalog:${catalogId}`}
+        label={schema.catalog.nombre}
+      />
+
+      <PageHeader
+        title={`Campos de ${schema.catalog.nombre}`}
+        description="Define la estructura del catálogo antes de crear la tabla física."
+        actions={
+          <>
+            {fields.length > 0 && (
+              <CreateTableButton
+                catalogId={catalogId}
+                tableExists={tableStatus.exists}
+                variant="secondary"
+              />
+            )}
+
+            <Link href={newFieldHref} className={btnPrimary}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Nuevo campo
+            </Link>
+          </>
+        }
+      />
+
+      <Card padded={false} className="overflow-hidden">
+        {fields.length === 0 ? (
+          <EmptyState
+            icon={Columns3}
+            title="Este catálogo todavía no tiene campos."
+            description="Agrega los campos que definen la estructura de sus registros."
+            action={
+              <Link href={newFieldHref} className={btnPrimary}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nuevo campo
+              </Link>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className={tableClass}>
+              <thead className={theadClass}>
+                <tr>
+                  <th className={thClass}>Orden</th>
+                  <th className={thClass}>Campo</th>
+                  <th className={thClass}>Etiqueta</th>
+                  <th className={thClass}>Tipo</th>
+                  <th className={thClass}>Obligatorio</th>
+                  <th className={thClass}>Acciones</th>
+                </tr>
+              </thead>
+
+              <tbody className={tbodyClass}>
+                {fields.map((field) => (
+                  <tr key={field.campo_id} className={trClass}>
+                    <td className={tdMutedClass}>{field.orden}</td>
+                    <td className={`${tdClass} font-medium`}>
+                      {field.nombre_campo}
+                    </td>
+                    <td className={tdMutedClass}>{field.etiqueta}</td>
+                    <td className={tdClass}>
+                      <FieldTypeBadge tipo={field.tipo} />
+                    </td>
+                    <td className={tdClass}>
+                      <Badge tone={field.obligatorio ? "primary" : "neutral"}>
+                        {field.obligatorio ? "Sí" : "No"}
+                      </Badge>
+                    </td>
+                    <td className={tdClass}>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href={`/organizations/${organizationId}/catalogs/${catalogId}/fields/${field.campo_id}/edit`}
+                          title="Editar campo"
+                          aria-label="Editar campo"
+                          className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                          <span className="hidden lg:inline">Editar</span>
+                        </Link>
+
+                        <DeleteCatalogFieldButton
+                          catalogId={catalogId}
+                          campoId={field.campo_id}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </PageContainer>
+  );
+}

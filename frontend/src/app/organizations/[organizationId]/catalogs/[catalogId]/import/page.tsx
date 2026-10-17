@@ -1,0 +1,94 @@
+import ImportRecordsForm from "@/components/ImportRecordsForm";
+import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import Badge from "@/components/ui/Badge";
+import PageContainer from "@/components/ui/PageContainer";
+import PageHeader from "@/components/ui/PageHeader";
+import SectionCard from "@/components/ui/SectionCard";
+import { getCatalogSchema } from "@/services/catalogSchema";
+
+interface ImportRecordsPageProps {
+  params: Promise<{
+    organizationId: string;
+    catalogId: string;
+  }>;
+}
+
+export default async function ImportRecordsPage({
+  params,
+}: ImportRecordsPageProps) {
+  const { organizationId, catalogId } = await params;
+
+  const schema = await getCatalogSchema(catalogId);
+
+  const fields = schema.fields
+    .filter((field) => field.activo)
+    .sort((a, b) => a.orden - b.orden);
+
+  const namingField = (schema.catalog.campo_nombre_imagen || "").toUpperCase();
+
+  const isOptional = (field: (typeof fields)[number]) =>
+    field.tipo.toUpperCase() === "IMAGEN" ||
+    (namingField !== "" && field.nombre_campo.toUpperCase() === namingField);
+
+  const requiredCount = fields.filter((field) => !isOptional(field)).length;
+
+  return (
+    <PageContainer medium>
+      <BreadcrumbLabel
+        labelKey={`catalog:${catalogId}`}
+        label={schema.catalog.nombre}
+      />
+
+      <PageHeader
+        title="Importar registros"
+        description={schema.catalog.nombre}
+      />
+
+      <ImportRecordsForm
+        organizationId={organizationId}
+        catalogId={catalogId}
+        keyOptions={fields
+          .filter((field) => !isOptional(field))
+          .map((field) => ({
+            nombre_campo: field.nombre_campo,
+            etiqueta: field.etiqueta,
+          }))}
+      >
+        <SectionCard
+          title="Columnas esperadas"
+          description={`El archivo debe traer estas ${requiredCount} columnas, con estos nombres y en este orden:`}
+        >
+          <ol className="flex flex-wrap gap-2">
+            {fields
+              .filter((field) => !isOptional(field))
+              .map((field, index) => (
+                <li key={field.campo_id}>
+                  <Badge tone="primary" className="gap-1">
+                    {index + 1}. {field.nombre_campo}
+                    <span className="font-normal text-muted">
+                      ({field.tipo})
+                    </span>
+                  </Badge>
+                </li>
+              ))}
+          </ol>
+
+          {fields.some(isOptional) && (
+            <p className="mt-3 text-xs text-muted">
+              Campos que puedes omitir (se llenan después desde la app):{" "}
+              {fields
+                .filter(isOptional)
+                .map((field) => field.nombre_campo)
+                .join(", ")}
+              .
+            </p>
+          )}
+
+          <p className="mt-3 text-xs text-muted">
+            Las filas nuevas se agregan al final del catálogo. Para evitar duplicados, elige abajo el campo que identifica a cada registro.
+          </p>
+        </SectionCard>
+      </ImportRecordsForm>
+    </PageContainer>
+  );
+}

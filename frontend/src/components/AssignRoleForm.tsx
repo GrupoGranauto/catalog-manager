@@ -1,0 +1,121 @@
+"use client";
+
+import { UserPlus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { FormEvent, useState } from "react";
+
+import FormField, { inputClass } from "@/components/ui/FormField";
+import { btnPrimary } from "@/components/ui/buttons";
+import { authFetch } from "@/lib/authFetch";
+
+interface AssignRoleFormProps {
+  organizationId: string;
+}
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+const ROLES = ["ADMIN", "EDITOR", "VIEWER"];
+
+export default function AssignRoleForm({
+  organizationId,
+}: AssignRoleFormProps) {
+  const router = useRouter();
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      const form = event.currentTarget;
+      const formData = new FormData(form);
+
+      const payload = {
+        email: String(formData.get("email") || "").trim(),
+        rol: String(formData.get("rol") || "VIEWER"),
+      };
+
+      const response = await authFetch(
+        `${API_URL}/users/organizations/${organizationId}/roles`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json();
+
+        throw new Error(
+          errorData.detail || "No se pudo asignar el rol"
+        );
+      }
+
+      form.reset();
+      router.refresh();
+
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Ocurrió un error inesperado"
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <div className="flex flex-wrap items-end gap-4">
+        <FormField
+          label="Correo del usuario"
+          htmlFor="role_email"
+          required
+          className="min-w-[16rem] flex-1"
+        >
+          <input
+            id="role_email"
+            name="email"
+            type="email"
+            required
+            placeholder="persona@grupogranauto.mx"
+            className={inputClass}
+          />
+        </FormField>
+
+        <FormField label="Rol" htmlFor="role_rol" className="w-44">
+          <select
+            id="role_rol"
+            name="rol"
+            defaultValue="VIEWER"
+            className={inputClass}
+          >
+            {ROLES.map((rol) => (
+              <option key={rol} value={rol}>
+                {rol}
+              </option>
+            ))}
+          </select>
+        </FormField>
+
+        <button type="submit" disabled={saving} className={btnPrimary}>
+          <UserPlus className="h-4 w-4" aria-hidden="true" />
+          {saving ? "Asignando..." : "Asignar rol"}
+        </button>
+      </div>
+
+      {error && (
+        <p className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}

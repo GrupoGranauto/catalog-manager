@@ -1,0 +1,192 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { FormEvent, useState } from "react";
+
+import FormField, { inputClass } from "@/components/ui/FormField";
+import SectionCard from "@/components/ui/SectionCard";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { authFetch } from "@/lib/authFetch";
+import type { Organization } from "@/types/organization";
+
+interface OrganizationFormProps {
+  organization?: Organization;
+}
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+export default function OrganizationForm({
+  organization,
+}: OrganizationFormProps) {
+  const router = useRouter();
+  const isEdit = Boolean(organization);
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      const form = event.currentTarget;
+      const formData = new FormData(form);
+
+      const payload = {
+        nombre: String(formData.get("nombre") || ""),
+        codigo: String(formData.get("codigo") || "").toUpperCase(),
+        proyecto_bigquery: String(formData.get("proyecto_bigquery") || ""),
+        dataset_catalogos: String(formData.get("dataset_catalogos") || ""),
+        ruta_ftp_base: String(formData.get("ruta_ftp_base") || "") || null,
+        url_publica_base: String(formData.get("url_publica_base") || "") || null,
+      };
+
+      const url = isEdit
+        ? `${API_URL}/organizations/${organization!.organizacion_id}`
+        : `${API_URL}/organizations`;
+
+      const response = await authFetch(url, {
+        method: isEdit ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(
+          errorData.detail ||
+            (isEdit
+              ? "No se pudo actualizar la organización"
+              : "No se pudo crear la organización")
+        );
+      }
+
+      router.push("/");
+      router.refresh();
+
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Ocurrió un error inesperado"
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <SectionCard title="Información general">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField label="Nombre" htmlFor="nombre" required>
+            <input
+              id="nombre"
+              name="nombre"
+              type="text"
+              required
+              defaultValue={organization?.nombre}
+              className={inputClass}
+            />
+          </FormField>
+
+          <FormField label="Código" htmlFor="codigo" required>
+            <input
+              id="codigo"
+              name="codigo"
+              type="text"
+              required
+              pattern="[A-Za-z0-9_-]+"
+              placeholder="HUERPEL"
+              defaultValue={organization?.codigo}
+              className={inputClass}
+            />
+          </FormField>
+
+          <FormField
+            label="Proyecto de BigQuery"
+            htmlFor="proyecto_bigquery"
+            required
+          >
+            <input
+              id="proyecto_bigquery"
+              name="proyecto_bigquery"
+              type="text"
+              required
+              placeholder="base-maestra-huerpel"
+              defaultValue={organization?.proyecto_bigquery}
+              className={inputClass}
+            />
+          </FormField>
+
+          <FormField
+            label="Dataset de catálogos"
+            htmlFor="dataset_catalogos"
+            required
+          >
+            <input
+              id="dataset_catalogos"
+              name="dataset_catalogos"
+              type="text"
+              required
+              placeholder="raw_catalogos"
+              defaultValue={organization?.dataset_catalogos}
+              className={inputClass}
+            />
+          </FormField>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Almacenamiento de imágenes">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField label="Ruta FTP base" htmlFor="ruta_ftp_base">
+            <input
+              id="ruta_ftp_base"
+              name="ruta_ftp_base"
+              type="text"
+              placeholder="/public_html/Fotos/Huerpel/APV/"
+              defaultValue={organization?.ruta_ftp_base || ""}
+              className={inputClass}
+            />
+          </FormField>
+
+          <FormField label="URL pública base" htmlFor="url_publica_base">
+            <input
+              id="url_publica_base"
+              name="url_publica_base"
+              type="text"
+              defaultValue={organization?.url_publica_base || ""}
+              className={inputClass}
+            />
+          </FormField>
+        </div>
+      </SectionCard>
+
+      {error && (
+        <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+          {error}
+        </div>
+      )}
+
+      <div className="flex justify-end gap-3">
+        <button
+          type="button"
+          onClick={() => router.back()}
+          disabled={saving}
+          className={btnSecondary}
+        >
+          Cancelar
+        </button>
+
+        <button type="submit" disabled={saving} className={btnPrimary}>
+          {saving
+            ? "Guardando..."
+            : isEdit
+              ? "Guardar cambios"
+              : "Crear organización"}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,137 @@
+import { ShieldAlert, Users } from "lucide-react";
+
+import AssignRoleForm from "@/components/AssignRoleForm";
+import RevokeRoleButton from "@/components/RevokeRoleButton";
+import Badge, { type BadgeTone } from "@/components/ui/Badge";
+import Card from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
+import PageContainer from "@/components/ui/PageContainer";
+import PageHeader from "@/components/ui/PageHeader";
+import SectionCard from "@/components/ui/SectionCard";
+import {
+  tableClass,
+  tbodyClass,
+  tdClass,
+  tdMutedClass,
+  theadClass,
+  thClass,
+  trClass,
+} from "@/components/ui/table";
+import { getOrganizationRoles, type OrganizationRolesResponse } from "@/services/users";
+import { isRedirectError } from "@/services/api";
+
+interface RolesPageProps {
+  params: Promise<{
+    organizationId: string;
+  }>;
+}
+
+const ROLE_TONES: Record<string, BadgeTone> = {
+  ADMIN: "success",
+  EDITOR: "primary",
+  VIEWER: "neutral",
+};
+
+export default async function RolesPage({
+  params,
+}: RolesPageProps) {
+  const { organizationId } = await params;
+
+  let response: OrganizationRolesResponse | null = null;
+  let forbidden = false;
+
+  try {
+    response = await getOrganizationRoles(organizationId);
+  } catch (error) {
+    if (isRedirectError(error)) {
+      throw error;
+    }
+    forbidden = true;
+  }
+
+  return (
+    <PageContainer>
+      <PageHeader
+        title="Roles y usuarios"
+        description="Gestiona los usuarios y sus roles dentro de esta organización. Solo SUPER_ADMIN puede asignar roles y el usuario debe haber iniciado sesión al menos una vez."
+      />
+
+      {forbidden ? (
+        <Card padded={false}>
+          <EmptyState
+            icon={ShieldAlert}
+            title="No tienes permiso para administrar roles en esta organización."
+          />
+        </Card>
+      ) : (
+        <>
+          <SectionCard title="Asignar rol a un usuario">
+            <AssignRoleForm organizationId={organizationId} />
+          </SectionCard>
+
+          <SectionCard
+            flush
+            title={`Usuarios con acceso${
+              response ? ` (${response.total})` : ""
+            }`}
+          >
+            {!response || response.total === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="Nadie tiene un rol asignado en esta organización todavía."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className={tableClass}>
+                  <thead className={theadClass}>
+                    <tr>
+                      <th className={thClass}>Usuario</th>
+                      <th className={thClass}>Correo</th>
+                      <th className={thClass}>Rol</th>
+                      <th className={thClass}>Acciones</th>
+                    </tr>
+                  </thead>
+
+                  <tbody className={tbodyClass}>
+                    {response.data.map((role) => (
+                      <tr key={role.usuario_organizacion_id} className={trClass}>
+                        <td className={`${tdClass} font-medium`}>
+                          <div className="flex items-center gap-3">
+                            <span
+                              aria-hidden="true"
+                              className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary"
+                            >
+                              {(role.nombre || role.email || "?")
+                                .charAt(0)
+                                .toUpperCase()}
+                            </span>
+
+                            {role.nombre}
+                          </div>
+                        </td>
+
+                        <td className={tdMutedClass}>{role.email}</td>
+
+                        <td className={tdClass}>
+                          <Badge tone={ROLE_TONES[role.rol] || "neutral"}>
+                            {role.rol}
+                          </Badge>
+                        </td>
+
+                        <td className={tdClass}>
+                          <RevokeRoleButton
+                            usuarioOrganizacionId={role.usuario_organizacion_id}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </>
+      )}
+    </PageContainer>
+  );
+}

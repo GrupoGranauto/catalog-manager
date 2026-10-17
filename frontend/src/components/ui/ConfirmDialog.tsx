@@ -1,0 +1,186 @@
+"use client";
+
+import { AlertTriangle, HelpCircle } from "lucide-react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+import {
+  btnDangerSolid,
+  btnPrimary,
+  btnSecondary,
+} from "@/components/ui/buttons";
+
+interface ConfirmDialogProps {
+  open: boolean;
+  title: string;
+  description?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  // "danger": acción destructiva (botón rojo). "primary": confirmación normal.
+  tone?: "danger" | "primary";
+  confirmDisabled?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  // Contenido extra (p. ej. escribir el nombre para confirmar). Un campo con
+  // data-autofocus recibe el foco al abrir.
+  children?: ReactNode;
+}
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Reemplazo visual de window.confirm / window.prompt: mismo flujo (aceptar o
+// cancelar), con el estilo de la app, foco atrapado y cierre con Escape.
+export default function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = "Aceptar",
+  cancelLabel = "Cancelar",
+  tone = "danger",
+  confirmDisabled = false,
+  onConfirm,
+  onCancel,
+  children,
+}: ConfirmDialogProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+
+    document.body.style.overflow = "hidden";
+
+    const preferred =
+      dialogRef.current?.querySelector<HTMLElement>("[data-autofocus]") ||
+      cancelRef.current;
+
+    preferred?.focus();
+
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancelRef.current();
+        return;
+      }
+
+      if (event.key !== "Tab" || !dialogRef.current) {
+        return;
+      }
+
+      const items = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)
+      );
+
+      if (items.length === 0) {
+        return;
+      }
+
+      const first = items[0];
+      const last = items[items.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleKey);
+
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open]);
+
+  if (!open) {
+    return null;
+  }
+
+  const Icon = tone === "danger" ? AlertTriangle : HelpCircle;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 bg-ink/50"
+        onClick={onCancel}
+        aria-hidden="true"
+      />
+
+      <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
+        className="relative w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl"
+      >
+        <div className="flex items-start gap-4">
+          <span
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+              tone === "danger"
+                ? "bg-danger-soft text-danger"
+                : "bg-primary-soft text-primary"
+            }`}
+          >
+            <Icon className="h-5 w-5" aria-hidden="true" />
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <h2 id={titleId} className="text-lg font-semibold text-ink">
+              {title}
+            </h2>
+
+            {description && (
+              <div
+                id={descriptionId}
+                className="mt-2 text-sm leading-relaxed text-muted"
+              >
+                {description}
+              </div>
+            )}
+
+            {children && <div className="mt-4">{children}</div>}
+          </div>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={onCancel}
+            className={btnSecondary}
+          >
+            {cancelLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={confirmDisabled}
+            className={tone === "danger" ? btnDangerSolid : btnPrimary}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

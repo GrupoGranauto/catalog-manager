@@ -1,0 +1,893 @@
+import csv
+import datetime
+import decimal
+import io
+import re
+import uuid
+
+from fastapi import HTTPException
+from google.cloud import bigquery
+from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
+
+from app.services.bigquery_service import bigquery_service
+from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
+
+
+def sanitize_field_name(header: str, used_names: set[str]) -> str:
+    name = re.sub(r"[^A-Za-z0-9_]+", "_", (header or "").strip().upper())
+    name = name.strip("_")
+
+    if not name:
+        name = "CAMPO"
+
+    if name[0].isdigit():
+        name = f"CAMPO_{name}"
+
+    base = name
+    counter = 2
+
+    while name in used_names:
+        name = f"{base}_{counter}"
+        counter += 1
+
+    used_names.add(name)
+
+    return name
+
+
+def cell_to_text(value) -> str | None:
+    if value is None:
+        return None
+
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.strftime("%Y-%m-%d")
+
+    text = str(value).strip()
+
+    return text if text else None
+
+
+def parse_file(filename: str, content: bytes):
+    lower = (filename or "").lower()
+
+    if lower.endswith(".csv"):
+        text = content.decode("utf-8-sig", errors="replace")
+        reader = csv.reader(io.StringIO(text))
+        rows = list(reader)
+
+    elif lower.endswith(".xlsx"):
+        workbook = load_workbook(
+            io.BytesIO(content), data_only=True, read_only=True
+        )
+        sheet = workbook.active
+        rows = [
+            list(row)
+            for row in sheet.iter_rows(values_only=True)
+        ]
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Formato no soportado, usa .csv o .xlsx",
+        )
+
+    rows = [row for row in rows if any(cell not in (None, "") for cell in row)]
+
+    if not rows:
+        raise HTTPException(
+            status_code=400,
+            detail="El archivo esta vacio",
+        )
+
+    headers = [str(h).strip() if h is not None else "" for h in rows[0]]
+    data_rows = rows[1:]
+
+    return headers, data_rows
+
+
+def cast_value(text: str | None, field_type: str):
+    """Devuelve (valor_para_bigquery, tipo_bigquery) segun el tipo elegido."""
+
+    field_type = field_type.upper()
+
+    if field_type == "IMAGEN":
+        bq_type = "STRING"
+    else:
+        bq_type = field_type
+
+    if text is None:
+        return None, bq_type
+
+    if field_type == "INT64":
+        try:
+            return int(float(text)), bq_type
+        except ValueError:
+            return None, bq_type
+
+    if field_type == "NUMERIC":
+        try:
+            return decimal.Decimal(text), bq_type
+        except decimal.InvalidOperation:
+            return None, bq_type
+
+    if field_type == "BOOL":
+        return text.strip().upper() in ("TRUE", "1", "SI", "SÍ", "YES"), bq_type
+
+    # STRING, DATE, DATETIME, TIMESTAMP, IMAGEN: BigQuery recibe el texto
+    # y lo interpreta segun el tipo del parametro.
+    return text, bq_type
+
+
+def normalize_header(value: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9_]+", "_", (value or "").strip().upper())
+    return name.strip("_")
+
+
+def parse_value_strict(text: str, field_type: str):
+    """Valida y convierte; lanza ValueError con un mensaje legible."""
+
+    field_type = field_type.upper()
+
+    if field_type in ("STRING", "IMAGEN"):
+        return text, "STRING"
+
+    if field_type == "INT64":
+        try:
+            number = float(text)
+        except ValueError:
+            raise ValueError(f"'{text}' no es un entero")
+
+        if not number.is_integer():
+            raise ValueError(f"'{text}' no es un entero")
+
+        return int(number), "INT64"
+
+    if field_type == "NUMERIC":
+        try:
+            return decimal.Decimal(text), "NUMERIC"
+        except decimal.InvalidOperation:
+            raise ValueError(f"'{text}' no es un numero")
+
+    if field_type == "BOOL":
+        upper = text.strip().upper()
+
+        if upper in ("TRUE", "1", "SI", "SÍ", "YES"):
+            return True, "BOOL"
+
+        if upper in ("FALSE", "0", "NO"):
+            return False, "BOOL"
+
+        raise ValueError(f"'{text}' no es un valor Si/No")
+
+    if field_type == "DATE":
+        try:
+            datetime.date.fromisoformat(text)
+        except ValueError:
+            raise ValueError(f"'{text}' no es una fecha valida (usa AAAA-MM-DD)")
+
+        return text, "DATE"
+
+    if field_type in ("DATETIME", "TIMESTAMP"):
+        try:
+            datetime.datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError(
+                f"'{text}' no es una fecha y hora valida (usa AAAA-MM-DD HH:MM:SS)"
+            )
+
+        return text, field_type
+
+    raise ValueError(f"Tipo no soportado: {field_type}")
+
+
+TEMPLATE_HINTS = {
+    "STRING": ("Texto", "Texto libre", "Texto de ejemplo"),
+    "INT64": ("Número entero", "Sin decimales", "123"),
+    "NUMERIC": ("Número decimal", "Usa punto decimal", "1250.50"),
+    "BOOL": ("Sí / No", "Sí o No (también 1/0, TRUE/FALSE)", "Sí"),
+    "DATE": ("Fecha", "AAAA-MM-DD", "2026-01-31"),
+    "DATETIME": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS", "2026-01-31 14:30:00"),
+    "TIMESTAMP": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS", "2026-01-31 14:30:00"),
+    "IMAGEN": ("Nombre de imagen", "Nombre del archivo de la foto", "foto.png"),
+}
+
+
+class CatalogImportService:
+
+    def build_template(self, catalog: dict, fields: list[dict]) -> bytes:
+        """Excel con la hoja 'Plantilla' (solo cabeceras, lista para llenar) y la
+        hoja 'Guia' con el tipo, formato y un ejemplo de cada columna. El ejemplo
+        va en otra hoja a proposito: si estuviera en la fila 2 de la plantilla,
+        se importaria como un registro mas."""
+
+        naming_field = normalize_header(catalog.get("campo_nombre_imagen") or "")
+
+        def is_optional(field: dict) -> bool:
+            return (
+                field["tipo"].upper() == "IMAGEN"
+                or (
+                    naming_field != ""
+                    and normalize_header(field["nombre_campo"]) == naming_field
+                )
+            )
+
+        # Mismas columnas que acepta import_records_into_catalog: los campos de
+        # imagen son opcionales, asi que no se incluyen en la plantilla.
+        columns = [f for f in fields if not is_optional(f)]
+        omitted = [f for f in fields if is_optional(f)]
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Plantilla"
+
+        header_fill = PatternFill("solid", fgColor="111827")
+        header_font = Font(bold=True, color="FFFFFF")
+
+        for index, field in enumerate(columns, start=1):
+            tipo = field["tipo"].upper()
+            _, fmt, example = TEMPLATE_HINTS.get(tipo, TEMPLATE_HINTS["STRING"])
+
+            cell = sheet.cell(row=1, column=index, value=field["nombre_campo"])
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.comment = Comment(
+                f"{'Obligatorio' if field.get('obligatorio') else 'Opcional'} · "
+                f"{fmt}\nEjemplo: {example}",
+                "Catalog Manager",
+            )
+
+            letter = get_column_letter(index)
+            sheet.column_dimensions[letter].width = max(
+                16, len(field["nombre_campo"]) + 4
+            )
+
+            if tipo == "STRING":
+                # Texto: conserva ceros a la izquierda en IDs como 00123.
+                sheet.column_dimensions[letter].number_format = "@"
+
+            if tipo == "BOOL":
+                validation = DataValidation(
+                    type="list", formula1='"Sí,No"', allow_blank=True
+                )
+                sheet.add_data_validation(validation)
+                validation.add(f"{letter}2:{letter}5000")
+
+        sheet.freeze_panes = "A2"
+
+        guide = workbook.create_sheet("Guía")
+        guide.append(["Columna", "Tipo", "Obligatorio", "Formato", "Ejemplo"])
+
+        for cell in guide[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+
+        for field in columns:
+            tipo = field["tipo"].upper()
+            label, fmt, example = TEMPLATE_HINTS.get(tipo, TEMPLATE_HINTS["STRING"])
+
+            guide.append(
+                [
+                    field["nombre_campo"],
+                    label,
+                    "Sí" if field.get("obligatorio") else "No",
+                    fmt,
+                    example,
+                ]
+            )
+
+        # El ejemplo es texto fijo, pero se fuerza como texto por si alguno
+        # empezara con = + @ (no ocurre hoy; evita formulas si cambian los ejemplos).
+        for row in guide.iter_rows(min_row=2):
+            for cell in row:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+
+        for letter, width in zip("ABCDE", (26, 20, 14, 38, 24)):
+            guide.column_dimensions[letter].width = width
+
+        notes = [
+            "",
+            "Notas:",
+            "- Llena la hoja 'Plantilla' a partir de la fila 2 y no cambies el nombre ni el orden de las cabeceras.",
+            "- Esta hoja 'Guía' es solo de consulta; no se importa.",
+        ]
+
+        if omitted:
+            notes.append(
+                "- Columnas de imagen que NO van en la plantilla (opcionales): "
+                + ", ".join(f["nombre_campo"] for f in omitted)
+                + "."
+            )
+
+        for note in notes:
+            guide.append([note])
+
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+
+        return buffer.getvalue()
+
+    def import_records_into_catalog(
+        self,
+        catalog_id: str,
+        filename: str,
+        content: bytes,
+        user: str,
+        key_fields: list[str] | None = None,
+        on_duplicate: str = "skip",
+    ) -> dict:
+        if on_duplicate not in ("skip", "update"):
+            raise HTTPException(
+                status_code=400,
+                detail="on_duplicate debe ser 'skip' o 'update'",
+            )
+
+        catalog = catalog_service.get_catalog(catalog_id)
+
+        if not catalog_service.table_exists(catalog_id):
+            raise HTTPException(
+                status_code=400,
+                detail="La tabla fisica de este catalogo aun no existe. Creala primero.",
+            )
+
+        fields = catalog_service.get_catalog_fields(catalog_id)
+
+        headers, data_rows = parse_file(filename, content)
+
+        naming_field = normalize_header(catalog.get("campo_nombre_imagen") or "")
+
+        def is_optional(field: dict) -> bool:
+            return (
+                field["tipo"].upper() == "IMAGEN"
+                or (
+                    naming_field != ""
+                    and normalize_header(field["nombre_campo"]) == naming_field
+                )
+            )
+
+        # Cada campo del catalogo, en orden, debe aparecer en el archivo con el
+        # mismo nombre; solo los campos de imagen pueden omitirse.
+        column_of_field: list[int | None] = []
+        pointer = 0
+        problems = []
+
+        for field in fields:
+            accepted = {
+                normalize_header(field["nombre_campo"]),
+                normalize_header(field["etiqueta"]),
+            }
+
+            if pointer < len(headers) and normalize_header(headers[pointer]) in accepted:
+                column_of_field.append(pointer)
+                pointer += 1
+            elif is_optional(field):
+                column_of_field.append(None)
+            else:
+                found = f"'{headers[pointer]}'" if pointer < len(headers) else "nada (faltan columnas)"
+                problems.append(
+                    f"Columna {pointer + 1}: se esperaba "
+                    f"'{field['nombre_campo']}' y el archivo trae {found}"
+                )
+                break
+
+        if not problems and pointer < len(headers):
+            problems.append(
+                f"El archivo tiene columnas de mas desde la columna {pointer + 1} "
+                f"('{headers[pointer]}')"
+            )
+
+        if problems:
+            required_names = [f["nombre_campo"] for f in fields if not is_optional(f)]
+
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Las cabeceras no coinciden con el catalogo (mismos nombres y "
+                    "mismo orden). " + problems[0]
+                    + f". Columnas esperadas: {', '.join(required_names)}."
+                ),
+            )
+
+        project = catalog_service.validate_identifier(catalog["proyecto_bigquery"])
+        dataset = catalog_service.validate_identifier(catalog["dataset_bigquery"])
+        table = catalog_service.validate_identifier(catalog["tabla_bigquery"])
+
+        field_names = [
+            catalog_service.validate_identifier(f["nombre_campo"])
+            for f in fields
+        ]
+
+        columns_sql = ", ".join(
+            ["registro_id"]
+            + field_names
+            + ["fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"]
+        )
+
+        valid_rows = []
+        errors = []
+        skipped = 0
+
+        for row_index, row in enumerate(data_rows, start=2):
+            file_texts = [cell_to_text(v) for v in row]
+
+            if all(t is None for t in file_texts):
+                continue
+
+            parsed = []
+            row_errors = []
+
+            for field, column in zip(fields, column_of_field):
+                text = (
+                    file_texts[column]
+                    if column is not None and column < len(file_texts)
+                    else None
+                )
+
+                if text is None:
+                    if field["obligatorio"] and column is not None:
+                        row_errors.append(
+                            f"{field['nombre_campo']}: es obligatorio"
+                        )
+
+                    parsed.append((None, "STRING" if field["tipo"].upper() == "IMAGEN" else field["tipo"].upper()))
+                    continue
+
+                try:
+                    parsed.append(parse_value_strict(text, field["tipo"]))
+                except ValueError as error:
+                    row_errors.append(f"{field['nombre_campo']}: {error}")
+
+            if row_errors:
+                skipped += 1
+                errors.append(f"Fila {row_index}: " + "; ".join(row_errors))
+                continue
+
+            valid_rows.append((row_index, parsed))
+
+        # --- Deteccion de duplicados por campo(s) clave ---
+        key_indexes = []
+
+        for key in key_fields or []:
+            matches = [
+                i for i, f in enumerate(fields)
+                if normalize_header(f["nombre_campo"]) == normalize_header(key)
+            ]
+
+            if not matches:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El campo clave '{key}' no existe en el catalogo",
+                )
+
+            index = matches[0]
+
+            if column_of_field[index] is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"El campo clave '{fields[index]['nombre_campo']}' "
+                        "debe venir en el archivo"
+                    ),
+                )
+
+            key_indexes.append(index)
+
+        existing_keys: dict[tuple, str] = {}
+
+        if key_indexes:
+            key_columns = [field_names[i] for i in key_indexes]
+
+            existing_rows = bigquery_service.client.query(
+                f"SELECT registro_id, {', '.join(key_columns)} "
+                f"FROM `{project}.{dataset}.{table}`"
+            ).result()
+
+            for existing in existing_rows:
+                parts = [existing[c] for c in key_columns]
+
+                if any(p is None for p in parts):
+                    continue
+
+                existing_keys.setdefault(
+                    tuple(str(p).strip().lower() for p in parts),
+                    existing["registro_id"],
+                )
+
+        insert_rows = []
+        update_rows = []
+        duplicates = []
+        seen_keys = set()
+
+        for row_index, parsed in valid_rows:
+            if not key_indexes:
+                insert_rows.append((row_index, parsed))
+                continue
+
+            label = ", ".join(
+                f"{fields[i]['nombre_campo']}={parsed[i][0]}"
+                for i in key_indexes
+            )
+
+            if any(parsed[i][0] is None for i in key_indexes):
+                skipped += 1
+                errors.append(f"Fila {row_index}: el campo clave esta vacio")
+                continue
+
+            key = tuple(str(parsed[i][0]).strip().lower() for i in key_indexes)
+
+            if key in seen_keys:
+                duplicates.append(
+                    f"Fila {row_index}: repetida dentro del archivo ({label})"
+                )
+                continue
+
+            seen_keys.add(key)
+
+            if key in existing_keys:
+                if on_duplicate == "update":
+                    update_rows.append((row_index, existing_keys[key], parsed))
+                else:
+                    duplicates.append(f"Fila {row_index}: ya existe ({label})")
+                continue
+
+            insert_rows.append((row_index, parsed))
+
+        # --- Actualizacion de registros existentes (modo update) ---
+        updated = 0
+        present_indexes = [
+            i for i, column in enumerate(column_of_field) if column is not None
+        ]
+        UPDATE_CHUNK = 50
+
+        for chunk_start in range(0, len(update_rows), UPDATE_CHUNK):
+            chunk = update_rows[chunk_start:chunk_start + UPDATE_CHUNK]
+
+            statements = []
+            params = [bigquery.ScalarQueryParameter("user", "STRING", user)]
+
+            for r, (row_index, registro_id, parsed) in enumerate(chunk):
+                sets = []
+
+                for i in present_indexes:
+                    value, bq_type = parsed[i]
+
+                    # Una celda vacia nunca borra el dato que ya existe.
+                    if value is None:
+                        continue
+
+                    p_name = f"u{r}_f{i}"
+                    params.append(
+                        bigquery.ScalarQueryParameter(p_name, bq_type, value)
+                    )
+                    sets.append(f"{field_names[i]} = @{p_name}")
+
+                sets.append("fecha_actualizacion = CURRENT_TIMESTAMP()")
+                sets.append("actualizado_por = @user")
+
+                rid_param = f"u{r}_id"
+                params.append(
+                    bigquery.ScalarQueryParameter(
+                        rid_param, "STRING", registro_id
+                    )
+                )
+
+                statements.append(
+                    f"UPDATE `{project}.{dataset}.{table}` "
+                    f"SET {', '.join(sets)} "
+                    f"WHERE registro_id = @{rid_param};"
+                )
+
+            try:
+                bigquery_service.client.query(
+                    "\n".join(statements),
+                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                ).result()
+                updated += len(chunk)
+
+            except Exception as error:
+                for row_index, _, _ in chunk:
+                    skipped += 1
+                    errors.append(f"Fila {row_index}: {error}")
+
+        inserted = 0
+        CHUNK_SIZE = 200
+
+        for chunk_start in range(0, len(insert_rows), CHUNK_SIZE):
+            chunk = insert_rows[chunk_start:chunk_start + CHUNK_SIZE]
+
+            value_tuples = []
+            params = [bigquery.ScalarQueryParameter("user", "STRING", user)]
+
+            for r, (row_index, parsed) in enumerate(chunk):
+                rid_param = f"rid_{r}"
+
+                params.append(
+                    bigquery.ScalarQueryParameter(
+                        rid_param, "STRING", str(uuid.uuid4())
+                    )
+                )
+
+                col_params = [f"@{rid_param}"]
+
+                for i, (value, bq_type) in enumerate(parsed):
+                    p_name = f"r{r}_f{i}"
+                    params.append(
+                        bigquery.ScalarQueryParameter(p_name, bq_type, value)
+                    )
+                    col_params.append(f"@{p_name}")
+
+                col_params.extend([
+                    "CURRENT_TIMESTAMP()",
+                    "CURRENT_TIMESTAMP()",
+                    "@user",
+                    "@user",
+                ])
+
+                value_tuples.append("(" + ", ".join(col_params) + ")")
+
+            insert_query = f"""
+            INSERT INTO `{project}.{dataset}.{table}`
+            ({columns_sql})
+            VALUES
+            {", ".join(value_tuples)}
+            """
+
+            try:
+                bigquery_service.client.query(
+                    insert_query,
+                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                ).result()
+                inserted += len(chunk)
+
+            except Exception as error:
+                for row_index, _ in chunk:
+                    skipped += 1
+                    errors.append(f"Fila {row_index}: {error}")
+
+        return {
+            "status": "ok",
+            "message": "Importacion terminada",
+            "registros_insertados": inserted,
+            "registros_actualizados": updated,
+            "duplicados_omitidos": len(duplicates),
+            "filas_omitidas": skipped,
+            "duplicados": duplicates[:100],
+            "errores": errors[:100],
+        }
+
+    def preview_file(self, filename: str, content: bytes) -> dict:
+        headers, data_rows = parse_file(filename, content)
+
+        used_names: set[str] = set()
+        fields = [
+            {
+                "nombre_campo": sanitize_field_name(header, used_names),
+                "etiqueta_original": header,
+                "tipo": "STRING",
+            }
+            for header in headers
+        ]
+
+        return {
+            "fields": fields,
+            "total_filas": len(data_rows),
+        }
+
+    def import_from_file(
+        self,
+        organization_id: str,
+        nombre: str,
+        descripcion: str,
+        tabla_bigquery: str,
+        permite_imagenes: bool,
+        campo_nombre_imagen: str | None,
+        filename: str,
+        content: bytes,
+        user: str,
+        field_types: dict[str, str] | None = None,
+    ) -> dict:
+        headers, data_rows = parse_file(filename, content)
+
+        used_names: set[str] = set()
+        field_names = [
+            sanitize_field_name(header, used_names)
+            for header in headers
+        ]
+
+        field_types = field_types or {}
+
+        resolved_types = {}
+
+        for name in field_names:
+            tipo = str(field_types.get(name, "STRING")).upper()
+
+            if tipo not in ALLOWED_FIELD_TYPES:
+                tipo = "STRING"
+
+            resolved_types[name] = tipo
+
+        catalog_result = catalog_service.create_catalog(
+            organization_id=organization_id,
+            nombre=nombre,
+            descripcion=descripcion,
+            tabla_bigquery=tabla_bigquery,
+            permite_imagenes=permite_imagenes,
+            campo_nombre_imagen=campo_nombre_imagen,
+            user=user,
+        )
+
+        catalog_id = catalog_result["catalogo_id"]
+
+        existing_fields = catalog_service.get_catalog_fields(catalog_id)
+        existing_names = {
+            f["nombre_campo"].upper() for f in existing_fields
+        }
+        next_orden = len(existing_fields) + 1
+
+        created_fields = []
+
+        if permite_imagenes:
+            foto_name = sanitize_field_name("FOTO", used_names)
+
+            catalog_service.create_catalog_field(
+                catalog_id=catalog_id,
+                nombre_campo=foto_name,
+                etiqueta="Foto",
+                tipo="IMAGEN",
+                obligatorio=False,
+                orden=next_orden,
+                user=user,
+            )
+
+            existing_names.add(foto_name.upper())
+            created_fields.append(foto_name)
+            next_orden += 1
+
+        for name in field_names:
+            if name.upper() in existing_names:
+                continue
+
+            catalog_service.create_catalog_field(
+                catalog_id=catalog_id,
+                nombre_campo=name,
+                etiqueta=name.replace("_", " ").title(),
+                tipo=resolved_types[name],
+                obligatorio=False,
+                orden=next_orden,
+                user=user,
+            )
+
+            existing_names.add(name.upper())
+            created_fields.append(name)
+            next_orden += 1
+
+        table_result = catalog_service.create_physical_table(catalog_id)
+
+        # Insercion masiva directa: el catalogo/campos ya se conocen,
+        # no hace falta re-validar en cada fila como hace create_record.
+        catalog = catalog_service.get_catalog(catalog_id)
+
+        project = catalog_service.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+        dataset = catalog_service.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+        table = catalog_service.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        data_field_names = [
+            catalog_service.validate_identifier(name)
+            for name in field_names
+        ]
+
+        column_types = [resolved_types[name] for name in field_names]
+
+        columns_sql = ", ".join(
+            ["registro_id"]
+            + data_field_names
+            + ["fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"]
+        )
+
+        # Filtrar filas vacias antes de armar los lotes.
+        valid_rows = []
+
+        for row_index, row in enumerate(data_rows, start=2):
+            values = [cell_to_text(v) for v in row]
+
+            while len(values) < len(data_field_names):
+                values.append(None)
+
+            values = values[:len(data_field_names)]
+
+            if all(v is None for v in values):
+                continue
+
+            valid_rows.append((row_index, values))
+
+        inserted = 0
+        errors = []
+
+        CHUNK_SIZE = 200
+
+        for chunk_start in range(0, len(valid_rows), CHUNK_SIZE):
+            chunk = valid_rows[chunk_start:chunk_start + CHUNK_SIZE]
+
+            value_tuples = []
+            params = [
+                bigquery.ScalarQueryParameter("user", "STRING", user)
+            ]
+
+            for r, (row_index, values) in enumerate(chunk):
+                rid_param = f"rid_{r}"
+
+                params.append(
+                    bigquery.ScalarQueryParameter(
+                        rid_param, "STRING", str(uuid.uuid4())
+                    )
+                )
+
+                col_params = [f"@{rid_param}"]
+
+                for i, raw_value in enumerate(values):
+                    p_name = f"r{r}_f{i}"
+
+                    cast, bq_type = cast_value(raw_value, column_types[i])
+
+                    params.append(
+                        bigquery.ScalarQueryParameter(p_name, bq_type, cast)
+                    )
+
+                    col_params.append(f"@{p_name}")
+
+                col_params.extend([
+                    "CURRENT_TIMESTAMP()",
+                    "CURRENT_TIMESTAMP()",
+                    "@user",
+                    "@user",
+                ])
+
+                value_tuples.append("(" + ", ".join(col_params) + ")")
+
+            insert_query = f"""
+            INSERT INTO `{project}.{dataset}.{table}`
+            ({columns_sql})
+            VALUES
+            {", ".join(value_tuples)}
+            """
+
+            job_config = bigquery.QueryJobConfig(query_parameters=params)
+
+            try:
+                bigquery_service.client.query(
+                    insert_query, job_config=job_config
+                ).result()
+                inserted += len(chunk)
+
+            except Exception as error:
+                for row_index, _ in chunk:
+                    errors.append(f"Fila {row_index}: {error}")
+
+        return {
+            "status": "ok",
+            "message": "Catalogo importado correctamente",
+            "catalogo_id": catalog_id,
+            "campos_creados": created_fields,
+            "registros_insertados": inserted,
+            "errores": errors,
+            "table": table_result,
+        }
+
+
+catalog_import_service = CatalogImportService()

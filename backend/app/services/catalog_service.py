@@ -1,0 +1,1710 @@
+import re
+import uuid
+
+from fastapi import HTTPException
+from google.api_core.exceptions import NotFound
+from google.cloud import bigquery
+
+from app.config import settings
+from app.services.bigquery_service import bigquery_service
+
+
+ALLOWED_FIELD_TYPES = {
+    "STRING",
+    "INT64",
+    "NUMERIC",
+    "BOOL",
+    "DATE",
+    "DATETIME",
+    "TIMESTAMP",
+    "IMAGEN",
+}
+
+
+class CatalogService:
+
+    def validate_identifier(self, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Identificador no valido: {value}",
+            )
+
+        return value
+
+    def get_organization(self, organization_id: str):
+        query = f"""
+        SELECT
+            organizacion_id,
+            nombre,
+            codigo,
+            proyecto_bigquery,
+            dataset_catalogos,
+            ruta_ftp_base,
+            url_publica_base
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+        WHERE organizacion_id = @organization_id
+          AND activo = TRUE
+        LIMIT 1
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "organization_id",
+                    "STRING",
+                    organization_id,
+                )
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        result = [dict(row.items()) for row in rows]
+
+        if not result:
+            raise HTTPException(
+                status_code=404,
+                detail="Organizacion no encontrada",
+            )
+
+        return result[0]
+
+    def get_catalogs(self, organization_id: str, activo: bool = True):
+        query = f"""
+        SELECT
+            catalogo_id,
+            organizacion_id,
+            nombre,
+            descripcion,
+            proyecto_bigquery,
+            dataset_bigquery,
+            tabla_bigquery,
+            permite_imagenes,
+            storage_id,
+            ruta_imagenes,
+            url_publica_imagenes,
+            campo_nombre_imagen,
+            activo,
+            borrado_solicitado,
+            borrado_solicitado_por,
+            fecha_creacion,
+            fecha_actualizacion
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        WHERE organizacion_id = @organization_id
+          AND activo = @activo
+        ORDER BY nombre
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "organization_id",
+                    "STRING",
+                    organization_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "activo",
+                    "BOOL",
+                    activo,
+                ),
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        return [dict(row.items()) for row in rows]
+
+    def get_catalog_organization_id(self, catalog_id: str) -> str:
+        query = f"""
+        SELECT organizacion_id
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        WHERE catalogo_id = @catalog_id
+        LIMIT 1
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id", "STRING", catalog_id
+                ),
+            ]
+        )
+
+        rows = list(
+            bigquery_service.client.query(
+                query, job_config=job_config
+            ).result()
+        )
+
+        if not rows:
+            raise HTTPException(
+                status_code=404,
+                detail="Catalogo no encontrado",
+            )
+
+        return rows[0]["organizacion_id"]
+
+    def get_catalog(self, catalog_id: str):
+        query = f"""
+        SELECT
+            catalogo_id,
+            organizacion_id,
+            nombre,
+            descripcion,
+            proyecto_bigquery,
+            dataset_bigquery,
+            tabla_bigquery,
+            permite_imagenes,
+            storage_id,
+            ruta_imagenes,
+            url_publica_imagenes,
+            campo_nombre_imagen,
+            activo
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        WHERE catalogo_id = @catalog_id
+          AND activo = TRUE
+        LIMIT 1
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id",
+                    "STRING",
+                    catalog_id,
+                )
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        result = [dict(row.items()) for row in rows]
+
+        if not result:
+            raise HTTPException(
+                status_code=404,
+                detail="Catalogo no encontrado",
+            )
+
+        return result[0]
+
+    def get_catalog_fields(self, catalog_id: str):
+        query = f"""
+        SELECT
+            campo_id,
+            catalogo_id,
+            nombre_campo,
+            etiqueta,
+            tipo,
+            obligatorio,
+            orden,
+            activo
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        WHERE catalogo_id = @catalog_id
+          AND activo = TRUE
+        ORDER BY orden
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id",
+                    "STRING",
+                    catalog_id,
+                )
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        return [dict(row.items()) for row in rows]
+
+    def table_exists(self, catalog_id: str) -> bool:
+        catalog = self.get_catalog(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        try:
+            bigquery_service.client.get_table(
+                f"{project}.{dataset}.{table}"
+            )
+
+            return True
+
+        except NotFound:
+            return False
+
+    def create_physical_table(self, catalog_id: str):
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+
+        if catalog["permite_imagenes"] and catalog["campo_nombre_imagen"]:
+            campo_nombre_imagen = catalog["campo_nombre_imagen"]
+
+            field_names = {
+                field["nombre_campo"].upper() for field in fields
+            }
+
+            if campo_nombre_imagen.upper() not in field_names:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"campo_nombre_imagen '{campo_nombre_imagen}' no coincide "
+                        "con ningun campo de este catalogo"
+                    ),
+                )
+
+            has_image_field = any(
+                field["tipo"].upper() == "IMAGEN" for field in fields
+            )
+
+            if not has_image_field:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "El catalogo permite imagenes pero no tiene ningun "
+                        "campo de tipo IMAGEN"
+                    ),
+                )
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        type_map = {
+            "STRING": "STRING",
+            "INT64": "INT64",
+            "NUMERIC": "NUMERIC",
+            "BOOL": "BOOL",
+            "DATE": "DATE",
+            "DATETIME": "DATETIME",
+            "TIMESTAMP": "TIMESTAMP",
+            "IMAGEN": "STRING",
+        }
+
+        table_ref = f"{project}.{dataset}.{table}"
+
+        columns: list[tuple[str, str]] = [
+            ("registro_id", "STRING")
+        ]
+
+        for field in fields:
+            field_name = self.validate_identifier(
+                field["nombre_campo"]
+            )
+
+            field_type = field["tipo"].upper()
+
+            if field_type not in type_map:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tipo no soportado: {field_type}",
+                )
+
+            columns.append(
+                (field_name, type_map[field_type])
+            )
+
+        columns.extend([
+            ("fecha_creacion", "TIMESTAMP"),
+            ("fecha_actualizacion", "TIMESTAMP"),
+            ("creado_por", "STRING"),
+            ("actualizado_por", "STRING"),
+        ])
+
+        try:
+            existing_table = bigquery_service.client.get_table(
+                table_ref
+            )
+
+        except NotFound:
+            existing_table = None
+
+        if existing_table is None:
+            columns_sql = ",\n".join(
+                f"{name} STRING NOT NULL"
+                if name == "registro_id"
+                else f"{name} {bq_type}"
+                for name, bq_type in columns
+            )
+
+            query = f"""
+            CREATE TABLE `{table_ref}`
+            (
+                {columns_sql}
+            )
+            """
+
+            bigquery_service.execute_query(query)
+
+            return {
+                "status": "ok",
+                "message": "Tabla creada correctamente",
+                "table": table_ref,
+                "added_columns": [name for name, _ in columns],
+            }
+
+        existing_columns = {
+            schema_field.name.upper()
+            for schema_field in existing_table.schema
+        }
+
+        missing_columns = [
+            (name, bq_type)
+            for name, bq_type in columns
+            if name.upper() not in existing_columns
+        ]
+
+        if not missing_columns:
+            return {
+                "status": "ok",
+                "message": "La tabla ya está actualizada, no hay columnas nuevas",
+                "table": table_ref,
+                "added_columns": [],
+            }
+
+        add_columns_sql = ",\n".join(
+            f"ADD COLUMN {name} {bq_type}"
+            for name, bq_type in missing_columns
+        )
+
+        query = f"""
+        ALTER TABLE `{table_ref}`
+        {add_columns_sql}
+        """
+
+        bigquery_service.execute_query(query)
+
+        return {
+            "status": "ok",
+            "message": "Tabla actualizada correctamente",
+            "table": table_ref,
+            "added_columns": [name for name, _ in missing_columns],
+        }
+
+    def get_records(self, catalog_id: str):
+        catalog = self.get_catalog(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        query = f"""
+        SELECT *
+        FROM `{project}.{dataset}.{table}`
+        ORDER BY fecha_creacion DESC
+        """
+
+        try:
+            rows = bigquery_service.execute_query(query)
+        except NotFound:
+            raise HTTPException(
+                status_code=404,
+                detail="La tabla fisica de este catalogo aun no ha sido creada",
+            )
+
+        return [
+            dict(row.items())
+            for row in rows
+        ]
+
+    def get_record(
+        self,
+        catalog_id: str,
+        registro_id: str
+    ):
+        catalog = self.get_catalog(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        query = f"""
+        SELECT *
+        FROM `{project}.{dataset}.{table}`
+        WHERE registro_id = @registro_id
+        LIMIT 1
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "registro_id",
+                    "STRING",
+                    registro_id,
+                )
+            ]
+        )
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        result = [
+            dict(row.items())
+            for row in rows
+        ]
+
+        if not result:
+            raise HTTPException(
+                status_code=404,
+                detail="Registro no encontrado",
+            )
+
+        return result[0]
+
+    def get_record_image_files(
+        self,
+        catalog_id: str,
+        registro_id: str
+    ):
+        fields = self.get_catalog_fields(
+            catalog_id
+        )
+
+        image_fields = [
+            field["nombre_campo"]
+            for field in fields
+            if field["tipo"].upper() == "IMAGEN"
+        ]
+
+        if not image_fields:
+            return []
+
+        record = self.get_record(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+        )
+
+        files = []
+
+        for field_name in image_fields:
+            filename = record.get(field_name)
+
+            if filename:
+                files.append(
+                    {
+                        "field_name": field_name,
+                        "filename": str(filename),
+                    }
+                )
+
+        return files
+
+    def create_record(
+        self,
+        catalog_id: str,
+        data: dict,
+        user: str = "sistema"
+    ):
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        allowed_fields = {
+            field["nombre_campo"]: field
+            for field in fields
+        }
+
+        for key in data.keys():
+            if key not in allowed_fields:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Campo no permitido: {key}",
+                )
+
+        for field in fields:
+            field_name = field["nombre_campo"]
+
+            if field["obligatorio"]:
+                if field_name not in data:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Campo obligatorio faltante: {field_name}",
+                    )
+
+                if data[field_name] is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Campo obligatorio vacio: {field_name}",
+                    )
+
+        type_map = {
+            "STRING": "STRING",
+            "INT64": "INT64",
+            "NUMERIC": "NUMERIC",
+            "BOOL": "BOOL",
+            "DATE": "DATE",
+            "DATETIME": "DATETIME",
+            "TIMESTAMP": "TIMESTAMP",
+            "IMAGEN": "STRING",
+        }
+
+        registro_id = str(uuid.uuid4())
+
+        columns = [
+            "registro_id"
+        ]
+
+        parameter_names = [
+            "@registro_id"
+        ]
+
+        query_parameters = [
+            bigquery.ScalarQueryParameter(
+                "registro_id",
+                "STRING",
+                registro_id,
+            )
+        ]
+
+        for field in fields:
+            field_name = field["nombre_campo"]
+
+            if field_name not in data:
+                continue
+
+            field_type = field["tipo"].upper()
+
+            if field_type not in type_map:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tipo no soportado: {field_type}",
+                )
+
+            bq_type = type_map[field_type]
+
+            columns.append(
+                self.validate_identifier(field_name)
+            )
+
+            parameter_name = f"field_{field_name}"
+
+            parameter_names.append(
+                f"@{parameter_name}"
+            )
+
+            query_parameters.append(
+                bigquery.ScalarQueryParameter(
+                    parameter_name,
+                    bq_type,
+                    data[field_name],
+                )
+            )
+
+        columns.extend([
+            "fecha_creacion",
+            "fecha_actualizacion",
+            "creado_por",
+            "actualizado_por",
+        ])
+
+        parameter_names.extend([
+            "CURRENT_TIMESTAMP()",
+            "CURRENT_TIMESTAMP()",
+            "@creado_por",
+            "@actualizado_por",
+        ])
+
+        query_parameters.extend([
+            bigquery.ScalarQueryParameter(
+                "creado_por",
+                "STRING",
+                user,
+            ),
+            bigquery.ScalarQueryParameter(
+                "actualizado_por",
+                "STRING",
+                user,
+            ),
+        ])
+
+        columns_sql = ", ".join(columns)
+        values_sql = ", ".join(parameter_names)
+
+        query = f"""
+        INSERT INTO `{project}.{dataset}.{table}`
+        (
+            {columns_sql}
+        )
+        VALUES
+        (
+            {values_sql}
+        )
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=query_parameters
+        )
+
+        bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": "Registro creado correctamente",
+            "registro_id": registro_id,
+        }
+
+    def update_record(
+        self,
+        catalog_id: str,
+        registro_id: str,
+        data: dict,
+        user: str = "sistema"
+    ):
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        allowed_fields = {
+            field["nombre_campo"]: field
+            for field in fields
+        }
+
+        if not data:
+            raise HTTPException(
+                status_code=400,
+                detail="No se enviaron campos para actualizar",
+            )
+
+        for key in data.keys():
+            if key not in allowed_fields:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Campo no permitido: {key}",
+                )
+
+        type_map = {
+            "STRING": "STRING",
+            "INT64": "INT64",
+            "NUMERIC": "NUMERIC",
+            "BOOL": "BOOL",
+            "DATE": "DATE",
+            "DATETIME": "DATETIME",
+            "TIMESTAMP": "TIMESTAMP",
+            "IMAGEN": "STRING",
+        }
+
+        set_clauses = []
+
+        query_parameters = [
+            bigquery.ScalarQueryParameter(
+                "registro_id",
+                "STRING",
+                registro_id,
+            ),
+            bigquery.ScalarQueryParameter(
+                "actualizado_por",
+                "STRING",
+                user,
+            ),
+        ]
+
+        for key, value in data.items():
+            field = allowed_fields[key]
+            field_type = field["tipo"].upper()
+
+            if field_type not in type_map:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tipo no soportado: {field_type}",
+                )
+
+            bq_type = type_map[field_type]
+
+            field_name = self.validate_identifier(
+                key
+            )
+
+            parameter_name = f"field_{field_name}"
+
+            set_clauses.append(
+                f"{field_name} = @{parameter_name}"
+            )
+
+            query_parameters.append(
+                bigquery.ScalarQueryParameter(
+                    parameter_name,
+                    bq_type,
+                    value,
+                )
+            )
+
+        set_clauses.append(
+            "fecha_actualizacion = CURRENT_TIMESTAMP()"
+        )
+
+        set_clauses.append(
+            "actualizado_por = @actualizado_por"
+        )
+
+        set_sql = ",\n".join(set_clauses)
+
+        query = f"""
+        UPDATE `{project}.{dataset}.{table}`
+        SET
+            {set_sql}
+        WHERE registro_id = @registro_id
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=query_parameters
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Registro no encontrado",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Registro actualizado correctamente",
+            "registro_id": registro_id,
+        }
+
+    def delete_record(
+        self,
+        catalog_id: str,
+        registro_id: str
+    ):
+        catalog = self.get_catalog(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        query = f"""
+        DELETE FROM `{project}.{dataset}.{table}`
+        WHERE registro_id = @registro_id
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "registro_id",
+                    "STRING",
+                    registro_id,
+                )
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Registro no encontrado",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Registro eliminado correctamente",
+            "registro_id": registro_id,
+        }
+
+    def update_image_field(
+        self,
+        catalog_id: str,
+        registro_id: str,
+        field_name: str,
+        filename: str,
+        user: str = "sistema"
+    ):
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+
+        project = self.validate_identifier(
+            catalog["proyecto_bigquery"]
+        )
+
+        dataset = self.validate_identifier(
+            catalog["dataset_bigquery"]
+        )
+
+        table = self.validate_identifier(
+            catalog["tabla_bigquery"]
+        )
+
+        image_fields = {
+            field["nombre_campo"]
+            for field in fields
+            if field["tipo"].upper() == "IMAGEN"
+        }
+
+        if field_name not in image_fields:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El campo {field_name} no es de tipo IMAGEN",
+            )
+
+        field_name = self.validate_identifier(
+            field_name
+        )
+
+        query = f"""
+        UPDATE `{project}.{dataset}.{table}`
+        SET
+            {field_name} = @filename,
+            fecha_actualizacion = CURRENT_TIMESTAMP(),
+            actualizado_por = @actualizado_por
+        WHERE registro_id = @registro_id
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "filename",
+                    "STRING",
+                    filename,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "actualizado_por",
+                    "STRING",
+                    user,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "registro_id",
+                    "STRING",
+                    registro_id,
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Registro no encontrado",
+            )
+
+        return True
+
+    def update_image_filename(
+        self,
+        catalog_id: str,
+        registro_id: str,
+        field_name: str,
+        filename: str,
+        user: str = "sistema"
+    ):
+        return self.update_image_field(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+            field_name=field_name,
+            filename=filename,
+            user=user,
+        )
+
+    def create_catalog(
+        self,
+        organization_id: str,
+        nombre: str,
+        descripcion: str,
+        tabla_bigquery: str,
+        permite_imagenes: bool = False,
+        campo_nombre_imagen: str | None = None,
+        user: str = "sistema",
+    ):
+        organization = self.get_organization(
+            organization_id
+        )
+
+        if campo_nombre_imagen:
+            campo_nombre_imagen = campo_nombre_imagen.upper()
+
+        catalog_id = str(uuid.uuid4())
+
+        project = organization["proyecto_bigquery"]
+        dataset = organization["dataset_catalogos"]
+
+        table = self.validate_identifier(
+            tabla_bigquery
+        )
+
+        existing = bigquery_service.client.query(
+            f"""
+            SELECT nombre, tabla_bigquery
+            FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+            WHERE organizacion_id = @organizacion_id
+              AND activo = TRUE
+              AND (
+                LOWER(nombre) = LOWER(@nombre)
+                OR LOWER(tabla_bigquery) = LOWER(@tabla_bigquery)
+              )
+            """,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter(
+                        "organizacion_id", "STRING", organization_id
+                    ),
+                    bigquery.ScalarQueryParameter(
+                        "nombre", "STRING", nombre
+                    ),
+                    bigquery.ScalarQueryParameter(
+                        "tabla_bigquery", "STRING", table
+                    ),
+                ]
+            ),
+        ).result()
+
+        for row in existing:
+            if row["nombre"].lower() == nombre.lower():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe un catalogo con el nombre '{nombre}' en esta organizacion",
+                )
+
+            if row["tabla_bigquery"].lower() == table.lower():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe un catalogo usando la tabla '{table}' en esta organizacion",
+                )
+
+        query = f"""
+        INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        (
+            catalogo_id,
+            organizacion_id,
+            nombre,
+            descripcion,
+            proyecto_bigquery,
+            dataset_bigquery,
+            tabla_bigquery,
+            permite_imagenes,
+            storage_id,
+            ruta_imagenes,
+            url_publica_imagenes,
+            campo_nombre_imagen,
+            activo,
+            fecha_creacion,
+            fecha_actualizacion,
+            creado_por
+        )
+        VALUES
+        (
+            @catalogo_id,
+            @organizacion_id,
+            @nombre,
+            @descripcion,
+            @proyecto_bigquery,
+            @dataset_bigquery,
+            @tabla_bigquery,
+            @permite_imagenes,
+            NULL,
+            NULL,
+            NULL,
+            @campo_nombre_imagen,
+            TRUE,
+            CURRENT_TIMESTAMP(),
+            CURRENT_TIMESTAMP(),
+            @creado_por
+        )
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "organizacion_id",
+                    "STRING",
+                    organization_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "nombre",
+                    "STRING",
+                    nombre,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "descripcion",
+                    "STRING",
+                    descripcion,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "proyecto_bigquery",
+                    "STRING",
+                    project,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "dataset_bigquery",
+                    "STRING",
+                    dataset,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "tabla_bigquery",
+                    "STRING",
+                    table,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "permite_imagenes",
+                    "BOOL",
+                    permite_imagenes,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "campo_nombre_imagen",
+                    "STRING",
+                    campo_nombre_imagen,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "creado_por",
+                    "STRING",
+                    user,
+                ),
+            ]
+        )
+
+        bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        campo_nombre_imagen_creado = False
+
+        if permite_imagenes and campo_nombre_imagen:
+            self.create_catalog_field(
+                catalog_id=catalog_id,
+                nombre_campo=campo_nombre_imagen,
+                etiqueta="Nombre de imagen",
+                tipo="STRING",
+                obligatorio=False,
+                orden=1,
+                user=user,
+            )
+
+            campo_nombre_imagen_creado = True
+
+        return {
+            "status": "ok",
+            "message": "Catalogo creado correctamente",
+            "catalogo_id": catalog_id,
+            "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
+        }
+
+    def create_catalog_field(
+        self,
+        catalog_id: str,
+        nombre_campo: str,
+        etiqueta: str,
+        tipo: str,
+        obligatorio: bool,
+        orden: int,
+        user: str = "sistema",
+    ):
+        self.get_catalog(catalog_id)
+
+        field_type = tipo.upper()
+
+        if field_type not in ALLOWED_FIELD_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Tipo no soportado: {field_type}",
+            )
+
+        field_name = self.validate_identifier(
+            nombre_campo
+        )
+
+        existing_fields = self.get_catalog_fields(catalog_id)
+
+        for existing in existing_fields:
+            if existing["nombre_campo"].upper() == field_name.upper():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe un campo con el nombre '{field_name}' en este catalogo",
+                )
+
+            if existing["orden"] == orden:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe un campo con el orden {orden} en este catalogo",
+                )
+
+        campo_id = str(uuid.uuid4())
+
+        query = f"""
+        INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        (
+            campo_id,
+            catalogo_id,
+            nombre_campo,
+            etiqueta,
+            tipo,
+            obligatorio,
+            orden,
+            activo,
+            fecha_creacion,
+            fecha_actualizacion
+        )
+        VALUES
+        (
+            @campo_id,
+            @catalogo_id,
+            @nombre_campo,
+            @etiqueta,
+            @tipo,
+            @obligatorio,
+            @orden,
+            TRUE,
+            CURRENT_TIMESTAMP(),
+            CURRENT_TIMESTAMP()
+        )
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "campo_id",
+                    "STRING",
+                    campo_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "nombre_campo",
+                    "STRING",
+                    field_name,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "etiqueta",
+                    "STRING",
+                    etiqueta,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "tipo",
+                    "STRING",
+                    field_type,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "obligatorio",
+                    "BOOL",
+                    obligatorio,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "orden",
+                    "INT64",
+                    orden,
+                ),
+            ]
+        )
+
+        bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": "Campo creado correctamente",
+            "campo_id": campo_id,
+        }
+
+    def update_catalog_field(
+        self,
+        catalog_id: str,
+        campo_id: str,
+        etiqueta: str,
+        tipo: str,
+        obligatorio: bool,
+        orden: int,
+    ):
+        self.get_catalog(catalog_id)
+
+        field_type = tipo.upper()
+
+        if field_type not in ALLOWED_FIELD_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Tipo no soportado: {field_type}",
+            )
+
+        existing_fields = self.get_catalog_fields(catalog_id)
+
+        for existing in existing_fields:
+            if (
+                existing["campo_id"] != campo_id
+                and existing["orden"] == orden
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Ya existe un campo con el orden {orden} en este catalogo",
+                )
+
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        SET
+            etiqueta = @etiqueta,
+            tipo = @tipo,
+            obligatorio = @obligatorio,
+            orden = @orden,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE campo_id = @campo_id
+          AND catalogo_id = @catalogo_id
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "etiqueta",
+                    "STRING",
+                    etiqueta,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "tipo",
+                    "STRING",
+                    field_type,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "obligatorio",
+                    "BOOL",
+                    obligatorio,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "orden",
+                    "INT64",
+                    orden,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "campo_id",
+                    "STRING",
+                    campo_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Campo no encontrado",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Campo actualizado correctamente",
+            "campo_id": campo_id,
+        }
+
+    def deactivate_catalog_field(
+        self,
+        catalog_id: str,
+        campo_id: str,
+    ):
+        self.get_catalog(catalog_id)
+
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        SET
+            activo = FALSE,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE campo_id = @campo_id
+          AND catalogo_id = @catalogo_id
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "campo_id",
+                    "STRING",
+                    campo_id,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Campo no encontrado",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Campo eliminado correctamente",
+            "campo_id": campo_id,
+        }
+
+    def deactivate_catalog(self, catalog_id: str):
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        SET
+            activo = FALSE,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE catalogo_id = @catalogo_id
+          AND activo = TRUE
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Catalogo no encontrado o ya esta inactivo",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Catalogo desactivado correctamente",
+            "catalogo_id": catalog_id,
+        }
+
+    def reactivate_catalog(self, catalog_id: str):
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        SET
+            activo = TRUE,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE catalogo_id = @catalogo_id
+          AND activo = FALSE
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalogo_id",
+                    "STRING",
+                    catalog_id,
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=job_config,
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="Catalogo no encontrado o ya esta activo",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Catalogo reactivado correctamente",
+            "catalogo_id": catalog_id,
+        }
+
+    def get_catalog_any_status(self, catalog_id: str) -> dict | None:
+        query = f"""
+        SELECT
+            catalogo_id,
+            organizacion_id,
+            nombre,
+            proyecto_bigquery,
+            dataset_bigquery,
+            tabla_bigquery,
+            activo,
+            borrado_solicitado
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        WHERE catalogo_id = @catalog_id
+        LIMIT 1
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id", "STRING", catalog_id
+                ),
+            ]
+        )
+
+        rows = list(
+            bigquery_service.client.query(
+                query, job_config=job_config
+            ).result()
+        )
+
+        return dict(rows[0].items()) if rows else None
+
+    def request_permanent_deletion(
+        self, catalog_id: str, user_email: str
+    ) -> dict:
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        SET
+            borrado_solicitado = TRUE,
+            borrado_solicitado_por = @user_email,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE catalogo_id = @catalog_id
+          AND activo = FALSE
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id", "STRING", catalog_id
+                ),
+                bigquery.ScalarQueryParameter(
+                    "user_email", "STRING", user_email
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query, job_config=job_config
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "El catalogo debe estar inactivo antes de "
+                    "solicitar su borrado definitivo"
+                ),
+            )
+
+        return {
+            "status": "ok",
+            "message": "Solicitud de borrado definitivo enviada",
+            "catalogo_id": catalog_id,
+        }
+
+    def reject_permanent_deletion(self, catalog_id: str) -> dict:
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+        SET
+            borrado_solicitado = FALSE,
+            borrado_solicitado_por = NULL,
+            fecha_actualizacion = CURRENT_TIMESTAMP()
+        WHERE catalogo_id = @catalog_id
+          AND borrado_solicitado = TRUE
+        """
+
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id", "STRING", catalog_id
+                ),
+            ]
+        )
+
+        job = bigquery_service.client.query(
+            query, job_config=job_config
+        )
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(
+                status_code=404,
+                detail="No hay solicitud de borrado pendiente para este catalogo",
+            )
+
+        return {
+            "status": "ok",
+            "message": "Catalogo movido a la papelera (se queda inactivo)",
+            "catalogo_id": catalog_id,
+        }
+
+    def approve_permanent_deletion(
+        self,
+        catalog_id: str,
+        delete_physical_table: bool,
+    ) -> dict:
+        catalog = self.get_catalog_any_status(catalog_id)
+
+        if not catalog or not catalog.get("borrado_solicitado"):
+            raise HTTPException(
+                status_code=400,
+                detail="No hay solicitud de borrado pendiente para este catalogo",
+            )
+
+        table_dropped = False
+
+        if delete_physical_table:
+            project = self.validate_identifier(
+                catalog["proyecto_bigquery"]
+            )
+            dataset = self.validate_identifier(
+                catalog["dataset_bigquery"]
+            )
+            table = self.validate_identifier(
+                catalog["tabla_bigquery"]
+            )
+
+            bigquery_service.execute_query(
+                f"DROP TABLE IF EXISTS `{project}.{dataset}.{table}`"
+            )
+
+            table_dropped = True
+
+        delete_job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter(
+                    "catalog_id", "STRING", catalog_id
+                ),
+            ]
+        )
+
+        bigquery_service.client.query(
+            f"""
+            DELETE FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+            WHERE catalogo_id = @catalog_id
+            """,
+            job_config=delete_job_config,
+        ).result()
+
+        bigquery_service.client.query(
+            f"""
+            DELETE FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+            WHERE catalogo_id = @catalog_id
+            """,
+            job_config=delete_job_config,
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": "Catalogo eliminado definitivamente",
+            "catalogo_id": catalog_id,
+            "table_dropped": table_dropped,
+        }
+
+
+catalog_service = CatalogService()
