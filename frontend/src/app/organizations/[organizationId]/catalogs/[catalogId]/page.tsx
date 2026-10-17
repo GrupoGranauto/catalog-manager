@@ -68,11 +68,7 @@ export default async function CatalogPage({
     fields.some((field) => field.nombre_campo === "ESTATUS") &&
     fields.some((field) => field.nombre_campo === "FECHA_BAJA");
 
-  // El backend ya devuelve la tabla física dentro de "catalog"; el tipo del
-  // servicio solo no la declara.
-  const tablaBigquery = (
-    schemaResponse.catalog as { tabla_bigquery?: string | null }
-  ).tabla_bigquery;
+  const tablaBigquery = schemaResponse.catalog.tabla_bigquery;
 
   return (
     <RecordsViewProvider>

@@ -1,4 +1,5 @@
 import { apiGet } from "./api";
+import type { Catalog } from "@/types/catalog";
 
 export interface CatalogField {
   campo_id: string;
@@ -12,14 +13,9 @@ export interface CatalogField {
 }
 
 export interface CatalogSchemaResponse {
-  catalog: {
-    catalogo_id: string;
-    organizacion_id: string;
-    nombre: string;
-    descripcion: string | null;
-    permite_imagenes: boolean;
-    campo_nombre_imagen: string | null;
-  };
+  // El backend devuelve el catálogo completo (incluida tabla_bigquery). Los
+  // campos de borrado y fechas son opcionales en el tipo y aquí no vienen.
+  catalog: Catalog;
 
   fields: CatalogField[];
 }

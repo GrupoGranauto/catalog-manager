@@ -39,7 +39,7 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 - [x] Asignar roles a personas que aún no han iniciado sesión: se pre-registran (nombre = su correo, mostrado como "Pendiente") y al entrar con Google se reconocen por correo y se completa su nombre. Valida el formato del correo. 12 pruebas nuevas en `backend/tests/test_auth_roles.py` (suite total: 56, todas OK).
 - [x] Vista global de solicitudes de borrado pendientes: `GET /admin/deletion-requests` (SUPER_ADMIN; consulta de solo lectura validada contra BigQuery real) y página `/deletion-requests` con enlace "Solicitudes de borrado" en el sidebar (solo SUPER_ADMIN). Reutiliza los mismos controles de aprobar/rechazar. 4 pruebas nuevas (suite: 60, todas OK).
 - Búsqueda de pantalla vs. exportación: diferencias en TIMESTAMP, decimales y "Activo/Baja".
-- Tipos: declarar `tabla_bigquery` en `services/catalogSchema.ts`.
+- [x] Tipos: `CatalogSchemaResponse.catalog` ahora usa el tipo `Catalog` completo (incluye `tabla_bigquery`); se eliminó el cast local de la página del catálogo.
 
 ## Paso 4 · Despliegue
 - Backend (FastAPI) en Cloud Run: Dockerfile, cuenta de servicio, variables, health check.
