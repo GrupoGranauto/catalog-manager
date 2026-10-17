@@ -12,12 +12,12 @@ paso se marca como hecho solo cuando el usuario lo prueba.
 - [x] Repositorio remoto: https://github.com/GrupoGranauto/catalog-manager (rama `main` publicada). Paso 1 completo.
 
 ## Paso 2 · Endurecimiento previo al despliegue (sin cambiar funcionalidad)
-- CORS: leer los orígenes permitidos desde variable de entorno (hoy solo localhost).
-- `ENVIRONMENT=production`: desactivar rutas de depuración (`/images/ftp-test` ya es solo SUPER_ADMIN) y revisar `/docs`.
-- Cookie `session`: confirmar `Secure`, `HttpOnly`, `SameSite` en producción.
-- Secretos (FTP, etc.) fuera de `.env`: Secret Manager o variables del servicio.
-- Credenciales de BigQuery: hoy usa las del usuario (gcloud ADC); en producción, cuenta de servicio con permisos mínimos sobre cada proyecto de organización.
-- `SUPER_ADMIN_EMAILS` de producción.
+Detalle técnico en `docs/despliegue.md`.
+- [x] CORS desde la variable `CORS_ORIGINS` (por defecto sigue siendo solo localhost) y restringido a los métodos y cabeceras que usa la app.
+- [x] `ENVIRONMENT=production` oculta `/docs`, `/redoc` y `/openapi.json` (verificado: 404 en producción, 200 en desarrollo). `/images/ftp-test` ya exige SUPER_ADMIN.
+- [x] Cookie `session` verificada: `HttpOnly`, `SameSite=Lax`, `Secure` en producción, 1 hora.
+- [x] Variables, secretos y credenciales de BigQuery documentados (cuenta de servicio con permisos mínimos); se aplican en el Paso 4.
+- [ ] Decisiones abiertas para el Paso 4: ¿el servidor FTP soporta FTPS?, ¿restringe por IP?, dominio del frontend.
 
 ## Paso 3 · Cierre de huecos funcionales conocidos
 - Matriz de pruebas del import aún no ejercitada en vivo: omitir duplicados, claves repetidas en el archivo, fila con clave vacía, clave de varios campos, mensajes de cabeceras mal ordenadas.

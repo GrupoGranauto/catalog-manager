@@ -10,22 +10,27 @@ from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
 
 
+# En produccion no se publica la documentacion interactiva de la API.
+docs_kwargs = (
+    {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    if settings.is_production
+    else {}
+)
+
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="API para el gestor multiempresa de catalogos"
+    description="API para el gestor multiempresa de catalogos",
+    **docs_kwargs,
 )
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
