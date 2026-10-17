@@ -24,6 +24,7 @@ npm-debug.log*
 
 # Respaldos locales y archivos temporales
 .checkpoints/
+scripts/backups/
 *.zip
 *.log
 

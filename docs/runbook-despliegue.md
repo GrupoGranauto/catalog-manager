@@ -42,6 +42,11 @@ backend\.venv\Scripts\python scripts\grant_bigquery_access.py --service-account 
 Si el script reporta `ERROR` en algún proyecto, quien sea propietario de ese
 proyecto debe ejecutarlo o dar el acceso a mano.
 
+Con `--apply` el script guarda antes una copia de los accesos originales de cada
+dataset en `scripts/backups/` (no se sube a git) y escribe con el etag leído, de
+modo que no pisa cambios hechos en paralelo. Para deshacerlo: el mismo comando con
+`--revoke --apply` (simulación probada: 8 datasets).
+
 ## 3. Secretos del FTP
 ```powershell
 "USUARIO_FTP" | gcloud secrets create ftp-user --data-file=-
