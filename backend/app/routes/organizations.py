@@ -1,3 +1,5 @@
+import copy
+
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.config import settings
@@ -5,6 +7,9 @@ from app.services.audit_service import audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.organization_service import organization_service
 from app.utils.auth import get_current_user, require_super_admin
+from app.utils.cache import metadata_cache
+
+ORGANIZATIONS_CACHE_KEY = ("organizations", "active")
 
 
 router = APIRouter(
@@ -34,7 +39,17 @@ def get_organizations(
         ORDER BY nombre
         """
 
-        organizations = bigquery_service.query_to_list(query)
+        # La lista completa se cachea unos segundos (se vacia al escribir);
+        # el filtrado por usuario se hace siempre sobre una copia.
+        hit, cached = metadata_cache.get(ORGANIZATIONS_CACHE_KEY)
+
+        if hit:
+            organizations = copy.deepcopy(cached)
+        else:
+            organizations = bigquery_service.query_to_list(query)
+            metadata_cache.set(
+                ORGANIZATIONS_CACHE_KEY, copy.deepcopy(organizations)
+            )
 
         if not current_user.get("is_super_admin"):
             allowed_org_ids = {

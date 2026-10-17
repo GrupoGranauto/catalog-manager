@@ -8,6 +8,7 @@ from app.routes.organizations import router as organizations_router
 from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
+from app.utils.cache import metadata_cache
 
 
 # En produccion no se publica la documentacion interactiva de la API.
@@ -23,6 +24,17 @@ app = FastAPI(
     description="API para el gestor multiempresa de catalogos",
     **docs_kwargs,
 )
+
+
+@app.middleware("http")
+async def clear_metadata_cache_after_writes(request, call_next):
+    # Red de seguridad: tras cualquier peticion que pueda escribir, se vacia el
+    # cache de metadatos para que la siguiente lectura vea el cambio.
+    try:
+        return await call_next(request)
+    finally:
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            metadata_cache.clear()
 
 
 app.add_middleware(

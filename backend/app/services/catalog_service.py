@@ -7,6 +7,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.utils.cache import cached_metadata, invalidates_metadata
 
 
 ALLOWED_FIELD_TYPES = {
@@ -32,6 +33,7 @@ class CatalogService:
 
         return value
 
+    @cached_metadata
     def get_organization(self, organization_id: str):
         query = f"""
         SELECT
@@ -73,6 +75,7 @@ class CatalogService:
 
         return result[0]
 
+    @cached_metadata
     def get_catalogs(self, organization_id: str, activo: bool = True):
         query = f"""
         SELECT
@@ -121,6 +124,7 @@ class CatalogService:
 
         return [dict(row.items()) for row in rows]
 
+    @cached_metadata
     def get_catalog_organization_id(self, catalog_id: str) -> str:
         query = f"""
         SELECT organizacion_id
@@ -151,6 +155,7 @@ class CatalogService:
 
         return rows[0]["organizacion_id"]
 
+    @cached_metadata
     def get_catalog(self, catalog_id: str):
         query = f"""
         SELECT
@@ -198,6 +203,7 @@ class CatalogService:
 
         return result[0]
 
+    @cached_metadata
     def get_catalog_fields(self, catalog_id: str):
         query = f"""
         SELECT
@@ -232,6 +238,7 @@ class CatalogService:
 
         return [dict(row.items()) for row in rows]
 
+    @cached_metadata
     def table_exists(self, catalog_id: str) -> bool:
         catalog = self.get_catalog(catalog_id)
 
@@ -257,6 +264,7 @@ class CatalogService:
         except NotFound:
             return False
 
+    @invalidates_metadata
     def create_physical_table(self, catalog_id: str):
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
@@ -995,6 +1003,7 @@ class CatalogService:
             user=user,
         )
 
+    @invalidates_metadata
     def create_catalog(
         self,
         organization_id: str,
@@ -1183,6 +1192,7 @@ class CatalogService:
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
         }
 
+    @invalidates_metadata
     def create_catalog_field(
         self,
         catalog_id: str,
@@ -1304,6 +1314,7 @@ class CatalogService:
             "campo_id": campo_id,
         }
 
+    @invalidates_metadata
     def update_catalog_field(
         self,
         catalog_id: str,
@@ -1401,6 +1412,7 @@ class CatalogService:
             "campo_id": campo_id,
         }
 
+    @invalidates_metadata
     def deactivate_catalog_field(
         self,
         catalog_id: str,
@@ -1451,6 +1463,7 @@ class CatalogService:
             "campo_id": campo_id,
         }
 
+    @invalidates_metadata
     def deactivate_catalog(self, catalog_id: str):
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
@@ -1490,6 +1503,7 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    @invalidates_metadata
     def reactivate_catalog(self, catalog_id: str):
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
@@ -1561,6 +1575,7 @@ class CatalogService:
 
         return dict(rows[0].items()) if rows else None
 
+    @invalidates_metadata
     def request_permanent_deletion(
         self, catalog_id: str, user_email: str
     ) -> dict:
@@ -1606,6 +1621,7 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    @invalidates_metadata
     def reject_permanent_deletion(self, catalog_id: str) -> dict:
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
@@ -1643,6 +1659,7 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    @invalidates_metadata
     def approve_permanent_deletion(
         self,
         catalog_id: str,

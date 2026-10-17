@@ -24,9 +24,11 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 ~0.7–1.0 s y, además, cada petición autenticada repite verificación del token
 (~0.2 s) + 2 consultas (usuario y roles, ~1.6 s) antes de hacer su trabajo.
 `JOB_CREATION_OPTIONAL` no mejoró los tiempos (descartado).
-- [ ] Backend: caché corta (≈60 s) de la resolución de usuario/roles, invalidada al asignar o revocar roles.
-- [ ] Backend: caché corta (≈30 s) de metadatos (organizaciones, catálogo, campos), vaciada tras cualquier POST/PUT/DELETE.
-- [ ] Frontend: pedir en paralelo esquema y registros en la página del catálogo (hoy van en serie).
+- [x] Backend: caché de la resolución de usuario/roles (60 s, nunca más allá de la expiración del token), vaciada al asignar o revocar roles. `app/utils/cache.py`.
+- [x] Backend: caché de metadatos (30 s: organizaciones, catálogo, campos, tabla existente), vaciada por los métodos que escriben metadatos (también dentro de una misma petición, p. ej. importar catálogo desde archivo) y tras cualquier POST/PUT/DELETE. Los registros NO se cachean.
+- [x] Frontend: esquema + registros (página del catálogo) y catálogos + organización (página de la organización) se piden en paralelo.
+- Pruebas: 19 comprobaciones del caché OK; lecturas reales: `get_catalog` 830 ms → 0 ms, `get_catalog_fields` 966 ms → 0 ms, identificación del usuario 1788 ms → 0 ms (segunda vez).
+- Límite conocido: los cachés son por instancia; un cambio hecho directamente en BigQuery (fuera de la app) o en otra instancia puede tardar hasta 60 s (usuarios/roles) o 30 s (metadatos) en verse.
 - Nota: `npm run dev` es más lento que producción (compila cada ruta al visitarla; el indicador "Rendering…" es de Next en desarrollo).
 
 ## Paso 3 · Cierre de huecos funcionales conocidos

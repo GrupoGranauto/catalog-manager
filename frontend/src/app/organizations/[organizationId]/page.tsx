@@ -55,13 +55,26 @@ export default async function OrganizationPage({
   let response: CatalogsResponse | null = null;
   let forbidden = false;
 
-  try {
-    response = await getCatalogs(organizationId);
-  } catch (error) {
-    if (isRedirectError(error)) {
-      throw error;
+  // Catálogos y datos de la organización (endpoint existente, solo para la
+  // cabecera) se piden a la vez; cada resultado se evalúa por separado.
+  const [catalogsResult, organizationsResult] = await Promise.all([
+    getCatalogs(organizationId).then(
+      (data) => ({ data, error: null as unknown }),
+      (error: unknown) => ({ data: null as CatalogsResponse | null, error })
+    ),
+    getOrganizations().then(
+      (data) => ({ data, error: null as unknown }),
+      (error: unknown) => ({ data: null, error })
+    ),
+  ]);
+
+  if (catalogsResult.error !== null) {
+    if (isRedirectError(catalogsResult.error)) {
+      throw catalogsResult.error;
     }
     forbidden = true;
+  } else {
+    response = catalogsResult.data;
   }
 
   if (forbidden || !response) {
@@ -83,21 +96,19 @@ export default async function OrganizationPage({
     );
   }
 
-  // Datos de la organización (endpoint existente) solo para la cabecera; si no
-  // se pueden leer, la página sigue funcionando con los catálogos.
+  // Si los datos de la organización no se pudieron leer, la página sigue
+  // funcionando con los catálogos.
   let organization: Organization | null = null;
 
-  try {
-    const organizations = await getOrganizations();
-
+  if (organizationsResult.error !== null) {
+    if (isRedirectError(organizationsResult.error)) {
+      throw organizationsResult.error;
+    }
+  } else {
     organization =
-      organizations.data.find(
+      organizationsResult.data?.data.find(
         (org) => org.organizacion_id === organizationId
       ) || null;
-  } catch (error) {
-    if (isRedirectError(error)) {
-      throw error;
-    }
   }
 
   return (

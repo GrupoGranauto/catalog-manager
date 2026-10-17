@@ -1,3 +1,6 @@
+import copy
+import hashlib
+import time
 import uuid
 
 from fastapi import HTTPException
@@ -6,6 +9,7 @@ from google.oauth2 import id_token
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.utils.cache import invalidates_users, user_cache
 from google.cloud import bigquery
 
 
@@ -95,6 +99,15 @@ class AuthService:
         return [dict(row.items()) for row in rows]
 
     def resolve_current_user(self, token: str) -> dict:
+        # Un token ya verificado y resuelto se reutiliza unos segundos: evita
+        # repetir en cada peticion la verificacion y 2 consultas a BigQuery.
+        cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+        hit, cached = user_cache.get(cache_key)
+
+        if hit:
+            return copy.deepcopy(cached)
+
         claims = self.verify_token(token)
 
         email = claims.get("email")
@@ -110,13 +123,24 @@ class AuthService:
         user = self.get_or_create_user(email=email, nombre=nombre)
         roles = self.get_user_roles(user["usuario_id"])
 
-        return {
+        resolved = {
             "usuario_id": user["usuario_id"],
             "email": user["email"],
             "nombre": user["nombre"],
             "is_super_admin": is_super_admin,
             "roles": roles,
         }
+
+        # Nunca se conserva mas alla de la vigencia del propio token.
+        ttl = user_cache.default_ttl
+        expires_at = claims.get("exp")
+
+        if isinstance(expires_at, (int, float)):
+            ttl = min(ttl, expires_at - time.time())
+
+        user_cache.set(cache_key, copy.deepcopy(resolved), ttl=ttl)
+
+        return resolved
 
     def find_user_by_email(self, email: str) -> dict | None:
         email = email.lower()
@@ -173,6 +197,7 @@ class AuthService:
 
         return [dict(row.items()) for row in rows]
 
+    @invalidates_users
     def assign_role(
         self,
         organization_id: str,
@@ -288,6 +313,7 @@ class AuthService:
             "usuario_organizacion_id": usuario_organizacion_id,
         }
 
+    @invalidates_users
     def revoke_role(self, usuario_organizacion_id: str) -> dict:
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuario_organizacion`

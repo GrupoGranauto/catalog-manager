@@ -1,0 +1,128 @@
+"""Cache en memoria con vencimiento corto.
+
+Cada consulta a BigQuery tarda ~0.7-1 s, y cada peticion repetia la
+identificacion del usuario (2 consultas) y la lectura de metadatos. Este cache
+evita repetir esas lecturas durante unos segundos.
+
+- Es por proceso: con varias instancias, cada una tiene el suyo (la
+  informacion puede estar desactualizada como maximo el TTL).
+- Cualquier escritura de metadatos lo vacia (ver `invalidates_metadata`).
+- Los datos de los registros NO se cachean.
+"""
+
+import copy
+import functools
+import threading
+import time
+from typing import Any, Callable
+
+
+class TTLCache:
+
+    def __init__(self, default_ttl: float, max_entries: int = 2000):
+        self.default_ttl = default_ttl
+        self.max_entries = max_entries
+        self._data: dict[Any, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: Any) -> tuple[bool, Any]:
+        now = time.monotonic()
+
+        with self._lock:
+            entry = self._data.get(key)
+
+            if entry is None:
+                return False, None
+
+            expires_at, value = entry
+
+            if expires_at <= now:
+                del self._data[key]
+                return False, None
+
+            return True, value
+
+    def set(self, key: Any, value: Any, ttl: float | None = None) -> None:
+        lifetime = self.default_ttl if ttl is None else ttl
+
+        if lifetime <= 0:
+            return
+
+        with self._lock:
+            if len(self._data) >= self.max_entries:
+                now = time.monotonic()
+                self._data = {
+                    k: v for k, v in self._data.items() if v[0] > now
+                }
+
+                # Si sigue lleno, se descarta lo mas antiguo.
+                while len(self._data) >= self.max_entries:
+                    self._data.pop(next(iter(self._data)))
+
+            self._data[key] = (time.monotonic() + lifetime, value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
+
+# Identificacion del usuario (usuario + roles) por token verificado.
+user_cache = TTLCache(default_ttl=60)
+
+# Metadatos de organizaciones, catalogos y campos.
+metadata_cache = TTLCache(default_ttl=30)
+
+
+def invalidates_users(func: Callable) -> Callable:
+    """Marca un metodo que cambia usuarios o roles: vacia el cache de
+    identificacion para que el cambio de permisos se aplique de inmediato."""
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        user_cache.clear()
+
+        try:
+            return func(self, *args, **kwargs)
+        finally:
+            user_cache.clear()
+
+    return wrapper
+
+
+def cached_metadata(func: Callable) -> Callable:
+    """Cachea una lectura de metadatos. Devuelve copias para que quien la
+    reciba pueda modificar el resultado sin afectar al cache. Las excepciones
+    no se cachean."""
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        key = (func.__qualname__, args, tuple(sorted(kwargs.items())))
+
+        hit, value = metadata_cache.get(key)
+
+        if hit:
+            return copy.deepcopy(value)
+
+        result = func(self, *args, **kwargs)
+        metadata_cache.set(key, copy.deepcopy(result))
+
+        return result
+
+    return wrapper
+
+
+def invalidates_metadata(func: Callable) -> Callable:
+    """Marca un metodo que escribe metadatos: vacia el cache antes y despues,
+    de modo que lecturas posteriores (incluso dentro de la misma peticion,
+    como en la importacion desde archivo) vean el cambio."""
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        metadata_cache.clear()
+
+        try:
+            return func(self, *args, **kwargs)
+        finally:
+            metadata_cache.clear()
+
+    return wrapper

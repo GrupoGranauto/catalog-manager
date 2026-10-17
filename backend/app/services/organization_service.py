@@ -6,6 +6,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.utils.cache import invalidates_metadata
 
 
 def validate_codigo(value: str) -> str:
@@ -62,6 +63,7 @@ class OrganizationService:
                     detail=f"Ya existe una organizacion con el codigo '{codigo}'",
                 )
 
+    @invalidates_metadata
     def create_organization(
         self,
         nombre: str,
@@ -118,6 +120,7 @@ class OrganizationService:
             "organizacion_id": organizacion_id,
         }
 
+    @invalidates_metadata
     def update_organization(
         self,
         organizacion_id: str,

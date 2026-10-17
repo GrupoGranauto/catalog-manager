@@ -29,14 +29,23 @@ export default async function CatalogPage({
 }: CatalogPageProps) {
   const { organizationId, catalogId } = await params;
 
-  const schemaResponse = await getCatalogSchema(catalogId);
+  // Esquema y registros se piden a la vez (antes iban uno tras otro). Un error
+  // de los registros se captura aparte para decidir abajo qué hacer con él; un
+  // error del esquema sigue yendo directo a error.tsx.
+  const [schemaResponse, recordsResult] = await Promise.all([
+    getCatalogSchema(catalogId),
+    getRecords(catalogId).then(
+      (data) => ({ data, error: null as unknown }),
+      (error: unknown) => ({ data: null as RecordsResponse | null, error })
+    ),
+  ]);
 
-  let recordsResponse: RecordsResponse | null = null;
+  let recordsResponse: RecordsResponse | null = recordsResult.data;
   let tableMissing = false;
 
-  try {
-    recordsResponse = await getRecords(catalogId);
-  } catch (error) {
+  if (recordsResult.error !== null) {
+    const error = recordsResult.error;
+
     if (isRedirectError(error)) {
       throw error;
     }
@@ -47,6 +56,7 @@ export default async function CatalogPage({
       throw error;
     }
 
+    recordsResponse = null;
     tableMissing = true;
   }
 
