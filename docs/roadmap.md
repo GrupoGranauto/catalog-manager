@@ -9,7 +9,7 @@ paso se marca como hecho solo cuando el usuario lo prueba.
 - [x] Revisar `.gitignore` (secretos, `.venv`, `node_modules`, `.next`, `.checkpoints`, `.claude`) y agregar `.env.example` en backend y frontend.
 - [x] Primer commit local (`main`, 137 archivos, sin secretos; verificado con búsqueda de patrones y de valores reales de `.env`).
 - [x] `README.md` con instrucciones de arranque.
-- [ ] Repositorio remoto privado en GitHub (organización GrupoGranauto) y primer `push`.
+- [x] Repositorio remoto: https://github.com/GrupoGranauto/catalog-manager (rama `main` publicada). Paso 1 completo.
 
 ## Paso 2 · Endurecimiento previo al despliegue (sin cambiar funcionalidad)
 - CORS: leer los orígenes permitidos desde variable de entorno (hoy solo localhost).
