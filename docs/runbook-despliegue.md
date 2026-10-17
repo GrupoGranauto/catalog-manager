@@ -1,0 +1,98 @@
+# Runbook de despliegue en Google Cloud (Cloud Run)
+
+Proyecto: **base-maestra-gn** · Región: **us-central1** (todos los datasets de
+BigQuery están en `US`; misma región = menos latencia por consulta).
+
+> Nada de esto se ha ejecutado. Cada paso que crea recursos o cambia permisos se
+> hace solo con aprobación. Los comandos son PowerShell (Windows).
+
+## 0. Recursos y cambios que se harán
+
+| Qué | Dónde | Efecto |
+|---|---|---|
+| Habilitar APIs: Cloud Run, Cloud Build, Artifact Registry, Secret Manager | `base-maestra-gn` | Sin costo por sí solas |
+| Cuenta de servicio `catalog-manager-api` | `base-maestra-gn` | Identidad del backend (sin llaves descargables) |
+| Rol `bigquery.jobUser` a esa cuenta | proyecto `base-maestra-gn` | Poder ejecutar consultas |
+| Acceso `WRITER` (dataEditor) a esa cuenta | 8 datasets: `base-maestra-gn.catalog_manager`, `base-maestra-gn.raw_catalogos` y `raw_catalogos` de delbravo, huerpel, mena, sado, sierra, y `gasme-bi` | Cambia permisos de esos datasets, **no sus datos** (lo hace `scripts/grant_bigquery_access.py`; primero en simulación) |
+| Secretos `ftp-user`, `ftp-password` | Secret Manager | Credenciales FTP fuera del código |
+| Servicio `catalog-manager-api` | Cloud Run | Backend público (la API exige token de Firebase) |
+| Repositorio `catalog-manager` | Artifact Registry | Imagen del frontend |
+| Servicio `catalog-manager-web` | Cloud Run | Frontend |
+
+Costos: Cloud Run cobra por uso (con tráfico bajo suele quedar en el nivel
+gratuito); Cloud Build y Artifact Registry, centavos por compilación. Con
+`--min-instances 1` el backend evita arranques en frío (cuesta algo más cada mes).
+
+## 1. Sesión y APIs
+```powershell
+gcloud auth login
+gcloud config set project base-maestra-gn
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+```
+
+## 2. Cuenta de servicio y permisos
+```powershell
+gcloud iam service-accounts create catalog-manager-api --display-name "Catalog Manager API"
+gcloud projects add-iam-policy-binding base-maestra-gn --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/bigquery.jobUser
+
+# Simulación (no cambia nada) y luego aplicar:
+backend\.venv\Scripts\python scripts\grant_bigquery_access.py --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com
+backend\.venv\Scripts\python scripts\grant_bigquery_access.py --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com --apply
+```
+Si el script reporta `ERROR` en algún proyecto, quien sea propietario de ese
+proyecto debe ejecutarlo o dar el acceso a mano.
+
+## 3. Secretos del FTP
+```powershell
+"USUARIO_FTP" | gcloud secrets create ftp-user --data-file=-
+"CONTRASENA_FTP" | gcloud secrets create ftp-password --data-file=-
+gcloud secrets add-iam-policy-binding ftp-user --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/secretmanager.secretAccessor
+gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/secretmanager.secretAccessor
+```
+(Sustituye los valores; no los pegues en el repositorio ni en el chat.)
+
+## 4. Backend
+```powershell
+gcloud run deploy catalog-manager-api --source backend --region us-central1 `
+  --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
+  --allow-unauthenticated --memory 512Mi --max-instances 3 `
+  --set-env-vars "ENVIRONMENT=production,GOOGLE_CLOUD_PROJECT=base-maestra-gn,CATALOG_MANAGER_DATASET=catalog_manager,FTP_HOST=ftp.bi-grupogranauto.mx,FTP_PORT=21,SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx,CORS_ORIGINS=http://localhost:3000" `
+  --set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"
+```
+`--allow-unauthenticated` solo abre la puerta de red: toda ruta (salvo `/health`
+y `/`) exige el token de Firebase.
+Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
+
+## 5. Frontend
+Los valores `NEXT_PUBLIC_*` salen de `frontend/.env.local`.
+```powershell
+gcloud artifacts repositories create catalog-manager --repository-format docker --location us-central1
+
+$img = "us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager/web:latest"
+gcloud builds submit frontend --config frontend/cloudbuild.yaml --substitutions "_IMAGE=$img,_API_URL=URL_DEL_BACKEND,_FIREBASE_API_KEY=...,_FIREBASE_AUTH_DOMAIN=...,_FIREBASE_PROJECT_ID=...,_FIREBASE_STORAGE_BUCKET=...,_FIREBASE_MESSAGING_SENDER_ID=...,_FIREBASE_APP_ID=..."
+
+gcloud run deploy catalog-manager-web --image $img --region us-central1 --allow-unauthenticated --memory 512Mi --max-instances 3
+```
+Anota la URL del frontend.
+
+## 6. Conectar frontend y backend
+```powershell
+gcloud run services update catalog-manager-api --region us-central1 --update-env-vars "CORS_ORIGINS=URL_DEL_FRONTEND"
+```
+Y en la consola de Firebase (Authentication → Configuración → Dominios
+autorizados) agrega el dominio del frontend. Si luego se usa un dominio propio,
+hay que **recompilar el frontend** (la URL del backend se incrusta al compilar) y
+repetir este paso.
+
+## 7. Prueba de humo
+1. Abrir la URL del frontend → login con Google.
+2. Con una cuenta SUPER_ADMIN: ver organizaciones, abrir un catálogo, ver una foto.
+3. Con una cuenta ADMIN/EDITOR/VIEWER de una sola organización: solo ve la suya.
+4. `GET <backend>/docs` debe dar 404 (producción).
+5. Revisar los logs en Cloud Run por errores.
+
+## Pendientes antes de abrir a usuarios
+- ¿El servidor FTP soporta FTPS? (hoy es texto plano).
+- ¿El servidor FTP restringe por IP? Si sí, hace falta IP de salida fija
+  (conector VPC + Cloud NAT) o permitir el rango de Cloud Run.
+- Dominio definitivo de la app.
