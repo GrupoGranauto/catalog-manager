@@ -1013,6 +1013,9 @@ class CatalogService:
         permite_imagenes: bool = False,
         campo_nombre_imagen: str | None = None,
         user: str = "sistema",
+        # Si es False no se crea el campo FOTO (lo usa la importacion desde
+        # archivo, que lo crea ella misma respetando las columnas del archivo).
+        create_image_field: bool = True,
     ):
         organization = self.get_organization(
             organization_id
@@ -1171,6 +1174,8 @@ class CatalogService:
         ).result()
 
         campo_nombre_imagen_creado = False
+        campo_imagen_creado = False
+        next_orden = 1
 
         if permite_imagenes and campo_nombre_imagen:
             self.create_catalog_field(
@@ -1179,17 +1184,38 @@ class CatalogService:
                 etiqueta="Nombre de imagen",
                 tipo="STRING",
                 obligatorio=False,
-                orden=1,
+                orden=next_orden,
                 user=user,
             )
 
             campo_nombre_imagen_creado = True
+            next_orden += 1
+
+        # Un catalogo que permite imagenes necesita un campo de tipo IMAGEN
+        # (sin el, no se puede crear la tabla fisica): se crea por defecto.
+        if permite_imagenes and create_image_field:
+            image_field_name = (
+                "FOTO_IMAGEN" if campo_nombre_imagen == "FOTO" else "FOTO"
+            )
+
+            self.create_catalog_field(
+                catalog_id=catalog_id,
+                nombre_campo=image_field_name,
+                etiqueta="Foto",
+                tipo="IMAGEN",
+                obligatorio=False,
+                orden=next_orden,
+                user=user,
+            )
+
+            campo_imagen_creado = True
 
         return {
             "status": "ok",
             "message": "Catalogo creado correctamente",
             "catalogo_id": catalog_id,
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
+            "campo_imagen_creado": campo_imagen_creado,
         }
 
     @invalidates_metadata

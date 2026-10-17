@@ -777,6 +777,9 @@ class CatalogImportService:
             permite_imagenes=permite_imagenes,
             campo_nombre_imagen=campo_nombre_imagen,
             user=user,
+            # El campo FOTO se crea justo debajo, evitando choques con las
+            # columnas del archivo.
+            create_image_field=False,
         )
 
         catalog_id = catalog_result["catalogo_id"]

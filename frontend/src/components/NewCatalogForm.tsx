@@ -411,11 +411,12 @@ export default function NewCatalogForm({
 
           {permiteImagenes && (
             <div>
-              {hasFile && (
-                <p className="mb-3 text-xs text-muted">
-                  Se creará automáticamente un campo <strong>FOTO</strong> (tipo IMAGEN) además de las columnas del archivo.
-                </p>
-              )}
+              <p className="mb-3 text-xs text-muted">
+                Se creará automáticamente un campo <strong>FOTO</strong> (tipo IMAGEN)
+                {hasFile
+                  ? " además de las columnas del archivo."
+                  : ", y también el campo de texto que nombra la imagen (si escribes su nombre abajo). Podrás editarlos después."}
+              </p>
 
               <FormField
                 label="Campo usado para nombrar la imagen"
@@ -423,7 +424,7 @@ export default function NewCatalogForm({
                 hint={
                   hasFile
                     ? "Debe coincidir exactamente con el nombre de una columna del archivo (en mayúsculas)."
-                    : "Debe coincidir con el nombre de un campo que crearás en el siguiente paso."
+                    : "Se crea automáticamente como campo de texto con este nombre (por ejemplo ASESOR_IMG)."
                 }
               >
                 <input
