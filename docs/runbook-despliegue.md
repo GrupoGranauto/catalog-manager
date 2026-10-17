@@ -56,7 +56,7 @@ gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:cata
 gcloud run deploy catalog-manager-api --source backend --region us-central1 `
   --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
   --allow-unauthenticated --memory 512Mi --max-instances 3 `
-  --set-env-vars "ENVIRONMENT=production,GOOGLE_CLOUD_PROJECT=base-maestra-gn,CATALOG_MANAGER_DATASET=catalog_manager,FTP_HOST=ftp.bi-grupogranauto.mx,FTP_PORT=21,SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx,CORS_ORIGINS=http://localhost:3000" `
+  --set-env-vars "ENVIRONMENT=production,GOOGLE_CLOUD_PROJECT=base-maestra-gn,CATALOG_MANAGER_DATASET=catalog_manager,FTP_HOST=svgs422.serverneubox.com.mx,FTP_PORT=21,FTP_SECURITY=tls,SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx,CORS_ORIGINS=http://localhost:3000" `
   --set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"
 ```
 `--allow-unauthenticated` solo abre la puerta de red: toda ruta (salvo `/health`
@@ -92,7 +92,7 @@ repetir este paso.
 5. Revisar los logs en Cloud Run por errores.
 
 ## Pendientes antes de abrir a usuarios
-- ¿El servidor FTP soporta FTPS? (hoy es texto plano).
+- FTPS: ya implementado (FTP_SECURITY=tls, valida el certificado; FTP_HOST debe ser svgs422.serverneubox.com.mx). FTP_SECURITY=plain vuelve al FTP sin cifrar si hiciera falta.
 - ¿El servidor FTP restringe por IP? Si sí, hace falta IP de salida fija
   (conector VPC + Cloud NAT) o permitir el rango de Cloud Run.
 - Dominio definitivo de la app.

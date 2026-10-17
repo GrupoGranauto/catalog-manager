@@ -1,4 +1,5 @@
-from ftplib import FTP
+import ssl
+from ftplib import FTP, FTP_TLS
 from io import BytesIO
 
 from app.config import settings
@@ -7,7 +8,28 @@ from app.config import settings
 class FTPService:
 
     def connect(self):
-        ftp = FTP()
+        """Abre la conexion al FTP.
+
+        Por defecto (FTP_SECURITY=tls) usa FTPS explicito (AUTH TLS) validando
+        el certificado y el nombre del servidor, y cifra tambien el canal de
+        datos (PROT P). FTP_SECURITY=plain conserva el FTP sin cifrar como
+        salida de emergencia si el servidor dejara de ofrecer TLS.
+
+        El certificado debe ser valido para FTP_HOST: en el hosting actual
+        corresponde a svgs422.serverneubox.com.mx.
+        """
+
+        mode = settings.ftp_security.strip().lower()
+
+        if mode not in ("tls", "plain"):
+            raise ValueError(
+                "FTP_SECURITY debe ser 'tls' o 'plain'"
+            )
+
+        if mode == "plain":
+            ftp = FTP()
+        else:
+            ftp = FTP_TLS(context=ssl.create_default_context())
 
         ftp.connect(
             host=settings.ftp_host,
@@ -15,10 +37,16 @@ class FTPService:
             timeout=20
         )
 
+        if mode == "tls":
+            ftp.auth()
+
         ftp.login(
             user=settings.ftp_user,
             passwd=settings.ftp_password
         )
+
+        if mode == "tls":
+            ftp.prot_p()
 
         return ftp
 

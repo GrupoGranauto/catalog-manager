@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     ftp_port: int = 21
     ftp_user: str
     ftp_password: str
+    # "tls" (FTPS explicito con validacion de certificado) o "plain" (sin cifrar).
+    ftp_security: str = "tls"
 
     super_admin_emails: str = ""
 

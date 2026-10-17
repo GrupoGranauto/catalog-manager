@@ -71,8 +71,12 @@ cambia de dominio hay que actualizar esa variable.
   también puede haber bloqueo automático por intentos fallidos (CSF/LFD).
 
 ## Riesgos y decisiones abiertas
-- **FTP sin cifrar:** `ftp_service.py` usa `ftplib.FTP` (texto plano). El servidor
-  sí soporta FTPS: ver la sección anterior. Pendiente: aprobar el cambio de código.
+- **FTP:** [x] migrado a FTPS explícito (2026-10-17). `ftp_service.py` usa
+  `FTP_TLS` (AUTH TLS + login + PROT P) con validación de certificado y nombre.
+  Variable `FTP_SECURITY` (`tls` por defecto, `plain` como salida de emergencia).
+  `FTP_HOST` debe ser `svgs422.serverneubox.com.mx` (el certificado no cubre
+  `ftp.bi-grupogranauto.mx`). Verificado en vivo solo en lectura (listar y existe
+  en las rutas de Huerpel y Mena); falta confirmar una **subida** real desde la app.
 - **IP de salida:** confirmar con la prueba de otra red (arriba). Si el servidor
   restringe por IP, Cloud Run necesita IP de salida fija (conector VPC + Cloud NAT).
 - **Ruta `/images/ftp-test`:** es una sonda de infraestructura; ya exige
