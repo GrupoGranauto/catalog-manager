@@ -28,6 +28,11 @@ export default function Breadcrumbs() {
 
   if (pathname === "/") {
     crumbs.push({ label: "Inicio" });
+  } else if (pathname === "/deletion-requests") {
+    crumbs.push(
+      { label: "Inicio", href: "/" },
+      { label: "Solicitudes de borrado" }
+    );
   } else if (pathname === "/organizations/new") {
     crumbs.push(
       { label: "Organizaciones", href: "/" },

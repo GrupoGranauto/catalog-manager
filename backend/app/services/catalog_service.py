@@ -1621,6 +1621,34 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    def list_deletion_requests(self) -> list[dict]:
+        """Solicitudes de borrado definitivo pendientes en TODAS las
+        organizaciones (catalogos inactivos con borrado solicitado). Solo lectura;
+        no se cachea para que el SUPER_ADMIN vea siempre el estado real."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+
+        query = f"""
+        SELECT
+            c.catalogo_id,
+            c.organizacion_id,
+            c.nombre,
+            c.descripcion,
+            c.tabla_bigquery,
+            c.borrado_solicitado_por,
+            c.fecha_actualizacion,
+            o.nombre AS organizacion_nombre,
+            o.codigo AS organizacion_codigo
+        FROM `{base}.catalogos` c
+        LEFT JOIN `{base}.organizaciones` o
+          ON o.organizacion_id = c.organizacion_id
+        WHERE c.activo = FALSE
+          AND c.borrado_solicitado = TRUE
+        ORDER BY c.fecha_actualizacion DESC
+        """
+
+        return bigquery_service.query_to_list(query)
+
     @invalidates_metadata
     def reject_permanent_deletion(self, catalog_id: str) -> dict:
         query = f"""

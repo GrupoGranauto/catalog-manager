@@ -37,7 +37,7 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 - Por verificar en vivo: importar un archivo con una columna DATETIME/TIMESTAMP en formato `AAAA-MM-DD HH:MM:SS` (el cliente de BigQuery lo envía como texto; las pruebas no pueden confirmar que el servicio lo acepte).
 - Import en modo "actualizar" no renombra la foto en el FTP cuando cambia el campo que nombra la imagen. (La edición normal de un registro sí la renombra y no se ha tocado; el hueco es solo del import, que nunca lo hizo.)
 - [x] Asignar roles a personas que aún no han iniciado sesión: se pre-registran (nombre = su correo, mostrado como "Pendiente") y al entrar con Google se reconocen por correo y se completa su nombre. Valida el formato del correo. 12 pruebas nuevas en `backend/tests/test_auth_roles.py` (suite total: 56, todas OK).
-- Vista global de solicitudes de borrado pendientes (todas las organizaciones).
+- [x] Vista global de solicitudes de borrado pendientes: `GET /admin/deletion-requests` (SUPER_ADMIN; consulta de solo lectura validada contra BigQuery real) y página `/deletion-requests` con enlace "Solicitudes de borrado" en el sidebar (solo SUPER_ADMIN). Reutiliza los mismos controles de aprobar/rechazar. 4 pruebas nuevas (suite: 60, todas OK).
 - Búsqueda de pantalla vs. exportación: diferencias en TIMESTAMP, decimales y "Activo/Baja".
 - Tipos: declarar `tabla_bigquery` en `services/catalogSchema.ts`.
 

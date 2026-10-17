@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.health import router as health_router
 from app.routes.organizations import router as organizations_router
@@ -52,6 +53,7 @@ app.include_router(organizations_router)
 app.include_router(images_router)
 app.include_router(catalogs_router)
 app.include_router(users_router)
+app.include_router(admin_router)
 
 
 @app.get("/")

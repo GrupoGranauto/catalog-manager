@@ -7,6 +7,7 @@ import {
   Home,
   Library,
   Table2,
+  Trash2,
   Upload,
   Users,
   type LucideIcon,
@@ -50,6 +51,16 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       ],
     },
   ];
+
+  // Vistas globales (entre organizaciones): solo SUPER_ADMIN, como en el backend.
+  if (appUser?.is_super_admin) {
+    sections[0].items.push({
+      label: "Solicitudes de borrado",
+      href: "/deletion-requests",
+      icon: Trash2,
+      active: pathname === "/deletion-requests",
+    });
+  }
 
   if (orgId) {
     const orgBase = `/organizations/${orgId}`;
