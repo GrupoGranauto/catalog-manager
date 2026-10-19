@@ -120,20 +120,26 @@ class FtpConnection(unittest.TestCase):
     def test_subir_una_imagen_usa_la_conexion_segura_y_cierra(self):
         self.set_mode("tls")
 
-        mod.ftp_service.upload_image("/fotos/", "ana.png", b"datos")
+        # Las operaciones exigen una carpeta validada (A-01): ya no aceptan texto crudo.
+        folder = mod.ftp_service.resolve_folder("/public_html/Fotos/Mena/APV/")
+
+        mod.ftp_service.upload_image(folder, "ana.png", b"datos")
 
         steps = [c[1] for c in self.calls]
         self.assertEqual(
             steps,
             ["connect", "auth", "login", "prot_p", "cwd", "storbinary", "quit"],
         )
+        self.assertEqual(self.calls[-3], ("tls", "cwd", "/public_html/Fotos/Mena/APV/"))
         self.assertEqual(self.calls[-2][2:], ("STOR ana.png", b"datos"))
 
     def test_las_demas_operaciones_tambien_pasan_por_connect(self):
         self.set_mode("tls")
 
-        self.assertTrue(mod.ftp_service.file_exists("/fotos/", "a.png"))
-        self.assertEqual(mod.ftp_service.list_directory("/fotos/"), ["a.png", "b.png"])
+        folder = mod.ftp_service.resolve_folder("/public_html/Fotos/Mena/APV/")
+
+        self.assertTrue(mod.ftp_service.file_exists(folder, "a.png"))
+        self.assertEqual(mod.ftp_service.list_directory(folder), ["a.png", "b.png"])
         self.assertEqual(
             [c[1] for c in self.calls].count("prot_p"), 2,
             "cada operacion abre su propia conexion cifrada",

@@ -1,5 +1,4 @@
 import os
-import re
 
 from fastapi import (
     APIRouter,
@@ -12,7 +11,13 @@ from fastapi import (
 
 from app.services.audit_service import audit_service
 from app.services.catalog_service import catalog_service
-from app.services.ftp_service import ftp_service
+from app.services.ftp_service import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    UnsafeFtpFilename,
+    UnsafeFtpPath,
+    UnsafeFtpValue,
+    ftp_service,
+)
 from app.utils.auth import check_org_permission, get_current_user, require_super_admin
 
 EDITOR_ROLES = {"ADMIN", "EDITOR"}
@@ -29,9 +34,7 @@ router = APIRouter(
 @router.get("/ftp-test", dependencies=[Depends(require_super_admin)])
 def ftp_test():
     try:
-        files = ftp_service.list_directory(
-            "/public_html/Fotos/"
-        )
+        files = ftp_service.list_photos_root()
 
         return {
             "status": "ok",
@@ -82,18 +85,11 @@ async def upload_record_image(
             detail="Campo de imagen no valido",
         )
 
-    allowed_extensions = {
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".webp",
-    }
-
     extension = os.path.splitext(
         file.filename or ""
     )[1].lower()
 
-    if extension not in allowed_extensions:
+    if extension not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(
             status_code=400,
             detail="Formato de imagen no permitido",
@@ -131,37 +127,41 @@ async def upload_record_image(
             detail=f"El registro no tiene valor en {name_field}",
         )
 
-    # Limpiar el nombre para que sea seguro como archivo
-    safe_name = re.sub(
-        r"[^A-Za-z0-9_-]",
-        "_",
-        str(image_name).strip(),
-    )
-
-    if not safe_name:
+    # Mismo criterio de nombre que el renombrado (ftp_service.image_filename).
+    try:
+        filename = ftp_service.image_filename(image_name, extension)
+    except UnsafeFtpFilename:
         raise HTTPException(
             status_code=400,
             detail="El nombre de imagen no es valido",
         )
 
-    filename = f"{safe_name}{extension}"
-
     # Usar ruta especifica del catalogo si existe.
     # Si no, usar ruta base de la organizacion.
-    ftp_path = (
+    if not (
         catalog["ruta_imagenes"]
         or organization["ruta_ftp_base"]
-    )
-
-    if not ftp_path:
+    ):
         raise HTTPException(
             status_code=400,
             detail="La organizacion no tiene ruta FTP configurada",
         )
 
+    # La carpeta se confina a la de la organizacion del catalogo.
+    try:
+        folder = ftp_service.resolve_folder(
+            organization["ruta_ftp_base"],
+            catalog["ruta_imagenes"],
+        )
+    except UnsafeFtpPath:
+        raise HTTPException(
+            status_code=400,
+            detail="Ruta de imagen no permitida",
+        )
+
     try:
         ftp_service.upload_image(
-            ftp_path,
+            folder,
             filename,
             content,
         )
@@ -187,11 +187,17 @@ async def upload_record_image(
             "status": "ok",
             "message": "Imagen subida correctamente",
             "filename": filename,
-            "ftp_path": ftp_path,
+            "ftp_path": folder.path,
         }
 
     except HTTPException:
         raise
+
+    except UnsafeFtpValue:
+        raise HTTPException(
+            status_code=400,
+            detail="Nombre de archivo no permitido",
+        )
 
     except Exception as error:
         raise HTTPException(
@@ -256,22 +262,31 @@ def check_record_image_exists(
             "filename": None,
         }
 
-    # Obtener ruta FTP
-    ftp_path = (
+    # Obtener ruta FTP (confinada a la carpeta de la organizacion del catalogo)
+    if not (
         catalog["ruta_imagenes"]
         or organization["ruta_ftp_base"]
-    )
-
-    if not ftp_path:
+    ):
         raise HTTPException(
             status_code=400,
             detail="La organizacion no tiene ruta FTP configurada",
         )
 
     try:
+        folder = ftp_service.resolve_folder(
+            organization["ruta_ftp_base"],
+            catalog["ruta_imagenes"],
+        )
+    except UnsafeFtpPath:
+        raise HTTPException(
+            status_code=400,
+            detail="Ruta de imagen no permitida",
+        )
+
+    try:
         # Validar existencia física en FTP
         exists = ftp_service.file_exists(
-            ftp_path,
+            folder,
             str(filename),
         )
 
@@ -283,8 +298,16 @@ def check_record_image_exists(
                 else "missing"
             ),
             "filename": filename,
-            "ftp_path": ftp_path,
+            "ftp_path": folder.path,
         }
+
+    except UnsafeFtpValue:
+        # El valor guardado en el registro no es un nombre de archivo valido:
+        # no se envia nada al FTP.
+        raise HTTPException(
+            status_code=400,
+            detail="Nombre de archivo no permitido",
+        )
 
     except Exception as error:
         raise HTTPException(

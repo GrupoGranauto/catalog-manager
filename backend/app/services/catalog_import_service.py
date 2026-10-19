@@ -15,6 +15,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
+from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 
 
 def sanitize_field_name(header: str, used_names: set[str]) -> str:
@@ -149,6 +150,14 @@ def cast_value(text: str | None, field_type: str):
     if text is None:
         return None, bq_type
 
+    if field_type == "IMAGEN":
+        # Un campo IMAGEN solo guarda nombres de archivo validos (nunca rutas);
+        # en esta importacion tolerante, un valor no valido queda en NULL.
+        try:
+            return safe_filename(text), bq_type
+        except UnsafeFtpFilename:
+            return None, bq_type
+
     if field_type == "INT64":
         exact = parse_exact_int(text)
 
@@ -185,8 +194,18 @@ def parse_value_strict(text: str, field_type: str):
 
     field_type = field_type.upper()
 
-    if field_type in ("STRING", "IMAGEN"):
+    if field_type == "STRING":
         return text, "STRING"
+
+    if field_type == "IMAGEN":
+        # Un campo IMAGEN solo guarda nombres de archivo validos (nunca rutas).
+        try:
+            return safe_filename(text), "STRING"
+        except UnsafeFtpFilename:
+            raise ValueError(
+                "nombre de archivo no permitido (solo letras, numeros, _ y -, "
+                "con extension .jpg, .jpeg, .png o .webp)"
+            )
 
     if field_type == "INT64":
         exact = parse_exact_int(text)

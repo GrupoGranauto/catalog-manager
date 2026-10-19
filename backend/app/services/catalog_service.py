@@ -7,6 +7,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.utils.cache import cached_metadata, invalidates_metadata
 
 
@@ -20,6 +21,23 @@ ALLOWED_FIELD_TYPES = {
     "TIMESTAMP",
     "IMAGEN",
 }
+
+
+def clean_image_value(field_name: str, value):
+    """Valor permitido para un campo IMAGEN: null (o vacio) o un nombre de archivo
+    valido segun ftp_service.safe_filename. Cualquier otra cosa (rutas, '..',
+    separadores, extensiones no permitidas, tipos que no son texto) -> 400."""
+
+    if value is None or value == "":
+        return None
+
+    try:
+        return safe_filename(value)
+    except UnsafeFtpFilename:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Nombre de archivo no permitido en el campo {field_name}",
+        )
 
 
 class CatalogService:
@@ -641,6 +659,12 @@ class CatalogService:
 
             bq_type = type_map[field_type]
 
+            value = data[field_name]
+
+            # Un campo IMAGEN solo guarda nombres de archivo validos (nunca rutas).
+            if field_type == "IMAGEN":
+                value = clean_image_value(field_name, value)
+
             columns.append(
                 self.validate_identifier(field_name)
             )
@@ -655,7 +679,7 @@ class CatalogService:
                 bigquery.ScalarQueryParameter(
                     parameter_name,
                     bq_type,
-                    data[field_name],
+                    value,
                 )
             )
 
@@ -793,6 +817,10 @@ class CatalogService:
 
             bq_type = type_map[field_type]
 
+            # Un campo IMAGEN solo guarda nombres de archivo validos (nunca rutas).
+            if field_type == "IMAGEN":
+                value = clean_image_value(key, value)
+
             field_name = self.validate_identifier(
                 key
             )
@@ -912,6 +940,9 @@ class CatalogService:
         filename: str,
         user: str = "sistema"
     ):
+        # Ultima barrera: solo se guarda un nombre de archivo valido.
+        filename = clean_image_value(field_name, filename)
+
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
 

@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 
@@ -7,12 +8,43 @@ from app.services.audit_service import audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
 from app.services.catalog_service import catalog_service
-from app.services.ftp_service import ftp_service
+from app.services.ftp_service import (
+    UnsafeFtpFilename,
+    UnsafeFtpPath,
+    UnsafeFtpValue,
+    ftp_service,
+)
 from app.utils.auth import check_org_permission, get_current_user, require_super_admin
 
 ADMIN_ROLES = {"ADMIN"}
 EDITOR_ROLES = {"ADMIN", "EDITOR"}
 ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+
+def validate_image_name_value(catalog: dict, data: dict) -> None:
+    """En catalogos con imagenes, el campo que nombra la imagen se usa para
+    construir nombres de archivo en el FTP. Un valor con forma de ruta ('/',
+    '\\', '..', caracteres de control) se rechaza con 400 antes de guardar nada."""
+
+    name_field = catalog.get("campo_nombre_imagen")
+
+    if not (catalog.get("permite_imagenes") and name_field):
+        return
+
+    for key, value in data.items():
+        if str(key).upper() != str(name_field).upper():
+            continue
+
+        if value is None or value == "":
+            continue
+
+        try:
+            ftp_service.image_stem(value)
+        except UnsafeFtpFilename:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Nombre de archivo no permitido en el campo {key}",
+            )
 
 
 router = APIRouter(
@@ -448,6 +480,11 @@ def create_catalog_record(
     )
     check_org_permission(current_user, organization_id, EDITOR_ROLES)
 
+    # El valor que nombra la imagen alimenta nombres de archivo en el FTP.
+    validate_image_name_value(
+        catalog_service.get_catalog(catalog_id), data
+    )
+
     result = catalog_service.create_record(
         catalog_id=catalog_id,
         data=data,
@@ -512,6 +549,68 @@ def update_catalog_record(
         else None
     )
 
+    # El valor que nombra la imagen alimenta nombres de archivo en el FTP: un
+    # valor con forma de ruta se rechaza antes de escribir nada.
+    validate_image_name_value(catalog, data)
+
+    # Plan de renombrado de fotos. TODO se valida ANTES de tocar BigQuery o el
+    # FTP: un valor malicioso termina en 400 sin ninguna llamada al FTP.
+    rename_plan = []
+    folder = None
+
+    if (
+        name_field
+        and old_name_value
+        and new_name_value
+        and str(old_name_value) != str(new_name_value)
+        and image_fields
+        and (catalog["ruta_imagenes"] or organization["ruta_ftp_base"])
+    ):
+        try:
+            folder = ftp_service.resolve_folder(
+                organization["ruta_ftp_base"],
+                catalog["ruta_imagenes"],
+            )
+        except UnsafeFtpPath:
+            raise HTTPException(
+                status_code=400,
+                detail="Ruta de imagen no permitida",
+            )
+
+        for image_field in image_fields:
+            old_filename = current_record.get(
+                image_field
+            )
+
+            if not old_filename:
+                continue
+
+            try:
+                old_filename = ftp_service.safe_filename(
+                    str(old_filename)
+                )
+            except UnsafeFtpFilename:
+                # Valor guardado que no es un nombre valido: nunca se envia al FTP.
+                continue
+
+            # Misma regla que la subida (ftp_service.image_filename); la
+            # extension sale del nombre actual, ya validado.
+            try:
+                new_filename = ftp_service.image_filename(
+                    new_name_value,
+                    os.path.splitext(old_filename)[1],
+                )
+            except UnsafeFtpFilename:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Nombre de archivo no permitido",
+                )
+
+            if new_filename != old_filename:
+                rename_plan.append(
+                    (image_field, old_filename, new_filename)
+                )
+
     result = catalog_service.update_record(
         catalog_id=catalog_id,
         registro_id=registro_id,
@@ -533,62 +632,33 @@ def update_catalog_record(
                 valor_nuevo=new_value,
             )
 
-    if (
-        name_field
-        and old_name_value
-        and new_name_value
-        and str(old_name_value) != str(new_name_value)
-        and image_fields
-    ):
-        ftp_path = (
-            catalog["ruta_imagenes"]
-            or organization["ruta_ftp_base"]
-        )
+    for image_field, old_filename, new_filename in rename_plan:
+        try:
+            renamed = ftp_service.rename_file(
+                folder,
+                old_filename,
+                new_filename,
+            )
 
-        if ftp_path:
-            for image_field in image_fields:
-                old_filename = current_record.get(
-                    image_field
+            if renamed:
+                catalog_service.update_image_filename(
+                    catalog_id=catalog_id,
+                    registro_id=registro_id,
+                    field_name=image_field,
+                    filename=new_filename,
                 )
 
-                if not old_filename:
-                    continue
+        except FileExistsError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            )
 
-                old_filename = str(old_filename)
-
-                extension = ""
-
-                if "." in old_filename:
-                    extension = (
-                        "."
-                        + old_filename
-                        .rsplit(".", 1)[1]
-                    )
-
-                new_filename = (
-                    f"{new_name_value}{extension}"
-                )
-
-                try:
-                    renamed = ftp_service.rename_file(
-                        ftp_path,
-                        old_filename,
-                        new_filename,
-                    )
-
-                    if renamed:
-                        catalog_service.update_image_filename(
-                            catalog_id=catalog_id,
-                            registro_id=registro_id,
-                            field_name=image_field,
-                            filename=new_filename,
-                        )
-
-                except FileExistsError as error:
-                    raise HTTPException(
-                        status_code=409,
-                        detail=str(error),
-                    )
+        except UnsafeFtpValue:
+            raise HTTPException(
+                status_code=400,
+                detail="Nombre de archivo no permitido",
+            )
 
     return result
 @router.post("")
@@ -807,21 +877,37 @@ def delete_catalog_record(
         registro_id=registro_id,
     )
 
-    ftp_path = (
-        catalog["ruta_imagenes"]
-        or organization["ruta_ftp_base"]
-    )
-
     deleted_images = []
     missing_images = []
+    rejected_images = []
 
-    if ftp_path:
+    if catalog["ruta_imagenes"] or organization["ruta_ftp_base"]:
+        try:
+            folder = ftp_service.resolve_folder(
+                organization["ruta_ftp_base"],
+                catalog["ruta_imagenes"],
+            )
+        except UnsafeFtpPath:
+            folder = None
+
         for image in image_files:
             filename = image["filename"]
 
+            # Lo guardado en el registro nunca se envia al FTP si no es un
+            # nombre valido, ni si la carpeta configurada no es segura.
+            if folder is None:
+                rejected_images.append(image["field_name"])
+                continue
+
+            try:
+                ftp_service.safe_filename(filename)
+            except UnsafeFtpFilename:
+                rejected_images.append(image["field_name"])
+                continue
+
             try:
                 deleted = ftp_service.delete_image(
-                    ftp_path,
+                    folder,
                     filename,
                 )
 
@@ -850,4 +936,5 @@ def delete_catalog_record(
         **result,
         "deleted_images": deleted_images,
         "missing_images": missing_images,
+        "rejected_images": rejected_images,
     }

@@ -1,11 +1,213 @@
+import posixpath
+import re
 import ssl
+from dataclasses import dataclass
 from ftplib import FTP, FTP_TLS
 from io import BytesIO
 
 from app.config import settings
 
 
+# ---------------------------------------------------------------------------
+# Validaciones centrales (A-01). Ninguna operacion FTP puede ejecutarse con un
+# nombre de archivo o una ruta que no hayan pasado por aqui; las validaciones se
+# hacen ANTES de abrir la conexion, asi que un valor malicioso nunca llega al
+# servidor FTP.
+# ---------------------------------------------------------------------------
+
+FTP_PHOTOS_ROOT = "/public_html/Fotos/"
+
+ALLOWED_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+
+# Nombre base: 1-100 caracteres [A-Za-z0-9_-] + extension permitida. No admite
+# puntos en el nombre base (bloquea "x.php.png"), ni separadores, ni espacios.
+_FILENAME_RE = re.compile(
+    r"[A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|webp)",
+    re.ASCII | re.IGNORECASE,
+)
+_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+", re.ASCII)
+_STEM_INVALID_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]", re.ASCII)
+MAX_STEM_LENGTH = 100
+
+MSG_FILENAME = "Nombre de archivo no permitido"
+MSG_PATH = "Ruta de imagen no permitida"
+
+
+class UnsafeFtpValue(ValueError):
+    """Nombre o ruta FTP que no cumple las reglas. Los mensajes son genericos a
+    proposito: no se devuelve el valor recibido ni detalles del servidor."""
+
+
+class UnsafeFtpFilename(UnsafeFtpValue):
+    pass
+
+
+class UnsafeFtpPath(UnsafeFtpValue):
+    pass
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def safe_filename(name) -> str:
+    """Devuelve el nombre tal cual si es un nombre de archivo de imagen valido;
+    si no, lanza UnsafeFtpFilename. Nunca transforma el valor."""
+
+    if not isinstance(name, str) or not _FILENAME_RE.fullmatch(name):
+        raise UnsafeFtpFilename(MSG_FILENAME)
+
+    return name
+
+
+def image_stem(value) -> str:
+    """Parte base (sin extension) de un nombre de imagen a partir de un valor de
+    negocio (p. ej. el campo que nombra la imagen). Es el UNICO criterio que usan
+    la subida y el renombrado.
+
+    - Un valor con forma de ruta ('/', '\\', '..', caracteres de control) se
+      RECHAZA, no se "limpia": nunca se acepta algo que intente indicar un
+      directorio.
+    - El resto se normaliza como siempre: lo que no sea [A-Za-z0-9_-] pasa a '_'.
+    """
+
+    if value is None or isinstance(value, bool):
+        raise UnsafeFtpFilename(MSG_FILENAME)
+
+    text = str(value).strip()
+
+    if (
+        not text
+        or text in (".", "..")
+        or ".." in text
+        or "/" in text
+        or "\\" in text
+        or _has_control_chars(text)
+    ):
+        raise UnsafeFtpFilename(MSG_FILENAME)
+
+    stem = _STEM_INVALID_CHARS_RE.sub("_", text)
+
+    if not 1 <= len(stem) <= MAX_STEM_LENGTH:
+        raise UnsafeFtpFilename(MSG_FILENAME)
+
+    return stem
+
+
+def image_filename(value, extension: str) -> str:
+    """Nombre final de archivo (base + extension) para subir o renombrar."""
+
+    if (
+        not isinstance(extension, str)
+        or extension.lower() not in ALLOWED_IMAGE_EXTENSIONS
+    ):
+        raise UnsafeFtpFilename(MSG_FILENAME)
+
+    return safe_filename(image_stem(value) + extension.lower())
+
+
+def safe_directory(path) -> str:
+    """Normaliza (POSIX) y valida un directorio FTP. Debe ser absoluto, estar
+    dentro de /public_html/Fotos/ y no contener '..' (se rechaza, no se
+    'resuelve'), '\\', caracteres de control ni segmentos fuera de [A-Za-z0-9_-].
+    Devuelve la ruta normalizada con '/' final."""
+
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or "\\" in path
+        or _has_control_chars(path)
+    ):
+        raise UnsafeFtpPath(MSG_PATH)
+
+    if ".." in path.split("/"):
+        raise UnsafeFtpPath(MSG_PATH)
+
+    normalized = posixpath.normpath(path)
+    directory = normalized.rstrip("/") + "/"
+
+    if not directory.startswith(FTP_PHOTOS_ROOT):
+        raise UnsafeFtpPath(MSG_PATH)
+
+    segments = [s for s in directory.split("/") if s]
+
+    if not all(_SEGMENT_RE.fullmatch(s) for s in segments):
+        raise UnsafeFtpPath(MSG_PATH)
+
+    return directory
+
+
+def organization_root(base_path) -> str:
+    """Carpeta raiz de la organizacion: /public_html/Fotos/<carpeta>/, derivada
+    de la ruta FTP base que la organizacion tiene configurada en el servidor."""
+
+    directory = safe_directory(base_path)
+    remainder = directory[len(FTP_PHOTOS_ROOT):].strip("/")
+
+    if not remainder:
+        raise UnsafeFtpPath(MSG_PATH)
+
+    return f"{FTP_PHOTOS_ROOT}{remainder.split('/')[0]}/"
+
+
+@dataclass(frozen=True)
+class OrgFolder:
+    """Directorio FTP ya validado y confinado a la carpeta de UNA organizacion.
+    Es lo unico que aceptan las operaciones de FTPService: no se puede pasar un
+    texto crudo, asi que no se puede olvidar la validacion. Se crea con
+    FTPService.resolve_folder()."""
+
+    root: str
+    path: str
+
+    def __post_init__(self):
+        if (
+            self.root != organization_root(self.path)
+            or safe_directory(self.path) != self.path
+            or not self.path.startswith(self.root)
+        ):
+            raise UnsafeFtpPath(MSG_PATH)
+
+
 class FTPService:
+
+    # --- Validacion expuesta como parte del servicio ---------------------
+
+    safe_filename = staticmethod(safe_filename)
+    image_stem = staticmethod(image_stem)
+    image_filename = staticmethod(image_filename)
+    safe_directory = staticmethod(safe_directory)
+
+    def resolve_folder(
+        self,
+        organization_base_path: str | None,
+        catalog_path: str | None = None,
+    ) -> OrgFolder:
+        """Carpeta efectiva para un catalogo. La organizacion sale SIEMPRE de la
+        ruta base guardada en el servidor (organizaciones.ruta_ftp_base); la
+        ruta propia del catalogo, si existe, debe quedar dentro de esa carpeta."""
+
+        if not organization_base_path:
+            raise UnsafeFtpPath(MSG_PATH)
+
+        root = organization_root(organization_base_path)
+        path = safe_directory(catalog_path or organization_base_path)
+
+        if not path.startswith(root):
+            raise UnsafeFtpPath(MSG_PATH)
+
+        return OrgFolder(root=root, path=path)
+
+    @staticmethod
+    def _folder(folder) -> OrgFolder:
+        if not isinstance(folder, OrgFolder):
+            raise TypeError(
+                "Se requiere una carpeta validada (ftp_service.resolve_folder)"
+            )
+
+        return folder
+
+    # --- Conexion ----------------------------------------------------------
 
     def connect(self):
         """Abre la conexion al FTP.
@@ -50,11 +252,36 @@ class FTPService:
 
         return ftp
 
-    def list_directory(self, path: str):
+    # --- Operaciones -------------------------------------------------------
+    # Todas validan carpeta y nombre ANTES de conectar.
+
+    def list_photos_root(self):
+        """Lista /public_html/Fotos/ (solo diagnostico de SUPER_ADMIN). La ruta
+        es una constante, no viene de ningun cliente."""
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(FTP_PHOTOS_ROOT)
+
+            return [
+                item for item in ftp.nlst()
+                if item not in [".", ".."]
+            ]
+
+        finally:
+            try:
+                ftp.quit()
+            except Exception:
+                ftp.close()
+
+    def list_directory(self, folder: OrgFolder):
+        folder = self._folder(folder)
+
+        ftp = self.connect()
+
+        try:
+            ftp.cwd(folder.path)
 
             return [
                 item for item in ftp.nlst()
@@ -69,13 +296,16 @@ class FTPService:
 
     def file_exists(
         self,
-        path: str,
+        folder: OrgFolder,
         filename: str
     ) -> bool:
+        folder = self._folder(folder)
+        filename = safe_filename(filename)
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(folder.path)
 
             files = ftp.nlst()
 
@@ -89,14 +319,17 @@ class FTPService:
 
     def upload_image(
         self,
-        path: str,
+        folder: OrgFolder,
         filename: str,
         content: bytes
     ):
+        folder = self._folder(folder)
+        filename = safe_filename(filename)
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(folder.path)
 
             file_stream = BytesIO(content)
 
@@ -115,13 +348,16 @@ class FTPService:
 
     def delete_image(
         self,
-        path: str,
+        folder: OrgFolder,
         filename: str
     ):
+        folder = self._folder(folder)
+        filename = safe_filename(filename)
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(folder.path)
 
             if filename in ftp.nlst():
                 ftp.delete(filename)
@@ -137,14 +373,17 @@ class FTPService:
 
     def replace_image(
         self,
-        path: str,
+        folder: OrgFolder,
         filename: str,
         content: bytes
     ):
+        folder = self._folder(folder)
+        filename = safe_filename(filename)
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(folder.path)
 
             if filename in ftp.nlst():
                 ftp.delete(filename)
@@ -166,14 +405,18 @@ class FTPService:
 
     def rename_file(
         self,
-        path: str,
+        folder: OrgFolder,
         old_filename: str,
         new_filename: str
     ):
+        folder = self._folder(folder)
+        old_filename = safe_filename(old_filename)
+        new_filename = safe_filename(new_filename)
+
         ftp = self.connect()
 
         try:
-            ftp.cwd(path)
+            ftp.cwd(folder.path)
 
             files = ftp.nlst()
 

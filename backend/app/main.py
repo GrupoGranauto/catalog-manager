@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.routes.admin import router as admin_router
@@ -9,6 +10,7 @@ from app.routes.organizations import router as organizations_router
 from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
+from app.services.ftp_service import UnsafeFtpValue
 from app.utils.cache import metadata_cache
 
 
@@ -25,6 +27,13 @@ app = FastAPI(
     description="API para el gestor multiempresa de catalogos",
     **docs_kwargs,
 )
+
+
+@app.exception_handler(UnsafeFtpValue)
+async def unsafe_ftp_value_handler(request, error: UnsafeFtpValue):
+    # Red de seguridad: un nombre o ruta FTP no permitido es siempre un 400
+    # generico (sin el valor recibido ni detalles del servidor), nunca un 500.
+    return JSONResponse(status_code=400, content={"detail": str(error)})
 
 
 @app.middleware("http")
