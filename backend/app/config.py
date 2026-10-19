@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     super_admin_emails: str = ""
 
+    # Dominios de correo autorizados a entrar (separados por coma, comparacion
+    # exacta). Si queda vacio nadie entra: la lista es obligatoria.
+    allowed_email_domains: str = "grupogranauto.mx"
+
     # Origenes del frontend permitidos por CORS (separados por coma).
     # Por defecto solo desarrollo local; en produccion se define CORS_ORIGINS.
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -37,6 +41,14 @@ class Settings(BaseSettings):
             origin.strip().rstrip("/")
             for origin in self.cors_origins.split(",")
             if origin.strip()
+        ]
+
+    @property
+    def allowed_email_domains_list(self) -> list[str]:
+        return [
+            domain.strip().lower().lstrip("@")
+            for domain in self.allowed_email_domains.split(",")
+            if domain.strip().lstrip("@")
         ]
 
     @property

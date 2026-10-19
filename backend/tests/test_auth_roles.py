@@ -168,7 +168,8 @@ class FirstLogin(RolesBase):
              "nombre": "nueva@grupo.mx", "activo": True}
         ]
 
-        user = auth_service.get_or_create_user("nueva@grupo.mx", "Laura Pérez")
+        user = auth_service.get_registered_user("nueva@grupo.mx")
+        user = auth_service.complete_pending_name(user, "nueva@grupo.mx", "Laura Pérez")
 
         self.assertEqual(user["usuario_id"], "u9")
         self.assertEqual(user["nombre"], "Laura Pérez")
@@ -182,7 +183,8 @@ class FirstLogin(RolesBase):
             {"usuario_id": "u1", "email": "ana@x.mx", "nombre": "Ana", "activo": True}
         ]
 
-        user = auth_service.get_or_create_user("ana@x.mx", "Otro Nombre")
+        user = auth_service.get_registered_user("ana@x.mx")
+        user = auth_service.complete_pending_name(user, "ana@x.mx", "Otro Nombre")
 
         self.assertEqual(user["nombre"], "Ana")
         self.assertEqual(self.client.writes, [])
@@ -193,15 +195,15 @@ class FirstLogin(RolesBase):
              "nombre": "nueva@grupo.mx", "activo": True}
         ]
 
-        auth_service.get_or_create_user("nueva@grupo.mx", "nueva@grupo.mx")
+        user = auth_service.get_registered_user("nueva@grupo.mx")
+        auth_service.complete_pending_name(user, "nueva@grupo.mx", "nueva@grupo.mx")
 
         self.assertEqual(self.client.writes, [])
 
-    def test_usuario_totalmente_nuevo_se_crea_como_antes(self):
-        user = auth_service.get_or_create_user("otra@x.mx", "Otra Persona")
-
-        self.assertEqual(user["nombre"], "Otra Persona")
-        self.assertEqual(self.client.kinds(), [("INSERT", "usuarios")])
+    def test_usuario_desconocido_ya_no_se_crea_al_iniciar_sesion(self):
+        # A-02: la auto-creacion se eliminó; solo un administrador registra usuarios.
+        self.assertIsNone(auth_service.get_registered_user("otra@x.mx"))
+        self.assertEqual(self.client.writes, [])
 
 
 if __name__ == "__main__":

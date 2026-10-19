@@ -1,24 +1,39 @@
+import re
+
 from fastapi import Depends, Header, HTTPException
 
-from app.services.auth_service import auth_service
+from app.services.auth_service import auth_service, unauthorized
+
+# Un ID token de Firebase mide ~1-2 KB; por encima de esto no se procesa.
+MAX_TOKEN_LENGTH = 4096
+
+# Forma JWT: tres segmentos base64url separados por punto.
+JWT_PATTERN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 
-def get_current_user(authorization: str | None = Header(default=None)) -> dict:
+def extract_bearer_token(authorization: str | None) -> str:
+    """Valida `Authorization: Bearer <token>` antes de cualquier trabajo
+    costoso. Cualquier problema es un 401 generico (nunca incluye el token)."""
+
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail="Falta el token de autenticacion",
-        )
+        raise unauthorized()
 
     token = authorization.removeprefix("Bearer ").strip()
 
-    try:
-        return auth_service.resolve_current_user(token)
-    except ValueError as error:
-        raise HTTPException(
-            status_code=401,
-            detail=f"Token invalido: {error}",
-        )
+    if (
+        not token
+        or len(token) > MAX_TOKEN_LENGTH
+        or not JWT_PATTERN.fullmatch(token)
+    ):
+        raise unauthorized()
+
+    return token
+
+
+def get_current_user(authorization: str | None = Header(default=None)) -> dict:
+    # Los errores de autenticacion (401) y de acceso (403) los lanza
+    # resolve_current_user como HTTPException con mensajes genericos.
+    return auth_service.resolve_current_user(extract_bearer_token(authorization))
 
 
 def require_super_admin(

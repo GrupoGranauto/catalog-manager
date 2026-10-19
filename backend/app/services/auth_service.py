@@ -4,7 +4,10 @@ import re
 import time
 import uuid
 
+import cachecontrol
+import requests
 from fastapi import HTTPException
+from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
@@ -18,52 +21,134 @@ ASSIGNABLE_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
 
 EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
+# Unico proveedor de inicio de sesion aceptado (defensa en profundidad: no se
+# depende de que Firebase Console tenga habilitado solo Google).
+REQUIRED_SIGN_IN_PROVIDER = "google.com"
+
+FIREBASE_ISSUER_PREFIX = "https://securetoken.google.com/"
+
+# Mensajes unicos y genericos: no revelan que control fallo ni datos del usuario.
+MSG_UNAUTHENTICATED = "Token de autenticacion no valido"
+MSG_FORBIDDEN = "No tienes acceso a esta aplicacion"
+MSG_AUTH_UNAVAILABLE = "Servicio de autenticacion no disponible"
+
+# Certificados publicos de Firebase: google-auth los descarga en cada
+# verificacion salvo que la peticion use una sesion con cache HTTP. CacheControl
+# (recomendado por la propia libreria) respeta el max-age que envia Google.
+_certs_request = google_requests.Request(
+    session=cachecontrol.CacheControl(requests.Session())
+)
+
+
+def unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail=MSG_UNAUTHENTICATED,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def forbidden() -> HTTPException:
+    return HTTPException(status_code=403, detail=MSG_FORBIDDEN)
+
+
+def normalize_email(value) -> str | None:
+    """Correo en minusculas y sin espacios, o None si no tiene forma de correo."""
+
+    if not isinstance(value, str):
+        return None
+
+    email = value.strip().lower()
+
+    return email if EMAIL_PATTERN.fullmatch(email) else None
+
 
 class AuthService:
 
     def verify_token(self, token: str) -> dict:
-        return id_token.verify_firebase_token(
-            token,
-            google_requests.Request(),
-            audience=settings.google_cloud_project,
-        )
+        """Verifica el token de Firebase.
 
-    def get_or_create_user(self, email: str, nombre: str) -> dict:
-        email = email.lower()
-
-        query = f"""
-        SELECT usuario_id, email, nombre, activo
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
-        WHERE LOWER(email) = @email
-        LIMIT 1
+        id_token.verify_firebase_token (google-auth) comprueba la firma contra
+        los certificados de Google, la expiracion (exp, e iat) y la audiencia
+        (aud == proyecto de Firebase). NO comprueba el emisor: eso lo hacemos
+        aqui (iss == https://securetoken.google.com/<proyecto>), junto con que
+        exista un sub.
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter("email", "STRING", email),
-            ]
+        try:
+            claims = id_token.verify_firebase_token(
+                token,
+                _certs_request,
+                audience=settings.google_cloud_project,
+            )
+        except google_exceptions.TransportError:
+            raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
+        except (ValueError, google_exceptions.GoogleAuthError):
+            raise unauthorized()
+
+        subject = claims.get("sub")
+
+        if (
+            claims.get("iss")
+            != f"{FIREBASE_ISSUER_PREFIX}{settings.google_cloud_project}"
+            or not isinstance(subject, str)
+            or not subject
+        ):
+            raise unauthorized()
+
+        return dict(claims)
+
+    def validate_identity(self, claims: dict) -> str:
+        """Controles de identidad sobre un token ya verificado. Devuelve el
+        correo normalizado. 401 = el token no es una identidad valida;
+        403 = identidad valida pero de un dominio no autorizado."""
+
+        firebase = claims.get("firebase")
+        provider = (
+            firebase.get("sign_in_provider")
+            if isinstance(firebase, dict)
+            else None
         )
 
-        rows = list(
-            bigquery_service.client.query(
-                query, job_config=job_config
-            ).result()
-        )
+        if provider != REQUIRED_SIGN_IN_PROVIDER:
+            raise unauthorized()
 
-        if rows:
-            user = dict(rows[0].items())
+        if claims.get("email_verified") is not True:
+            raise unauthorized()
 
-            # Usuario pre-registrado por un administrador (su nombre es su
-            # correo): al iniciar sesion por primera vez se completa el nombre.
-            if (
-                nombre
-                and nombre.lower() != email
-                and str(user.get("nombre", "")).strip().lower() == email
-            ):
-                self._update_user_name(user["usuario_id"], nombre)
-                user["nombre"] = nombre
+        email = normalize_email(claims.get("email"))
 
-            return user
+        if email is None:
+            raise unauthorized()
+
+        # Comparacion exacta del dominio completo (nada de sufijos).
+        if email.rpartition("@")[2] not in settings.allowed_email_domains_list:
+            raise forbidden()
+
+        return email
+
+    def get_registered_user(self, email: str) -> dict | None:
+        """Usuario ya registrado (por un administrador) o None. Nunca crea."""
+
+        return self.find_user_by_email(email)
+
+    def complete_pending_name(self, user: dict, email: str, nombre: str) -> dict:
+        # Usuario pre-registrado por un administrador (su nombre es su
+        # correo): al iniciar sesion por primera vez se completa el nombre.
+        if (
+            nombre
+            and nombre.lower() != email
+            and str(user.get("nombre", "")).strip().lower() == email
+        ):
+            self._update_user_name(user["usuario_id"], nombre)
+            user = {**user, "nombre": nombre}
+
+        return user
+
+    def create_super_admin_user(self, email: str, nombre: str) -> dict:
+        """Unica creacion automatica que queda: la fila de un SUPER_ADMIN de la
+        allowlist que aun no existe en `usuarios` (arranque del sistema; el
+        resto de usuarios los registra un administrador)."""
 
         usuario_id = str(uuid.uuid4())
 
@@ -113,7 +198,7 @@ class AuthService:
     def create_pending_user(self, email: str) -> dict:
         """Registra a una persona que aun no ha iniciado sesion, para poder
         asignarle rol antes. Cuando entre con Google se reconoce por su correo
-        (get_or_create_user) y se completa su nombre."""
+        (get_registered_user) y se completa su nombre."""
 
         email = email.strip().lower()
         usuario_id = str(uuid.uuid4())
@@ -173,19 +258,30 @@ class AuthService:
         if hit:
             return copy.deepcopy(cached)
 
+        # Cadena de control (cualquier fallo corta el acceso):
+        # token valido (firma, exp, aud, iss) -> proveedor google.com ->
+        # email_verified -> dominio permitido -> usuario registrado -> activo
+        # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles.
         claims = self.verify_token(token)
+        email = self.validate_identity(claims)
 
-        email = claims.get("email")
-        nombre = claims.get("name", email)
+        name = claims.get("name")
+        nombre = name.strip() if isinstance(name, str) and name.strip() else email
 
-        if not email:
-            raise ValueError("El token no incluye un email")
+        is_super_admin = email in settings.super_admin_emails_list
 
-        is_super_admin = (
-            email.lower() in settings.super_admin_emails_list
-        )
+        user = self.get_registered_user(email)
 
-        user = self.get_or_create_user(email=email, nombre=nombre)
+        if user is None:
+            if not is_super_admin:
+                raise forbidden()
+
+            user = self.create_super_admin_user(email=email, nombre=nombre)
+        elif user.get("activo") is not True:
+            raise forbidden()
+        else:
+            user = self.complete_pending_name(user, email, nombre)
+
         roles = self.get_user_roles(user["usuario_id"])
 
         resolved = {
