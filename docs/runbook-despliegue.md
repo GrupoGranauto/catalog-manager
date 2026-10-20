@@ -5,6 +5,11 @@ BigQuery están en `US`; misma región = menos latencia por consulta).
 
 > Nada de esto se ha ejecutado. Cada paso que crea recursos o cambia permisos se
 > hace solo con aprobación. Los comandos son PowerShell (Windows).
+>
+> **Cuenta de GCP:** todos los comandos `gcloud` de este runbook se ejecutan con
+> `bdccenter@grupogranauto.mx` (sesión activa, o `--account=bdccenter@grupogranauto.mx`).
+> No usar ADC personales ni otras cuentas como alternativa; si falta un permiso,
+> detenerse y reportarlo.
 
 ## 0. Recursos y cambios que se harán
 
@@ -61,9 +66,24 @@ gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:cata
 gcloud run deploy catalog-manager-api --source backend --region us-central1 `
   --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
   --allow-unauthenticated --memory 512Mi --max-instances 3 `
-  --set-env-vars "ENVIRONMENT=production,GOOGLE_CLOUD_PROJECT=base-maestra-gn,CATALOG_MANAGER_DATASET=catalog_manager,FTP_HOST=svgs422.serverneubox.com.mx,FTP_PORT=21,FTP_SECURITY=tls,SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx,CORS_ORIGINS=http://localhost:3000" `
+  --set-env-vars "^@^ENVIRONMENT=production@GOOGLE_CLOUD_PROJECT=base-maestra-gn@CATALOG_MANAGER_DATASET=catalog_manager@FTP_HOST=svgs422.serverneubox.com.mx@FTP_PORT=21@FTP_SECURITY=tls@SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx@ALLOWED_EMAIL_DOMAINS=grupogranauto.mx@CORS_ORIGINS=http://localhost:3000" `
   --set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"
 ```
+El prefijo `^@^` cambia el separador de variables de `,` a `@`, porque
+`ALLOWED_EMAIL_DOMAINS` (y `SUPER_ADMIN_EMAILS`, `CORS_ORIGINS`) pueden llevar
+varios valores separados por coma; con `,` como separador gcloud los partiría.
+
+**`ALLOWED_EMAIL_DOMAINS`** (no es secreto) lista los dominios de **correo** que
+pueden entrar, separados por coma, sin `@` ni `*`. Ejemplo con varios:
+`ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com,mena.com.mx`. Con
+`ENVIRONMENT=production` el servicio **no arranca** si queda vacío o si algún
+valor no es un dominio válido. Un `SUPER_ADMIN_EMAILS` solo entra si su dominio
+también está en esta lista. Para agregar un dominio sin recompilar:
+```powershell
+gcloud run services update catalog-manager-api --region us-central1 --update-env-vars "^@^ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com"
+```
+(Es la lista completa, no un añadido. Y es distinto de los "Dominios autorizados"
+de Firebase, que son dominios **web** del frontend; ver `docs/firebase-auth.md`.)
 `--allow-unauthenticated` solo abre la puerta de red: toda ruta (salvo `/health`
 y `/`) exige el token de Firebase.
 Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
@@ -85,7 +105,8 @@ Anota la URL del frontend.
 gcloud run services update catalog-manager-api --region us-central1 --update-env-vars "CORS_ORIGINS=URL_DEL_FRONTEND"
 ```
 Y en la consola de Firebase (Authentication → Configuración → Dominios
-autorizados) agrega el dominio del frontend. Si luego se usa un dominio propio,
+autorizados) agrega el dominio **web** del frontend (nunca dominios de correo).
+Revisión completa de Firebase Auth en `docs/firebase-auth.md`. Si luego se usa un dominio propio,
 hay que **recompilar el frontend** (la URL del backend se incrusta al compilar) y
 repetir este paso.
 

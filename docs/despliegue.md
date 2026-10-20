@@ -15,6 +15,7 @@ Nada de esto se ejecuta todavía: son las decisiones y requisitos para el Paso 4
 | `CORS_ORIGINS` | no se define (usa `localhost:3000`) | URL(s) exacta(s) del frontend, sin `/` final |
 | `FTP_HOST`, `FTP_PORT`, `FTP_USER`, `FTP_PASSWORD` | `.env` | Secret Manager |
 | `SUPER_ADMIN_EMAILS` | `.env` | variable del servicio |
+| `ALLOWED_EMAIL_DOMAINS` | `.env` (por defecto `grupogranauto.mx`) | variable del servicio (no es secreto); dominios de correo separados por coma, obligatoria: vacía impide arrancar |
 
 ### Frontend
 Todas son `NEXT_PUBLIC_*` (públicas por diseño): `NEXT_PUBLIC_API_URL` (URL del
