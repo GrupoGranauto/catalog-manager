@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.services.audit_service import audit_service
 from app.services.auth_service import auth_service
+from app.services.bq_policy import MAX_AUDIT_LIMIT
 from app.utils.auth import get_current_user, require_super_admin
 
 
@@ -47,6 +48,13 @@ def assign_organization_role(
 
 @router.get("/organizations/{organization_id}/audit")
 def get_organization_audit(organization_id: str, limit: int = 100):
+    # A-09: sin tope, `limit` permitia pedir cualquier cantidad de eventos.
+    if not 1 <= limit <= MAX_AUDIT_LIMIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"limit debe ser un entero entre 1 y {MAX_AUDIT_LIMIT}",
+        )
+
     events = audit_service.list_events(
         organization_id=organization_id, limit=limit
     )

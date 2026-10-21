@@ -12,7 +12,9 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from app.services import bq_policy
 from app.services.bigquery_service import bigquery_service
+from app.services.bq_policy import build_job_config
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
@@ -97,6 +99,103 @@ def key_part(value, field_type: str) -> str:
             pass
 
     return str(value).strip().lower()
+
+
+def lookup_existing_keys(
+    *,
+    catalog: dict,
+    table_ref: str,
+    fields: list[dict],
+    field_names: list[str],
+    key_indexes: list[int],
+    valid_rows: list,
+) -> dict[tuple, str]:
+    """registro_id existente por clave, SOLO para las claves presentes en el archivo.
+
+    Antes: `SELECT registro_id, claves FROM tabla` y todo el resultado a un dict en memoria
+    (un millon de filas para importar cincuenta). Ahora:
+
+    1. se toman las claves distintas del archivo (las repetidas dentro del archivo se detectan
+       despues, en memoria, sin consultas);
+    2. se consultan por LOTES de DUPLICATE_BATCH_SIZE claves con `col IN UNNEST(@parametro)`
+       por cada columna clave (parametros tipados; nada se concatena al SQL);
+    3. la consulta devuelve un SUPERCONJUNTO (con claves compuestas, el producto de los
+       valores del lote) y aqui se vuelve a aplicar exactamente key_part() sobre cada fila: el
+       resultado es el mismo de siempre, pero solo pasan por memoria las filas candidatas.
+
+    Para texto se compara LOWER(TRIM(col)) con el valor normalizado por key_part; para numeros,
+    fechas y Si/No, igualdad tipada (1.50 = 1.5).
+    """
+
+    wanted: dict[tuple, list] = {}
+
+    for _, parsed in valid_rows:
+        if any(parsed[i][0] is None for i in key_indexes):
+            continue
+
+        key = tuple(key_part(parsed[i][0], fields[i]["tipo"]) for i in key_indexes)
+        wanted.setdefault(key, [parsed[i] for i in key_indexes])
+
+    existing: dict[tuple, str] = {}
+
+    if not wanted:
+        return existing
+
+    key_columns = [catalog_service.validate_identifier(field_names[i]) for i in key_indexes]
+    entries = list(wanted.items())
+    batch_size = bq_policy.DUPLICATE_BATCH_SIZE
+
+    for start in range(0, len(entries), batch_size):
+        batch = entries[start:start + batch_size]
+        params = []
+        conditions = []
+
+        for position, (column_name, index) in enumerate(zip(key_columns, key_indexes)):
+            bq_type = batch[0][1][position][1]
+            name = f"k{position}"
+
+            if bq_type == "STRING":
+                values = sorted({key[position] for key, _ in batch})
+                conditions.append(f"LOWER(TRIM(CAST(`{column_name}` AS STRING))) IN UNNEST(@{name})")
+            else:
+                seen, values = set(), []
+
+                for key, typed in batch:
+                    typed_value = typed[position][0]
+
+                    if key[position] not in seen:
+                        seen.add(key[position])
+                        values.append(typed_value)
+
+                conditions.append(f"`{column_name}` IN UNNEST(@{name})")
+
+            params.append(bigquery.ArrayQueryParameter(name, bq_type, values))
+
+        sql = (
+            f"SELECT registro_id, {', '.join(key_columns)} "
+            f"FROM `{table_ref}` "
+            f"WHERE {' AND '.join(conditions)}"
+        )
+
+        config = build_job_config(
+            bq_policy.OP_DUPLICATES,
+            query_parameters=params,
+            organization_id=catalog.get("organizacion_id"),
+            catalog_id=catalog.get("catalogo_id"),
+        )
+
+        for row in bigquery_service.client.query(sql, job_config=config).result():
+            parts = [row[c] for c in key_columns]
+
+            if any(p is None for p in parts):
+                continue
+
+            key = tuple(key_part(p, fields[i]["tipo"]) for p, i in zip(parts, key_indexes))
+
+            if key in wanted:
+                existing.setdefault(key, row["registro_id"])
+
+    return existing
 
 
 def parse_file(filename: str, content: bytes):
@@ -522,26 +621,16 @@ class CatalogImportService:
         existing_keys: dict[tuple, str] = {}
 
         if key_indexes:
-            key_columns = [field_names[i] for i in key_indexes]
-
-            existing_rows = bigquery_service.client.query(
-                f"SELECT registro_id, {', '.join(key_columns)} "
-                f"FROM `{project}.{dataset}.{table}`"
-            ).result()
-
-            for existing in existing_rows:
-                parts = [existing[c] for c in key_columns]
-
-                if any(p is None for p in parts):
-                    continue
-
-                existing_keys.setdefault(
-                    tuple(
-                        key_part(p, fields[i]["tipo"])
-                        for p, i in zip(parts, key_indexes)
-                    ),
-                    existing["registro_id"],
-                )
+            # A-09: ya no se lee la tabla completa. Solo se consultan las claves que trae el
+            # archivo, por lotes (ver lookup_existing_keys).
+            existing_keys = lookup_existing_keys(
+                catalog=catalog,
+                table_ref=f"{project}.{dataset}.{table}",
+                fields=fields,
+                field_names=field_names,
+                key_indexes=key_indexes,
+                valid_rows=valid_rows,
+            )
 
         insert_rows = []
         update_rows = []
@@ -632,7 +721,10 @@ class CatalogImportService:
             try:
                 bigquery_service.client.query(
                     "\n".join(statements),
-                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                    job_config=build_job_config(
+                        bq_policy.OP_IMPORT_UPDATE, query_parameters=params, kind="dml",
+                        organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id"),
+                    ),
                 ).result()
                 updated += len(chunk)
 
@@ -687,7 +779,10 @@ class CatalogImportService:
             try:
                 bigquery_service.client.query(
                     insert_query,
-                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                    job_config=build_job_config(
+                        bq_policy.OP_IMPORT_INSERT, query_parameters=params, kind="dml",
+                        organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id"),
+                    ),
                 ).result()
                 inserted += len(chunk)
 
@@ -912,7 +1007,10 @@ class CatalogImportService:
             {", ".join(value_tuples)}
             """
 
-            job_config = bigquery.QueryJobConfig(query_parameters=params)
+            job_config = build_job_config(
+                bq_policy.OP_IMPORT_INSERT, query_parameters=params, kind="dml",
+                organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id"),
+            )
 
             try:
                 bigquery_service.client.query(

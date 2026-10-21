@@ -9,7 +9,8 @@ from starlette.concurrency import run_in_threadpool
 from app.services.audit_service import audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
-from app.services.catalog_service import UnmanagedTableError, catalog_service
+from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
+from app.services.catalog_service import ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
     UnsafeFtpPath,
@@ -26,6 +27,39 @@ ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
 # Leer/procesar archivos tabulares cuesta CPU y memoria: se limita cuantos a la vez.
 MAX_CONCURRENT_IMPORTS = 3
 _import_slots = asyncio.Semaphore(MAX_CONCURRENT_IMPORTS)
+
+
+def parse_filters_param(raw: str | None) -> list:
+    """`filters` llega como JSON en la URL (GET): se acota su tamano y su forma antes de usarlo."""
+
+    if not raw:
+        return []
+
+    if len(raw) > MAX_FILTERS_PARAM_LENGTH:
+        raise HTTPException(status_code=400, detail="Los filtros son demasiado grandes")
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Los filtros no son validos")
+
+    if not isinstance(parsed, list):
+        raise HTTPException(status_code=400, detail="Los filtros no son validos")
+
+    return parsed
+
+
+def audit_query_rejection(current_user, organization_id, catalog_id, operation, reason="QueryBudgetExceeded"):
+    """Constancia (metadatos minimos, sin SQL ni filas) de una consulta rechazada por limite."""
+
+    audit_service.log(
+        usuario_id=current_user["usuario_id"],
+        accion="QUERY_REJECTED_LIMIT",
+        organizacion_id=organization_id,
+        catalogo_id=catalog_id,
+        campo=operation,
+        valor_nuevo=reason,
+    )
 
 
 def parse_json_form(name: str, raw: str | None, expected: type):
@@ -373,6 +407,10 @@ def reject_catalog_deletion(
 @router.get("/{catalog_id}/records")
 def get_catalog_records(
     catalog_id: str,
+    limit: int | None = None,
+    offset: int = 0,
+    search: str | None = None,
+    filters: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     organization_id = catalog_service.get_catalog_organization_id(
@@ -380,14 +418,40 @@ def get_catalog_records(
     )
     check_org_permission(current_user, organization_id, ANY_ROLES)
 
-    records = catalog_service.get_records(
+    parsed_filters = parse_filters_param(filters)
+
+    try:
+        return catalog_service.list_records_page(
+            catalog_id,
+            limit=limit,
+            offset=offset,
+            search=search,
+            filters=parsed_filters,
+        )
+    except QueryBudgetExceeded:
+        audit_query_rejection(current_user, organization_id, catalog_id, "list-records")
+        raise
+
+
+@router.get("/{catalog_id}/records/distinct")
+def get_catalog_distinct_values(
+    catalog_id: str,
+    field: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Valores distintos (con conteo) de una columna, para el filtro de cabecera. Debe ir
+    ANTES de /records/{registro_id}."""
+
+    organization_id = catalog_service.get_catalog_organization_id(
         catalog_id
     )
+    check_org_permission(current_user, organization_id, ANY_ROLES)
 
-    return {
-        "total": len(records),
-        "data": records,
-    }
+    try:
+        return catalog_service.get_distinct_values(catalog_id, field)
+    except QueryBudgetExceeded:
+        audit_query_rejection(current_user, organization_id, catalog_id, "distinct-values")
+        raise
 
 
 @router.get("/{catalog_id}/export")
@@ -412,18 +476,8 @@ def export_catalog_records(
     )
 
     fields = catalog_service.get_catalog_fields(catalog_id)
-    all_fields = fields
 
-    parsed_filters = []
-
-    if filters:
-        try:
-            parsed_filters = json.loads(filters)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=400, detail="Los filtros no son validos")
-
-        if not isinstance(parsed_filters, list):
-            raise HTTPException(status_code=400, detail="Los filtros no son validos")
+    parsed_filters = parse_filters_param(filters)
 
     if columns:
         requested = {c.strip().upper() for c in columns.split(",") if c.strip()}
@@ -445,20 +499,24 @@ def export_catalog_records(
                 detail="Elige al menos una columna para exportar",
             )
 
-    # get_records devuelve lo mas reciente primero; el archivo va en orden de creacion.
-    records = list(reversed(catalog_service.get_records(catalog_id)))
-
     search_term = (search or "").strip()
 
-    if parsed_filters:
-        records = catalog_export_service.apply_filters(
-            records, all_fields, parsed_filters
+    # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
+    # pantalla) y la consulta pide como maximo MAX_EXPORT_ROWS + 1 filas: si no caben, se
+    # rechaza (400) sin haber descargado la tabla. El archivo va en orden de creacion.
+    try:
+        records = catalog_service.export_records(
+            catalog_id,
+            search=search_term,
+            filters=parsed_filters,
+            column_count=len(fields),
         )
-
-    if search_term:
-        records = catalog_export_service.apply_search(
-            records, all_fields, search_term
+    except (QueryBudgetExceeded, ExportTooLarge) as rejection:
+        audit_query_rejection(
+            current_user, catalog["organizacion_id"], catalog_id, "export-records",
+            reason=type(rejection).__name__,
         )
+        raise
 
     if (parsed_filters or search_term) and not records:
         raise HTTPException(
@@ -484,7 +542,7 @@ def export_catalog_records(
             f"{len(records)} registros, {len(fields)} columnas ({format})"
             + (f"; filtros: {json.dumps(parsed_filters, ensure_ascii=False)}" if parsed_filters else "")
             + (f"; busqueda: {search_term}" if search_term else "")
-        ),
+        )[:500],
     )
 
     return Response(

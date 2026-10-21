@@ -36,32 +36,9 @@ export function isFilterActive(filter: ColumnFilter): boolean {
   );
 }
 
-// Texto canónico de una celda. Debe coincidir con cell_key() de
-// backend/app/services/catalog_export_service.py: es lo que se compara contra
-// los valores elegidos, tanto en pantalla como al exportar.
-export function cellKey(raw: unknown, tipo: string): string {
-  if (raw === null || raw === undefined || raw === "") {
-    return "";
-  }
-
-  if (typeof raw === "boolean") {
-    return raw ? "true" : "false";
-  }
-
-  const upper = tipo.toUpperCase();
-
-  if (DATE_TYPES.includes(upper)) {
-    return String(raw).slice(0, 10);
-  }
-
-  if (NUMBER_TYPES.includes(upper)) {
-    const number = Number(raw);
-
-    return Number.isNaN(number) ? String(raw) : String(number);
-  }
-
-  return String(raw);
-}
+// Máximo de valores elegibles por filtro de columna (MAX_FILTER_VALUES del
+// backend). Más allá, el servidor responde 400: hay que usar el filtro de texto.
+export const MAX_FILTER_VALUES = 200;
 
 export function keyLabel(key: string, tipo: string): string {
   if (key === "") {
@@ -75,23 +52,18 @@ export function keyLabel(key: string, tipo: string): string {
   return key;
 }
 
-export function distinctValues(
-  records: Record<string, unknown>[],
-  field: string,
+// Valores distintos que devuelve el servidor (GET .../records/distinct), listos
+// para mostrarse: vacíos al final, números por valor y texto en orden natural.
+// El servidor calcula la clave de cada celda (cell_key); el cliente ya no ve
+// toda la tabla.
+export function toDistinctValues(
+  values: { key: string; count: number }[],
   tipo: string
 ): DistinctValue[] {
-  const counts = new Map<string, number>();
-
-  for (const record of records) {
-    const key = cellKey(record[field], tipo);
-
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-
   const numeric = NUMBER_TYPES.includes(tipo.toUpperCase());
 
-  return Array.from(counts.entries())
-    .map(([key, count]) => ({ key, label: keyLabel(key, tipo), count }))
+  return values
+    .map(({ key, count }) => ({ key, label: keyLabel(key, tipo), count }))
     .sort((a, b) => {
       if (a.key === "") return 1;
       if (b.key === "") return -1;
@@ -104,79 +76,8 @@ export function distinctValues(
     });
 }
 
-// Misma semántica que CatalogExportService.apply_filters del backend:
-// fechas por día calendario (ambos extremos incluidos), números por rango,
-// Sí/No exacto, texto "contiene" sin distinguir mayúsculas, lista de valores
-// elegidos, y una celda vacía nunca cumple un rango/“contiene” activo.
-export function applyColumnFilters(
-  records: Record<string, unknown>[],
-  columns: FilterableColumn[],
-  filters: ColumnFilter[]
-): Record<string, unknown>[] {
-  const active = filters.filter(isFilterActive);
-
-  if (active.length === 0) {
-    return records;
-  }
-
-  return records.filter((record) =>
-    active.every((filter) => {
-      const column = columns.find((c) => c.nombre_campo === filter.field);
-
-      if (!column) {
-        return true;
-      }
-
-      const raw = record[filter.field];
-      const tipo = column.tipo.toUpperCase();
-
-      if (filter.values !== undefined) {
-        if (!filter.values.includes(cellKey(raw, tipo))) {
-          return false;
-        }
-      }
-
-      const hasBounds = Boolean(
-        filter.from || filter.to || filter.min || filter.max || filter.value
-      );
-
-      if (!hasBounds) {
-        return true;
-      }
-
-      if (raw === null || raw === undefined || raw === "") {
-        return false;
-      }
-
-      if (DATE_TYPES.includes(tipo)) {
-        const day = String(raw).slice(0, 10);
-
-        if (filter.from && day < filter.from) return false;
-        if (filter.to && day > filter.to) return false;
-
-        return true;
-      }
-
-      if (NUMBER_TYPES.includes(tipo)) {
-        const number = Number(raw);
-
-        if (Number.isNaN(number)) return false;
-        if (filter.min && number < Number(filter.min)) return false;
-        if (filter.max && number > Number(filter.max)) return false;
-
-        return true;
-      }
-
-      if (tipo === "BOOL") {
-        return true;
-      }
-
-      if (!filter.value) return true;
-
-      return String(raw).toLowerCase().includes(filter.value.toLowerCase());
-    })
-  );
-}
+// La búsqueda y los filtros ya NO se aplican aquí: se envían al servidor, que
+// los ejecuta en BigQuery antes de paginar (ver RecordsTable).
 
 export function describeFilter(
   filter: ColumnFilter,

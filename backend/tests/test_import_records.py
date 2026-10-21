@@ -53,13 +53,21 @@ class FakeClient:
 
         if job_config is not None:
             try:
-                params = {p.name: p.value for p in job_config.query_parameters}
+                # A-09: la busqueda de duplicados envia parametros de ARREGLO (.values).
+                params = {
+                    p.name: p.values if hasattr(p, "values") else p.value
+                    for p in job_config.query_parameters
+                }
             except ValueError:
                 # Leer los parametros ya tipados reconvierte DATETIME con un
                 # formato estricto que el servicio real no aplica; en ese caso
                 # se toman los valores tal como se enviarian (texto).
                 params = {
-                    p["name"]: p["parameterValue"]["value"]
+                    p["name"]: (
+                        [v["value"] for v in p["parameterValue"]["arrayValues"]]
+                        if "arrayValues" in p["parameterValue"]
+                        else p["parameterValue"]["value"]
+                    )
                     for p in job_config.to_api_repr()["query"]["queryParameters"]
                 }
 

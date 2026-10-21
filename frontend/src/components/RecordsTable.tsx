@@ -2,7 +2,7 @@
 
 import { Pencil, SearchX } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
@@ -19,26 +19,42 @@ import {
   thStickyClass,
   trClass,
 } from "@/components/ui/table";
-import {
-  applyColumnFilters,
-  isFilterActive,
-  type ColumnFilter,
-} from "@/lib/columnFilters";
+import { authFetch } from "@/lib/authFetch";
+import { isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
 import type { CatalogField } from "@/services/catalogSchema";
+import type { RecordsResponse } from "@/services/records";
 
 interface RecordsTableProps {
   organizationId: string;
   catalogId: string;
   fields: CatalogField[];
-  records: Record<string, unknown>[];
+  // Primera página (sin búsqueda ni filtros) que ya trae el servidor al cargar.
+  initialRecords: Record<string, unknown>[];
+  initialTotal: number;
+  pageSize: number;
   hasEstadoFields: boolean;
 }
 
-// Registros por página. La paginación es solo de presentación: la lista
-// completa ya está cargada y búsqueda/filtros se aplican antes de paginar.
-const PAGE_SIZE = 50;
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+const SEARCH_DEBOUNCE_MS = 350;
 
 const formatCount = (value: number) => value.toLocaleString("es-MX");
+
+// Devuelve `value` una vez que deja de cambiar durante `delay` ms: la búsqueda
+// no lanza una consulta a BigQuery por cada tecla.
+function useDebouncedValue<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+
+  return debounced;
+}
 
 function CellValue({
   field,
@@ -74,7 +90,9 @@ export default function RecordsTable({
   organizationId,
   catalogId,
   fields,
-  records,
+  initialRecords,
+  initialTotal,
+  pageSize,
   hasEstadoFields,
 }: RecordsTableProps) {
   const { search, setSearch, filters, setFilters } = useRecordsView();
@@ -86,45 +104,140 @@ export default function RecordsTable({
     setFilters(next ? [...rest, next] : rest);
   }
 
-  const activeFilterCount = filters.filter(isFilterActive).length;
-  const hasView = Boolean(search.trim()) || activeFilterCount > 0;
+  const activeFilters = useMemo(
+    () => filters.filter(isFilterActive),
+    [filters]
+  );
+  const activeFilterCount = activeFilters.length;
 
-  const filteredRecords = useMemo(() => {
-    const term = search.trim().toLowerCase();
+  // A-09: búsqueda, filtros y paginación los ejecuta el servidor (BigQuery). La
+  // búsqueda se envía una vez que el usuario deja de escribir.
+  const debouncedSearch = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
+  const hasView = Boolean(debouncedSearch) || activeFilterCount > 0;
 
-    const byFilters = applyColumnFilters(records, fields, filters);
+  // La página pedida solo vale para la búsqueda y los filtros con los que se
+  // eligió: si cambian, se vuelve a la página 1.
+  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}`;
+  const defaultViewKey = `\u0000${JSON.stringify([])}`;
+  const [pageState, setPageState] = useState({ page: 1, key: viewKey });
+  const currentPage = pageState.key === viewKey ? pageState.page : 1;
 
-    if (!term) {
-      return byFilters;
+  const [view, setView] = useState({
+    records: initialRecords,
+    total: initialTotal,
+    totalUnfiltered: initialTotal,
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Los datos iniciales del servidor valen mientras no se cambie de vista. Tras
+  // editar o borrar (router.refresh()) llegan datos nuevos: si se sigue en la
+  // vista inicial se usan; si no, se vuelve a pedir la vista actual.
+  const usingInitial = useRef(true);
+  const firstRender = useRef(true);
+  const [refreshToken, setRefreshToken] = useState(0);
+
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+
+      return;
     }
 
-    return byFilters.filter((record) =>
-      fields.some((field) => {
-        const value = record[field.nombre_campo];
+    if (usingInitial.current) {
+      setView({
+        records: initialRecords,
+        total: initialTotal,
+        totalUnfiltered: initialTotal,
+      });
+    } else {
+      setRefreshToken((token) => token + 1);
+    }
+  }, [initialRecords, initialTotal]);
 
-        if (value === null || value === undefined) {
-          return false;
+  useEffect(() => {
+    if (
+      usingInitial.current &&
+      currentPage === 1 &&
+      viewKey === defaultViewKey
+    ) {
+      return;
+    }
+
+    usingInitial.current = false;
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      limit: String(pageSize),
+      offset: String((currentPage - 1) * pageSize),
+    });
+
+    if (debouncedSearch) {
+      params.set("search", debouncedSearch);
+    }
+
+    if (activeFilters.length > 0) {
+      params.set("filters", JSON.stringify(activeFilters));
+    }
+
+    setLoading(true);
+    setError(null);
+
+    authFetch(
+      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records?${params.toString()}`,
+      { signal: controller.signal }
+    )
+      .then(async (response) => {
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+
+          throw new Error(
+            body.detail || "No se pudieron cargar los registros"
+          );
         }
 
-        return String(value).toLowerCase().includes(term);
+        return (await response.json()) as RecordsResponse;
       })
-    );
-  }, [records, fields, search, filters]);
+      .then((result) => {
+        const pages = Math.max(1, Math.ceil(result.total / pageSize));
 
-  // Paginación en el cliente. La página guardada solo vale para la búsqueda y
-  // los filtros con los que se eligió: si cambian, se vuelve a la página 1.
-  // Y si la página queda fuera de rango (p. ej. al borrar registros), se ajusta.
-  const viewKey = `${search}\u0000${JSON.stringify(filters)}`;
-  const [pageState, setPageState] = useState({ page: 1, key: viewKey });
+        // Si la página quedó fuera de rango (p. ej. al borrar el último registro
+        // de la última página), se pide la última que sí existe.
+        if (result.data.length === 0 && result.total > 0 && currentPage > pages) {
+          setPageState({ page: pages, key: viewKey });
 
-  const requestedPage = pageState.key === viewKey ? pageState.page : 1;
-  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
-  const currentPage = Math.min(requestedPage, totalPages);
+          return;
+        }
 
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const pageRecords = filteredRecords.slice(start, start + PAGE_SIZE);
+        setView({
+          records: result.data,
+          total: result.total,
+          totalUnfiltered: result.total_unfiltered,
+        });
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
 
-  const firstShown = filteredRecords.length === 0 ? 0 : start + 1;
+        setError(
+          err instanceof Error ? err.message : "Ocurrió un error inesperado"
+        );
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+    // activeFilters y debouncedSearch ya están representados por viewKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogId, pageSize, currentPage, viewKey, refreshToken]);
+
+  const totalPages = Math.max(1, Math.ceil(view.total / pageSize));
+
+  const start = (currentPage - 1) * pageSize;
+  const pageRecords = view.records;
+
+  const firstShown = view.total === 0 ? 0 : start + 1;
   const lastShown = start + pageRecords.length;
 
   function goToPage(page: number) {
@@ -154,7 +267,22 @@ export default function RecordsTable({
         )}
       </div>
 
-      <div ref={scrollRef} className="max-h-[65vh] overflow-auto">
+      {error && (
+        <p
+          role="alert"
+          className="border-b border-line bg-danger-soft px-4 py-2 text-sm text-danger"
+        >
+          {error}
+        </p>
+      )}
+
+      <div
+        ref={scrollRef}
+        aria-busy={loading}
+        className={`max-h-[65vh] overflow-auto transition-opacity ${
+          loading ? "opacity-60" : ""
+        }`}
+      >
         <table className={tableClass}>
           <thead>
             <tr>
@@ -165,7 +293,7 @@ export default function RecordsTable({
                   {field.tipo.toUpperCase() !== "IMAGEN" && (
                     <ColumnHeaderFilter
                       column={field}
-                      records={records}
+                      catalogId={catalogId}
                       filter={filters.find(
                         (f) => f.field === field.nombre_campo
                       )}
@@ -180,7 +308,7 @@ export default function RecordsTable({
           </thead>
 
           <tbody className={tbodyClass}>
-            {filteredRecords.length === 0 && (
+            {pageRecords.length === 0 && !loading && (
               <tr>
                 <td colSpan={fields.length + 1} className="px-4 py-12">
                   <div className="flex flex-col items-center text-center">
@@ -265,9 +393,10 @@ export default function RecordsTable({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
         <p className="text-sm text-muted" aria-live="polite">
-          {filteredRecords.length === 0 ? (
+          {view.total === 0 ? (
             <>
-              0 registros coinciden · {formatCount(records.length)} en total
+              0 registros coinciden · {formatCount(view.totalUnfiltered)} en
+              total
             </>
           ) : hasView ? (
             <>
@@ -275,8 +404,8 @@ export default function RecordsTable({
               <strong className="font-semibold text-ink">
                 {formatCount(firstShown)}–{formatCount(lastShown)}
               </strong>{" "}
-              de {formatCount(filteredRecords.length)} registros filtrados ·{" "}
-              {formatCount(records.length)} en total
+              de {formatCount(view.total)} registros filtrados ·{" "}
+              {formatCount(view.totalUnfiltered)} en total
             </>
           ) : (
             <>
@@ -284,7 +413,7 @@ export default function RecordsTable({
               <strong className="font-semibold text-ink">
                 {formatCount(firstShown)}–{formatCount(lastShown)}
               </strong>{" "}
-              de {formatCount(records.length)} registros
+              de {formatCount(view.total)} registros
             </>
           )}
         </p>

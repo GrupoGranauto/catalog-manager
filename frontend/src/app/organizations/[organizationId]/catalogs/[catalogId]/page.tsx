@@ -12,6 +12,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 
+import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getRecords, type RecordsResponse } from "@/services/records";
 import { isRedirectError } from "@/services/api";
@@ -34,7 +35,7 @@ export default async function CatalogPage({
   // error del esquema sigue yendo directo a error.tsx.
   const [schemaResponse, recordsResult] = await Promise.all([
     getCatalogSchema(catalogId),
-    getRecords(catalogId).then(
+    getRecords(catalogId, { limit: RECORDS_PAGE_SIZE }).then(
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null as RecordsResponse | null, error })
     ),
@@ -100,7 +101,8 @@ export default async function CatalogPage({
                         className="h-3.5 w-3.5"
                         aria-hidden="true"
                       />
-                      {recordsResponse.total.toLocaleString("es-MX")} registros
+                      {recordsResponse.total_unfiltered.toLocaleString("es-MX")}{" "}
+                      registros
                     </span>
                   )}
                 </span>
@@ -174,7 +176,7 @@ export default async function CatalogPage({
                 <CreateTableButton catalogId={catalogId} tableExists={false} />
               }
             />
-          ) : recordsResponse && recordsResponse.total === 0 ? (
+          ) : recordsResponse && recordsResponse.total_unfiltered === 0 ? (
             <EmptyState
               icon={TableProperties}
               title="Este catálogo todavía no tiene registros."
@@ -194,7 +196,9 @@ export default async function CatalogPage({
               organizationId={organizationId}
               catalogId={catalogId}
               fields={fields}
-              records={recordsResponse.data}
+              initialRecords={recordsResponse.data}
+              initialTotal={recordsResponse.total}
+              pageSize={RECORDS_PAGE_SIZE}
               hasEstadoFields={hasEstadoFields}
             />
           ) : null}

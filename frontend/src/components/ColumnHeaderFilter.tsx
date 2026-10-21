@@ -4,21 +4,28 @@ import { Filter } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { authFetch } from "@/lib/authFetch";
 import {
   DATE_TYPES,
+  MAX_FILTER_VALUES,
   NUMBER_TYPES,
-  distinctValues,
   isFilterActive,
+  toDistinctValues,
   type ColumnFilter,
+  type DistinctValue,
   type FilterableColumn,
 } from "@/lib/columnFilters";
+import type { DistinctValuesResponse } from "@/services/records";
 
 interface ColumnHeaderFilterProps {
   column: FilterableColumn;
-  records: Record<string, unknown>[];
+  catalogId: string;
   filter: ColumnFilter | undefined;
   onApply: (filter: ColumnFilter | null) => void;
 }
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 const POPOVER_WIDTH = 288;
 const MAX_VISIBLE_VALUES = 300;
@@ -28,7 +35,7 @@ const smallInput =
 
 export default function ColumnHeaderFilter({
   column,
-  records,
+  catalogId,
   filter,
   onApply,
 }: ColumnHeaderFilterProps) {
@@ -82,7 +89,7 @@ export default function ColumnHeaderFilter({
         createPortal(
           <FilterPopover
             column={column}
-            records={records}
+            catalogId={catalogId}
             filter={filter}
             position={position}
             onClose={() => setOpen(false)}
@@ -99,7 +106,7 @@ export default function ColumnHeaderFilter({
 
 interface FilterPopoverProps {
   column: FilterableColumn;
-  records: Record<string, unknown>[];
+  catalogId: string;
   filter: ColumnFilter | undefined;
   position: { top: number; left: number };
   onClose: () => void;
@@ -108,7 +115,7 @@ interface FilterPopoverProps {
 
 function FilterPopover({
   column,
-  records,
+  catalogId,
   filter,
   position,
   onClose,
@@ -121,19 +128,68 @@ function FilterPopover({
 
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const options = useMemo(
-    () => distinctValues(records, column.nombre_campo, tipo),
-    [records, column.nombre_campo, tipo]
-  );
+  // Los valores distintos los calcula el servidor (A-09): el navegador ya no
+  // tiene toda la tabla. `options === null` mientras se cargan.
+  const [options, setOptions] = useState<DistinctValue[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    authFetch(
+      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records/distinct?field=${encodeURIComponent(column.nombre_campo)}`
+    )
+      .then(async (response) => {
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+
+          throw new Error(body.detail || "No se pudieron cargar los valores");
+        }
+
+        return (await response.json()) as DistinctValuesResponse;
+      })
+      .then((result) => {
+        if (!cancelled) {
+          setOptions(toDistinctValues(result.values, tipo));
+          setTruncated(result.truncated);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setLoadError(
+            err instanceof Error ? err.message : "Ocurrió un error inesperado"
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogId, column.nombre_campo, tipo]);
+
+  const optionList = useMemo(() => options ?? [], [options]);
+
+  // Con más valores distintos de los que el servidor devuelve no se puede
+  // filtrar "por valores" (los que no se ven quedarían excluidos): queda el
+  // rango o el texto "contiene".
+  const valuesAvailable = options !== null && !truncated;
 
   const [term, setTerm] = useState(filter?.value || "");
   const [from, setFrom] = useState(filter?.from || "");
   const [to, setTo] = useState(filter?.to || "");
   const [min, setMin] = useState(filter?.min || "");
   const [max, setMax] = useState(filter?.max || "");
-  const [checked, setChecked] = useState<Set<string>>(
-    () => new Set(filter?.values ?? options.map((o) => o.key))
+  // null = todavía sin tocar: se deriva de los valores cargados (o del filtro activo).
+  const [touched, setTouched] = useState<Set<string> | null>(null);
+  const checked = useMemo(
+    () => touched ?? new Set(filter?.values ?? optionList.map((o) => o.key)),
+    [touched, filter, optionList]
   );
+  const setChecked = (
+    update: Set<string> | ((current: Set<string>) => Set<string>)
+  ) => setTouched(typeof update === "function" ? update(checked) : update);
 
   // Cerrar al hacer scroll fuera del panel: el popover es "fixed" y se
   // quedaría flotando lejos de su cabecera.
@@ -178,14 +234,14 @@ function FilterPopover({
   const visible = useMemo(
     () =>
       needle
-        ? options.filter(
+        ? optionList.filter(
             (o) =>
               labelFor(o).toLowerCase().includes(needle) ||
               o.key.toLowerCase().includes(needle)
           )
-        : options,
+        : optionList,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [options, needle]
+    [optionList, needle]
   );
 
   const shown = visible.slice(0, MAX_VISIBLE_VALUES);
@@ -201,12 +257,12 @@ function FilterPopover({
     setChecked(
       new Set(
         (lower
-          ? options.filter(
+          ? optionList.filter(
               (o) =>
                 labelFor(o).toLowerCase().includes(lower) ||
                 o.key.toLowerCase().includes(lower)
             )
-          : options
+          : optionList
         ).map((o) => o.key)
       )
     );
@@ -243,10 +299,14 @@ function FilterPopover({
   }
 
   const hasRange = isDate ? Boolean(from || to) : isNumber ? Boolean(min || max) : false;
-  const allChecked = checked.size === options.length;
-  const canApply = checked.size > 0;
+  // Sin lista de valores utilizable (cargando, error o demasiados valores) no hay
+  // restricción por valores: solo cuentan el rango y el texto.
+  const allChecked = !valuesAvailable || checked.size === optionList.length;
+  const canApply = !valuesAvailable || checked.size > 0;
 
   function handleApply() {
+    setApplyError(null);
+
     const next: ColumnFilter = { field: column.nombre_campo };
 
     if (isDate) {
@@ -264,7 +324,30 @@ function FilterPopover({
     }
 
     if (!allChecked) {
-      next.values = options.filter((o) => checked.has(o.key)).map((o) => o.key);
+      const selected = optionList
+        .filter((o) => checked.has(o.key))
+        .map((o) => o.key);
+
+      // En una columna de texto, lo escrito en el buscador ya se aplica como
+      // "contiene" en el servidor: si lo marcado son justo esas coincidencias
+      // no hace falta enviar la lista (que además puede ser muy larga).
+      const onlyMatches =
+        isText &&
+        needle !== "" &&
+        selected.length === visible.length &&
+        visible.every((o) => checked.has(o.key));
+
+      if (!onlyMatches) {
+        if (selected.length > MAX_FILTER_VALUES) {
+          setApplyError(
+            `Elige como máximo ${MAX_FILTER_VALUES} valores, o usa el buscador / rango para acotar.`
+          );
+
+          return;
+        }
+
+        next.values = selected;
+      }
     }
 
     onApply(isFilterActive(next) ? next : null);
@@ -347,7 +430,21 @@ function FilterPopover({
         )}
 
         <div className="mt-2 max-h-52 overflow-y-auto rounded-lg border border-line p-2">
-          {visible.length === 0 ? (
+          {loadError ? (
+            <p role="alert" className="text-xs text-danger">
+              {loadError}
+            </p>
+          ) : options === null ? (
+            <p className="text-xs text-muted" aria-live="polite">
+              Cargando valores…
+            </p>
+          ) : truncated ? (
+            <p className="text-xs text-muted">
+              Esta columna tiene demasiados valores distintos para listarlos.
+              Usa el buscador, el rango o el texto &quot;contiene&quot; para
+              acotar.
+            </p>
+          ) : visible.length === 0 ? (
             <p className="text-xs text-muted">Sin coincidencias.</p>
           ) : (
             <>
@@ -397,6 +494,12 @@ function FilterPopover({
             </>
           )}
         </div>
+
+        {applyError && (
+          <p role="alert" className="mt-2 text-xs text-danger">
+            {applyError}
+          </p>
+        )}
 
         <div className="mt-3 flex items-center justify-between">
           <button

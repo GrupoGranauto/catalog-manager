@@ -7,7 +7,24 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.services.bq_policy import (
+    MAX_DISTINCT_VALUES,
+    MAX_EXPORT_CELLS,
+    MAX_OFFSET,
+    OP_COUNT,
+    OP_DETAIL,
+    OP_DISTINCT,
+    OP_EXPORT,
+    OP_LIST,
+    OP_RECORD_DELETE,
+    OP_RECORD_INSERT,
+    OP_RECORD_UPDATE,
+    build_job_config,
+    limits,
+)
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
+from app.services.record_filters import build_condition, key_expression, where_clause
+from app.services.record_filters import column as column_sql
 from app.utils.cache import cached_metadata, invalidates_metadata, metadata_cache
 
 # A-06: Catalog Manager solo opera sobre tablas que el mismo creo. La prueba de
@@ -20,6 +37,19 @@ CATALOG_ID_LABEL = "catalogo_id"
 MSG_TABLE_NOT_MANAGED = "La tabla no está administrada por Catalog Manager"
 
 _LABEL_VALUE_RE = re.compile(r"[a-z0-9_-]{1,63}")
+
+
+class ExportTooLarge(HTTPException):
+    """La exportacion supera el maximo de filas permitido (400)."""
+
+    def __init__(self, max_rows: int):
+        super().__init__(
+            status_code=400,
+            detail=(
+                f"La exportacion supera el maximo de {max_rows} registros: "
+                "aplica filtros o elige menos columnas"
+            ),
+        )
 
 
 class UnmanagedTableError(HTTPException):
@@ -552,41 +582,226 @@ class CatalogService:
             "added_columns": [name for name, _ in missing_columns],
         }
 
-    def get_records(self, catalog_id: str):
-        catalog = self.get_catalog(catalog_id)
+    # --- Lectura de registros: paginada, filtrada en SQL y con presupuesto (A-09) --------
+    #
+    # Nada se trae "completo" para recortar despues: busqueda, filtros, LIMIT y OFFSET se
+    # ejecutan en BigQuery (el filtrado ANTES de paginar) y toda consulta lleva
+    # maximum_bytes_billed y etiquetas (bq_policy). SELECT * se conserva en listado, detalle y
+    # exportacion porque el esquema es dinamico: un campo agregado al catalogo puede no tener
+    # aun su columna fisica y enumerar columnas haria fallar la consulta.
 
-        project = self.validate_identifier(
-            catalog["proyecto_bigquery"]
+    @staticmethod
+    def validate_paging(limit, offset) -> tuple[int, int]:
+        """limit ausente -> pagina por defecto; fuera de 1..MAX_PAGE_SIZE u offset fuera de
+        0..MAX_OFFSET -> 400 (rechazo explicito, no se recorta en silencio)."""
+
+        limit = limits.default_page_size if limit is None else limit
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= limits.max_page_size:
+            raise HTTPException(
+                status_code=400,
+                detail=f"limit debe ser un entero entre 1 y {limits.max_page_size}",
+            )
+
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
+            raise HTTPException(
+                status_code=400,
+                detail=f"offset debe ser un entero entre 0 y {MAX_OFFSET}",
+            )
+
+        return limit, offset
+
+    def _data_job_config(self, operation: str, catalog: dict, params=None, **kwargs):
+        return build_job_config(
+            operation,
+            query_parameters=params,
+            organization_id=catalog.get("organizacion_id"),
+            catalog_id=catalog.get("catalogo_id"),
+            **kwargs,
         )
 
-        dataset = self.validate_identifier(
-            catalog["dataset_bigquery"]
-        )
-
-        table = self.validate_identifier(
-            catalog["tabla_bigquery"]
-        )
-
-        self.assert_managed_table(catalog)
-
-        query = f"""
-        SELECT *
-        FROM `{project}.{dataset}.{table}`
-        ORDER BY fecha_creacion DESC
-        """
-
+    def _run_data_query(self, sql: str, config):
         try:
-            rows = bigquery_service.execute_query(query)
+            return bigquery_service.client.query(sql, job_config=config).result()
         except NotFound:
             raise HTTPException(
                 status_code=404,
                 detail="La tabla fisica de este catalogo aun no ha sido creada",
             )
 
-        return [
-            dict(row.items())
-            for row in rows
+    def _record_condition(self, catalog_id: str, search, filters):
+        fields = self.get_catalog_fields(catalog_id) if (search or filters) else []
+
+        return build_condition(fields, search, filters)
+
+    def get_records(
+        self,
+        catalog_id: str,
+        limit: int | None = None,
+        offset: int = 0,
+        search: str | None = None,
+        filters: list | None = None,
+    ):
+        """UNA pagina de registros (mas recientes primero). No existe una variante sin limite."""
+
+        limit, offset = self.validate_paging(limit, offset)
+        catalog = self.get_catalog(catalog_id)
+        table_ref = self._table_ref(catalog)
+        condition = self._record_condition(catalog_id, search, filters)
+
+        self.assert_managed_table(catalog)
+
+        query = f"""
+        SELECT *
+        FROM `{table_ref}`
+        {where_clause(condition)}
+        ORDER BY fecha_creacion DESC, registro_id DESC
+        LIMIT @page_limit OFFSET @page_offset
+        """
+
+        params = condition.params + [
+            bigquery.ScalarQueryParameter("page_limit", "INT64", limit),
+            bigquery.ScalarQueryParameter("page_offset", "INT64", offset),
         ]
+
+        rows = self._run_data_query(query, self._data_job_config(OP_LIST, catalog, params))
+
+        return [dict(row.items()) for row in rows]
+
+    def count_records(
+        self,
+        catalog_id: str,
+        search: str | None = None,
+        filters: list | None = None,
+    ) -> dict:
+        """{"total": registros de la tabla, "matching": los que cumplen busqueda y filtros}
+        con una consulta de agregacion (nunca descargando filas)."""
+
+        catalog = self.get_catalog(catalog_id)
+        table_ref = self._table_ref(catalog)
+        condition = self._record_condition(catalog_id, search, filters)
+
+        self.assert_managed_table(catalog)
+
+        if condition:
+            query = f"SELECT COUNT(*) AS total, COUNTIF({condition.sql}) AS matching FROM `{table_ref}`"
+        else:
+            query = f"SELECT COUNT(*) AS total FROM `{table_ref}`"
+
+        rows = list(
+            self._run_data_query(query, self._data_job_config(OP_COUNT, catalog, condition.params))
+        )
+
+        row = dict(rows[0].items()) if rows else {}
+        total = int(row.get("total") or 0)
+
+        return {"total": total, "matching": int(row.get("matching", total) or 0)}
+
+    def list_records_page(
+        self,
+        catalog_id: str,
+        limit: int | None = None,
+        offset: int = 0,
+        search: str | None = None,
+        filters: list | None = None,
+    ) -> dict:
+        """Pagina + conteos. Si el offset ya queda fuera del resultado no se consulta la pagina."""
+
+        limit, offset = self.validate_paging(limit, offset)
+        counts = self.count_records(catalog_id, search, filters)
+
+        data = []
+
+        if offset < counts["matching"]:
+            data = self.get_records(catalog_id, limit, offset, search, filters)
+
+        return {
+            "total": counts["matching"],
+            "total_unfiltered": counts["total"],
+            "limit": limit,
+            "offset": offset,
+            "data": data,
+        }
+
+    def get_distinct_values(self, catalog_id: str, field_name: str) -> dict:
+        """Valores distintos de UNA columna con su conteo (para el filtro de cabecera), hasta
+        MAX_DISTINCT_VALUES. Lee solo esa columna."""
+
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+        field = next(
+            (f for f in fields if f["nombre_campo"].upper() == str(field_name or "").upper()), None
+        )
+
+        if field is None or field["tipo"].upper() == "IMAGEN":
+            raise HTTPException(status_code=400, detail="Columna no valida para filtrar")
+
+        table_ref = self._table_ref(catalog)
+        key = key_expression(column_sql(field["nombre_campo"]), field["tipo"])
+
+        self.assert_managed_table(catalog)
+
+        query = f"""
+        SELECT {key} AS k, COUNT(*) AS n
+        FROM `{table_ref}`
+        GROUP BY k
+        ORDER BY k
+        LIMIT @max_values
+        """
+
+        params = [bigquery.ScalarQueryParameter("max_values", "INT64", MAX_DISTINCT_VALUES + 1)]
+        rows = [
+            dict(row.items())
+            for row in self._run_data_query(query, self._data_job_config(OP_DISTINCT, catalog, params))
+        ]
+
+        return {
+            "values": [{"key": r["k"], "count": int(r["n"])} for r in rows[:MAX_DISTINCT_VALUES]],
+            "truncated": len(rows) > MAX_DISTINCT_VALUES,
+        }
+
+    def export_max_rows(self, column_count: int) -> int:
+        """Filas exportables: el tope de filas y, ademas, filas x columnas <= MAX_EXPORT_CELLS
+        (el archivo se arma en memoria)."""
+
+        return max(1, min(limits.max_export_rows, MAX_EXPORT_CELLS // max(column_count, 1)))
+
+    def export_records(
+        self,
+        catalog_id: str,
+        search: str | None = None,
+        filters: list | None = None,
+        column_count: int = 1,
+    ) -> list[dict]:
+        """Registros a exportar (mas antiguos primero), con busqueda y filtros en SQL. La
+        consulta pide max+1 filas y se corta al pasar el maximo: nunca se descarga una tabla
+        grande para descubrir despues que no cabe (400)."""
+
+        max_rows = self.export_max_rows(column_count)
+        catalog = self.get_catalog(catalog_id)
+        table_ref = self._table_ref(catalog)
+        condition = self._record_condition(catalog_id, search, filters)
+
+        self.assert_managed_table(catalog)
+
+        query = f"""
+        SELECT *
+        FROM `{table_ref}`
+        {where_clause(condition)}
+        ORDER BY fecha_creacion ASC, registro_id ASC
+        LIMIT @export_limit
+        """
+
+        params = condition.params + [bigquery.ScalarQueryParameter("export_limit", "INT64", max_rows + 1)]
+        rows = []
+
+        for row in self._run_data_query(query, self._data_job_config(OP_EXPORT, catalog, params)):
+            if len(rows) >= max_rows:
+                raise ExportTooLarge(max_rows)
+
+            rows.append(dict(row.items()))
+
+        return rows
 
     def get_record(
         self,
@@ -616,14 +831,16 @@ class CatalogService:
         LIMIT 1
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
+        job_config = self._data_job_config(
+            OP_DETAIL,
+            catalog,
+            [
                 bigquery.ScalarQueryParameter(
                     "registro_id",
                     "STRING",
                     registro_id,
                 )
-            ]
+            ],
         )
 
         rows = bigquery_service.client.query(
@@ -844,8 +1061,8 @@ class CatalogService:
         )
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=query_parameters
+        job_config = self._data_job_config(
+            OP_RECORD_INSERT, catalog, query_parameters, kind="dml"
         )
 
         bigquery_service.client.query(
@@ -978,8 +1195,8 @@ class CatalogService:
         WHERE registro_id = @registro_id
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=query_parameters
+        job_config = self._data_job_config(
+            OP_RECORD_UPDATE, catalog, query_parameters, kind="dml"
         )
 
         job = bigquery_service.client.query(
@@ -1028,14 +1245,17 @@ class CatalogService:
         WHERE registro_id = @registro_id
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
+        job_config = self._data_job_config(
+            OP_RECORD_DELETE,
+            catalog,
+            [
                 bigquery.ScalarQueryParameter(
                     "registro_id",
                     "STRING",
                     registro_id,
                 )
-            ]
+            ],
+            kind="dml",
         )
 
         job = bigquery_service.client.query(
@@ -1110,8 +1330,10 @@ class CatalogService:
         WHERE registro_id = @registro_id
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
+        job_config = self._data_job_config(
+            OP_RECORD_UPDATE,
+            catalog,
+            [
                 bigquery.ScalarQueryParameter(
                     "filename",
                     "STRING",
@@ -1127,7 +1349,8 @@ class CatalogService:
                     "STRING",
                     registro_id,
                 ),
-            ]
+            ],
+            kind="dml",
         )
 
         job = bigquery_service.client.query(
