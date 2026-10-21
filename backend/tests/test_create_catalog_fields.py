@@ -10,6 +10,8 @@ os.environ.setdefault("FTP_USER", "user")
 os.environ.setdefault("FTP_PASSWORD", "pass")
 
 with mock.patch("google.cloud.bigquery.Client"):
+    from google.api_core.exceptions import NotFound
+
     from app.services import catalog_import_service as import_mod
     from app.services import catalog_service as mod
     from app.services.catalog_service import catalog_service
@@ -23,6 +25,10 @@ class FakeJob:
 class FakeClient:
     def query(self, sql, job_config=None):
         return FakeJob()
+
+    def get_table(self, table_ref):
+        # A-06: crear un catalogo comprueba que el nombre de tabla este libre.
+        raise NotFound(table_ref)
 
 
 class CreateCatalogFields(unittest.TestCase):

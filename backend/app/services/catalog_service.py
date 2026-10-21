@@ -2,13 +2,46 @@ import re
 import uuid
 
 from fastapi import HTTPException
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
-from app.utils.cache import cached_metadata, invalidates_metadata
+from app.utils.cache import cached_metadata, invalidates_metadata, metadata_cache
+
+# A-06: Catalog Manager solo opera sobre tablas que el mismo creo. La prueba de
+# propiedad son dos etiquetas de la tabla en BigQuery (la fila de `catalogos` no
+# basta: un ADMIN podria apuntarla a una tabla ajena).
+MANAGED_BY_LABEL = "managed_by"
+MANAGED_BY_VALUE = "catalog-manager"
+CATALOG_ID_LABEL = "catalogo_id"
+
+MSG_TABLE_NOT_MANAGED = "La tabla no está administrada por Catalog Manager"
+
+_LABEL_VALUE_RE = re.compile(r"[a-z0-9_-]{1,63}")
+
+
+class UnmanagedTableError(HTTPException):
+    """La tabla existe pero no es de este catalogo (409, mensaje generico)."""
+
+    def __init__(self):
+        super().__init__(status_code=409, detail=MSG_TABLE_NOT_MANAGED)
+
+
+def ownership_labels(catalog_id: str) -> dict:
+    """Etiquetas que se ponen a una tabla nueva. BigQuery solo admite minusculas,
+    digitos, '_' y '-' (max. 63); los catalogo_id son uuid4, que lo cumplen."""
+
+    value = str(catalog_id).strip().lower()
+
+    if not _LABEL_VALUE_RE.fullmatch(value):
+        raise HTTPException(
+            status_code=400,
+            detail="El identificador del catalogo no es valido para etiquetar la tabla",
+        )
+
+    return {MANAGED_BY_LABEL: MANAGED_BY_VALUE, CATALOG_ID_LABEL: value}
 
 
 ALLOWED_FIELD_TYPES = {
@@ -256,31 +289,99 @@ class CatalogService:
 
         return [dict(row.items()) for row in rows]
 
-    @cached_metadata
-    def table_exists(self, catalog_id: str) -> bool:
-        catalog = self.get_catalog(catalog_id)
+    # --- Propiedad de las tablas fisicas (A-06) ----------------------------
 
-        project = self.validate_identifier(
-            catalog["proyecto_bigquery"]
-        )
+    def _table_ref(self, catalog: dict) -> str:
+        project = self.validate_identifier(catalog["proyecto_bigquery"])
+        dataset = self.validate_identifier(catalog["dataset_bigquery"])
+        table = self.validate_identifier(catalog["tabla_bigquery"])
 
-        dataset = self.validate_identifier(
-            catalog["dataset_bigquery"]
-        )
+        return f"{project}.{dataset}.{table}"
 
-        table = self.validate_identifier(
-            catalog["tabla_bigquery"]
-        )
+    def _fetch_table(self, table_ref: str):
+        """Tabla de BigQuery o None si no existe."""
 
         try:
-            bigquery_service.client.get_table(
-                f"{project}.{dataset}.{table}"
+            return bigquery_service.client.get_table(table_ref)
+        except NotFound:
+            return None
+
+    @staticmethod
+    def _is_managed(bq_table, catalog: dict) -> bool:
+        labels = getattr(bq_table, "labels", None) or {}
+
+        return (
+            labels.get(MANAGED_BY_LABEL) == MANAGED_BY_VALUE
+            and labels.get(CATALOG_ID_LABEL) == str(catalog["catalogo_id"]).strip().lower()
+        )
+
+    def assert_managed_table(self, catalog: dict, fresh: bool = False):
+        """Punto unico de control: la tabla fisica del catalogo debe existir y
+        llevar managed_by=catalog-manager Y catalogo_id igual al del catalogo.
+
+        - No existe -> 404 (aun no se crea).
+        - Existe sin etiquetas, o de otro catalogo -> 409 generico y NO se opera.
+        - `fresh=True` consulta BigQuery siempre (operaciones destructivas); si no,
+          un resultado positivo se reutiliza hasta 30 s (el cache de metadatos se
+          vacia con cualquier escritura).
+        Se llama justo antes de cada SELECT/INSERT/UPDATE/DELETE/ALTER/DROP sobre
+        la tabla de un catalogo, nunca despues.
+        """
+
+        table_ref = self._table_ref(catalog)
+        key = (
+            "managed_table",
+            table_ref,
+            str(catalog["catalogo_id"]).strip().lower(),
+        )
+
+        if not fresh:
+            hit, _ = metadata_cache.get(key)
+
+            if hit:
+                return None
+
+        bq_table = self._fetch_table(table_ref)
+
+        if bq_table is None:
+            raise HTTPException(
+                status_code=404,
+                detail="La tabla fisica de este catalogo aun no ha sido creada",
             )
 
-            return True
+        if not self._is_managed(bq_table, catalog):
+            raise UnmanagedTableError()
 
-        except NotFound:
+        metadata_cache.set(key, True)
+
+        return bq_table
+
+    def assert_table_name_free(self, project: str, dataset: str, table: str) -> None:
+        """Un catalogo nuevo no puede adoptar una tabla que ya existe."""
+
+        if self._fetch_table(f"{project}.{dataset}.{table}") is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Ya existe una tabla con ese nombre en el dataset de la organizacion",
+            )
+
+    @cached_metadata
+    def table_exists(self, catalog_id: str) -> bool:
+        """True si la tabla existe y es de este catalogo; False si no existe;
+        409 si existe pero no esta administrada por Catalog Manager. Tambien es
+        la compuerta de la importacion de registros."""
+
+        catalog = self.get_catalog(catalog_id)
+
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None:
             return False
+
+        if not self._is_managed(bq_table, catalog):
+            raise UnmanagedTableError()
+
+        return True
 
     @invalidates_metadata
     def create_physical_table(self, catalog_id: str):
@@ -369,13 +470,13 @@ class CatalogService:
             ("actualizado_por", "STRING"),
         ])
 
-        try:
-            existing_table = bigquery_service.client.get_table(
-                table_ref
-            )
+        # Siempre se consulta BigQuery (nunca el cache): este metodo puede hacer ALTER.
+        existing_table = self._fetch_table(table_ref)
 
-        except NotFound:
-            existing_table = None
+        # Una tabla que ya existe sin ser de este catalogo NUNCA se adopta ni se
+        # altera (409); solo se amplian tablas con las etiquetas de Catalog Manager.
+        if existing_table is not None and not self._is_managed(existing_table, catalog):
+            raise UnmanagedTableError()
 
         if existing_table is None:
             columns_sql = ",\n".join(
@@ -385,14 +486,26 @@ class CatalogService:
                 for name, bq_type in columns
             )
 
+            # Sin IF NOT EXISTS: si alguien la crea entre la comprobacion y este
+            # CREATE, falla (Conflict) en lugar de adoptarla en silencio. Las
+            # etiquetas (validadas por ownership_labels) se fijan en el mismo DDL.
+            labels = ownership_labels(catalog["catalogo_id"])
+            labels_sql = ", ".join(
+                f'("{key}", "{value}")' for key, value in labels.items()
+            )
+
             query = f"""
             CREATE TABLE `{table_ref}`
             (
                 {columns_sql}
             )
+            OPTIONS (labels=[{labels_sql}])
             """
 
-            bigquery_service.execute_query(query)
+            try:
+                bigquery_service.execute_query(query)
+            except Conflict:
+                raise UnmanagedTableError()
 
             return {
                 "status": "ok",
@@ -454,6 +567,8 @@ class CatalogService:
             catalog["tabla_bigquery"]
         )
 
+        self.assert_managed_table(catalog)
+
         query = f"""
         SELECT *
         FROM `{project}.{dataset}.{table}`
@@ -491,6 +606,8 @@ class CatalogService:
         table = self.validate_identifier(
             catalog["tabla_bigquery"]
         )
+
+        self.assert_managed_table(catalog)
 
         query = f"""
         SELECT *
@@ -710,6 +827,9 @@ class CatalogService:
             ),
         ])
 
+        # La entrada ya esta validada; antes de escribir se comprueba la propiedad.
+        self.assert_managed_table(catalog)
+
         columns_sql = ", ".join(columns)
         values_sql = ", ".join(parameter_names)
 
@@ -847,6 +967,8 @@ class CatalogService:
             "actualizado_por = @actualizado_por"
         )
 
+        self.assert_managed_table(catalog)
+
         set_sql = ",\n".join(set_clauses)
 
         query = f"""
@@ -897,6 +1019,9 @@ class CatalogService:
         table = self.validate_identifier(
             catalog["tabla_bigquery"]
         )
+
+        # Operacion destructiva: se consulta BigQuery siempre (sin cache).
+        self.assert_managed_table(catalog, fresh=True)
 
         query = f"""
         DELETE FROM `{project}.{dataset}.{table}`
@@ -973,6 +1098,8 @@ class CatalogService:
         field_name = self.validate_identifier(
             field_name
         )
+
+        self.assert_managed_table(catalog)
 
         query = f"""
         UPDATE `{project}.{dataset}.{table}`
@@ -1102,6 +1229,14 @@ class CatalogService:
                     status_code=409,
                     detail=f"Ya existe un catalogo usando la tabla '{table}' en esta organizacion",
                 )
+
+        # A-06: un catalogo nuevo solo puede usar un nombre de tabla libre; si ya
+        # existe en el dataset (p. ej. una tabla de BI) no se adopta.
+        self.assert_table_name_free(
+            self.validate_identifier(project),
+            self.validate_identifier(dataset),
+            table,
+        )
 
         query = f"""
         INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
@@ -1761,21 +1896,22 @@ class CatalogService:
         table_dropped = False
 
         if delete_physical_table:
-            project = self.validate_identifier(
-                catalog["proyecto_bigquery"]
-            )
-            dataset = self.validate_identifier(
-                catalog["dataset_bigquery"]
-            )
-            table = self.validate_identifier(
-                catalog["tabla_bigquery"]
-            )
+            table_ref = self._table_ref(catalog)
 
-            bigquery_service.execute_query(
-                f"DROP TABLE IF EXISTS `{project}.{dataset}.{table}`"
-            )
+            # Ni un SUPER_ADMIN puede borrar una tabla ajena porque una fila de
+            # `catalogos` apunte a ella: se exige propiedad (consulta fresca) y,
+            # si falla, no se borra nada (ni la tabla ni el catalogo).
+            bq_table = self._fetch_table(table_ref)
 
-            table_dropped = True
+            if bq_table is not None:
+                if not self._is_managed(bq_table, catalog):
+                    raise UnmanagedTableError()
+
+                try:
+                    bigquery_service.execute_query(f"DROP TABLE `{table_ref}`")
+                    table_dropped = True
+                except NotFound:
+                    table_dropped = False  # ya no existia
 
         delete_job_config = bigquery.QueryJobConfig(
             query_parameters=[

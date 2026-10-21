@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Respons
 from app.services.audit_service import audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
-from app.services.catalog_service import catalog_service
+from app.services.catalog_service import UnmanagedTableError, catalog_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
     UnsafeFtpPath,
@@ -122,9 +122,19 @@ def create_catalog_table(
     )
     check_org_permission(current_user, organization_id, ADMIN_ROLES)
 
-    result = catalog_service.create_physical_table(
-        catalog_id
-    )
+    try:
+        result = catalog_service.create_physical_table(
+            catalog_id
+        )
+    except UnmanagedTableError:
+        # Intento de adoptar/alterar una tabla que no es de este catalogo.
+        audit_service.log(
+            usuario_id=current_user["usuario_id"],
+            accion="CREATE_TABLE_REJECTED_UNMANAGED",
+            organizacion_id=organization_id,
+            catalogo_id=catalog_id,
+        )
+        raise
 
     audit_service.log(
         usuario_id=current_user["usuario_id"],
@@ -290,10 +300,21 @@ def approve_catalog_deletion(
 ):
     delete_physical_table = data.get("delete_physical_table", False)
 
-    result = catalog_service.approve_permanent_deletion(
-        catalog_id,
-        delete_physical_table=delete_physical_table,
-    )
+    try:
+        result = catalog_service.approve_permanent_deletion(
+            catalog_id,
+            delete_physical_table=delete_physical_table,
+        )
+    except UnmanagedTableError:
+        # El DROP se rechazo: la tabla fisica no es de este catalogo. Queda
+        # constancia del intento y no se borro ni la tabla ni el catalogo.
+        audit_service.log(
+            usuario_id=current_user["usuario_id"],
+            accion="DROP_TABLE_REJECTED_UNMANAGED",
+            catalogo_id=catalog_id,
+            valor_nuevo=f"delete_physical_table={delete_physical_table}",
+        )
+        raise
 
     audit_service.log(
         usuario_id=current_user["usuario_id"],
