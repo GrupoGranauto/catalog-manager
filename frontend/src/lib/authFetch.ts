@@ -14,5 +14,18 @@ export async function authFetch(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  return fetch(input, { ...init, headers });
+  try {
+    return await fetch(input, { ...init, headers });
+  } catch (error) {
+    // Un fallo de red (servidor apagado, sin conexión, CORS) lo reporta el navegador en su propio
+    // idioma ("Failed to fetch"); se cambia por un mensaje claro en español. Una cancelación
+    // voluntaria (AbortController) se deja pasar tal cual.
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+
+    throw new Error(
+      "No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo."
+    );
+  }
 }
