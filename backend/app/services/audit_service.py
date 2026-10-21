@@ -1,9 +1,12 @@
+import logging
 import uuid
 
 from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+
+logger = logging.getLogger(__name__)
 
 
 class AuditService:
@@ -67,9 +70,9 @@ class AuditService:
                 query, job_config=job_config
             ).result()
 
-        except Exception as error:
-            # La auditoria nunca debe romper la accion real del usuario.
-            print(f"[audit_service] No se pudo registrar el evento: {error}")
+        except Exception:
+            # La auditoria nunca debe romper la accion real del usuario; el detalle va al log.
+            logger.exception("No se pudo registrar el evento de auditoria (accion=%s)", accion)
 
     def list_events(
         self,

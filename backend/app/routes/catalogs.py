@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import json
+import logging
 import os
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
@@ -19,6 +20,8 @@ from app.services.ftp_service import (
 )
 from app.services.tabular_file_service import read_import_upload
 from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+
+logger = logging.getLogger(__name__)
 
 ADMIN_ROLES = {"ADMIN"}
 EDITOR_ROLES = {"ADMIN", "EDITOR"}
@@ -752,10 +755,10 @@ def update_catalog_record(
                     filename=new_filename,
                 )
 
-        except FileExistsError as error:
+        except FileExistsError:
             raise HTTPException(
                 status_code=409,
-                detail=str(error),
+                detail=f"Ya existe el archivo {new_filename}",
             )
 
         except UnsafeFtpValue:
@@ -1038,6 +1041,8 @@ def delete_catalog_record(
                     missing_images.append(filename)
 
             except Exception:
+                # El registro se borra igual; el fallo de FTP queda solo en el log.
+                logger.exception("No se pudo borrar una imagen del registro %s", registro_id)
                 missing_images.append(filename)
 
     result = catalog_service.delete_record(

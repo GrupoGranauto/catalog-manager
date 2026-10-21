@@ -709,7 +709,7 @@ Estados: Pendiente · En curso · Hecho · Por verificar.
 | A-07 | Endurecer subidas: tope por `Content-Length` y lectura en trozos, firmas MIME, recodificación, política de sobrescritura (R-08) | Memoria/archivos maliciosos/pérdida de fotos | **ALTA** | Medio | Dev | Decidir Pillow como dependencia | Corregido (2026-10-21; Pillow 13.0.0; ver `docs/imagenes-seguridad.md`) |
 | A-08 | Rol mínimo y límites (tamaño/filas) en `preview-file` e importaciones (R-08) | Abuso de recursos | **ALTA** | Bajo | Dev | — | Corregido (2026-10-21; ver `docs/importaciones-seguridad.md`) |
 | A-09 | `maximum_bytes_billed`, etiquetas de job, límite/paginación servidor en records/export (R-07) | Costo y DoS | **ALTA** | Medio | Dev | — | Corregido (2026-10-21; smoke test real con `bdccenter`; ver `docs/consultas-bigquery.md`) |
-| A-10 | Manejador global de errores sin `str(error)` + `request_id` (R-09) | Fuga de información | **ALTA** | Bajo | Dev | — | Pendiente |
+| A-10 | Manejador global de errores sin `str(error)` + `request_id` (R-09) | Fuga de información | **ALTA** | Bajo | Dev | — | Corregido (2026-10-21; ver `docs/manejo-errores.md`) |
 | A-11 | Verificación en 2 pasos obligatoria, llaves FIDO para admins; revisar `bdccenter@`; separar cuentas Owner/diario (R-17) | Toma de control de la plataforma | **CRÍTICA** | Medio | WS + GCP | — | Por verificar |
 | A-12 | Auditoría de IAM (1.2, 1.3): Editor en SAs por defecto, claves JSON de usuario, `allUsers` | Privilegios heredados/claves vivas | **ALTA** | Medio | GCP | — | Por verificar |
 | A-13 | Restringir la API key de Firebase por referrer/APIs (R-10) | Abuso de cuota | **MEDIA** | Bajo | GCP | Dominio final | Pendiente |

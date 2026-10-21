@@ -46,20 +46,15 @@ router = APIRouter(
 
 @router.get("/ftp-test", dependencies=[Depends(require_super_admin)])
 def ftp_test():
-    try:
-        files = ftp_service.list_photos_root()
+    # Un fallo de FTP llega al manejador global (500 generico + traceback en el log);
+    # el mensaje del servidor FTP nunca se devuelve al cliente.
+    files = ftp_service.list_photos_root()
 
-        return {
-            "status": "ok",
-            "message": "Conexion FTP correcta",
-            "files": files
-        }
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+    return {
+        "status": "ok",
+        "message": "Conexion FTP correcta",
+        "files": files
+    }
 
 
 @router.post(
@@ -346,10 +341,4 @@ def check_record_image_exists(
         raise HTTPException(
             status_code=400,
             detail="Nombre de archivo no permitido",
-        )
-
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error),
         )

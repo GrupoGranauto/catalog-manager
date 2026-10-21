@@ -1,6 +1,7 @@
 import datetime
 import decimal
 import io
+import logging
 import re
 import uuid
 
@@ -18,6 +19,8 @@ from app.services.bq_policy import build_job_config
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
+
+logger = logging.getLogger(__name__)
 
 
 def sanitize_field_name(header: str, used_names: set[str]) -> str:
@@ -66,6 +69,24 @@ def cell_to_text(value) -> str | None:
     text = str(value).strip()
 
     return text if text else None
+
+
+MSG_CHUNK_FAILED = "no se pudo guardar"
+
+
+def chunk_error_message(error: Exception) -> str:
+    """Texto que ve el usuario cuando falla el guardado de un lote de filas (A-10).
+
+    La importacion es tolerante: un lote que falla se informa fila por fila y el resto sigue.
+    El mensaje de BigQuery (SQL, tablas, bytes, detalles del job) NUNCA se devuelve: va al log
+    con su traceback. Solo el rechazo por presupuesto (A-09) tiene mensaje propio, que es seguro."""
+
+    if isinstance(error, bq_policy.QueryBudgetExceeded):
+        return error.detail
+
+    logger.error("Fallo al guardar un lote de la importacion (%s)", type(error).__name__, exc_info=error)
+
+    return MSG_CHUNK_FAILED
 
 
 def parse_exact_int(text: str) -> int | None:
@@ -729,9 +750,11 @@ class CatalogImportService:
                 updated += len(chunk)
 
             except Exception as error:
+                message = chunk_error_message(error)
+
                 for row_index, _, _ in chunk:
                     skipped += 1
-                    errors.append(f"Fila {row_index}: {error}")
+                    errors.append(f"Fila {row_index}: {message}")
 
         inserted = 0
         CHUNK_SIZE = 200
@@ -787,9 +810,11 @@ class CatalogImportService:
                 inserted += len(chunk)
 
             except Exception as error:
+                message = chunk_error_message(error)
+
                 for row_index, _ in chunk:
                     skipped += 1
-                    errors.append(f"Fila {row_index}: {error}")
+                    errors.append(f"Fila {row_index}: {message}")
 
         return {
             "status": "ok",
@@ -1019,8 +1044,10 @@ class CatalogImportService:
                 inserted += len(chunk)
 
             except Exception as error:
+                message = chunk_error_message(error)
+
                 for row_index, _ in chunk:
-                    errors.append(f"Fila {row_index}: {error}")
+                    errors.append(f"Fila {row_index}: {message}")
 
         return {
             "status": "ok",

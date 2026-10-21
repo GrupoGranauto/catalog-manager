@@ -10,7 +10,12 @@ from app.routes.organizations import router as organizations_router
 from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
-from app.services.ftp_service import UnsafeFtpValue
+from app.services.ftp_service import (
+    MSG_FILENAME as MSG_FTP_FILENAME,
+    MSG_PATH as MSG_FTP_PATH,
+    UnsafeFtpPath,
+    UnsafeFtpValue,
+)
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
 from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
@@ -18,6 +23,15 @@ from app.services.tabular_file_service import (
 )
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
+from app.utils.error_handling import (
+    REQUEST_ID_HEADER,
+    RequestIdMiddleware,
+    UnhandledErrorMiddleware,
+    configure_logging,
+    unhandled_exception_handler,
+)
+
+configure_logging()
 
 
 # En produccion no se publica la documentacion interactiva de la API.
@@ -39,7 +53,13 @@ app = FastAPI(
 async def unsafe_ftp_value_handler(request, error: UnsafeFtpValue):
     # Red de seguridad: un nombre o ruta FTP no permitido es siempre un 400
     # generico (sin el valor recibido ni detalles del servidor), nunca un 500.
-    return JSONResponse(status_code=400, content={"detail": str(error)})
+    detail = MSG_FTP_PATH if isinstance(error, UnsafeFtpPath) else MSG_FTP_FILENAME
+
+    return JSONResponse(status_code=400, content={"detail": detail})
+
+
+# A-10: red de seguridad para lo que escape de UnhandledErrorMiddleware (ver mas abajo).
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 @app.middleware("http")
@@ -72,13 +92,22 @@ app.add_middleware(
     detail=IMPORT_TOO_LARGE_DETAIL,
 )
 
+# A-10: un error inesperado se vuelve un 500 generico (traceback solo en el log). Va por
+# dentro de CORS (para que el 500 lleve cabeceras CORS) y por fuera de los limites de cuerpo.
+app.add_middleware(UnhandledErrorMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=[REQUEST_ID_HEADER],
 )
+
+# A-10: el mas externo, para que X-Request-ID salga en todas las respuestas (200, 401, 413,
+# 500, preflight). Debe agregarse el ULTIMO.
+app.add_middleware(RequestIdMiddleware)
 
 
 app.include_router(health_router)

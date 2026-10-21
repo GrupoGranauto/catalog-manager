@@ -1,6 +1,6 @@
 import copy
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends
 
 from app.config import settings
 from app.services.audit_service import audit_service
@@ -23,55 +23,49 @@ router = APIRouter(
 def get_organizations(
     current_user: dict = Depends(get_current_user),
 ):
-    try:
-        query = f"""
-        SELECT
-            organizacion_id,
-            nombre,
-            codigo,
-            proyecto_bigquery,
-            dataset_catalogos,
-            activo,
-            ruta_ftp_base,
-            url_publica_base
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
-        WHERE activo = TRUE
-        ORDER BY nombre
-        """
+    # Un fallo de BigQuery llega al manejador global (500 generico + traceback en el log).
+    query = f"""
+    SELECT
+        organizacion_id,
+        nombre,
+        codigo,
+        proyecto_bigquery,
+        dataset_catalogos,
+        activo,
+        ruta_ftp_base,
+        url_publica_base
+    FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+    WHERE activo = TRUE
+    ORDER BY nombre
+    """
 
-        # La lista completa se cachea unos segundos (se vacia al escribir);
-        # el filtrado por usuario se hace siempre sobre una copia.
-        hit, cached = metadata_cache.get(ORGANIZATIONS_CACHE_KEY)
+    # La lista completa se cachea unos segundos (se vacia al escribir);
+    # el filtrado por usuario se hace siempre sobre una copia.
+    hit, cached = metadata_cache.get(ORGANIZATIONS_CACHE_KEY)
 
-        if hit:
-            organizations = copy.deepcopy(cached)
-        else:
-            organizations = bigquery_service.query_to_list(query)
-            metadata_cache.set(
-                ORGANIZATIONS_CACHE_KEY, copy.deepcopy(organizations)
-            )
+    if hit:
+        organizations = copy.deepcopy(cached)
+    else:
+        organizations = bigquery_service.query_to_list(query)
+        metadata_cache.set(
+            ORGANIZATIONS_CACHE_KEY, copy.deepcopy(organizations)
+        )
 
-        if not current_user.get("is_super_admin"):
-            allowed_org_ids = {
-                role["organizacion_id"]
-                for role in current_user.get("roles", [])
-            }
-
-            organizations = [
-                org for org in organizations
-                if org["organizacion_id"] in allowed_org_ids
-            ]
-
-        return {
-            "total": len(organizations),
-            "data": organizations
+    if not current_user.get("is_super_admin"):
+        allowed_org_ids = {
+            role["organizacion_id"]
+            for role in current_user.get("roles", [])
         }
 
-    except Exception as error:
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+        organizations = [
+            org for org in organizations
+            if org["organizacion_id"] in allowed_org_ids
+        ]
+
+    return {
+        "total": len(organizations),
+        "data": organizations
+    }
 
 
 @router.post(
