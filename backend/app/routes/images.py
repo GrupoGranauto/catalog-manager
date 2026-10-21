@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 
 from fastapi import (
@@ -8,6 +10,7 @@ from fastapi import (
     HTTPException,
     UploadFile,
 )
+from starlette.concurrency import run_in_threadpool
 
 from app.services.audit_service import audit_service
 from app.services.catalog_service import catalog_service
@@ -18,10 +21,20 @@ from app.services.ftp_service import (
     UnsafeFtpValue,
     ftp_service,
 )
+from app.services.image_service import (
+    MAX_CONCURRENT_PROCESSING,
+    process_uploaded_image,
+    read_upload_limited,
+)
 from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+
+logger = logging.getLogger(__name__)
 
 EDITOR_ROLES = {"ADMIN", "EDITOR"}
 ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+# Decodificar imagenes es CPU y memoria: se limita cuantas se procesan a la vez.
+_processing_slots = asyncio.Semaphore(MAX_CONCURRENT_PROCESSING)
 
 
 router = APIRouter(
@@ -95,14 +108,6 @@ async def upload_record_image(
             detail="Formato de imagen no permitido",
         )
 
-    content = await file.read()
-
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(
-            status_code=400,
-            detail="La imagen supera el limite de 5 MB",
-        )
-
     # Campo configurado para definir el nombre de la imagen
     name_field = catalog.get("campo_nombre_imagen")
 
@@ -159,7 +164,36 @@ async def upload_record_image(
             detail="Ruta de imagen no permitida",
         )
 
+    # A-07: la imagen se lee con limite, se valida (firma real, Pillow, dimensiones) y se
+    # RECODIFICA. Todo esto ocurre antes de abrir cualquier conexion FTP: un archivo
+    # demasiado grande, falso, corrupto o con dimensiones absurdas nunca llega al FTPS.
+    content = await read_upload_limited(file)
+
+    async with _processing_slots:
+        processed = await run_in_threadpool(
+            process_uploaded_image,
+            content,
+            extension,
+            getattr(file, "content_type", None),
+        )
+
+    content = processed.data
+
     try:
+        # Politica de sobrescritura: solo se reemplaza la imagen ACTUAL de este mismo
+        # registro. Si el archivo ya existe y no es la imagen guardada en este registro
+        # (otro registro con el mismo nombre, otro catalogo de la organizacion...), no
+        # se sobrescribe en silencio.
+        if str(record.get(field_name) or "") != filename and ftp_service.file_exists(
+            folder, filename
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Ya existe una imagen con ese nombre que no pertenece a este registro"
+                ),
+            )
+
         ftp_service.upload_image(
             folder,
             filename,
@@ -199,11 +233,16 @@ async def upload_record_image(
             detail="Nombre de archivo no permitido",
         )
 
-    except Exception as error:
+    except Exception:
+        # Detalle solo en el log del servidor: al cliente no se le devuelven mensajes
+        # internos (rutas o respuestas del FTP).
+        logger.exception("Error al guardar la imagen del registro %s", registro_id)
+
         raise HTTPException(
             status_code=500,
-            detail=str(error),
+            detail="No se pudo guardar la imagen",
         )
+
 
 @router.get(
     "/catalogs/{catalog_id}/records/{registro_id}/exists"

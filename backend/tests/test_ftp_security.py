@@ -10,6 +10,7 @@ sustituyen por dobles que registran las llamadas.
 """
 
 import asyncio
+import io
 import os
 import unittest
 from unittest import mock
@@ -566,14 +567,27 @@ class OriginalAttackEditorOrgAvsOrgB(ApiBase):
         self.assertNothingHappened()
 
 
+def _valid_png() -> bytes:
+    # A-07: la subida valida y recodifica la imagen, asi que el doble entrega una real.
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(buffer, "PNG")
+
+    return buffer.getvalue()
+
+
 class UploadRoute(ApiBase):
-    def upload(self, filename="foto.png", content=b"\x89PNG", user=EDITOR_A):
+    def upload(self, filename="foto.png", content=None, user=EDITOR_A):
+        data = content if content is not None else _valid_png()
+
         class FakeUpload:
             def __init__(inner):  # noqa: N805
                 inner.filename = filename
+                inner._stream = io.BytesIO(data)
 
-            async def read(inner):  # noqa: N805
-                return content
+            async def read(inner, size=-1):  # noqa: N805
+                return inner._stream.read(size)
 
         return asyncio.run(
             images_routes.upload_record_image(

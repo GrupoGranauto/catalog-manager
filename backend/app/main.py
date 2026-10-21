@@ -11,6 +11,8 @@ from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
 from app.services.ftp_service import UnsafeFtpValue
+from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
+from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
 
 
@@ -46,6 +48,13 @@ async def clear_metadata_cache_after_writes(request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             metadata_cache.clear()
 
+
+# A-07: la subida de imagenes se corta durante la recepcion si pasa de 5 MB (+ multipart).
+# Se agrega ANTES que CORS para quedar por dentro: asi el 413 lleva cabeceras CORS.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    rules=[("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE)],
+)
 
 app.add_middleware(
     CORSMiddleware,

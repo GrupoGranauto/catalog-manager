@@ -10,6 +10,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# A-07: las imagenes se recodifican con Pillow; la imagen no se construye si le falta
+# el codec WEBP (los .webp dejarian de poder subirse).
+RUN python -c "from PIL import features; assert features.check('webp'), 'Pillow sin soporte WEBP'"
+
 COPY app ./app
 
 # Sin privilegios de root dentro del contenedor.
