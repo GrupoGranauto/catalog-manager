@@ -1,4 +1,3 @@
-import csv
 import datetime
 import decimal
 import io
@@ -7,7 +6,7 @@ import uuid
 
 from fastapi import HTTPException
 from google.cloud import bigquery
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -16,6 +15,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
+from app.services.tabular_file_service import parse_tabular_file
 
 
 def sanitize_field_name(header: str, used_names: set[str]) -> str:
@@ -100,41 +100,11 @@ def key_part(value, field_type: str) -> str:
 
 
 def parse_file(filename: str, content: bytes):
-    lower = (filename or "").lower()
+    """(encabezados, filas). Punto UNICO de lectura de archivos tabulares: preview-file,
+    import-file e import-records pasan por aqui, asi que comparten los mismos controles
+    (tamano, filas, columnas, ZIP/XLSX seguro). Ver tabular_file_service (A-08)."""
 
-    if lower.endswith(".csv"):
-        text = content.decode("utf-8-sig", errors="replace")
-        reader = csv.reader(io.StringIO(text))
-        rows = list(reader)
-
-    elif lower.endswith(".xlsx"):
-        workbook = load_workbook(
-            io.BytesIO(content), data_only=True, read_only=True
-        )
-        sheet = workbook.active
-        rows = [
-            list(row)
-            for row in sheet.iter_rows(values_only=True)
-        ]
-
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail="Formato no soportado, usa .csv o .xlsx",
-        )
-
-    rows = [row for row in rows if any(cell not in (None, "") for cell in row)]
-
-    if not rows:
-        raise HTTPException(
-            status_code=400,
-            detail="El archivo esta vacio",
-        )
-
-    headers = [str(h).strip() if h is not None else "" for h in rows[0]]
-    data_rows = rows[1:]
-
-    return headers, data_rows
+    return parse_tabular_file(filename, content)
 
 
 def cast_value(text: str | None, field_type: str):

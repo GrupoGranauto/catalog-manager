@@ -12,6 +12,10 @@ from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
 from app.services.ftp_service import UnsafeFtpValue
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
+from app.services.tabular_file_service import (
+    MAX_IMPORT_REQUEST_SIZE,
+    MSG_TOO_LARGE as IMPORT_TOO_LARGE_DETAIL,
+)
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
 
@@ -54,6 +58,18 @@ async def clear_metadata_cache_after_writes(request, call_next):
 app.add_middleware(
     BodySizeLimitMiddleware,
     rules=[("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE)],
+)
+
+# A-08: igual para las importaciones CSV/XLSX, con su propio limite (10 MB) y mensaje; el
+# limite de imagenes (5 MB) no cambia.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    rules=[
+        ("POST", r"/catalogs/preview-file", MAX_IMPORT_REQUEST_SIZE),
+        ("POST", r"/catalogs/import-file", MAX_IMPORT_REQUEST_SIZE),
+        ("POST", r"/catalogs/[^/]+/import-records", MAX_IMPORT_REQUEST_SIZE),
+    ],
+    detail=IMPORT_TOO_LARGE_DETAIL,
 )
 
 app.add_middleware(

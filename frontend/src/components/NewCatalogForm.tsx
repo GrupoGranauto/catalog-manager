@@ -72,6 +72,8 @@ export default function NewCatalogForm({
 
     try {
       const uploadData = new FormData();
+      // El backend valida el permiso del usuario sobre esta organización (A-08).
+      uploadData.append("organization_id", organizationId);
       uploadData.append("file", file);
 
       const response = await authFetch(`${API_URL}/catalogs/preview-file`, {

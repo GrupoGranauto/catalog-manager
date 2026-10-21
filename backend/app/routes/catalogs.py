@@ -1,8 +1,10 @@
+import asyncio
 import datetime
 import json
 import os
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from app.services.audit_service import audit_service
 from app.services.catalog_export_service import catalog_export_service
@@ -14,11 +16,34 @@ from app.services.ftp_service import (
     UnsafeFtpValue,
     ftp_service,
 )
+from app.services.tabular_file_service import read_import_upload
 from app.utils.auth import check_org_permission, get_current_user, require_super_admin
 
 ADMIN_ROLES = {"ADMIN"}
 EDITOR_ROLES = {"ADMIN", "EDITOR"}
 ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
+
+# Leer/procesar archivos tabulares cuesta CPU y memoria: se limita cuantos a la vez.
+MAX_CONCURRENT_IMPORTS = 3
+_import_slots = asyncio.Semaphore(MAX_CONCURRENT_IMPORTS)
+
+
+def parse_json_form(name: str, raw: str | None, expected: type):
+    """Parametro de formulario con JSON: vacio -> valor vacio; JSON roto o de otro tipo -> 400
+    (antes json.loads sin proteger daba 500)."""
+
+    if not raw:
+        return expected()
+
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail=f"Parámetro {name} no válido")
+
+    if not isinstance(parsed, expected):
+        raise HTTPException(status_code=400, detail=f"Parámetro {name} no válido")
+
+    return parsed
 
 
 def validate_image_name_value(catalog: dict, data: dict) -> None:
@@ -753,18 +778,25 @@ async def import_records_into_catalog(
     )
     check_org_permission(current_user, organization_id, EDITOR_ROLES)
 
-    content = await file.read()
+    parsed_key_fields = parse_json_form("key_fields", key_fields, list)
 
-    parsed_key_fields = json.loads(key_fields) if key_fields else []
+    if not all(isinstance(key, str) for key in parsed_key_fields):
+        raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
 
-    result = catalog_import_service.import_records_into_catalog(
-        catalog_id=catalog_id,
-        filename=file.filename or "",
-        content=content,
-        user=current_user["email"],
-        key_fields=parsed_key_fields,
-        on_duplicate=on_duplicate,
-    )
+    # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
+    # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
+    content = await read_import_upload(file)
+
+    async with _import_slots:
+        result = await run_in_threadpool(
+            catalog_import_service.import_records_into_catalog,
+            catalog_id=catalog_id,
+            filename=file.filename or "",
+            content=content,
+            user=current_user["email"],
+            key_fields=parsed_key_fields,
+            on_duplicate=on_duplicate,
+        )
 
     audit_service.log(
         usuario_id=current_user["usuario_id"],
@@ -786,15 +818,23 @@ async def import_records_into_catalog(
 
 @router.post("/preview-file")
 async def preview_catalog_file(
+    organization_id: str = Form(...),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
-    content = await file.read()
+    # A-08: parsear un archivo es costoso; no basta con estar autenticado. La organizacion
+    # viene en el request pero el permiso se comprueba aqui, en el backend (VIEWER, otra
+    # organizacion o sin rol -> 403; SUPER_ADMIN pasa).
+    check_org_permission(current_user, organization_id, EDITOR_ROLES)
 
-    return catalog_import_service.preview_file(
-        filename=file.filename or "",
-        content=content,
-    )
+    content = await read_import_upload(file)
+
+    async with _import_slots:
+        return await run_in_threadpool(
+            catalog_import_service.preview_file,
+            filename=file.filename or "",
+            content=content,
+        )
 
 
 @router.post("/import-file")
@@ -811,22 +851,24 @@ async def import_catalog_from_file(
 ):
     check_org_permission(current_user, organization_id, ADMIN_ROLES)
 
-    content = await file.read()
+    parsed_field_types = parse_json_form("field_types", field_types, dict)
 
-    parsed_field_types = json.loads(field_types) if field_types else {}
+    content = await read_import_upload(file)
 
-    result = catalog_import_service.import_from_file(
-        organization_id=organization_id,
-        nombre=nombre,
-        descripcion=descripcion,
-        tabla_bigquery=tabla_bigquery,
-        permite_imagenes=permite_imagenes,
-        campo_nombre_imagen=campo_nombre_imagen or None,
-        filename=file.filename or "",
-        content=content,
-        user=current_user["email"],
-        field_types=parsed_field_types,
-    )
+    async with _import_slots:
+        result = await run_in_threadpool(
+            catalog_import_service.import_from_file,
+            organization_id=organization_id,
+            nombre=nombre,
+            descripcion=descripcion,
+            tabla_bigquery=tabla_bigquery,
+            permite_imagenes=permite_imagenes,
+            campo_nombre_imagen=campo_nombre_imagen or None,
+            filename=file.filename or "",
+            content=content,
+            user=current_user["email"],
+            field_types=parsed_field_types,
+        )
 
     audit_service.log(
         usuario_id=current_user["usuario_id"],
