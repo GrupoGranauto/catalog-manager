@@ -89,6 +89,15 @@ y `/`) exige el token de Firebase.
 Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
 
 ## 5. Frontend
+> **ANTES DE PUBLICAR EL FRONTEND EN PRODUCCIÓN (A-13):** la API key web de Firebase está restringida
+> a `localhost:3000` y al `authDomain`; con la URL nueva el login falla si no se agrega.
+> 1. Conocer la URL productiva real del frontend (aún no existe; no inventarla).
+> 2. Agregarla a Firebase **Authorized domains** (si corresponde).
+> 3. Agregarla a los **HTTP referrers** de la API key conservando los existentes
+>    (comando y detalle en `docs/firebase-api-key.md`).
+> 4. Desplegar.
+> 5. Probar el login con Google.
+
 Los valores `NEXT_PUBLIC_*` salen de `frontend/.env.local`.
 ```powershell
 gcloud artifacts repositories create catalog-manager --repository-format docker --location us-central1
