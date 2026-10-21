@@ -248,6 +248,13 @@ class AuthService:
 
         return [dict(row.items()) for row in rows]
 
+    def is_token_cached(self, token: str) -> bool:
+        """True si este token ya fue validado hace poco (cache de 60 s): validarlo otra vez es barato."""
+
+        hit, _ = user_cache.get(hashlib.sha256(token.encode("utf-8")).hexdigest())
+
+        return hit
+
     def resolve_current_user(self, token: str) -> dict:
         # Un token ya verificado y resuelto se reutiliza unos segundos: evita
         # repetir en cada peticion la verificacion y 2 consultas a BigQuery.

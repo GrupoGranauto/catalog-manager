@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -23,6 +23,7 @@ from app.services.tabular_file_service import (
 )
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
+from app.utils.rate_limited import enforce_rate_limit
 from app.utils.security_headers import SecurityHeadersMiddleware
 from app.utils.error_handling import (
     REQUEST_ID_HEADER,
@@ -114,13 +115,18 @@ app.add_middleware(RequestIdMiddleware)
 app.add_middleware(SecurityHeadersMiddleware, production=settings.is_production)
 
 
-app.include_router(health_router)
-app.include_router(auth_router)
-app.include_router(organizations_router)
-app.include_router(images_router)
-app.include_router(catalogs_router)
-app.include_router(users_router)
-app.include_router(admin_router)
+app.include_router(health_router)   # sin limite: lo usa el monitoreo (y la raiz "/" tampoco lo lleva)
+
+# A-15: limite de frecuencia por usuario y categoria en TODAS las rutas autenticadas. La categoria sale
+# de la plantilla de la ruta (app/utils/rate_limit.py: POLICY_TABLE); los preflight CORS no llegan aqui.
+RATE_LIMITED = [Depends(enforce_rate_limit)]
+
+app.include_router(auth_router, dependencies=RATE_LIMITED)
+app.include_router(organizations_router, dependencies=RATE_LIMITED)
+app.include_router(images_router, dependencies=RATE_LIMITED)
+app.include_router(catalogs_router, dependencies=RATE_LIMITED)
+app.include_router(users_router, dependencies=RATE_LIMITED)
+app.include_router(admin_router, dependencies=RATE_LIMITED)
 
 
 @app.get("/")

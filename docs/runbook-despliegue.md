@@ -88,6 +88,18 @@ de Firebase, que son dominios **web** del frontend; ver `docs/firebase-auth.md`.
 y `/`) exige el token de Firebase.
 Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
 
+### Límite de frecuencia (A-15) — revisar antes de abrir a usuarios
+1. Revisar los límites por defecto (`docs/rate-limiting.md`). Si se ajustan, se definen como variables
+   `RATE_LIMIT_<CATEGORIA>_REQUESTS` / `_WINDOW_SECONDS` del servicio. Con `ENVIRONMENT=production`,
+   `RATE_LIMIT_ENABLED=false` y cualquier valor inválido **impiden arrancar**.
+2. Definir `RATE_LIMIT_TRUSTED_PROXY_HOPS` con los saltos de proxy reales (Cloud Run directo suele ser `1`) y
+   **verificarlo**: enviar una petición con un `X-Forwarded-For` falso a la izquierda y comprobar que no cambia la
+   IP contada. Con `0` en producción el backend avisa al arrancar (todos compartirían la IP del proxy).
+3. Probar el 429 contra el servicio desplegado (p. ej. 61 tokens inválidos seguidos: del 61.º en adelante `429` con
+   `Retry-After`).
+4. El límite es **por instancia**: con `--max-instances 3` el efecto máximo por usuario es 3×. Revisar
+   `max-instances` y `concurrency` cuando se implemente A-26.
+
 ## 5. Frontend
 > **ANTES DE PUBLICAR EL FRONTEND EN PRODUCCIÓN (A-13):** la API key web de Firebase está restringida
 > a `localhost:3000` y al `authDomain`; con la URL nueva el login falla si no se agrega.

@@ -1,8 +1,9 @@
 import re
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 
 from app.services.auth_service import auth_service, unauthorized
+from app.utils.rate_limit import client_ip, guard_auth_failures, record_auth_failure
 
 # Un ID token de Firebase mide ~1-2 KB; por encima de esto no se procesa.
 MAX_TOKEN_LENGTH = 4096
@@ -30,10 +31,28 @@ def extract_bearer_token(authorization: str | None) -> str:
     return token
 
 
-def get_current_user(authorization: str | None = Header(default=None)) -> dict:
+def get_current_user(request: Request, authorization: str | None = Header(default=None)) -> dict:
     # Los errores de autenticacion (401) y de acceso (403) los lanza
     # resolve_current_user como HTTPException con mensajes genericos.
-    return auth_service.resolve_current_user(extract_bearer_token(authorization))
+    ip = client_ip(request)
+
+    try:
+        token = extract_bearer_token(authorization)
+    except HTTPException:
+        record_auth_failure(ip)
+        raise
+
+    # A-15: una IP con demasiados fallos de autenticacion ya no gasta criptografia ni BigQuery en
+    # tokens nuevos (429); los tokens ya validados (cache de 60 s) siguen pasando.
+    guard_auth_failures(ip, auth_service.is_token_cached(token))
+
+    try:
+        return auth_service.resolve_current_user(token)
+    except HTTPException as error:
+        if error.status_code in (401, 403):
+            record_auth_failure(ip)
+
+        raise
 
 
 def require_super_admin(

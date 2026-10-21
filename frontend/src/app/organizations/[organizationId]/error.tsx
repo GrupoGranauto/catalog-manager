@@ -25,6 +25,8 @@ export default function OrganizationSectionError({
 
   const isForbidden = status === "403";
   const isNotFound = status === "404";
+  // A-15: el backend limita la frecuencia de las peticiones; no es un error de la aplicación.
+  const isTooManyRequests = status === "429";
 
   return (
     <PageContainer narrow>
@@ -36,12 +38,16 @@ export default function OrganizationSectionError({
               ? "No tienes permiso para ver esto."
               : isNotFound
                 ? "No se encontró lo que buscabas."
-                : "Ocurrió un error inesperado."
+                : isTooManyRequests
+                  ? "Demasiadas solicitudes."
+                  : "Ocurrió un error inesperado."
           }
           description={
             isForbidden
               ? "Pide a un administrador que te asigne un rol en esta organización."
-              : undefined
+              : isTooManyRequests
+                ? "Intenta nuevamente en unos segundos."
+                : undefined
           }
           action={
             <div className="flex flex-wrap justify-center gap-3">
