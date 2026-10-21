@@ -95,8 +95,11 @@ Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
 > 2. Agregarla a Firebase **Authorized domains** (si corresponde).
 > 3. Agregarla a los **HTTP referrers** de la API key conservando los existentes
 >    (comando y detalle en `docs/firebase-api-key.md`).
-> 4. Desplegar.
-> 5. Probar el login con Google.
+> 4. Reconstruir el frontend con `NEXT_PUBLIC_API_URL` del backend real: la CSP (A-14) toma de ahí su
+>    `connect-src` (`docs/headers-seguridad.md`).
+> 5. Desplegar.
+> 6. Probar el login con Google, revisar la consola del navegador (sin violaciones de CSP) y las
+>    cabeceras con `curl -I`; verificar HSTS sobre HTTPS.
 
 Los valores `NEXT_PUBLIC_*` salen de `frontend/.env.local`.
 ```powershell

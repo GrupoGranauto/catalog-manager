@@ -23,6 +23,7 @@ from app.services.tabular_file_service import (
 )
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
+from app.utils.security_headers import SecurityHeadersMiddleware
 from app.utils.error_handling import (
     REQUEST_ID_HEADER,
     RequestIdMiddleware,
@@ -108,6 +109,9 @@ app.add_middleware(
 # A-10: el mas externo, para que X-Request-ID salga en todas las respuestas (200, 401, 413,
 # 500, preflight). Debe agregarse el ULTIMO.
 app.add_middleware(RequestIdMiddleware)
+
+# A-14: cabeceras defensivas en TODA respuesta de la API; el mas externo de todos.
+app.add_middleware(SecurityHeadersMiddleware, production=settings.is_production)
 
 
 app.include_router(health_router)

@@ -31,6 +31,7 @@ desarrollo están en la consola).
 Orden de los middlewares, de fuera hacia dentro:
 
 ```text
+SecurityHeadersMiddleware     (A-14) cabeceras de seguridad en TODA respuesta; ver docs/headers-seguridad.md
 RequestIdMiddleware           X-Request-ID en TODA respuesta (200, 401, 413, 500, preflight)
   CORSMiddleware              cabeceras CORS (también en los 500)
     UnhandledErrorMiddleware  Exception no controlada -> 500 genérico + log

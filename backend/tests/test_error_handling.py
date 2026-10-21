@@ -605,7 +605,7 @@ class Internals(unittest.TestCase):
         names = [m.cls.__name__ for m in app.user_middleware]
 
         # el primero es el mas externo
-        self.assertEqual(names[0], "RequestIdMiddleware")
+        self.assertEqual(names[:2], ["SecurityHeadersMiddleware", "RequestIdMiddleware"])   # A-14 va por fuera
         self.assertLess(names.index("CORSMiddleware"), names.index("UnhandledErrorMiddleware"))
         self.assertLess(names.index("UnhandledErrorMiddleware"), names.index("BodySizeLimitMiddleware"))
 

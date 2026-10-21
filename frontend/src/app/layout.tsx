@@ -10,6 +10,11 @@ const mavenPro = Maven_Pro({
   subsets: ["latin"],
 });
 
+// A-14: la CSP lleva un nonce distinto por peticion (src/proxy.ts), y Next solo puede
+// aplicarlo al renderizar bajo demanda. Casi toda la app ya era dinamica (depende de la sesion);
+// esto cubre tambien las pocas paginas que se prerenderizaban (login, 404, alta de organizacion).
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Catalog Manager",
   description:
