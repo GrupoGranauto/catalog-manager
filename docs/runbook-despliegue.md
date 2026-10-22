@@ -62,6 +62,7 @@ gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:cata
 (Sustituye los valores; no los pegues en el repositorio ni en el chat.)
 
 ## 4. Backend
+> **A-26 (reemplaza este paso):** el despliegue de producción ya no usa `--source` ni `--allow-unauthenticated`. Se hace con `python scripts/deploy_cloud_run.py` (dry-run por defecto): servicio `catalog-manager-api-prod`, runtime SA `catalog-manager-api` (nunca la cuenta de Compute por defecto), imagen **por digest** de Artifact Registry, `--max-instances` explícito, secretos con versión fija y revisión sin tráfico hasta hacer QA. Faltan: imagen por digest, WIF/deploy SA, URL de producción y la decisión del invoker público. Detalle, rollback y residuales (A-15 por instancia, A-17 TTL 60 s) en `docs/cloud-run-seguridad.md`. Los comandos de abajo quedan solo como referencia histórica.
 ```powershell
 gcloud run deploy catalog-manager-api --source backend --region us-central1 `
   --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
