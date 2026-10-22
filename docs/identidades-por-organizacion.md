@@ -10,7 +10,7 @@ Una sola identidad de runtime, `catalog-manager-api@base-maestra-gn.iam.gservice
 
 | Organización | Proyecto | Dataset | Catálogos (activos/inactivos) | Acceso actual de la runtime SA |
 |---|---|---|---:|---|
-| Granauto, Infiniti, Mitsubishi, Stellantis, Prueba | `base-maestra-gn` | `raw_catalogos` (compartido por las cinco) | 0 | proyecto: `bigquery.jobUser` + `secretmanager.secretAccessor`; dataset `raw_catalogos`: WRITER |
+| Granauto, Infiniti, Mitsubishi, Stellantis, Prueba | `base-maestra-gn` | `raw_catalogos` (compartido por las cinco) | 0 | proyecto: `bigquery.jobUser` + `secretmanager.secretAccessor` **condicionado a `ftp-*`**; dataset `raw_catalogos`: WRITER |
 | Del Bravo | `base-maestra-delbravo` | `raw_catalogos` | 0 | dataset: WRITER (sin roles de proyecto) |
 | Gasme | `gasme-bi` | `raw_catalogos` | 0 | dataset: WRITER |
 | Huerpel | `base-maestra-huerpel` | `raw_catalogos` | 4 / 0 | dataset: WRITER |
@@ -21,8 +21,8 @@ Una sola identidad de runtime, `catalog-manager-api@base-maestra-gn.iam.gservice
 
 Hechos adicionales:
 - Hay **11 organizaciones**, no la lista histórica; solo **Huerpel y Mena** tienen catálogos hoy (5 en total). Las cinco organizaciones de `base-maestra-gn` comparten **el mismo dataset**: un rol a nivel dataset no las separa (solo habría IAM por tabla).
-- `secretmanager.secretAccessor` está concedido **a nivel proyecto**: la runtime SA puede leer los **3** secretos de `base-maestra-gn`, incluidos los que no son suyos; los secretos `ftp-user` y `ftp-password` no tienen binding propio para ella.
-  Es un exceso de alcance independiente de A-33 (corrección: bindings por secreto; requiere Owner, A-12).
+- `secretmanager.secretAccessor` de la runtime está **condicionado** a los secretos `ftp-*`: lee `ftp-user` y `ftp-password` y **no** `credenciales-json` (corregido por A-36; el texto original decía que lo tenía a nivel proyecto sin condición).
+  El exceso de lectura de secretos es el de la cuenta Compute por defecto (`secretAccessor` sin condición), que es de plataforma compartida (A-12/A-26).
 - La política de IAM de la propia SA está vacía, pero en el proyecto `roles/iam.serviceAccountTokenCreator` lo tienen `firebase-adminsdk-fbsvc`, `openclaw-chat` y el agente de Pub/Sub: a nivel proyecto equivale a poder emitir tokens de **cualquier** SA, incluida la de runtime. También hay `Editor` en
   usuarios y SAs por defecto. Ya forma parte del alcance de A-12.
 - FTPS es **global** (un host y las credenciales `ftp-user`/`ftp-password`, A-05 PARCIAL): no se duplican por organización.
@@ -34,11 +34,11 @@ Hechos adicionales:
 |---|---|---|
 | bug de autorización (A-17) | el bug decide qué catálogo se toca; la SA puede leer/escribir cualquier dataset | **ninguno**: lo evita el código y A-17; IAM no ve el bug |
 | bug de SQL / tabla equivocada (A-29/A-06) | alcanza cualquier dataset de la SA (7 proyectos + `catalog_manager`) | **sí limita** si la consulta usa la identidad de la organización equivocada: BigQuery rechaza (defensa en profundidad) |
-| credencial/runtime comprometida (token de metadatos) | todos los datos de las 11 organizaciones + `catalog_manager` + 3 secretos | con **impersonación**: igual (el runtime principal puede emitir tokens de todas las SAs); con **workers separados**: solo la organización del worker comprometido |
+| credencial/runtime comprometida (token de metadatos) | todos los datos de las 11 organizaciones + `catalog_manager` + `ftp-user`/`ftp-password` | con **impersonación**: igual (el runtime principal puede emitir tokens de todas las SAs); con **workers separados**: solo la organización del worker comprometido |
 | código arbitrario en el contenedor | igual que la fila anterior | igual que la fila anterior según la arquitectura |
 | API/router comprometido | — | con workers: llama a cualquier worker (cada uno solo toca lo suyo); no obtiene credenciales de datos de todas |
 
-Las SAs por organización **no** corrigen: autorización de usuarios (A-17), el exceso de `secretAccessor` a nivel proyecto, ni a los demás principales con Token Creator/Editor del proyecto compartido.
+Las SAs por organización **no** corrigen: autorización de usuarios (A-17), el exceso de `secretAccessor` sin condición de la cuenta Compute por defecto, ni a los demás principales con Token Creator/Editor del proyecto compartido.
 
 ## Arquitecturas evaluadas
 
@@ -48,7 +48,7 @@ Las SAs por organización **no** corrigen: autorización de usuarios (A-17), el 
 | **B. Impersonación por organización** (runtime → `org-X` SA; IAM Credentials API, tokens cortos, un cliente por organización en caché) | bugs de lógica (SQL/tabla/org equivocada); atribución en Cloud Audit Logs por organización | credencial o código arbitrario: la runtime principal necesita `roles/iam.serviceAccountTokenCreator` sobre **todas** las SAs de organización, así que quien la comprometa las usa todas | N SAs + N bindings de Token Creator + N roles de datos | media: refactor del cliente global (~mitad de las 50 llamadas son de datos), caché/renovación de tokens, fallos de IAM Credentials en la ruta crítica |
 | **C. Worker/Cloud Run por organización** (API → worker Huerpel → SA Huerpel…) | compromiso de un worker: solo su organización; la API ya no tiene credenciales de datos | compromiso de la API/router (llama a cualquier worker con su autorización de usuario); metadatos y secretos | N servicios, N SAs, invoker API→worker, N despliegues CI/CD (A-22), N revisiones, monitoreo por servicio | alta: proxy de todas las operaciones de datos, latencia, versiones, costos |
 | **D. Una SA por proyecto de datos** (6 proyectos propios + 1 grupo `base-maestra-gn`) | acota por proyecto (que ya es la frontera natural de datos y facturación); combinable con B o C | las cinco organizaciones de `base-maestra-gn` siguen mezcladas (mismo dataset) | 7 SAs en lugar de 11 | igual que B o C según cómo se use |
-| **E. Endurecer la SA única primero** | el exceso actual: `secretAccessor` por secreto, rol mínimo en datasets (en lugar de WRITER), quitar Token Creator/Editor innecesarios | no separa organizaciones | cambios de IAM (Owner) | baja |
+| **E. Endurecer la SA única primero** | el exceso actual: rol mínimo en datasets (en lugar de WRITER), quitar Token Creator/Editor innecesarios | no separa organizaciones | cambios de IAM (Owner) | baja |
 
 Detalle de B: es el patrón menos costoso, pero **no reduce el escenario más grave** (compromiso de la runtime), porque el principal que impersona también es la identidad comprometida. Su valor es atribución y contención de errores de lógica.
 Detalle de C: es la única que da aislamiento material frente a compromiso, a costa de operar N servicios para **dos** organizaciones con catálogos hoy.
@@ -79,7 +79,7 @@ No se crean SAs «por si acaso»: sin un workload que las use solo aumentan la s
 4. Organización piloto (Huerpel o Mena) detrás de un interruptor, **sin retirar** la SA global.
 5. Pruebas cross-org (suplantación, organización desconocida, DEV vs PROD, sin llaves).
 6. Observabilidad: eventos `app.ops`/`app.audit` con la organización; alertas ante fallos de IAM Credentials.
-7. Migrar el resto y, solo después, retirar permisos globales (WRITER amplios, `secretAccessor` de proyecto).
+7. Migrar el resto y, solo después, retirar permisos globales (WRITER amplios).
 
 **Rollback**: el interruptor vuelve a la SA global mientras sus permisos sigan vigentes (por eso se retiran al final); no requiere Owner ni llaves JSON.
 
@@ -88,8 +88,8 @@ No se crean SAs «por si acaso»: sin un workload que las use solo aumentan la s
 | | |
 |---|---|
 | **Arquitectura** | **E + A ahora**: mantener la SA única y endurecerla; **D + B** como piloto posterior (SA por proyecto de datos, impersonación) solo si el modelo de amenazas incluye errores de lógica entre organizaciones; **C** solo con un requisito de aislamiento ante compromiso o de cumplimiento |
-| **Por qué** | hoy solo 2 organizaciones tienen catálogos y 5 comparten dataset; B no protege contra el compromiso de la runtime; C cuesta N servicios para 2 organizaciones; el mayor riesgo **inmediato** son el `secretAccessor` de proyecto, los WRITER amplios y los Token Creator/Editor del proyecto compartido |
-| **Reduce** | (E) lectura de secretos ajenos y alcance de escritura; (D+B) errores de lógica entre proyectos de datos y atribución |
+| **Por qué** | hoy solo 2 organizaciones tienen catálogos y 5 comparten dataset; B no protege contra el compromiso de la runtime; C cuesta N servicios para 2 organizaciones; el mayor riesgo **inmediato** son los WRITER amplios y los Token Creator/Editor del proyecto compartido (el exceso de lectura de secretos es de la cuenta Compute por defecto, no de la runtime) |
+| **Reduce** | (E) alcance de escritura e impersonación por Token Creator; (D+B) errores de lógica entre proyectos de datos y atribución |
 | **No reduce** | autorización de usuarios (A-17); compromiso total de la runtime (B); el mezclado de las 5 organizaciones de `base-maestra-gn` |
 | **Prerrequisitos** | A-26 (despliegue), A-12 (Owner/IAM), A-21 (proyecto DEV), A-22 (deploy SA) |
 

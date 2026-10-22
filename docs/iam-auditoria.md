@@ -107,9 +107,11 @@ código antes de retirar el acceso a la cuenta de Compute (**A-26**). No se ley�
 | | |
 |---|---|
 | Cuentas de servicio inspeccionadas | 18 |
-| Claves **administradas por el usuario** (USER_MANAGED) | **0** |
+| Claves **administradas por el usuario** (USER_MANAGED) | ~~0~~ **16 en 8 cuentas de `base-maestra-gn`** (corregido por A-36; el 0 original era un error de inventario) |
 | Claves administradas por Google | 1 por cuenta |
 | Desconocidas | 0 |
+
+La conclusión original («0 claves de usuario») **no es válida**. A-12 no inventarió correctamente las llaves USER_MANAGED; A-36 realizó el inventario correcto. Qué hacer con ellas: docs/iam-remediation-backlog.md.
 
 No se creó ni se descargó ninguna clave (nota: `bdccenter` tiene el permiso `iam.serviceAccountKeys.create`;
 no se usó y conviene retirárselo en A-12/A-26 si no lo necesita).

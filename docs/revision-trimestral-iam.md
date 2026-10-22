@@ -86,12 +86,12 @@ Resumen por severidad: HIGH 86, MEDIUM 89, LOW 9, INFO 4 (granular en `docs/iam-
 Acceso **efectivo** de la runtime (rol + recurso + condición): `ftp-user` **sí**, `ftp-password` **sí**, `credenciales-json` **no**. **A-04 sigue vigente: no hay regresión.** La cuenta Compute por defecto sí puede leer `credenciales-json` (`secretAccessor` sin condición, como en A-12).
 
 **Fe de erratas de A-33** (`docs/identidades-por-organizacion.md` y la fila de A-33 del plan): dicen que `secretAccessor` está concedido «a nivel proyecto» y que la runtime podría leer los 3 secretos. Es **incorrecto**: ese binding existe pero está condicionado a `ftp-*`; mi consulta de entonces filtró por miembro
-sin mostrar la condición. El exceso real de lectura de secretos es el de la cuenta Compute por defecto, no el de la runtime. No se editó A-33 en esta acción; debe corregirse por separado.
+sin mostrar la condición. El exceso real de lectura de secretos es el de la cuenta Compute por defecto, no el de la runtime. Corregido después en docs/identidades-por-organizacion.md y en la fila de A-33 (con fe de erratas).
 
 ### Discrepancia con A-12: llaves USER_MANAGED
 
 `docs/iam-auditoria.md` afirma 0 llaves administradas por el usuario en las 18 cuentas de `base-maestra-gn`. Hoy hay 16 en 8 de esas cuentas (la más reciente, 2026-06-24), todas anteriores a A-12. Se verificó con `gcloud iam service-accounts keys list` (columna `KEY_TYPE=USER_MANAGED`). Conclusión: **error de inventario de A-12**, no una llave nueva.
-Acción: el Owner debe decidir qué llaves siguen en uso y migrar a identidades sin llaves; esta revisión no crea, borra ni deshabilita ninguna. Debe corregirse A-12 por separado.
+Acción: el Owner debe decidir qué llaves siguen en uso y migrar a identidades sin llaves; esta revisión no crea, borra ni deshabilita ninguna. Corregido después en docs/iam-auditoria.md y en la fila de A-12 (con fe de erratas).
 
 ## Remediación (propuesta; no ejecutada)
 
