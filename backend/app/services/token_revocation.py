@@ -30,6 +30,7 @@ import requests
 
 from app.config import settings as app_settings
 from app.environments import firebase_project
+from app.services.gcp_credentials import CLOUD_PLATFORM_SCOPES, load_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,11 @@ class RevocationChecker:
 
     @staticmethod
     def _default_session():
-        credentials, _ = google.auth.default(scopes=list(SCOPES))
+        # Misma identidad que BigQuery: la cuenta exclusiva de Railway en produccion (sin respaldo); ADC solo fuera de produccion.
+        credentials = load_credentials(CLOUD_PLATFORM_SCOPES)
+
+        if credentials is None:
+            credentials, _ = google.auth.default(scopes=list(SCOPES))
 
         return AuthorizedSession(credentials)
 

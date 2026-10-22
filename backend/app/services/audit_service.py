@@ -93,7 +93,8 @@ REDACTED = "[redacted]"
 # Claves de metadata que nunca se guardan (aunque alguien las pase por error).
 FORBIDDEN_KEY = re.compile(
     r"pass|secret|token|authoriz|api[_-]?key|cookie|credential|bearer|sql|query|stack|trace|body|content|"
-    r"contenido|file|archivo|path|ruta|filtros?|search|busqueda|email|correo|nombre|telefono|phone",
+    r"contenido|file|archivo|path|ruta|filtros?|search|busqueda|email|correo|nombre|telefono|phone|"
+    r"service[_-]?account|private[_-]?key|google[_-]?service",
     re.IGNORECASE,
 )
 
@@ -101,7 +102,8 @@ FORBIDDEN_KEY = re.compile(
 SENSITIVE_VALUE = re.compile(
     r"bearer\s+\S+|AIza[0-9A-Za-z_\-]{20,}|eyJ[0-9A-Za-z_\-]{10,}\.[0-9A-Za-z_\-]{10,}|"
     r"\b(select|insert|update|delete|drop|alter|create)\b[\s\S]{0,200}\b(from|into|set|table)\b|"
-    r"[A-Za-z]:\\|(?:^|\s)/(?:home|users|etc|var|usr|root|tmp)/|traceback \(most recent|password\s*[=:]|secret",
+    r"[A-Za-z]:\\|(?:^|\s)/(?:home|users|etc|var|usr|root|tmp)/|traceback \(most recent|password\s*[=:]|secret|"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY|\"private_key\"\s*:",
     re.IGNORECASE,
 )
 
