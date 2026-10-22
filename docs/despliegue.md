@@ -80,7 +80,8 @@ cambia de dominio hay que actualizar esa variable.
   en las rutas de Huerpel y Mena); falta confirmar una **subida** real desde la app.
 - **IP de salida:** confirmar con la prueba de otra red (arriba). Si el servidor
   restringe por IP, Cloud Run necesita IP de salida fija (conector VPC + Cloud NAT).
-- **Ruta `/images/ftp-test`:** es una sonda de infraestructura; ya exige
-  SUPER_ADMIN. Se puede retirar del todo antes de abrir la app a más usuarios.
+- **Diagnóstico FTPS (A-19):** la ruta `/images/ftp-test` se **eliminó** de la API (pedirla da 404 incluso con
+  SUPER_ADMIN y no conecta al FTP). Las comprobaciones de FTPS se hacen fuera de la API, desde una máquina
+  autorizada, con `scripts/ftp_account_qa.py` (A-05) o desde el runbook; nunca con un endpoint HTTP.
 - **Firebase:** agregar el dominio de producción a "Dominios autorizados" de
   Firebase Auth, o el login con Google fallará.

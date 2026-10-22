@@ -406,22 +406,6 @@ class ExternalErrors(AppWithProbes):
         self.assertNotIn("public_html", text)
         self.assertNotIn("fotos@dominio", text)
 
-    def test_ftp_test_ya_no_devuelve_el_mensaje_del_servidor(self):
-        app.dependency_overrides[get_current_user] = lambda: {"usuario_id": "u", "is_super_admin": True}
-        app.dependency_overrides[require_super_admin] = lambda: None
-
-        with mock.patch.object(
-            images_routes.ftp_service, "list_photos_root",
-            side_effect=ftplib.error_perm("530 Login incorrect ftp.servidor-real.mx fotos@dominio.mx"),
-        ):
-            with self.assertLogs("app", level="ERROR"):
-                status, _, body = get("/images/ftp-test")
-
-        self.assertEqual(status, 500)
-        self.assertIn(eh.MSG_INTERNAL_ERROR.encode("utf-8"), body)
-        self.assertNotIn(b"servidor-real", body)
-        self.assertNotIn(b"530", body)
-
     def test_listado_de_organizaciones_ya_no_devuelve_el_error_de_bigquery(self):
         app.dependency_overrides[get_current_user] = lambda: {"usuario_id": "u", "is_super_admin": True, "roles": []}
 

@@ -57,7 +57,6 @@ ROUTE_SECURITY = {
     ("POST", "/users/organizations/{organization_id}/roles"): (SUPER_ADMIN, "", "json"),
     ("DELETE", "/users/roles/{usuario_organizacion_id}"): (SUPER_ADMIN, "", None),
     ("GET", "/users/organizations/{organization_id}/audit"): (SUPER_ADMIN, "", None),
-    ("GET", "/images/ftp-test"): (SUPER_ADMIN, "", None),                       # su retiro/endurecimiento: A-19
     ("POST", "/catalogs/{catalog_id}/approve-deletion"): (SUPER_ADMIN, "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/deletion-request"): (SUPER_ADMIN, "", None),
     ("GET", "/catalogs"): ("READ", "organization_id=orgA", None),
@@ -157,7 +156,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 39)                      # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 38)                      # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -410,7 +409,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 11, "EDITOR": 18, "ADMIN": 27, "SUPER_ADMIN": 37})
+        self.assertEqual(allowed_by_role, {"VIEWER": 11, "EDITOR": 18, "ADMIN": 27, "SUPER_ADMIN": 36})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
@@ -483,11 +482,40 @@ class RoleMatrixAllRoutes(AuthzBase):
             with self.subTest(role=role):
                 self.assertEqual(send("POST", "/catalogs/{catalog_id}/create-table")[0] == 403, denied)
 
-    def test_ftp_test_solo_super_admin_hoy(self):
-        for role in ("VIEWER", "EDITOR", "ADMIN"):
-            self.as_actor(role)
+    def test_ftp_test_no_existe_ni_para_super_admin_ni_conecta_al_ftp(self):
+        # A-19: el diagnostico FTP se retiro de la API; pedir la URL no puede tocar el FTP.
+        from app.routes import images as images_routes
 
-            self.assertEqual(send("GET", "/images/ftp-test")[0], 403, role)
+        def fail(*args, **kwargs):
+            raise AssertionError("se intento usar el FTP")
+
+        with mock.patch.object(images_routes.ftp_service, "list_photos_root", side_effect=fail), \
+                mock.patch.object(images_routes.ftp_service, "list_directory", side_effect=fail):
+            for role in ("VIEWER", "ADMIN", "SUPER_ADMIN"):
+                rl.rate_limiter.reset()
+                self.as_actor(role)
+
+                for method in ("GET", "POST", "PUT", "DELETE"):
+                    with self.subTest(role=role, method=method):
+                        self.assertEqual(send(method, "/images/ftp-test")[0], 404)
+
+            app.dependency_overrides.clear()
+            self.assertEqual(send("GET", "/images/ftp-test")[0], 404, "sin token tambien: la ruta no existe")
+
+    def test_ftp_test_no_aparece_en_openapi_ni_en_las_rutas(self):
+        self.assertNotIn("ftp-test", json.dumps(app.openapi()))
+        self.assertFalse([r.path for r, _ in api_routes() if "ftp-test" in r.path or "ftp_test" in r.path])
+
+    def test_ninguna_ruta_http_expone_un_diagnostico_del_ftp(self):
+        # Los unicos endpoints que usan el FTP son los de imagenes (subir / comprobar); ninguno es un "probar conexion".
+        from app.routes import images as images_routes
+
+        usan_ftp = {r.path for r, _ in api_routes() if "ftp_service" in inspect.getsource(r.endpoint)}
+
+        self.assertEqual(usan_ftp, {"/images/catalogs/{catalog_id}/records/{registro_id}",
+                                    "/images/catalogs/{catalog_id}/records/{registro_id}/exists",
+                                    "/catalogs/{catalog_id}/records/{registro_id}"})
+        self.assertFalse(hasattr(images_routes, "ftp_test"))
 
 
 # ---------------------------------------------------------------------------

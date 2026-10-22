@@ -26,7 +26,7 @@ from app.services.image_service import (
     process_uploaded_image,
     read_upload_limited,
 )
-from app.utils.auth import get_current_user, require_super_admin
+from app.utils.auth import get_current_user
 from app.utils.authorization import Permission, authorize_catalog
 
 logger = logging.getLogger(__name__)
@@ -41,19 +41,6 @@ router = APIRouter(
     tags=["Images"],
     dependencies=[Depends(get_current_user)],
 )
-
-
-@router.get("/ftp-test", dependencies=[Depends(require_super_admin)])
-def ftp_test():
-    # Un fallo de FTP llega al manejador global (500 generico + traceback en el log);
-    # el mensaje del servidor FTP nunca se devuelve al cliente.
-    files = ftp_service.list_photos_root()
-
-    return {
-        "status": "ok",
-        "message": "Conexion FTP correcta",
-        "files": files
-    }
 
 
 @router.post(

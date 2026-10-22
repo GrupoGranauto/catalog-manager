@@ -91,7 +91,7 @@ Timestamp, nivel, `request_id`, método, ruta, tipo de excepción y traceback co
 
 | Dónde | Antes | Después |
 |---|---|---|
-| `GET /images/ftp-test` | 500 con `str(error)` (mensaje del servidor FTP) | 500 genérico; detalle en el log |
+| `GET /images/ftp-test` | 500 con `str(error)` (mensaje del servidor FTP) | ruta eliminada en A-19 (404) |
 | `GET /images/catalogs/{id}/records/{id}/exists` | 500 con `str(error)` | 500 genérico; 400 de nombre no permitido intacto |
 | `GET /organizations` | cualquier error a 500 con `str(error)` (p. ej. el mensaje de BigQuery) | sin captura genérica: un error controlado conserva su código; el resto, 500 genérico |
 | Importación (3 sitios: insert/update por lotes) | el mensaje de BigQuery (SQL, tablas, bytes) dentro de `errores[]` | `Fila N: no se pudo guardar` (o el mensaje seguro de A-09 si fue presupuesto); detalle en el log |

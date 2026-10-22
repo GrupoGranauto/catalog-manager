@@ -14,7 +14,7 @@ paso se marca como hecho solo cuando el usuario lo prueba.
 ## Paso 2 · Endurecimiento previo al despliegue (sin cambiar funcionalidad)
 Detalle técnico en `docs/despliegue.md`.
 - [x] CORS desde la variable `CORS_ORIGINS` (por defecto sigue siendo solo localhost) y restringido a los métodos y cabeceras que usa la app.
-- [x] `ENVIRONMENT=production` oculta `/docs`, `/redoc` y `/openapi.json` (verificado: 404 en producción, 200 en desarrollo). `/images/ftp-test` ya exige SUPER_ADMIN.
+- [x] `ENVIRONMENT=production` oculta `/docs`, `/redoc` y `/openapi.json` (verificado: 404 en producción, 200 en desarrollo). `/images/ftp-test` se eliminó en A-19.
 - [x] Cookie `session` verificada: `HttpOnly`, `SameSite=Lax`, `Secure` en producción, 1 hora.
 - [x] Variables, secretos y credenciales de BigQuery documentados (cuenta de servicio con permisos mínimos); se aplican en el Paso 4.
 - [ ] Decisiones abiertas para el Paso 4: ¿el servidor FTP soporta FTPS?, ¿restringe por IP?, dominio del frontend.

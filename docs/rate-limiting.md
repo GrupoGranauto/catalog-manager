@@ -54,7 +54,6 @@ A-09 (que acota el **costo** de cada consulta) limitando la **frecuencia**; no l
 | `UPLOAD` | `POST /images/catalogs/{id}/records/{id}` | 30 | 5 min | usuario |
 | `IMAGE_CHECK` | `GET /images/catalogs/{id}/records/{id}/exists` | 300 | 60 s | usuario |
 | `ADMIN` | solo SUPER_ADMIN: roles, auditoria, organizaciones (alta/edicion), solicitudes de borrado | 30 | 60 s | usuario |
-| `FTP_TEST` | `GET /images/ftp-test` (diagnostico; su retiro es A-19) | 3 | 10 min | usuario |
 | `AUTH_FAILURES` | fallos de autenticacion (401/403 y cabeceras mal formadas) | 60 | 60 s | **IP** |
 
 Por que estos numeros (no son "100 por minuto para todo"):
@@ -83,7 +82,7 @@ Variables de entorno (o `.env`); **se validan al arrancar** y un valor `<= 0`, n
 | `RATE_LIMIT_ENABLED` | `true` | **`false` solo fuera de produccion** (en produccion impide arrancar) |
 
 `<CATEGORIA>` = `READ`, `EXPENSIVE_READ`, `WRITE`, `DDL`, `EXPORT`, `IMPORT`, `UPLOAD`, `IMAGE_CHECK`, `ADMIN`,
-`FTP_TEST`, `AUTH_FAILURES`. Para ajustar un valor: cambiar la variable del servicio y redesplegar; subir un limite
+`AUTH_FAILURES` (la categoria `FTP_TEST` se retiro con la ruta, A-19; una variable `RATE_LIMIT_FTP_TEST_*` antigua se ignora). Para ajustar un valor: cambiar la variable del servicio y redesplegar; subir un limite
 solo si hay evidencia de uso legitimo bloqueado (los 429 salen en el log con la categoria).
 
 ## Respuesta 429

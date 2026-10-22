@@ -54,7 +54,6 @@ class Category(str, Enum):
     UPLOAD = "UPLOAD"                  # subir imagenes (Pillow + FTP)
     IMAGE_CHECK = "IMAGE_CHECK"        # comprobar una imagen en el FTP (una por fila de la tabla)
     ADMIN = "ADMIN"                    # rutas solo SUPER_ADMIN (roles, auditoria, organizaciones)
-    FTP_TEST = "FTP_TEST"              # diagnostico del FTP
     AUTH_FAILURES = "AUTH_FAILURES"    # fallos de autenticacion, por IP (previo al usuario)
 
 
@@ -92,8 +91,6 @@ class RateLimitSettings(BaseSettings):
     rate_limit_image_check_window_seconds: int = Field(60, ge=1, le=MAX_WINDOW_SECONDS)
     rate_limit_admin_requests: int = Field(30, ge=1, le=MAX_REQUESTS)
     rate_limit_admin_window_seconds: int = Field(60, ge=1, le=MAX_WINDOW_SECONDS)
-    rate_limit_ftp_test_requests: int = Field(3, ge=1, le=MAX_REQUESTS)
-    rate_limit_ftp_test_window_seconds: int = Field(600, ge=1, le=MAX_WINDOW_SECONDS)
     rate_limit_auth_failures_requests: int = Field(60, ge=1, le=MAX_REQUESTS)
     rate_limit_auth_failures_window_seconds: int = Field(60, ge=1, le=MAX_WINDOW_SECONDS)
 
@@ -150,7 +147,6 @@ POLICY_TABLE: dict[tuple[str, str], Category] = {
     # Imagenes.
     ("POST", "/images/catalogs/{catalog_id}/records/{registro_id}"): Category.UPLOAD,
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): Category.IMAGE_CHECK,
-    ("GET", "/images/ftp-test"): Category.FTP_TEST,
     # Solo SUPER_ADMIN.
     ("GET", "/admin/deletion-requests"): Category.ADMIN,
     ("POST", "/organizations"): Category.ADMIN,

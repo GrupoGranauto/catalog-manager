@@ -274,7 +274,7 @@ class SettingsValidation(unittest.TestCase):
         self.assertEqual(got, {
             "READ": (120, 60), "EXPENSIVE_READ": (90, 60), "WRITE": (60, 60), "DDL": (10, 600),
             "EXPORT": (6, 300), "IMPORT": (10, 600), "UPLOAD": (30, 300), "IMAGE_CHECK": (300, 60),
-            "ADMIN": (30, 60), "FTP_TEST": (3, 600), "AUTH_FAILURES": (60, 60),
+            "ADMIN": (30, 60), "AUTH_FAILURES": (60, 60),
         })
 
 
@@ -298,7 +298,7 @@ class Categories(unittest.TestCase):
         # Protege a las demas pruebas de esta clase de quedar vacias si FastAPI cambia su estructura.
         paths = {route.path for route, _ in api_routes()}
 
-        self.assertGreater(len(paths), 30)
+        self.assertGreater(len(paths), 25)
         self.assertIn("/catalogs/{catalog_id}/export", paths)
         self.assertIn("/images/catalogs/{catalog_id}/records/{registro_id}", paths)
 
@@ -319,7 +319,7 @@ class Categories(unittest.TestCase):
         self.assertNotIn(enforce_rate_limit, by_path["/"])
 
     def test_las_rutas_caras_estan_clasificadas_explicitamente(self):
-        pattern = re.compile(r"export|import|preview-file|distinct|create-table|ftp-test|/records$|/images/|exists")
+        pattern = re.compile(r"export|import|preview-file|distinct|create-table|/records$|/images/|exists")
         unclassified = []
 
         for route, _ in api_routes():
@@ -587,18 +587,8 @@ class RateLimitOnRealRoutes(AppBase):
         self.assertEqual(statuses, [404, 404, 429, 429])
         self.assertEqual(len(work), 2)
 
-    def test_exists_y_ftp_test_tienen_su_propio_cubo(self):
-        self.set_limit(rl.Category.FTP_TEST, 1, 600)
-        ftp_calls = []
-        patcher = mock.patch.object(images_routes.ftp_service, "list_photos_root", side_effect=lambda: ftp_calls.append(1) or [])
-        patcher.start(); self.addCleanup(patcher.stop)
-
-        self.assertEqual(call("GET", "/images/ftp-test")[0], 200)
-
-        with self.assertLogs("app", level="WARNING"):
-            self.assertEqual(call("GET", "/images/ftp-test")[0], 429)
-
-        self.assertEqual(len(ftp_calls), 1)
+    def test_exists_tiene_su_propio_cubo(self):
+        self.set_limit(rl.Category.UPLOAD, 1, 600)
         self.work_counter(images_routes.catalog_service, "get_catalog")
         self.assertEqual(call("GET", "/images/catalogs/c1/records/r1/exists", query="field_name=F")[0], 404)   # otro cubo
 

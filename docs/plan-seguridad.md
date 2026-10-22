@@ -23,7 +23,7 @@ Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 | Proyecto/dataset/tabla del catálogo salen de la base de metadatos, no del cliente | `get_catalog` → `proyecto_bigquery`, `dataset_bigquery`, `tabla_bigquery` |
 | Autorización por rol **y por organización** en backend, derivada del catálogo (no de un parámetro del cliente) | `check_org_permission(user, catalog["organizacion_id"], roles)` en todas las rutas de catálogo |
 | Mass assignment bloqueado: campos desconocidos → 400 | `create_record` valida `allowed_fields` |
-| Rutas globales (usuarios, organizaciones, aprobar borrado, `/admin/*`, `ftp-test`) solo SUPER_ADMIN | `require_super_admin` |
+| Rutas globales (usuarios, organizaciones, aprobar borrado, `/admin/*`) solo SUPER_ADMIN | `require_super_admin` |
 | Token Firebase verificado en cada petición (firma, `aud`, `exp`) y caché ≤60 s acotada por la expiración del token | `auth_service.resolve_current_user` |
 | CORS por lista explícita desde variable de entorno; `/docs` oculto en producción | `config.py`, `main.py` |
 | FTP cifrado (FTPS explícito con validación de certificado) | `ftp_service.connect` |
@@ -286,7 +286,7 @@ Clasificación **[CÓDIGO]** de las rutas reales (tu lista usaba nombres aproxim
 ### Administrativos: solo SUPER_ADMIN
 `POST/PUT /organizations`, `/users/organizations/{id}/roles` (GET/POST), `DELETE /users/roles/{id}`,
 `GET /users/organizations/{id}/audit`, `GET /admin/deletion-requests`,
-`POST /catalogs/{id}/approve-deletion`, `DELETE /catalogs/{id}/deletion-request`, `GET /images/ftp-test`.
+`POST /catalogs/{id}/approve-deletion`, `DELETE /catalogs/{id}/deletion-request`.
 
 **Pasos**: (1) test automatizado que recorre `app.routes` y falla si una ruta (salvo las 2 públicas) no
 declara dependencia de autenticación; (2) la matriz de la Fase 3 como test de integración; (3) retirar
@@ -718,7 +718,7 @@ Estados: Pendiente · En curso · Hecho · Por verificar.
 | A-16 | Ampliar `auditoria` (email, rol, resultado, IP, request_id) y registrar denegaciones/errores; log estructurado (R-13) | Sin rastro de ataques | **ALTA** | Medio | Dev | — | Corregido (2026-10-21; servicio central, acciones/resultados normalizados, `request_id`, metadata sanitizada, 6 columnas nuevas; sin IP a propósito; fail-open y riesgo residual → A-32; ver `docs/auditoria.md`) |
 | A-17 | `authorize_catalog` único + matriz de pruebas rol×organización×endpoint en CI (Fase 3/5) | Regresión de autorización | **ALTA** | Medio | Dev | — | Corregido (2026-10-21; `authorize_organization`/`authorize_catalog` con matriz única, organización real resuelta en el servidor, rechazos auditados; matriz de pruebas por ASGI; ver `docs/autorizacion.md`) |
 | A-18 | Test que falla si una ruta no exige autenticación (excepto `/health`, `/`); reducir `/` (Fase 5) | Endpoint abierto accidental | **MEDIA** | Bajo | Dev | — | Corregido (2026-10-21; manifiesto explícito de las 39 rutas (método + plantilla) con guardia en CI que falla ante una ruta o método nuevo sin clasificar; 401/403/404/429/preflight/auditoría/trabajo caro probados sobre las rutas reales; `/` sigue público y expone nombre/versión/entorno, su reducción queda pendiente; ver `docs/pruebas-autorizacion-rutas.md`) |
-| A-19 | Quitar o proteger `GET /images/ftp-test` en producción | Información de infraestructura | **MEDIA** | Bajo | Dev | — | Pendiente |
+| A-19 | Quitar o proteger `GET /images/ftp-test` en producción | Información de infraestructura | **MEDIA** | Bajo | Dev | — | Corregido (2026-10-21; ruta eliminada de la API: 404 incluso con SUPER_ADMIN, sin conexión al FTP, fuera de OpenAPI; diagnóstico FTPS solo con herramienta local/QA; ver `docs/despliegue.md`) |
 | A-20 | Backups: time travel 7 días, snapshots diarios de tablas críticas, dataset `backup` aislado, simulacro (Fase 12) | Pérdida de metadatos/datos | **ALTA** | Medio | GCP + Dev | — | Pendiente |
 | A-21 | Separar DEV de PROD (dataset dev + SA dev + FTP dev + suplantación local) (Fase 13) | Pruebas sobre datos reales | **ALTA** | Medio | Dev + GCP | — | Pendiente |
 | A-22 | CI/CD: Cloud Build trigger, SA de build mínima, escaneo, `pip-audit`/`npm audit`, `gitleaks`, imágenes por digest (Fase 14) | Cadena de suministro/despliegue manual | **ALTA** | Alto | Dev + GCP | A-21 | Pendiente |

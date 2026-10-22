@@ -136,5 +136,5 @@ caro. Una mutación del código (dar a EDITOR un permiso de ADMIN) hace fallar l
 
 ## Fuera de alcance
 
-A-18 (pruebas de todas las rutas, incluidas públicas), A-19 (`/images/ftp-test`), A-26 (instancias/caché),
+A-18 (pruebas de todas las rutas, incluidas públicas; `/images/ftp-test` se eliminó en A-19), A-26 (instancias/caché),
 reescritura del frontend.

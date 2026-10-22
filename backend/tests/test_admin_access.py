@@ -164,7 +164,7 @@ class ClientCannotChooseItsRole(AuthBase):
 class SuperAdminRoutes(AuthBase):
     """Las rutas exclusivas de SUPER_ADMIN, por la app ASGI real."""
 
-    ROUTES = ("/admin/deletion-requests", "/users/organizations/orgA/roles", "/images/ftp-test")
+    ROUTES = ("/admin/deletion-requests", "/users/organizations/orgA/roles")
 
     def setUp(self):
         super().setUp()
