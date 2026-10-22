@@ -148,6 +148,9 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## Eliminación de registros e imágenes (A-28)
+Detalle en `docs/eliminacion-registros-imagenes.md`. Borrar un registro elimina primero la fila en BigQuery y solo después MUEVE la imagen a `_papelera` (nunca la borra). El estado de la limpieza vive en `catalog_manager.imagenes_pendientes`; si el FTPS falla, la imagen queda en su sitio y un SUPER_ADMIN puede reintentar con `POST /admin/image-cleanup/retry`. **Pre-deploy**: aplicar `scripts/migrate_image_cleanup_table.py` y `scripts/migrate_catalog_delete_state.py` (dry-run → revisión → `--apply --environment production`) y solo entonces desplegar la versión que las usa. No hay purga de la papelera.
+
 ## Eliminación definitiva de catálogos (A-28)
 Detalle en `docs/eliminacion-catalogos.md`. Antes del primer despliegue aplicar la columna de estado: `python scripts/migrate_catalog_delete_state.py` (dry-run) y luego `--apply --environment production`. Aprobar (solo SUPER_ADMIN) elimina en orden seguro: valida propiedad (A-06) → marca `DELETING` → borra la tabla → `TABLE_DELETED` → campos → fila principal AL FINAL. Si falla a la mitad, reintentar la aprobación (continúa donde quedó). Una tabla ausente sin constancia da 409; solo se continúa confirmando `acknowledge_missing_table: true`. No borra imágenes del FTPS ni respaldos.
 

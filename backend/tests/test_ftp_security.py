@@ -28,6 +28,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services import catalog_import_service as import_mod
     from app.services import catalog_service as catalog_mod
     from app.services import ftp_service as ftp_mod
+    from app.services.image_cleanup_service import image_cleanup_service
     from app.services.ftp_service import (
         FTP_PHOTOS_ROOT,
         OrgFolder,
@@ -118,6 +119,9 @@ class FakeFtp:
 
     def rename(self, old, new):
         self.calls.append(("rename", old, new))
+
+    def mkd(self, path):
+        self.calls.append(("mkd", path))
 
     def quit(self):
         self.calls.append(("quit",))
@@ -468,6 +472,12 @@ class ApiBase(FtpTestCase):
             mock.patch.object(catalogs_routes.audit_service, "event", lambda *a, **kw: None),
             mock.patch.object(images_routes.audit_service, "event", lambda *a, **kw: None),
             mock.patch.object(catalog_mod.bigquery_service, "client", FakeBQ()),
+            # A-28: el estado durable de la limpieza vive en BigQuery; aqui se simula (la logica real se prueba en test_record_image_deletion).
+            mock.patch.object(image_cleanup_service, "register_intent", lambda refs: None),
+            mock.patch.object(image_cleanup_service, "confirm_deleted", lambda refs: None),
+            mock.patch.object(image_cleanup_service, "cancel", lambda refs: None),
+            mock.patch.object(image_cleanup_service, "_set_state", lambda *a, **k: True),
+            mock.patch.object(image_cleanup_service, "_referenced_elsewhere", lambda row: False),
         ]
 
         for p in patchers:
@@ -662,12 +672,13 @@ class DeleteRoute(ApiBase):
             catalog_id="c1", registro_id="r1", current_user=EDITOR_A
         )
 
-    def test_eliminacion_valida_borra_la_foto_y_el_registro(self):
+    def test_eliminacion_valida_mueve_la_foto_a_la_papelera_y_borra_el_registro(self):
         result = self.delete()
 
-        self.assertEqual(result["deleted_images"], ["JUAN_PEREZ.png"])
+        self.assertEqual(result["deleted_images"], ["JUAN_PEREZ.png"])        # movida a la papelera (A-28), no borrada
         self.assertEqual(result["rejected_images"], [])
-        self.assertIn(("delete", "JUAN_PEREZ.png"), self.ftp.calls)
+        self.assertNotIn("delete", {c[0] for c in self.ftp.calls})
+        self.assertEqual(len([c for c in self.ftp.calls if c[0] == "rename"]), 1)
         self.assertEqual(self.deleted_records, ["r1"])
 
     def test_valor_guardado_malicioso_nunca_llega_al_ftp(self):

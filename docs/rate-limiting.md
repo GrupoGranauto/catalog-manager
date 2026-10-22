@@ -53,7 +53,7 @@ A-09 (que acota el **costo** de cada consulta) limitando la **frecuencia**; no l
 | `IMPORT` | `POST /catalogs/preview-file`, `POST /catalogs/import-file`, `POST /catalogs/{id}/import-records` (comparten cubo) | 10 | 10 min | usuario |
 | `UPLOAD` | `POST /images/catalogs/{id}/records/{id}` | 30 | 5 min | usuario |
 | `IMAGE_CHECK` | `GET /images/catalogs/{id}/records/{id}/exists` | 300 | 60 s | usuario |
-| `ADMIN` | solo SUPER_ADMIN: roles, auditoria, organizaciones (alta/edicion), solicitudes de borrado | 30 | 60 s | usuario |
+| `ADMIN` | solo SUPER_ADMIN: roles, auditoria, organizaciones (alta/edicion), solicitudes de borrado, reintento de limpieza de imagenes (A-28) | 30 | 60 s | usuario |
 | `AUTH_FAILURES` | fallos de autenticacion (401/403 y cabeceras mal formadas) | 60 | 60 s | **IP** |
 
 Por que estos numeros (no son "100 por minuto para todo"):

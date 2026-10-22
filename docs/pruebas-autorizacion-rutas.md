@@ -37,18 +37,18 @@ Exclusiones automáticas (`AUTOMATIC_ROUTES`, con motivo): `/openapi.json`, `/do
 | GET | `/health` | sonda de salud (Cloud Run); sin datos |
 | GET | `/` | información básica. Expone nombre, versión y entorno: se documenta, **no se cambió** (reducirlo queda pendiente) |
 
-Las 36 restantes exigen identidad válida. `GET /images/ftp-test` se eliminó en A-19: el manifiesto ya no la lista
+Las 37 restantes exigen identidad válida. `GET /images/ftp-test` se eliminó en A-19: el manifiesto ya no la lista
 y una prueba exige 404 (incluso con SUPER_ADMIN o sin token) sin conectar al FTP; tampoco aparece en OpenAPI.
 
 ## Qué se prueba
 
-- **Sin token / token inválido** en las 36 rutas protegidas: 401 con `WWW-Authenticate: Bearer`, `X-Request-ID`,
+- **Sin token / token inválido** en las 37 rutas protegidas: 401 con `WWW-Authenticate: Bearer`, `X-Request-ID`,
   cabeceras A-14 y CORS, sin detalles del parser JWT; esquemas incorrectos (`Basic`, `Bearer` vacío) también 401.
 - **Identidad no válida** (usuario inactivo, dominio no permitido): 403 genérico, sin `WWW-Authenticate`, antes de
   cualquier autorización y sin auditoría. SUPER_ADMIN sin token válido: 401; inactivo: 403 (el correo no es bypass).
 - **Matriz rol × ruta × método** sobre las rutas reales: VIEWER, EDITOR, ADMIN, SUPER_ADMIN, sin rol y ADMIN de otra
-  organización (216 casos, cada fallo nombra rol, método, ruta, clase y estado). Rutas permitidas por rol: VIEWER 11,
-  EDITOR 18, ADMIN 27, SUPER_ADMIN 36. DELETE (registro, campo, catálogo, solicitud de borrado, rol) con su rol mínimo.
+  organización (222 casos, cada fallo nombra rol, método, ruta, clase y estado). Rutas permitidas por rol: VIEWER 11,
+  EDITOR 18, ADMIN 27, SUPER_ADMIN 37. DELETE (registro, campo, catálogo, solicitud de borrado, rol) con su rol mínimo.
 - **IDOR**: catálogo de otra organización en todas las rutas con `catalog_id`; cambiar solo `organization_id`;
   campos de suplantación en el cuerpo (`role`, `usuario_id`, `actualizado_por`…) no escalan.
 - **404 / 403**: catálogo inexistente 404; sin permiso 403 con mensaje único (sin organización, rol, tabla, dataset,

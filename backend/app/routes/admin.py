@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends
 
+from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_service import catalog_service
-from app.utils.auth import require_super_admin
+from app.services.image_cleanup_service import image_cleanup_service
+from app.utils.auth import get_current_user, require_super_admin
 
 
 # Vistas globales (entre organizaciones): solo SUPER_ADMIN.
@@ -20,3 +22,25 @@ def list_deletion_requests():
         "total": len(requests),
         "data": requests,
     }
+
+
+@router.post("/image-cleanup/retry")
+def retry_image_cleanup(current_user: dict = Depends(get_current_user)):
+    """A-28: reintenta la limpieza pendiente de imagenes de registros eliminados (mover a la papelera). El estado vive en
+    BigQuery, asi que funciona desde cualquier instancia. No recibe parametros: nada del cliente decide que se mueve."""
+
+    summary = image_cleanup_service.process_pending()
+
+    audit_service.event(
+        current_user,
+        AuditAction.IMAGE_TRASHED,
+        metadata={
+            "processed": summary["processed"],
+            "completed": summary["COMPLETED"],
+            "failed": summary["FAILED"],
+            "missing": summary["MISSING"],
+            "shared": summary["SKIPPED_SHARED"],
+        },
+    )
+
+    return summary

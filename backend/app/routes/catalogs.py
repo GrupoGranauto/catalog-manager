@@ -12,6 +12,7 @@ from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
 from app.services.catalog_service import ExportTooLarge, UnmanagedTableError, catalog_service
+from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
     UnsafeFtpPath,
@@ -995,66 +996,65 @@ def delete_catalog_record(
     registro_id: str,
     current_user: dict = Depends(get_current_user),
 ):
+    """Eliminar un registro (A-28): BigQuery PRIMERO, la imagen despues y a una papelera.
+
+    1. Las imagenes se resuelven en el servidor desde el registro real (catalog_id + registro_id).
+    2. Se registra la intencion de limpieza en BigQuery (aun no se toca el FTPS).
+    3. DELETE del registro. Si falla: se cancela la intencion y la imagen queda exactamente donde estaba.
+    4. Solo con el registro ya eliminado se confirma la limpieza y se MUEVE cada imagen a la papelera (nunca se borra).
+       Si el FTPS falla, la imagen sigue en su sitio y la limpieza queda PENDIENTE de forma durable (se reintenta).
+    """
+
     catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
 
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
     )
 
-    image_files = catalog_service.get_record_image_files(
-        catalog_id=catalog_id,
-        registro_id=registro_id,
-    )
+    refs, rejected_images = image_cleanup_service.collect(catalog, organization, registro_id)
 
-    deleted_images = []
-    missing_images = []
-    rejected_images = []
+    if refs:
+        # Falla de forma segura (500 generico) ANTES de borrar nada si no se puede dejar constancia durable.
+        image_cleanup_service.register_intent(refs)
 
-    if catalog["ruta_imagenes"] or organization["ruta_ftp_base"]:
-        try:
-            folder = ftp_service.resolve_folder(
-                organization["ruta_ftp_base"],
-                catalog["ruta_imagenes"],
-            )
-        except UnsafeFtpPath:
-            folder = None
-
-        for image in image_files:
-            filename = image["filename"]
-
-            # Lo guardado en el registro nunca se envia al FTP si no es un
-            # nombre valido, ni si la carpeta configurada no es segura.
-            if folder is None:
-                rejected_images.append(image["field_name"])
-                continue
-
+    try:
+        result = catalog_service.delete_record(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+        )
+    except Exception:
+        if refs:
             try:
-                ftp_service.safe_filename(filename)
-            except UnsafeFtpFilename:
-                rejected_images.append(image["field_name"])
-                continue
-
-            try:
-                deleted = ftp_service.delete_image(
-                    folder,
-                    filename,
-                )
-
-                if deleted:
-                    deleted_images.append(filename)
-                else:
-                    missing_images.append(filename)
-
+                image_cleanup_service.cancel(refs)
             except Exception:
-                # El registro se borra igual; el fallo de FTP queda solo en el log.
-                logger.exception("No se pudo borrar una imagen del registro %s", registro_id)
-                emit_error(route="/catalogs/{catalog_id}/records/{registro_id}", method="DELETE")
-                missing_images.append(filename)
+                logger.exception("No se pudo cancelar la limpieza de imagenes del registro %s", registro_id)
 
-    result = catalog_service.delete_record(
-        catalog_id=catalog_id,
-        registro_id=registro_id,
-    )
+        raise
+
+    outcomes = {}
+
+    if refs:
+        try:
+            image_cleanup_service.confirm_deleted(refs)
+            outcomes = image_cleanup_service.process_all(refs)
+        except Exception:
+            # El registro ya se elimino; la limpieza queda en BigQuery y la reconcilia el reintento.
+            logger.exception("No se pudo confirmar la limpieza de imagenes del registro %s", registro_id)
+            emit_error(route="/catalogs/{catalog_id}/records/{registro_id}", method="DELETE")
+
+    by_name = {ref["archivo"]: outcomes.get(ref["cleanup_id"], "PENDING") for ref in refs}
+    deleted_images = [name for name, state in by_name.items() if state == "COMPLETED"]
+    missing_images = [name for name, state in by_name.items() if state == "MISSING"]
+    shared_images = [name for name, state in by_name.items() if state == "SKIPPED_SHARED"]
+    pending_images = [name for name, state in by_name.items() if state in ("PENDING", "FAILED")]
+
+    for name in deleted_images:
+        audit_service.event(current_user, AuditAction.IMAGE_TRASHED, organization_id=catalog["organizacion_id"],
+                            catalog_id=catalog_id, record_id=registro_id)
+
+    for name in pending_images:
+        audit_service.event(current_user, AuditAction.IMAGE_TRASH_PENDING, outcome=Outcome.FAILURE,
+                            organization_id=catalog["organizacion_id"], catalog_id=catalog_id, record_id=registro_id)
 
     audit_service.event(
         current_user,
@@ -1063,15 +1063,20 @@ def delete_catalog_record(
         catalog_id=catalog_id,
         record_id=registro_id,
         metadata={
-            "deleted_images": len(deleted_images),
+            "trashed_images": len(deleted_images),
             "missing_images": len(missing_images),
+            "shared_images": len(shared_images),
+            "pending_images": len(pending_images),
             "rejected_images": len(rejected_images),
         },
     )
 
     return {
         **result,
+        # `deleted_images` conserva su nombre por compatibilidad: ahora son las imagenes MOVIDAS a la papelera.
         "deleted_images": deleted_images,
         "missing_images": missing_images,
+        "shared_images": shared_images,
+        "pending_images": pending_images,
         "rejected_images": rejected_images,
     }

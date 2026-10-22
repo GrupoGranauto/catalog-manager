@@ -150,6 +150,7 @@ POLICY_TABLE: dict[tuple[str, str], Category] = {
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): Category.IMAGE_CHECK,
     # Solo SUPER_ADMIN.
     ("GET", "/admin/deletion-requests"): Category.ADMIN,
+    ("POST", "/admin/image-cleanup/retry"): Category.ADMIN,
     ("POST", "/organizations"): Category.ADMIN,
     ("PUT", "/organizations/{organization_id}"): Category.ADMIN,
     ("GET", "/users/organizations/{organization_id}/roles"): Category.ADMIN,

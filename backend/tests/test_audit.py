@@ -347,7 +347,7 @@ class Records(RoutesBase):
         row = self.only()
 
         self.assertEqual((row["accion"], row["registro_id"]), ("DELETE_RECORD", "r-7"))
-        self.assertEqual(json.loads(row["metadata"]), {"deleted_images": 0, "missing_images": 0, "rejected_images": 0})
+        self.assertEqual(json.loads(row["metadata"]), {"trashed_images": 0, "missing_images": 0, "shared_images": 0, "pending_images": 0, "rejected_images": 0})
 
     def test_las_lecturas_normales_no_se_auditan(self):
         self.stub(catalogs_routes.catalog_service, "list_records_page", {"total": 0, "data": []})
