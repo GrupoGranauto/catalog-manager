@@ -50,7 +50,7 @@ class FakeApi:
     def __init__(self, **overrides):
         self.state = dict(sa={"exists": True, "disabled": False, "user_keys": 0}, act_as=True,
                           permissions={"run.services.create", "run.services.update", "run.services.setIamPolicy"},
-                          service=None, image=True)
+                          service=None, image=True, secrets={"ftp-user": "ENABLED", "ftp-password": "ENABLED"})
         self.state.update(overrides)
 
     def runtime_sa(self):
@@ -64,6 +64,9 @@ class FakeApi:
 
     def service(self, region, name):
         return self.state["service"]
+
+    def secret_version_state(self, secret, version):
+        return self.state["secrets"].get(secret)
 
     def image_exists(self, image):
         return self.state["image"]
@@ -103,7 +106,7 @@ class DryRun(unittest.TestCase):
         for expected in ("project: base-maestra-gn", "region: us-central1", "service: catalog-manager-api-prod",
                          "runtime_sa: catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com", "environment: production",
                          "ingress: all", "max instances: 3", "min instances: 0", "concurrency: 10", "timeout: 300s", "cpu: 1",
-                         "memory: 1Gi", "FTP_USER<-ftp-user", "FTP_PASSWORD<-ftp-password"):
+                         "memory: 1Gi", "ftp-user -> FTP_USER", "ftp-password -> FTP_PASSWORD"):
             self.assertIn(expected, output)
 
         self.assertNotIn("admin@example.com", output)                     # los correos de SUPER_ADMIN no se imprimen

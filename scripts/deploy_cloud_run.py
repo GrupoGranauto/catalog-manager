@@ -28,6 +28,8 @@ DEV_SERVICE = "catalog-manager-api-dev"                # reconocido solo para BL
 ALLOWED_SERVICES = (PROD_SERVICE,)
 FORBIDDEN_SA = re.compile(r"-compute@developer\.gserviceaccount\.com$|@appspot\.gserviceaccount\.com$")
 ALLOWED_SECRETS = ("ftp-user", "ftp-password")          # nunca otros secretos del proyecto
+SECRET_BINDINGS = {"FTP_USER": "ftp-user", "FTP_PASSWORD": "ftp-password"}       # variable de entorno -> secreto
+SECRET_VERSION = re.compile(r"[1-9]\d{0,5}")
 PROD_FTP_HOST = "svgs422.serverneubox.com.mx"
 
 IMAGE_DIGEST = re.compile(
@@ -130,12 +132,36 @@ def validate_cors(origins):
 
 
 def validate_secret_version(label, value):
+    """Version NUMERICA fija (A-27): nunca el alias mutable `latest` ni una ruta completa."""
+
     if value is None:
         return None
-    if not re.fullmatch(r"[1-9]\d{0,5}", str(value)):
+    if not SECRET_VERSION.fullmatch(str(value)):
         raise Abort(f"{label} debe ser un numero de version fijo (no 'latest', A-27).")
 
     return str(value)
+
+
+def validate_secret_name(name):
+    """Allowlist cerrada: solo ftp-user y ftp-password (jamas otro secreto del proyecto)."""
+
+    if name not in ALLOWED_SECRETS:
+        raise Abort(f"Secreto no permitido para Catalog Manager: {name!r}. Solo {', '.join(ALLOWED_SECRETS)}.")
+
+    return name
+
+
+def secret_version_problem(secret, version, state):
+    """Motivo por el que una version no sirve (None = sirve). Solo usa METADATA: `state` viene de Secret Manager."""
+
+    if version is None:
+        return f"falta la version fija de {secret}"
+    if state is None:
+        return f"la version {version} de {secret} no existe o no es verificable"
+    if state != "ENABLED":
+        return f"la version {version} de {secret} esta {state}: solo se despliegan versiones ENABLED"
+
+    return None
 
 
 def build_plan(a):
@@ -193,6 +219,12 @@ def apply_requirements(a, plan):
     return missing
 
 
+def secret_versions(a):
+    """{secreto: version numerica} pedido para el despliegue (None si falta)."""
+
+    return {"ftp-user": a.ftp_user_secret_version, "ftp-password": a.ftp_password_secret_version}
+
+
 def env_vars(a, plan):
     """Variables NO secretas del servicio (los secretos van por Secret Manager)."""
 
@@ -215,7 +247,8 @@ def build_command(a, plan, service_exists=False):
 
     env = env_vars(a, plan)
     pairs = "@".join(f"{k}={v}" for k, v in env.items())
-    secrets = f"FTP_USER=ftp-user:{a.ftp_user_secret_version},FTP_PASSWORD=ftp-password:{a.ftp_password_secret_version}"
+    versions = secret_versions(a)
+    secrets = ",".join(f"{var}={validate_secret_name(secret)}:{versions[secret]}" for var, secret in SECRET_BINDINGS.items())
 
     command = [
         "gcloud", "run", "deploy", plan["service"], "--project", ALLOWED_PROJECT, "--region", plan["region"],
@@ -280,6 +313,15 @@ class Api:
 
         return data if status == 200 else None
 
+    def secret_version_state(self, secret, version):
+        """Estado (ENABLED / DISABLED / DESTROYED) de una version, o None si no existe. SOLO metadata:
+        nunca se llama al endpoint que devuelve el valor, asi que el secreto no sale de Secret Manager."""
+
+        status, data = self._request(
+            "GET", f"https://secretmanager.googleapis.com/v1/projects/{ALLOWED_PROJECT}/secrets/{validate_secret_name(secret)}/versions/{version}")
+
+        return data.get("state") if status == 200 else None
+
     def image_exists(self, image):
         match = IMAGE_DIGEST.fullmatch(image)
         resource = quote(f"{match.group('name')}@sha256:{match.group('digest')}", safe="")
@@ -290,10 +332,14 @@ class Api:
 
 
 def gather(api, a, plan):
-    facts = {"sa": None, "act_as": None, "permissions": None, "service": None, "image": None}
+    facts = {"sa": None, "act_as": None, "permissions": None, "service": None, "image": None, "secrets": {}}
 
     if api is None:
         return facts
+
+    for secret, version in secret_versions(a).items():
+        if version is not None:
+            facts["secrets"][secret] = api.secret_version_state(secret, version)
 
     facts["sa"] = api.runtime_sa()
     facts["act_as"] = api.can_act_as()
@@ -304,6 +350,12 @@ def gather(api, a, plan):
         facts["image"] = api.image_exists(plan["image"])
 
     return facts
+
+
+def api_available(facts):
+    """Hay sesion y se pudieron leer hechos de GCP (sin ella, la metadata de secretos es 'desconocida')."""
+
+    return facts["sa"] is not None or facts["act_as"] is not None
 
 
 def blockers(a, plan, facts):
@@ -324,6 +376,13 @@ def blockers(a, plan, facts):
         reasons.append("bdccenter no puede crear/actualizar servicios de Cloud Run")
     if getattr(a, "allow_public_invoker", False) and "run.services.setIamPolicy" not in (facts["permissions"] or set()):
         reasons.append("bdccenter no puede modificar el IAM del servicio (invoker publico)")
+    for secret, version in secret_versions(a).items():
+        if version is not None and api_available(facts):
+            problem = secret_version_problem(secret, version, facts["secrets"].get(secret))
+
+            if problem:
+                reasons.append(problem)
+
     if plan["image"] and facts["image"] is not True:
         reasons.append("la imagen por digest no existe en Artifact Registry (o no es verificable)")
 
@@ -351,7 +410,18 @@ def run(a, api, executor=None, log=print):
     log(f"max instances: {plan['max_instances'] if plan['max_instances'] is not None else PENDING + ' (propuesta provisional: ' + str(PROVISIONAL['max_instances']) + ')'}")
     log(f"min instances: {plan['min_instances']} | concurrency: {plan['concurrency']} | timeout: {plan['timeout']}s | cpu: {plan['cpu']} | memory: {plan['memory']} (provisionales)")
     log(f"proxy hops de confianza: {plan['proxy_hops']} (PROVISIONAL: validar en Cloud Run real)")
-    log("secretos (solo nombres): " + ", ".join(f"{k}<-{v}" for k, v in plan["secrets"].items()) + " [versiones fijas: A-27]")
+    log("Secrets (Secret Manager; solo metadata, versiones fijas A-27):")
+
+    for var, secret in SECRET_BINDINGS.items():
+        version = secret_versions(a)[secret]
+        state = facts["secrets"].get(secret) if version is not None else None
+        known = api_available(facts) and version is not None
+
+        log(f"  {secret} -> {var}: version {version if version is not None else PENDING}"
+            + (f" | exists: {'yes' if state else 'no'} | enabled: {'yes' if state == 'ENABLED' else 'no'}" + (f" ({state})" if state and state != 'ENABLED' else "")
+               if known else " | exists: unknown (sin sesion o version pendiente)")
+            + " | payload accessed: no")
+
     log("env no secretas: " + ", ".join(k for k in env))
     log(f"Apply allowed: {'NO' if reasons else 'SI'}")
 

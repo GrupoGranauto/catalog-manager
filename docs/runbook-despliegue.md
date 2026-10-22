@@ -68,7 +68,7 @@ gcloud run deploy catalog-manager-api --source backend --region us-central1 `
   --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
   --allow-unauthenticated --memory 512Mi --max-instances 3 `
   --set-env-vars "^@^ENVIRONMENT=production@GOOGLE_CLOUD_PROJECT=base-maestra-gn@CATALOG_MANAGER_DATASET=catalog_manager@FTP_HOST=svgs422.serverneubox.com.mx@FTP_PORT=21@FTP_SECURITY=tls@SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx@ALLOWED_EMAIL_DOMAINS=grupogranauto.mx@CORS_ORIGINS=https://pendiente.invalid" `
-  --set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"
+  --set-secrets "FTP_USER=ftp-user:<VERSION>,FTP_PASSWORD=ftp-password:<VERSION>"
 ```
 El prefijo `^@^` cambia el separador de variables de `,` a `@`, porque
 `ALLOWED_EMAIL_DOMAINS` (y `SUPER_ADMIN_EMAILS`, `CORS_ORIGINS`) pueden llevar
@@ -147,6 +147,9 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 `catalog_manager.auditoria` (`WHERE request_id = '…'`; consulta completa en `docs/auditoria.md`). Antes del
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
+
+## Versiones fijas de secretos (A-27)
+Detalle en `docs/secretos-versiones.md`. Producción nunca usa el alias `latest`: cada revisión referencia `ftp-user:<n>` y `ftp-password:<m>` (números fijos, existentes y ENABLED; pueden ser distintos). Procedimiento: `gcloud secrets versions list <secreto>` → elegir una ENABLED (`gcloud secrets versions describe <n> --secret=<secreto>`) → dry-run de `scripts/deploy_cloud_run.py` con `--ftp-user-secret-version` y `--ftp-password-secret-version` (muestra `exists/enabled/payload accessed: no`) → desplegar → QA → mover tráfico. Rollback: volver a la revisión anterior (conserva sus versiones). Deshabilitar versiones antiguas solo tras la ventana de rollback y revisar consumidores. Nunca leer el valor del secreto para validar.
 
 ## Presupuesto y alertas de costos (A-25)
 Detalle en `docs/presupuesto-costos.md`. El presupuesto (50 % / 90 % / 100 %) **no está aplicado**: falta permiso de Billing sobre la cuenta de facturación, habilitar Cloud Billing Budget API, el monto mensual y el canal de notificación aprobados. Mide el gasto TOTAL del proyecto compartido `base-maestra-gn`. Para revisar: `python scripts/configure_budget_alerts.py` (dry-run). Aplicar solo con permiso, monto y canal aprobados: `--monthly-amount <N> --notification-channel <ID> --environment production --apply`.

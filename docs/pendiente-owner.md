@@ -57,17 +57,17 @@ gcloud projects get-iam-policy base-maestra-gn --flatten="bindings[].members" --
 
 # d) Acceso real de la SA (requiere poder suplantarla; la salida se descarta)
 foreach ($s in "ftp-user", "ftp-password") {
-  gcloud secrets versions access latest --secret=$s --project=base-maestra-gn --impersonate-service-account=$sa *> $null
+  gcloud secrets versions access 1 --secret=$s --project=base-maestra-gn --impersonate-service-account=$sa *> $null
   "$s : " + $(if ($LASTEXITCODE -eq 0) { "ACCESS OK" } else { "DENIED" })
 }
 
 # e) Otro secreto (distinto de ftp-*): debe dar DENIED. Elegir uno no sensible; la salida se descarta
 $otro = "NOMBRE_DE_OTRO_SECRETO"
-gcloud secrets versions access latest --secret=$otro --project=base-maestra-gn --impersonate-service-account=$sa *> $null
+gcloud secrets versions access 1 --secret=$otro --project=base-maestra-gn --impersonate-service-account=$sa *> $null
 "$otro : " + $(if ($LASTEXITCODE -eq 0) { "ACCESS OK (hallazgo)" } else { "DENIED (esperado)" })
 ```
 
 El backend no llama a la API de Secret Manager: Cloud Run inyecta los secretos como
-variables (`--set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"`,
+variables (`--set-secrets "FTP_USER=ftp-user:<VERSION>,FTP_PASSWORD=ftp-password:<VERSION>"`,
 ver `docs/runbook-despliegue.md`, paso 4) y `app/config.py` las lee como
-`FTP_USER` / `FTP_PASSWORD`. Fijar versiones en lugar de `latest` corresponde a A-27.
+`FTP_USER` / `FTP_PASSWORD`. Las versiones son numéricas y fijas (A-27, `docs/secretos-versiones.md`); estas verificaciones de acceso son solo del Owner (leen el valor y lo descartan), no un procedimiento de despliegue.
