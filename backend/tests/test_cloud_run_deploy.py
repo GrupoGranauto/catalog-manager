@@ -110,7 +110,7 @@ class DryRun(unittest.TestCase):
             self.assertIn(expected, output)
 
         self.assertNotIn("admin@example.com", output)                     # los correos de SUPER_ADMIN no se imprimen
-        self.assertNotRegex(output, r"(?i)password=|passwd|token")
+        self.assertNotRegex(output.replace("TOKEN_REVOCATION_CHECK", ""), r"(?i)password=|passwd|token")      # el nombre del ajuste A-31 no es un secreto
 
     def test_la_region_es_obligatoria_y_no_se_asume(self):
         for bad in (None, "", "us central", "US-CENTRAL1", "x"):
@@ -498,6 +498,85 @@ class ProxyChain(unittest.TestCase):
         self.assertEqual(env["RATE_LIMIT_TRUSTED_PROXY_HOPS"], "1")
         self.assertGreaterEqual(int(env["RATE_LIMIT_TRUSTED_PROXY_HOPS"]), 1)      # 0 en produccion avisa en el arranque (A-15)
 
+
+class ExplicitProductionSettings(unittest.TestCase):
+    """A-26/A-31/A-34: el despliegue ENVIA los ajustes sensibles de forma explicita y no hay forma de cambiarlos por argumento."""
+
+    def command(self, **overrides):
+        executor = mock.Mock()
+        run(args(apply=True, **overrides), FakeApi(), executor)
+
+        return executor.call_args[0][0]
+
+    def env_of(self, command):
+        raw = command[command.index("--set-env-vars") + 1]
+        self.assertTrue(raw.startswith("^|^"))
+        pairs = raw[3:].split("|")
+
+        return dict(pair.split("=", 1) for pair in pairs)
+
+    def test_el_separador_no_parte_correos_ni_listas(self):
+        env = self.env_of(self.command(super_admin_emails="admin@example.com", allowed_email_domains="a.com,b.com",
+                                       cors_origins="https://x.run.app,https://y.run.app"))
+
+        self.assertEqual(env["SUPER_ADMIN_EMAILS"], "admin@example.com")
+        self.assertEqual(env["ALLOWED_EMAIL_DOMAINS"], "a.com,b.com")
+        self.assertEqual(env["CORS_ORIGINS"], "https://x.run.app,https://y.run.app")
+        for value in env.values():
+            self.assertNotIn("|", value)
+
+    def test_el_comando_de_produccion_envia_los_ajustes_explicitos(self):
+        env = self.env_of(self.command())
+
+        self.assertEqual(env["ENVIRONMENT"], "production")
+        self.assertEqual(env["FTP_SECURITY"], "tls")
+        self.assertEqual(env["IMAGE_STORAGE_BACKEND"], "ftps")
+        self.assertEqual(env["TOKEN_REVOCATION_CHECK"], "off")
+        self.assertEqual(env["FTP_HOST"], dep.PROD_FTP_HOST)
+
+    def test_los_valores_son_validos_para_la_configuracion_real_de_la_aplicacion(self):
+        from app.services.gcs_image_storage import ImageStorageSettings
+        from app.services.token_revocation import RevocationSettings
+
+        env = self.env_of(self.command())
+
+        self.assertEqual(ImageStorageSettings(image_storage_backend=env["IMAGE_STORAGE_BACKEND"]).image_storage_backend, "ftps")
+        self.assertFalse(RevocationSettings(token_revocation_check=env["TOKEN_REVOCATION_CHECK"]).enforced)
+
+    def test_gcs_y_enforce_no_se_pueden_activar_por_linea_de_comandos(self):
+        for flags in (["--image-storage-backend", "gcs"], ["--token-revocation-check", "enforce"], ["--image-storage-bucket", "catalog-manager-x"]):
+            with self.subTest(flags=flags):
+                with self.assertRaises(SystemExit):
+                    dep.main(["--region", "us-central1", *flags], api=None, identity=lambda need_token=False: None)
+
+    def test_los_valores_fijos_del_script(self):
+        self.assertEqual((dep.IMAGE_STORAGE_BACKEND, dep.TOKEN_REVOCATION_CHECK), ("ftps", "off"))
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn('"gcs"', source)
+        self.assertNotIn('"enforce"', source.replace("\"enforce\" solo con", ""))
+
+    def test_max_instances_aprobado_y_sin_invoker_publico(self):
+        command = self.command()
+
+        self.assertEqual(command[command.index("--max-instances") + 1], "3")
+        self.assertIn("--no-allow-unauthenticated", command)
+        self.assertNotIn("--allow-unauthenticated", command)
+
+    def test_origenes_planeados_de_cloud_run(self):
+        self.assertEqual(dep.planned_url(dep.FRONTEND_SERVICE, "us-central1"), "https://catalog-manager-web-prod-573195873234.us-central1.run.app")
+        self.assertEqual(dep.planned_url(dep.PROD_SERVICE, "us-central1"), "https://catalog-manager-api-prod-573195873234.us-central1.run.app")
+        _, output = run(args(), None)
+        self.assertIn("PLANNED_FRONTEND_ORIGIN: https://catalog-manager-web-prod-573195873234.us-central1.run.app", output)
+        self.assertIn("status.url", output)
+
+    def test_el_origen_planeado_es_un_origen_cors_valido_y_sin_comodines(self):
+        origin = dep.planned_url(dep.FRONTEND_SERVICE, "us-central1")
+
+        self.assertEqual(dep.validate_cors(origin), [origin])
+        with self.assertRaises(dep.Abort):
+            dep.validate_cors("*")
+        with self.assertRaises(dep.Abort):
+            dep.validate_cors(origin + ",*")
 
 class Documentation(unittest.TestCase):
     def test_el_documento_cubre_lo_comprometido(self):

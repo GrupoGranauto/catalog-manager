@@ -31,6 +31,12 @@ ALLOWED_SECRETS = ("ftp-user", "ftp-password")          # nunca otros secretos d
 SECRET_BINDINGS = {"FTP_USER": "ftp-user", "FTP_PASSWORD": "ftp-password"}       # variable de entorno -> secreto
 SECRET_VERSION = re.compile(r"[1-9]\d{0,5}")
 PROD_FTP_HOST = "svgs422.serverneubox.com.mx"
+# Ajustes de produccion que se ENVIAN de forma explicita (no se depende de los valores por defecto). No hay opcion de linea de comandos para
+# cambiarlos: pasar a GCS (A-34) o activar la revocacion (A-31) exige cambiar este codigo, con sus precondiciones, y una revision.
+IMAGE_STORAGE_BACKEND = "ftps"
+TOKEN_REVOCATION_CHECK = "off"           # "enforce" solo con roles/firebaseauth.viewer concedido a la runtime SA (A-31); si no, todo acceso daria 503
+PROJECT_NUMBER = "573195873234"
+FRONTEND_SERVICE = "catalog-manager-web-prod"
 
 IMAGE_DIGEST = re.compile(
     r"(?P<location>[a-z0-9-]+)-docker\.pkg\.dev/" + ALLOWED_PROJECT + r"/(?P<repo>[a-z0-9-]+)/(?P<name>[a-z0-9._/-]+)@sha256:(?P<digest>[0-9a-f]{64})")
@@ -164,6 +170,13 @@ def secret_version_problem(secret, version, state):
     return None
 
 
+def planned_url(service, region):
+    """URL determinista de un servicio de Cloud Run (`https://<servicio>-<numero de proyecto>.<region>.run.app`). Es una PLANEADA:
+    la URL real la devuelve Cloud Run (`status.url`) y debe coincidir con CORS_ORIGINS antes de exponer el frontend."""
+
+    return f"https://{service}-{PROJECT_NUMBER}.{region}.run.app"
+
+
 def build_plan(a):
     """Plan completo y validado a partir de los argumentos (objeto con atributos). Lanza Abort ante cualquier incumplimiento
     que NO dependa de lo que se pueda leer de GCP. Sin valores secretos."""
@@ -235,6 +248,8 @@ def env_vars(a, plan):
         "FTP_HOST": PROD_FTP_HOST,
         "FTP_PORT": "21",
         "FTP_SECURITY": "tls",
+        "IMAGE_STORAGE_BACKEND": IMAGE_STORAGE_BACKEND,
+        "TOKEN_REVOCATION_CHECK": TOKEN_REVOCATION_CHECK,
         "CORS_ORIGINS": ",".join(validate_cors(a.cors_origins)) if a.cors_origins else PENDING,
         "ALLOWED_EMAIL_DOMAINS": a.allowed_email_domains or PENDING,
         "SUPER_ADMIN_EMAILS": a.super_admin_emails or PENDING,
@@ -246,7 +261,8 @@ def build_command(a, plan, service_exists=False):
     """Argumentos de `gcloud run deploy` (lista, sin shell). Nunca `--source`, nunca valores secretos."""
 
     env = env_vars(a, plan)
-    pairs = "@".join(f"{k}={v}" for k, v in env.items())
+    # Separador "|" (^|^): los valores llevan "@" (correos), "," (listas) y ":" (URLs); "@" como separador partiria SUPER_ADMIN_EMAILS.
+    pairs = "|".join(f"{k}={v}" for k, v in env.items())
     versions = secret_versions(a)
     secrets = ",".join(f"{var}={validate_secret_name(secret)}:{versions[secret]}" for var, secret in SECRET_BINDINGS.items())
 
@@ -255,7 +271,7 @@ def build_command(a, plan, service_exists=False):
         "--image", plan["image"], "--service-account", plan["runtime_sa"], "--ingress", "all", "--no-allow-unauthenticated",
         "--max-instances", str(plan["max_instances"]), "--min-instances", str(plan["min_instances"]),
         "--concurrency", str(plan["concurrency"]), "--timeout", f"{plan['timeout']}s", "--cpu", plan["cpu"], "--memory", plan["memory"],
-        "--set-env-vars", f"^@^{pairs}", "--set-secrets", secrets,
+        "--set-env-vars", f"^|^{pairs}", "--set-secrets", secrets,
         "--startup-probe", "httpGet.path=/health,httpGet.port=8080,periodSeconds=5,failureThreshold=6",
         "--labels", "application=catalog-manager,environment=production",
     ]
@@ -406,6 +422,8 @@ def run(a, api, executor=None, log=print):
     log("Cloud Run Catalog Manager (A-26) - NO DESPLEGADO hoy")
     for key in ("project", "region", "service", "runtime_sa", "environment", "ingress", "invoker"):
         log(f"{key}: {plan[key]}")
+    log(f"PLANNED_FRONTEND_ORIGIN: {planned_url(FRONTEND_SERVICE, plan['region'])} (calculada; confirmar con status.url real antes de exponer; sin comodines)")
+    log(f"PLANNED_BACKEND_URL: {planned_url(plan['service'], plan['region'])} (calculada; el frontend debe usar status.url real)")
     log(f"image: {plan['image'] or PENDING + ' (digest inmutable de Artifact Registry)'}")
     log(f"max instances: {plan['max_instances'] if plan['max_instances'] is not None else PENDING + ' (propuesta provisional: ' + str(PROVISIONAL['max_instances']) + ')'}")
     log(f"min instances: {plan['min_instances']} | concurrency: {plan['concurrency']} | timeout: {plan['timeout']}s | cpu: {plan['cpu']} | memory: {plan['memory']} (provisionales)")

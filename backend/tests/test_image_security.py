@@ -889,7 +889,7 @@ class ProductionStartup(unittest.TestCase):
             "import app.services.image_service as m; print('IMPORT_OK', m.WEBP_AVAILABLE)"
         )
         resources = (
-            {"CORS_ORIGINS": "https://catalogos.example.com", "FTP_HOST": "ftp.example.com"}
+            {"CORS_ORIGINS": "https://catalogos.example.com", "FTP_HOST": "ftp.example.com", "CATALOG_MANAGER_DATASET": "catalog_manager"}
             if environment == "production"
             else {"CATALOG_MANAGER_DATASET": "catalog_manager_dev", "FTP_HOST": "localhost"}
         )
