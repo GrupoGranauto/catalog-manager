@@ -1,0 +1,175 @@
+# CI/CD seguro (A-22)
+
+Objetivo: que cada cambio se pruebe y construya **sin tocar secretos ni recursos de producción**, y que un futuro
+despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya probado y sin llaves descargables.
+
+Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow de despliegue existe pero está
+**bloqueado (fail-closed)** porque faltan Workload Identity Federation, la cuenta de despliegue, el proyecto DEV
+(A-21) y el servicio/configuración de Cloud Run (A-26). **Nada se ha ejecutado en GitHub** (no hubo push): la primera
+ejecución real necesitará un push autorizado.
+
+## Arquitectura
+
+```text
+Pull Request / push a main
+        ↓
+       CI  (.github/workflows/ci.yml; permisos: contents: read; sin secretos; ENVIRONMENT=test)
+ ├── repo-checks : escaneo de secretos + reglas de seguridad de los workflows
+ ├── backend     : pip install + python -m unittest discover -s tests   (desde backend/)
+ ├── frontend    : npm ci + npm test + npm run lint + npm run build + tsc
+ └── images      : docker build backend y frontend (etiqueta = SHA del commit; SIN push)
+        ↓
+Commit SHA  →  imágenes catalog-manager-api:<sha> / catalog-manager-web:<sha>   (ID en el resumen del job)
+
+Ref autorizada (main) + disparo MANUAL
+        ↓
+Deploy (.github/workflows/deploy.yml)  ──  BLOQUEADO
+ ├── guard  : ambiente válido · production solo desde refs/heads/main · development bloqueado ·
+ │            exige variables GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT, CLOUD_RUN_SERVICE
+ ├── ci     : el MISMO CI sobre el mismo commit (sin tests no hay despliegue)
+ └── deploy : hoy siempre falla (A-26). Futuro: OIDC → Workload Identity Federation → cuenta de servicio → Cloud Run
+```
+
+## Inventario previo
+
+| Componente | Test | Lint / tipos | Build | Deploy |
+|---|---|---|---|---|
+| Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | manual (runbook) |
+| Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | `frontend/cloudbuild.yaml` manual |
+
+Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `main`. Remoto: `origin`
+(`GrupoGranauto/catalog-manager`). Gestor de paquetes: npm con `package-lock.json`. La suite es `unittest` (no `pytest`).
+
+## Qué comprueba cada job
+
+| Job | Trigger | Credenciales | Qué falla |
+|---|---|---|---|
+| `repo-checks` | PR, push a main, `workflow_call` | ninguna | un secreto versionado; un workflow que incumple las reglas |
+| `backend` | idem | ninguna (`ENVIRONMENT=test`) | cualquier prueba (771 hoy, aislada de BigQuery/FTP reales por A-21) |
+| `frontend` | idem | ninguna (valores ficticios y locales) | pruebas, ESLint, `next build`, `tsc` |
+| `images` | idem; necesita los tres anteriores | ninguna | el `docker build` del backend o del frontend |
+
+Los nombres de estos cuatro jobs son los checks que **A-23** podrá marcar como obligatorios.
+
+- **Aislamiento (A-21)**: el backend corre como `test`: no lee `.env`, y los clientes reales de BigQuery y FTP fallan
+  antes de la red. El frontend se compila con `NEXT_PUBLIC_APP_ENV=development`, backend `http://127.0.0.1:8000` y
+  Firebase ficticio; nunca apunta a PROD. No se carga `backend/.env` ni `frontend/.env.local`.
+- **Sin ocultar fallos**: prohibidos `continue-on-error: true` y `|| true`. `npm ci` (lockfile exacto), nunca
+  `npm install`. Prohibido `curl | bash`.
+- Las dependencias del backend son las de `backend/requirements.txt` (versiones fijadas, sin actualizar por A-22);
+  PyYAML (ya fijado ahí, `6.0.3`) valida los workflows.
+
+## Escaneo de secretos (`scripts/ci_secret_scan.py`)
+
+Biblioteca estándar, sin servicios externos. Revisa los archivos versionados y falla ante: archivos que no deben
+subirse (`.env` reales, `.env.local`, `*.pem`, `*.key`, ADC, JSON de cuenta de servicio, `credenciales*.json`,
+`*.tfstate`…) y contenido con llaves privadas, JSON `service_account`, llaves de API de Google (`AIza…`), tokens de
+acceso/refresco de Google, JWT, tokens de GitHub/AWS/Slack, `Bearer` con token real y asignaciones literales de
+contraseñas/secretos/tokens (`FTP_PASSWORD=valor`, `password = "valor"`). Ignora valores obviamente ficticios
+(`example`, `invalid`, `test`, `fake`, `placeholder`…) y referencias (`${{ … }}`, `$VAR`, `os.environ`). Nunca
+imprime el valor hallado. Solo se excluyen el propio escáner y su prueba (contienen los patrones). **Límites**: revisa
+el árbol actual, no el historial de git; es heurístico, no sustituye la rotación de un secreto filtrado.
+
+## Reglas de seguridad de los workflows (`scripts/check_workflows.py`)
+
+Se ejecutan en CI y en `backend/tests/test_ci_security.py` (con pruebas negativas por cada regla):
+
+- nunca `pull_request_target`; `permissions` explícito (`contents: read`), sin `write-all`, `contents/packages/id-token: write`;
+- ningún secreto salvo `GITHUB_TOKEN` y ninguna autenticación por llave JSON;
+- solo actions oficiales (`actions/*`) con versión fija; sin `@main`/`@latest`;
+- el CI solo se dispara por `pull_request`, `push` a `main` y `workflow_call`; nunca como `production`; sin comandos de
+  despliegue ni `docker push`;
+- el despliegue solo por `workflow_dispatch`, con `environment` de tipo `choice` y **sin entradas libres** de proyecto,
+  cuenta de servicio, servicio o región; production exige `refs/heads/main`; development bloqueado; sin `id-token` ni
+  comandos de despliegue reales; no se cancela por otro despliegue; ejecuta antes el CI del mismo commit.
+
+Residual de cadena de suministro: las actions se fijan por **tag** (`@v4`, `@v5`), no por SHA (no se inventan hashes).
+Fijarlas por SHA y mantenerlas con Dependabot queda para cuando se revise A-23/A-25.
+
+## Artefactos trazables
+
+El artefacto se identifica por el **SHA del commit**: `catalog-manager-api:<sha>` y `catalog-manager-web:<sha>` (nunca
+`latest`). El resumen del job `images` registra commit, etiquetas e ID local de cada imagen. No hay push, así que aún no
+existe digest de registro. Diseño para A-26: **construir una vez y promover el mismo digest** (CI construye y publica
+`…/api@sha256:…`; el despliegue usa ese digest, no reconstruye). Para el frontend, `NEXT_PUBLIC_*` se incrustan al
+compilar, así que cada ambiente necesita su propia imagen (PROD con `_APP_ENV=production`).
+
+## Autenticación con GCP: OIDC / Workload Identity Federation (diseño; no creado)
+
+Estado verificado en solo lectura con `bdccenter` (2026-10-22): **no existen** un pool de WIF, un proveedor de GitHub ni
+una cuenta de despliegue; tampoco un servicio de Cloud Run de Catalog Manager. No se creó nada ni se tocó IAM
+(A-12 sigue PARCIAL). Prohibido: llaves JSON de cuenta de servicio (`credentials_json`, base64, `GOOGLE_APPLICATION_CREDENTIALS`).
+
+Cuando exista (A-26, con Owner/IAM): GitHub OIDC → pool + proveedor de WIF **restringido por condición de atributo** a
+`repository == GrupoGranauto/catalog-manager` y a la ref/entorno de producción → suplantación de una cuenta de despliegue
+dedicada, con roles mínimos (publicar la imagen y desplegar el servicio; sin `Owner`, `Editor` ni `Storage Admin`). Solo
+el job `deploy` llevará `permissions: id-token: write`; los PR no. Los identificadores se guardan como **variables** de
+GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_RUN_SERVICE`), que el `guard` exige.
+
+## CD
+
+- **development**: **bloqueado**. No existe un proyecto de GCP DEV dedicado (A-21 PARCIAL) y `base-maestra-gn` no se
+  usa como DEV aunque tenga datasets `_dev`.
+- **production**: solo desde `refs/heads/main`, tras el CI completo del mismo commit y con los prerrequisitos de WIF.
+  Hoy el job `deploy` falla a propósito. Un `workflow_dispatch` desde una rama de feature falla en el `guard`.
+- **Fail-closed**: falta de ambiente válido, ref autorizada, variables de WIF/cuenta/servicio o artefacto → no hay despliegue.
+- Los `GitHub Environments` (`development`, `production`) los referencia el job `deploy`, pero **no se ha verificado**
+  que existan ni que tengan revisores o restricciones de rama: eso es A-23.
+- Las migraciones (`migrate_audit_schema.py`, `label_managed_tables.py`, `grant_bigquery_access.py`,
+  `backup_catalog_manager.py`) **no** forman parte del despliegue; conservan las guardias de A-21 (`--environment
+  production`) y se ejecutan a mano.
+- No se imprimen tokens (OIDC, `gcloud`), credenciales de FTP/Firebase ni ADC en los logs.
+
+## Rollback (conceptual; no probado)
+
+Cloud Run conserva las revisiones: volver a la anterior es redirigir el 100 % del tráfico a la revisión previa
+(`gcloud run services update-traffic … --to-revisions=<revision>=100`), o redesplegar la imagen anterior **por digest**
+(la etiqueta es el SHA del commit anterior). Los datos no se revierten con un rollback de código: para eso, los
+snapshots de A-20. Cambios de esquema irreversibles no deben ir en el mismo despliegue.
+
+## Reproducir el CI en local
+
+Desde la raíz del repositorio (Windows o Linux):
+
+```text
+cd backend  &&  python -m unittest discover -s tests          # entorno test automático (sin .env)
+cd frontend &&  npm ci && npm test && npm run lint && npm run build && npx tsc --noEmit
+python scripts/ci_secret_scan.py
+python scripts/check_workflows.py
+```
+
+El `build` del frontend toma `NEXT_PUBLIC_APP_ENV` y `NEXT_PUBLIC_API_URL` de `frontend/.env.local`; un valor que mezcle
+entornos hace fallar el build (A-21).
+
+### Qué significa cada fallo
+
+| Job | Fallo | Qué hacer |
+|---|---|---|
+| `repo-checks` | `SECRETO? archivo:línea` | quitar el secreto del repositorio; si era real, rotarlo |
+| `repo-checks` | `WORKFLOW: …` | corregir el workflow (la regla está en `scripts/check_workflows.py`) |
+| `backend` | prueba fallida | reproducir con el comando de arriba; no tocar `ENVIRONMENT` |
+| `frontend` | build "Configuracion de entorno del frontend no valida" | revisar `NEXT_PUBLIC_APP_ENV` / `NEXT_PUBLIC_API_URL` |
+| `images` | `docker build` falla | reproducir con `docker build backend` / `frontend` (args en `ci.yml`) |
+| `guard` (deploy) | ambiente, ref o variables | es el comportamiento esperado hoy: falta infraestructura (WIF, cuenta, DEV, Cloud Run) |
+
+## Qué se necesitará para desplegar
+
+1. Proyecto DEV, Firebase DEV y cuenta de servicio DEV (A-21) si se quiere el ambiente `development`.
+2. Pool/proveedor de WIF restringido al repositorio y cuenta de despliegue con roles mínimos (Owner/IAM, A-12).
+3. Servicio de Cloud Run y su configuración segura: cuenta de ejecución, ingreso, instancias máximas, proxies de
+   confianza, secretos montados (A-26).
+4. Repositorio de Artifact Registry y publicación por digest (A-26).
+5. Reglas de la rama `main`, checks obligatorios, revisores y `GitHub Environments` protegidos (A-23).
+
+Si un despliegue falla: el job `deploy` no cambia nada antes de tener éxito; revisar el log del `guard`, y si ya hubo un
+despliegue parcial, aplicar el rollback de arriba.
+
+## Dependencias y límites
+
+| Pendiente | Efecto |
+|---|---|
+| A-21 (PARCIAL) | sin proyecto/Firebase/cuenta DEV no hay despliegue `development` |
+| A-23 | los checks existen pero aún no son obligatorios; sin protección de `main`, revisores ni CODEOWNERS |
+| A-26 | despliegue real, publicación por digest y configuración de Cloud Run |
+| Auditoría de dependencias | **no incluida en el CI**: hoy `npm audit --omit=dev` reporta 7 vulnerabilidades (1 crítica en `next`, altas en `firebase`/`@firebase/firestore`/`@grpc/grpc-js`/`sharp`/`source-map-js`) y `pip-audit` no se ejecutó. Meterla como paso obligatorio pondría el CI en rojo desde el primer día y ocultarla con `continue-on-error` está prohibido; actualizar dependencias queda fuera de A-22. Pendiente: tratar esos hallazgos y entonces activar `npm audit` / `pip-audit` como checks obligatorios |
+| Sin ejecución remota | el YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker) |

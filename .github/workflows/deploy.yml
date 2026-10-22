@@ -1,0 +1,82 @@
+# A-22: despliegue CONTROLADO y BLOQUEADO (fail-closed). Hoy NO despliega nada: faltan la identidad federada
+# (Workload Identity Federation), la cuenta de servicio de despliegue, el servicio de Cloud Run, el proyecto
+# DEV (A-21) y la configuración de Cloud Run (A-26). Detalle: docs/ci-cd.md.
+name: Deploy (bloqueado)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente de destino
+        type: choice
+        required: true
+        options:
+          - development
+          - production
+
+permissions:
+  contents: read
+
+# Un despliegue en curso nunca se cancela por otro: se encolan.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Guardia (ambiente, ref y prerrequisitos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TARGET_ENV: ${{ inputs.environment }}
+      REF: ${{ github.ref }}
+      # Variables de GitHub (NO secretos): sin ellas el despliegue no procede.
+      WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+    steps:
+      - name: Validar ambiente y ref autorizada
+        run: |
+          case "$TARGET_ENV" in
+            production)
+              if [ "$REF" != "refs/heads/main" ]; then
+                echo "::error::production solo se despliega desde refs/heads/main (ref actual: $REF)"
+                exit 1
+              fi
+              ;;
+            development)
+              echo "::error::development bloqueado: no existe un proyecto de GCP DEV dedicado (A-21). No se usa base-maestra-gn como DEV."
+              exit 1
+              ;;
+            *)
+              echo "::error::ambiente no valido"
+              exit 1
+              ;;
+          esac
+      - name: Validar prerrequisitos de despliegue
+        run: |
+          missing=0
+          for name in WIF_PROVIDER DEPLOY_SA CLOUD_RUN_SERVICE; do
+            if [ -z "${!name}" ]; then
+              echo "::error::falta la variable de GitHub asociada a $name (WIF / cuenta de despliegue / servicio de Cloud Run)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  ci:
+    name: CI completo del mismo commit
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Desplegar (no implementado)
+    needs: [guard, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Bloqueo hasta A-26
+        run: |
+          echo "::error::El despliegue real no esta implementado (WIF, cuenta de despliegue y configuracion de Cloud Run: A-26)."
+          exit 1

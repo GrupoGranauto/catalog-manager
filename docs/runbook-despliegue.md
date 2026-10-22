@@ -147,6 +147,12 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## CI/CD (A-22)
+Detalle en `docs/ci-cd.md`. El CI (`.github/workflows/ci.yml`) corre en cada PR y en cada push a `main` sin secretos ni recursos de producción; el despliegue (`deploy.yml`) está **bloqueado** hasta tener WIF, cuenta de despliegue, proyecto DEV (A-21) y Cloud Run (A-26).
+- Reproducir el CI en local: `cd backend` y `python -m unittest discover -s tests`; en `frontend`: `npm ci`, `npm test`, `npm run lint`, `npm run build`, `npx tsc --noEmit`; en la raíz: `python scripts/ci_secret_scan.py` y `python scripts/check_workflows.py`.
+- Un fallo de CI se corrige en el código; nunca se oculta con `continue-on-error` ni `|| true`. Un secreto hallado se retira del repositorio y, si era real, se rota.
+- Despliegue: hoy no existe. Cuando exista irá solo desde `main`, tras el CI del mismo commit, por OIDC/WIF (sin llaves JSON). Si falla, el rollback es volver a la revisión anterior de Cloud Run o a la imagen del SHA anterior (por digest). Las migraciones no forman parte del despliegue.
+
 ## Entornos DEV / PROD (A-21)
 Detalle en `docs/entornos-dev-prod.md`. `ENVIRONMENT` es `development` | `test` | `production` (desconocido = no arranca; ausente = development).
 - Arrancar DEV: `backend/.env` desde `.env.example` (`catalog_manager_dev`, `FTP_HOST=localhost`) y `frontend/.env.local` con `NEXT_PUBLIC_APP_ENV=development`. Comprobar en el log `Catalog Manager starting environment=development …`.
