@@ -31,6 +31,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.utils.audit_archive import emit_archive
 from app.utils.error_handling import current_request_id
 from app.utils.ops_events import OpsEvent, Severity, current_exception_name, emit
 
@@ -225,6 +226,11 @@ class AuditService:
 
         try:
             row = self.build_row(actor, action, **details)
+
+            # A-32: la copia append-only sale ANTES y con independencia del INSERT de BigQuery (si este falla, la evidencia ya
+            # existe). emit_archive no lanza y no genera otro evento de auditoria.
+            emit_archive(row)
+
             self._write(row)
 
             return True
