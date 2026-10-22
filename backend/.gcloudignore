@@ -1,0 +1,29 @@
+# A-26: lo que `gcloud builds submit` sube a Cloud Storage como fuente del build. Lista BLANCA: el Dockerfile solo
+# necesita requirements.txt y app/ (COPY requirements.txt / COPY app). Todo lo demas (.env, .venv, tests, llaves,
+# credenciales, .git...) queda fuera aunque alguien lo agregue despues a backend/. gcloud NO usa .dockerignore si existe este archivo.
+*
+!Dockerfile
+!requirements.txt
+!app/
+!app/**
+
+# Defensa en profundidad: aunque aparezcan dentro de app/, estos nunca se suben (van DESPUES de la lista blanca).
+.env
+.env.*
+.git/
+.gitignore
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+tests/
+*.pem
+*.key
+*.p12
+*.pfx
+application_default_credentials.json
+*service-account*.json
+*credentials*.json
+*credenciales*.json

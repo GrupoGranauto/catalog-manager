@@ -1,0 +1,33 @@
+# A-26: build MANUAL y aislado del backend de Catalog Manager. Solo CONSTRUYE y SUBE la imagen; no despliega, no lee
+# Secret Manager, no cambia IAM ni ejecuta migraciones (el despliegue es otro paso: scripts/deploy_cloud_run.py).
+#
+# Identidad de build PROPIA (distinta de la de despliegue y de la de runtime). NUNCA la cuenta heredada de Cloud Build, la de Compute
+# por defecto ni catalog-manager-api. Su creacion y permisos los hace un Owner: docs/catalog-manager-build-iam.md
+#
+#   gcloud builds submit backend --config backend/cloudbuild.yaml --project base-maestra-gn \
+#     --region us-central1 --substitutions _TAG=$(git rev-parse HEAD)
+#
+# El tag es SOLO trazabilidad (el commit exacto). El despliegue usa el DIGEST, nunca el tag:
+#   gcloud artifacts docker images describe us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager-prod/backend:<sha> \
+#     --format="value(image_summary.fully_qualified_digest)"
+substitutions:
+  _TAG: ""                         # obligatorio: sin valor la referencia "backend:" es invalida y el build falla (no hay "latest")
+
+serviceAccount: projects/base-maestra-gn/serviceAccounts/catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com
+
+options:
+  logging: CLOUD_LOGGING_ONLY      # con una cuenta propia los logs no pueden ir al bucket de Google; no hace falta crear un bucket de logs
+
+timeout: 900s
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --tag
+      - us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager-prod/backend:${_TAG}
+      - .
+
+images:
+  - us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager-prod/backend:${_TAG}
