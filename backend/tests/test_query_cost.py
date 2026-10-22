@@ -897,7 +897,7 @@ class DuplicateLookup(unittest.TestCase):
 
         self.assertEqual(len(inner.queries), 1)
         sql, config = inner.last()
-        self.assertTrue(sql.startswith("SELECT registro_id, VIN, CLIENTE FROM `p.d.t` WHERE "))
+        self.assertTrue(sql.startswith("SELECT registro_id, `VIN`, `CLIENTE` FROM `p.d.t` WHERE "))
         self.assertNotIn("SELECT *", sql)                              # solo claves + registro_id
         self.assertIn("LOWER(TRIM(CAST(`VIN` AS STRING))) IN UNNEST(@k0)", sql)
         self.assertIn("`CLIENTE` IN UNNEST(@k1)", sql)

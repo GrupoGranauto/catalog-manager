@@ -26,6 +26,15 @@ from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.record_filters import build_condition, key_expression, where_clause
 from app.services.record_filters import column as column_sql
 from app.utils.cache import cached_metadata, invalidates_metadata, metadata_cache
+from app.utils.sql_identifiers import (
+    MSG_RESERVED_FIELD,
+    canonical,
+    is_reserved,
+    quote_column,
+    sql_type,
+    validate_column,
+    validate_new_field_name,
+)
 
 # A-06: Catalog Manager solo opera sobre tablas que el mismo creo. La prueba de
 # propiedad son dos etiquetas de la tabla en BigQuery (la fila de `catalogos` no
@@ -143,13 +152,8 @@ def clean_image_value(field_name: str, value):
 class CatalogService:
 
     def validate_identifier(self, value: str) -> str:
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Identificador no valido: {value}",
-            )
-
-        return value
+        # A-29: un componente de proyecto / dataset / tabla / columna existente; la regla vive en utils/sql_identifiers.py.
+        return validate_column(value)
 
     @cached_metadata
     def get_organization(self, organization_id: str):
@@ -496,17 +500,6 @@ class CatalogService:
             catalog["tabla_bigquery"]
         )
 
-        type_map = {
-            "STRING": "STRING",
-            "INT64": "INT64",
-            "NUMERIC": "NUMERIC",
-            "BOOL": "BOOL",
-            "DATE": "DATE",
-            "DATETIME": "DATETIME",
-            "TIMESTAMP": "TIMESTAMP",
-            "IMAGEN": "STRING",
-        }
-
         table_ref = f"{project}.{dataset}.{table}"
 
         columns: list[tuple[str, str]] = [
@@ -518,16 +511,12 @@ class CatalogService:
                 field["nombre_campo"]
             )
 
-            field_type = field["tipo"].upper()
-
-            if field_type not in type_map:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Tipo no soportado: {field_type}",
-                )
+            # Un campo no puede pisar una columna interna (ni siquiera uno heredado): se rechaza antes de tocar BigQuery.
+            if is_reserved(field_name):
+                raise HTTPException(status_code=400, detail=MSG_RESERVED_FIELD)
 
             columns.append(
-                (field_name, type_map[field_type])
+                (field_name, sql_type(field["tipo"]))
             )
 
         columns.extend([
@@ -547,9 +536,9 @@ class CatalogService:
 
         if existing_table is None:
             columns_sql = ",\n".join(
-                f"{name} STRING NOT NULL"
+                f"{quote_column(name)} STRING NOT NULL"
                 if name == "registro_id"
-                else f"{name} {bq_type}"
+                else f"{quote_column(name)} {bq_type}"
                 for name, bq_type in columns
             )
 
@@ -601,7 +590,7 @@ class CatalogService:
             }
 
         add_columns_sql = ",\n".join(
-            f"ADD COLUMN {name} {bq_type}"
+            f"ADD COLUMN {quote_column(name)} {bq_type}"
             for name, bq_type in missing_columns
         )
 
@@ -985,21 +974,10 @@ class CatalogService:
                         detail=f"Campo obligatorio vacio: {field_name}",
                     )
 
-        type_map = {
-            "STRING": "STRING",
-            "INT64": "INT64",
-            "NUMERIC": "NUMERIC",
-            "BOOL": "BOOL",
-            "DATE": "DATE",
-            "DATETIME": "DATETIME",
-            "TIMESTAMP": "TIMESTAMP",
-            "IMAGEN": "STRING",
-        }
-
         registro_id = str(uuid.uuid4())
 
         columns = [
-            "registro_id"
+            "`registro_id`"
         ]
 
         parameter_names = [
@@ -1021,14 +999,7 @@ class CatalogService:
                 continue
 
             field_type = field["tipo"].upper()
-
-            if field_type not in type_map:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Tipo no soportado: {field_type}",
-                )
-
-            bq_type = type_map[field_type]
+            bq_type = sql_type(field_type)           # allowlist: un tipo arbitrario nunca llega al SQL
 
             value = data[field_name]
 
@@ -1036,11 +1007,10 @@ class CatalogService:
             if field_type == "IMAGEN":
                 value = clean_image_value(field_name, value)
 
-            columns.append(
-                self.validate_identifier(field_name)
-            )
+            columns.append(quote_column(field_name))
 
-            parameter_name = f"field_{field_name}"
+            # Parametro posicional: el nombre del campo nunca forma parte del nombre del parametro.
+            parameter_name = f"field_{len(columns)}"
 
             parameter_names.append(
                 f"@{parameter_name}"
@@ -1055,10 +1025,10 @@ class CatalogService:
             )
 
         columns.extend([
-            "fecha_creacion",
-            "fecha_actualizacion",
-            "creado_por",
-            "actualizado_por",
+            "`fecha_creacion`",
+            "`fecha_actualizacion`",
+            "`creado_por`",
+            "`actualizado_por`",
         ])
 
         parameter_names.extend([
@@ -1153,17 +1123,6 @@ class CatalogService:
                     detail=f"Campo no permitido: {key}",
                 )
 
-        type_map = {
-            "STRING": "STRING",
-            "INT64": "INT64",
-            "NUMERIC": "NUMERIC",
-            "BOOL": "BOOL",
-            "DATE": "DATE",
-            "DATETIME": "DATETIME",
-            "TIMESTAMP": "TIMESTAMP",
-            "IMAGEN": "STRING",
-        }
-
         set_clauses = []
 
         query_parameters = [
@@ -1179,30 +1138,20 @@ class CatalogService:
             ),
         ]
 
-        for key, value in data.items():
+        for position, (key, value) in enumerate(data.items()):
             field = allowed_fields[key]
             field_type = field["tipo"].upper()
-
-            if field_type not in type_map:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Tipo no soportado: {field_type}",
-                )
-
-            bq_type = type_map[field_type]
+            bq_type = sql_type(field_type)           # allowlist: un tipo arbitrario nunca llega al SQL
 
             # Un campo IMAGEN solo guarda nombres de archivo validos (nunca rutas).
             if field_type == "IMAGEN":
                 value = clean_image_value(key, value)
 
-            field_name = self.validate_identifier(
-                key
-            )
-
-            parameter_name = f"field_{field_name}"
+            # La columna sale del esquema autorizado del catalogo (allowed_fields) y se cita; el valor va como parametro.
+            parameter_name = f"field_{position}"
 
             set_clauses.append(
-                f"{field_name} = @{parameter_name}"
+                f"{quote_column(key)} = @{parameter_name}"
             )
 
             query_parameters.append(
@@ -1214,11 +1163,11 @@ class CatalogService:
             )
 
         set_clauses.append(
-            "fecha_actualizacion = CURRENT_TIMESTAMP()"
+            "`fecha_actualizacion` = CURRENT_TIMESTAMP()"
         )
 
         set_clauses.append(
-            "actualizado_por = @actualizado_por"
+            "`actualizado_por` = @actualizado_por"
         )
 
         self.assert_managed_table(catalog)
@@ -1352,16 +1301,14 @@ class CatalogService:
                 detail=f"El campo {field_name} no es de tipo IMAGEN",
             )
 
-        field_name = self.validate_identifier(
-            field_name
-        )
+        field_column = quote_column(field_name)
 
         self.assert_managed_table(catalog)
 
         query = f"""
         UPDATE `{project}.{dataset}.{table}`
         SET
-            {field_name} = @filename,
+            {field_column} = @filename,
             fecha_actualizacion = CURRENT_TIMESTAMP(),
             actualizado_por = @actualizado_por
         WHERE registro_id = @registro_id
@@ -1440,7 +1387,8 @@ class CatalogService:
         )
 
         if campo_nombre_imagen:
-            campo_nombre_imagen = campo_nombre_imagen.upper()
+            # A-29: se valida ANTES de insertar el catalogo (si no, quedaria un catalogo sin su campo de nombre).
+            campo_nombre_imagen = validate_new_field_name(campo_nombre_imagen.upper())
 
         catalog_id = str(uuid.uuid4())
 
@@ -1665,14 +1613,13 @@ class CatalogService:
                 detail=f"Tipo no soportado: {field_type}",
             )
 
-        field_name = self.validate_identifier(
-            nombre_campo
-        )
+        # A-29: un campo NUEVO cumple la politica estricta (gramatica + no reservado); no se corrige en silencio.
+        field_name = validate_new_field_name(nombre_campo)
 
         existing_fields = self.get_catalog_fields(catalog_id)
 
         for existing in existing_fields:
-            if existing["nombre_campo"].upper() == field_name.upper():
+            if canonical(existing["nombre_campo"]) == canonical(field_name):
                 raise HTTPException(
                     status_code=409,
                     detail=f"Ya existe un campo con el nombre '{field_name}' en este catalogo",

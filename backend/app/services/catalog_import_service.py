@@ -20,30 +20,48 @@ from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
 from app.utils.ops_events import emit_error
+from app.utils.sql_identifiers import (
+    is_reserved,
+    quote_column,
+    validate_new_field_name,
+)
+
+MAX_FIELD_NAME_LENGTH = 64
 
 logger = logging.getLogger(__name__)
 
 
 def sanitize_field_name(header: str, used_names: set[str]) -> str:
+    """Propone un nombre valido para una columna del archivo (A-29).
+
+    Solo es una PROPUESTA para la vista previa de la importacion: el resultado siempre cumple la politica de campos nuevos
+    (letra inicial, A-Z 0-9 _, maximo 64) y nunca coincide con una columna interna ni una pseudocolumna de BigQuery; si
+    colisiona con otro nombre o con uno reservado se le anade un sufijo numerico. Las cabeceras jamas llegan al SQL sin
+    pasar por aqui y por validate_new_field_name."""
+
     name = re.sub(r"[^A-Za-z0-9_]+", "_", (header or "").strip().upper())
     name = name.strip("_")
 
     if not name:
         name = "CAMPO"
 
-    if name[0].isdigit():
+    if not name[0].isalpha():
         name = f"CAMPO_{name}"
+
+    name = name[:MAX_FIELD_NAME_LENGTH].rstrip("_") or "CAMPO"
 
     base = name
     counter = 2
 
-    while name in used_names:
-        name = f"{base}_{counter}"
+    # Los nombres reservados cuentan como usados (REGISTRO_ID -> REGISTRO_ID_2).
+    while name in used_names or is_reserved(name):
+        suffix = f"_{counter}"
+        name = f"{base[:MAX_FIELD_NAME_LENGTH - len(suffix)]}{suffix}"
         counter += 1
 
     used_names.add(name)
 
-    return name
+    return validate_new_field_name(name)
 
 
 def cell_to_text(value) -> str | None:
@@ -164,7 +182,8 @@ def lookup_existing_keys(
     if not wanted:
         return existing
 
-    key_columns = [catalog_service.validate_identifier(field_names[i]) for i in key_indexes]
+    key_names = [field_names[i] for i in key_indexes]
+    key_columns = [quote_column(name) for name in key_names]
     entries = list(wanted.items())
     batch_size = bq_policy.DUPLICATE_BATCH_SIZE
 
@@ -179,7 +198,7 @@ def lookup_existing_keys(
 
             if bq_type == "STRING":
                 values = sorted({key[position] for key, _ in batch})
-                conditions.append(f"LOWER(TRIM(CAST(`{column_name}` AS STRING))) IN UNNEST(@{name})")
+                conditions.append(f"LOWER(TRIM(CAST({column_name} AS STRING))) IN UNNEST(@{name})")
             else:
                 seen, values = set(), []
 
@@ -190,7 +209,7 @@ def lookup_existing_keys(
                         seen.add(key[position])
                         values.append(typed_value)
 
-                conditions.append(f"`{column_name}` IN UNNEST(@{name})")
+                conditions.append(f"{column_name} IN UNNEST(@{name})")
 
             params.append(bigquery.ArrayQueryParameter(name, bq_type, values))
 
@@ -208,7 +227,7 @@ def lookup_existing_keys(
         )
 
         for row in bigquery_service.client.query(sql, job_config=config).result():
-            parts = [row[c] for c in key_columns]
+            parts = [row[c] for c in key_names]
 
             if any(p is None for p in parts):
                 continue
@@ -567,9 +586,9 @@ class CatalogImportService:
         ]
 
         columns_sql = ", ".join(
-            ["registro_id"]
-            + field_names
-            + ["fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"]
+            ["`registro_id`"]
+            + [quote_column(name) for name in field_names]
+            + ["`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
         )
 
         valid_rows = []
@@ -723,10 +742,10 @@ class CatalogImportService:
                     params.append(
                         bigquery.ScalarQueryParameter(p_name, bq_type, value)
                     )
-                    sets.append(f"{field_names[i]} = @{p_name}")
+                    sets.append(f"{quote_column(field_names[i])} = @{p_name}")
 
-                sets.append("fecha_actualizacion = CURRENT_TIMESTAMP()")
-                sets.append("actualizado_por = @user")
+                sets.append("`fecha_actualizacion` = CURRENT_TIMESTAMP()")
+                sets.append("`actualizado_por` = @user")
 
                 rid_param = f"u{r}_id"
                 params.append(
@@ -962,9 +981,9 @@ class CatalogImportService:
         column_types = [resolved_types[name] for name in field_names]
 
         columns_sql = ", ".join(
-            ["registro_id"]
-            + data_field_names
-            + ["fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"]
+            ["`registro_id`"]
+            + [quote_column(name) for name in data_field_names]
+            + ["`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
         )
 
         # Filtrar filas vacias antes de armar los lotes.

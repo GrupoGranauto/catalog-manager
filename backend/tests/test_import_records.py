@@ -421,8 +421,8 @@ class DuplicateRules(ImportBase):
         self.assertEqual(r["registros_insertados"], 0)
 
         sql, params = self.client.statements("UPDATE `")[0]
-        self.assertIn("NOMBRE = @u0_f1", sql)
-        self.assertNotIn("EDAD =", sql, "una celda vacia no debe borrar datos")
+        self.assertIn("`NOMBRE` = @u0_f1", sql)
+        self.assertNotIn("`EDAD` =", sql, "una celda vacia no debe borrar datos")
         self.assertNotIn("FOTO", sql, "las imagenes omitidas no se tocan")
         self.assertIn("WHERE registro_id = @u0_id", sql)
         self.assertEqual(params["u0_id"], "rid-1")
@@ -469,7 +469,7 @@ class DuplicateRules(ImportBase):
             [["1", "Ana", "", "", "", ""]], key_fields=["ID"], existing=[]
         )
         sql, _ = self.client.calls[0]
-        self.assertIn("SELECT registro_id, ID FROM `p.d.t`", sql)
+        self.assertIn("SELECT registro_id, `ID` FROM `p.d.t`", sql)
 
 
 class PrecisionRules(ImportBase):

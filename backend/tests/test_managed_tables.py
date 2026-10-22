@@ -397,7 +397,7 @@ class ManagedTable(ManagedBase):
         self.assertEqual(result["message"], "Tabla actualizada correctamente")
         alter = [s for s in self.bq.statements if s.upper().startswith("ALTER")]
         self.assertEqual(len(alter), 1)
-        self.assertIn("ADD COLUMN NOMBRE", alter[0])
+        self.assertIn("ADD COLUMN `NOMBRE`", alter[0])
         self.assertNotIn("DROP", alter[0].upper())
 
     def test_la_etiqueta_del_catalogo_no_distingue_mayusculas_del_id(self):

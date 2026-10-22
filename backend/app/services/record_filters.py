@@ -15,15 +15,13 @@ del catalogo y se validan como identificadores.
 """
 
 import decimal
-import re
 
 from fastapi import HTTPException
 from google.cloud import bigquery
 
 from app.services.bq_policy import MAX_FILTER_VALUES, MAX_FILTERS, MAX_SEARCH_LENGTH
 from app.services.catalog_export_service import _to_date, _to_decimal
-
-_IDENT = re.compile(r"[A-Za-z0-9_-]+")
+from app.utils.sql_identifiers import quote_column
 
 DATE_TYPES = ("DATE", "DATETIME", "TIMESTAMP")
 NUMBER_TYPES = ("INT64", "NUMERIC")
@@ -36,10 +34,7 @@ _NUMERIC_MIN_EXPONENT = -9
 def column(name: str) -> str:
     """Nombre de columna entre comillas invertidas; solo identificadores validos."""
 
-    if not _IDENT.fullmatch(name or ""):
-        raise HTTPException(status_code=400, detail=f"Identificador no valido: {name}")
-
-    return f"`{name}`"
+    return quote_column(name or "")
 
 
 def key_expression(col: str, tipo: str) -> str:
