@@ -582,12 +582,21 @@ class TrashModule(unittest.TestCase):
         self.assertEqual([c for c in world.calls if c[1] == "rename"], [])
 
     def test_compatible_con_la_jaula_del_ftps(self):
-        # Con FTP_CHROOT=/public_html/Fotos las rutas se traducen con remote_path (A-05): la papelera sigue dentro de la jaula.
-        with mock.patch.object(type(ftp_service), "chroot", staticmethod(lambda: "/public_html/Fotos/")):
-            trash = ftp_trash.trash_folder(ftp_service.resolve_folder(MENA, None))
+        # Con FTP_CHROOT=/public_html/Fotos (A-05) toda ruta pasa por `remote_path`: la papelera sigue dentro de la jaula. Se simula
+        # `remote_path` (create=True: no depende de que A-05 este presente) y se comprueba que ftp_trash la usa en CADA ruta.
+        world = World()
+        jail = "/public_html/Fotos/"
+        world.fs.dirs = {"/Mena/APV/": {"JUAN.png"}}
+        service = SimpleNamespace(_folder=lambda f: f, connect=lambda: world.fs, remote_path=lambda path: "/" + path[len(jail):])
 
-            self.assertEqual(ftp_service.remote_path(trash.path), "/Mena/_papelera/")
+        outcome = ftp_trash.trash_image(ftp_service.resolve_folder(MENA, None), "JUAN.png", "d.png", service=service)
 
+        self.assertEqual(outcome, ftp_trash.MOVED)
+        self.assertEqual(world.fs.dirs["/Mena/_papelera/"], {"d.png"})
+        paths = [c[2] for c in world.calls if c[1] in ("cwd", "mkd")] + [p for c in world.calls if c[1] == "rename" for p in c[2:]]
+
+        self.assertTrue(all(p.startswith("/Mena/") for p in paths), paths)
+        self.assertFalse(any("public_html" in p for p in paths))
     def test_la_tabla_de_limpieza_pasa_la_guardia_de_entorno_a21(self):
         from app import environments as env
         from app.config import Settings
