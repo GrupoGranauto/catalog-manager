@@ -9,6 +9,7 @@ from app.environments import (
     running_under_test_runner,
     validate_settings,
 )
+from app.utils.ops_events import report_startup_rejected
 
 # La suite de pruebas (unittest/pytest) siempre corre en `test`: no lee `.env` y no necesita credenciales.
 UNDER_TEST = running_under_test_runner()
@@ -139,7 +140,12 @@ class Settings(BaseSettings):
         ]
 
 
-settings = Settings()
+try:
+    settings = Settings()
+except Exception:
+    # A-24: la configuracion invalida deja un evento alertable (STARTUP_REJECTED) antes de que el proceso termine.
+    report_startup_rejected()
+    raise
 
 if settings.is_test:
     install_test_guards()

@@ -35,6 +35,7 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.config import settings
+from app.utils.ops_events import OpsEvent, Severity, emit
 
 logger = logging.getLogger(__name__)
 
@@ -429,6 +430,9 @@ def _log_rejection(category: Category, identity: str, route: str) -> None:
         route,
         _pseudonym(identity),
     )
+
+    # A-24: evento agregable (una vez por rechazo nuevo); sin identidad, ni siquiera pseudonimizada.
+    emit(OpsEvent.RATE_LIMITED, Severity.WARNING, category=category.value, route=route, status_code=429)
 
 
 def check_user_rate_limit(request: Request, current_user: dict) -> None:

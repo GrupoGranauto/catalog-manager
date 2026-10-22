@@ -27,6 +27,7 @@ from app.services.image_service import (
     read_upload_limited,
 )
 from app.utils.auth import get_current_user
+from app.utils.ops_events import emit_error
 from app.utils.authorization import Permission, authorize_catalog
 
 logger = logging.getLogger(__name__)
@@ -220,6 +221,7 @@ async def upload_record_image(
         # Detalle solo en el log del servidor: al cliente no se le devuelven mensajes
         # internos (rutas o respuestas del FTP).
         logger.exception("Error al guardar la imagen del registro %s", registro_id)
+        emit_error(route="/images/catalogs/{catalog_id}/records/{registro_id}", method="POST")
 
         raise HTTPException(
             status_code=500,

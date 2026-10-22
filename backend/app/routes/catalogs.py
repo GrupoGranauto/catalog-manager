@@ -21,6 +21,7 @@ from app.services.ftp_service import (
 from app.services.tabular_file_service import read_import_upload
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_catalog, authorize_organization
+from app.utils.ops_events import emit_error
 
 logger = logging.getLogger(__name__)
 
@@ -1014,6 +1015,7 @@ def delete_catalog_record(
             except Exception:
                 # El registro se borra igual; el fallo de FTP queda solo en el log.
                 logger.exception("No se pudo borrar una imagen del registro %s", registro_id)
+                emit_error(route="/catalogs/{catalog_id}/records/{registro_id}", method="DELETE")
                 missing_images.append(filename)
 
     result = catalog_service.delete_record(

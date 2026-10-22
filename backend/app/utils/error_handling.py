@@ -27,6 +27,8 @@ from google.api_core import exceptions as google_exceptions
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
+from app.utils.ops_events import emit_error
+
 MSG_INTERNAL_ERROR = "Ocurrió un error interno"
 MSG_SERVICE_UNAVAILABLE = "Servicio temporalmente no disponible"
 
@@ -103,6 +105,14 @@ def log_unhandled(scope, error: BaseException) -> None:
         scope.get("path", "-"),
         type(error).__name__,
         exc_info=error,
+    )
+
+    # A-24: evento alertable (solo el nombre de la clase, nunca el mensaje ni la URL con ids).
+    emit_error(
+        error,
+        route=getattr(scope.get("route"), "path", None),
+        method=scope.get("method"),
+        request_id=scope.get("request_id"),
     )
 
 

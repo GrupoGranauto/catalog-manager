@@ -29,6 +29,7 @@ from fastapi import HTTPException
 
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_service import catalog_service
+from app.utils.ops_events import OpsEvent, Severity, emit
 from app.utils.rate_limit import rate_limiter
 
 MSG_DENIED = "No tienes permiso para esta accion en esta organizacion"
@@ -116,6 +117,9 @@ def _deny(user: dict, organization_id: str, catalog_id: str | None, permission: 
     key = f"authz:{user.get('usuario_id')}:{organization_id}:{catalog_id or '-'}:{permission.value}"
 
     if rate_limiter.warn_once(key, REJECTION_AUDIT_WINDOW_SECONDS):
+        # A-24: mismo acotamiento que la auditoria; sin usuario, organizacion ni catalogo (solo el permiso).
+        emit(OpsEvent.ACCESS_REJECTED, Severity.WARNING, permission=permission.value, status_code=403)
+
         audit_service.event(
             user,
             AuditAction.ACCESS_REJECTED,

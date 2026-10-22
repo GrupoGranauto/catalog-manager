@@ -19,6 +19,7 @@ from app.services.bq_policy import build_job_config
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
+from app.utils.ops_events import emit_error
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ def chunk_error_message(error: Exception) -> str:
         return error.detail
 
     logger.error("Fallo al guardar un lote de la importacion (%s)", type(error).__name__, exc_info=error)
+    emit_error(error, resource_type="bigquery")
 
     return MSG_CHUNK_FAILED
 

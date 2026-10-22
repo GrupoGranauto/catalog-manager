@@ -147,6 +147,9 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## Monitoreo y alertas (A-24)
+Detalle en `docs/monitoreo-alertas.md`. Los eventos alertables salen como JSON por el logger `app.ops` (campos fijos, sin datos sensibles, con `request_id`). Antes de abrir a usuarios: aprobar un canal de notificación y, con el servicio de Cloud Run ya creado (A-26), ejecutar `python scripts/configure_monitoring_alerts.py --service-name <servicio>` (dry-run) y luego con `--notification-channel <ID> --environment production --apply`. Requiere sesión válida de `bdccenter`. Los umbrales son provisionales hasta tener tráfico real.
+
 ## CI/CD (A-22)
 Detalle en `docs/ci-cd.md`. El CI (`.github/workflows/ci.yml`) corre en cada PR y en cada push a `main` sin secretos ni recursos de producción; el despliegue (`deploy.yml`) está **bloqueado** hasta tener WIF, cuenta de despliegue, proyecto DEV (A-21) y Cloud Run (A-26).
 - Reproducir el CI en local: `cd backend` y `python -m unittest discover -s tests`; en `frontend`: `npm ci`, `npm test`, `npm run lint`, `npm run build`, `npx tsc --noEmit`; en la raíz: `python scripts/ci_secret_scan.py` y `python scripts/check_workflows.py`.

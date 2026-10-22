@@ -32,6 +32,7 @@ from google.cloud import bigquery
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
 from app.utils.error_handling import current_request_id
+from app.utils.ops_events import OpsEvent, Severity, current_exception_name, emit
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +226,14 @@ class AuditService:
                 "No se pudo registrar el evento de auditoria (accion=%s)",
                 getattr(action, "value", action),
                 exc_info=True,
+            )
+
+            # A-24: A-16 es fail-open, asi que este fallo debe ser visible de inmediato (sin el mensaje de la excepcion).
+            emit(
+                OpsEvent.AUDIT_WRITE_FAILED,
+                Severity.CRITICAL,
+                error_type=current_exception_name(),
+                action=str(getattr(action, "value", action)),
             )
 
             return False
