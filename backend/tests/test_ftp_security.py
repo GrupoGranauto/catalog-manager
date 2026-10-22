@@ -610,7 +610,7 @@ class UploadRoute(ApiBase):
         result = self.upload()
 
         self.assertEqual(result["filename"], "Juan_Perez.png")
-        self.assertEqual(result["ftp_path"], MENA)
+        self.assertNotIn("ftp_path", result)       # A-30: la ruta del servidor no sale al cliente
         self.assertIn(("storbinary", "STOR Juan_Perez.png"), self.ftp.calls)
         self.assertEqual({c[1] for c in self.ftp.calls if c[0] == "cwd"}, {MENA})
         self.assertEqual(self.image_updates[0]["filename"], "Juan_Perez.png")

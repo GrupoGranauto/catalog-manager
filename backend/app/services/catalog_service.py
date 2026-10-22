@@ -798,12 +798,18 @@ class CatalogService:
         search: str | None = None,
         filters: list | None = None,
         column_count: int = 1,
+        field_names: list[str] | None = None,
     ) -> list[dict]:
         """Registros a exportar (mas antiguos primero), con busqueda y filtros en SQL. La
         consulta pide max+1 filas y se corta al pasar el maximo: nunca se descarga una tabla
-        grande para descubrir despues que no cabe (400)."""
+        grande para descubrir despues que no cabe (400).
+
+        A-30: con `field_names` solo se leen de BigQuery las columnas que van al archivo (minimizacion): las
+        columnas internas (registro_id, fechas, usuarios) no salen de la tabla. Los nombres vienen del esquema del
+        catalogo y se citan; nunca del cliente."""
 
         max_rows = self.export_max_rows(column_count)
+        select_list = ", ".join(quote_column(name) for name in field_names) if field_names else "*"
         catalog = self.get_catalog(catalog_id)
         table_ref = self._table_ref(catalog)
         condition = self._record_condition(catalog_id, search, filters)
@@ -811,7 +817,7 @@ class CatalogService:
         self.assert_managed_table(catalog)
 
         query = f"""
-        SELECT *
+        SELECT {select_list}
         FROM `{table_ref}`
         {where_clause(condition)}
         ORDER BY fecha_creacion ASC, registro_id ASC

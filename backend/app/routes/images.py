@@ -205,7 +205,6 @@ async def upload_record_image(
             "status": "ok",
             "message": "Imagen subida correctamente",
             "filename": filename,
-            "ftp_path": folder.path,
         }
 
     except HTTPException:
@@ -316,7 +315,6 @@ def check_record_image_exists(
                 else "missing"
             ),
             "filename": filename,
-            "ftp_path": folder.path,
         }
 
     except UnsafeFtpValue:

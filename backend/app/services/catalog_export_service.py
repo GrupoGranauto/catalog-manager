@@ -34,8 +34,9 @@ def _csv_text(value) -> str:
 
     text = str(value)
 
-    # Excel ejecuta como formula los textos que empiezan con estos simbolos.
-    if text.startswith(FORMULA_PREFIXES):
+    # Excel ejecuta como formula los textos que empiezan con estos simbolos. "-" solo en TEXTO: un numero negativo
+    # (INT64/NUMERIC) debe seguir siendo numero.
+    if text.startswith(FORMULA_PREFIXES) or (isinstance(value, str) and text.startswith("-")):
         return "'" + text
 
     return text

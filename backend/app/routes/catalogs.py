@@ -521,6 +521,7 @@ def export_catalog_records(
             search=search_term,
             filters=parsed_filters,
             column_count=len(fields),
+            field_names=[f["nombre_campo"] for f in fields],
         )
     except (QueryBudgetExceeded, ExportTooLarge) as rejection:
         audit_query_rejection(

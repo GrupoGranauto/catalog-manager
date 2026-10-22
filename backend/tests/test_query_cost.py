@@ -821,7 +821,7 @@ class Export(CostBase):
     def test_la_ruta_de_export_usa_filtros_y_busqueda_del_usuario_y_audita_sin_filas(self):
         captured = {}
 
-        def fake_export(catalog_id, search=None, filters=None, column_count=1):
+        def fake_export(catalog_id, search=None, filters=None, column_count=1, field_names=None):
             captured.update(search=search, filters=filters, columns=column_count)
             return [{"registro_id": "r1", "NOMBRE": "Ana", "EDAD": 30}]
 

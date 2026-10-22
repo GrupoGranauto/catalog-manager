@@ -16,7 +16,6 @@ interface ImageStatusResponse {
   exists: boolean;
   status: "available" | "missing" | "not_registered";
   filename: string | null;
-  ftp_path?: string;
 }
 
 const API_URL =
