@@ -1,6 +1,6 @@
 "use client";
 
-import { onIdTokenChanged, type User } from "firebase/auth";
+import { onIdTokenChanged, signOut, type User } from "firebase/auth";
 import {
   createContext,
   useContext,
@@ -76,6 +76,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (response.ok) {
           setAppUser(await response.json());
+        } else if (response.status === 401) {
+          // El backend rechazó el token (vencido, revocado o cuenta deshabilitada): se cierra la sesión local
+          // para volver a pedir autenticación. signOut dispara onIdTokenChanged(null), que limpia la cookie y
+          // no vuelve a llamar a /auth/me, así que no hay bucle de refresco.
+          setAppUser(null);
+          await signOut(auth);
         }
       } catch {
         setAppUser(null);

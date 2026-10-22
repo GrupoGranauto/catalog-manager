@@ -14,6 +14,11 @@ from google.oauth2 import id_token
 from app.config import settings
 from app.environments import firebase_project
 from app.services.bigquery_service import bigquery_service
+from app.services.token_revocation import (
+    RevocationUnavailable,
+    TokenRevoked,
+    revocation_checker,
+)
 from app.utils.cache import invalidates_users, user_cache
 from google.cloud import bigquery
 
@@ -127,6 +132,17 @@ class AuthService:
             raise forbidden()
 
         return email
+
+    def check_revocation(self, claims: dict) -> None:
+        """A-31: sesion revocada, cuenta deshabilitada o eliminada en el proveedor = 401 generico (sin decir cual); si el proveedor no
+        responde, 503 (falla cerrada, nunca "permitido"). Va despues de la validacion offline y antes de cualquier consulta a BigQuery."""
+
+        try:
+            revocation_checker.check(claims)
+        except TokenRevoked:
+            raise unauthorized()
+        except RevocationUnavailable:
+            raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
 
     def get_registered_user(self, email: str) -> dict | None:
         """Usuario ya registrado (por un administrador) o None. Nunca crea."""
@@ -272,6 +288,7 @@ class AuthService:
         # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles.
         claims = self.verify_token(token)
         email = self.validate_identity(claims)
+        self.check_revocation(claims)
 
         name = claims.get("name")
         nombre = name.strip() if isinstance(name, str) and name.strip() else email
