@@ -465,8 +465,8 @@ class ApiBase(FtpTestCase):
                 catalog_service, "delete_record",
                 lambda catalog_id, registro_id: self.deleted_records.append(registro_id) or {"status": "ok"},
             ),
-            mock.patch.object(catalogs_routes.audit_service, "log", lambda **kw: None),
-            mock.patch.object(images_routes.audit_service, "log", lambda **kw: None),
+            mock.patch.object(catalogs_routes.audit_service, "event", lambda *a, **kw: None),
+            mock.patch.object(images_routes.audit_service, "event", lambda *a, **kw: None),
             mock.patch.object(catalog_mod.bigquery_service, "client", FakeBQ()),
         ]
 

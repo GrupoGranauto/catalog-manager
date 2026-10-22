@@ -62,6 +62,9 @@ FIELDS = [
 ]
 
 
+from audit_helpers import legacy_audit
+
+
 def param_values(config) -> dict:
     return {p.name: (p.values if hasattr(p, "values") else p.value) for p in config.query_parameters}
 
@@ -127,7 +130,7 @@ class CostBase(unittest.TestCase):
             mock.patch.object(catalog_service, "get_catalog", lambda cid: dict(self.catalog)),
             mock.patch.object(catalog_service, "get_catalog_fields", lambda cid: list(FIELDS)),
             mock.patch.object(catalog_service, "get_catalog_organization_id", lambda cid: ORG),
-            mock.patch.object(catalogs_routes.audit_service, "log", lambda **kw: self.audit.append(kw)),
+            mock.patch.object(catalogs_routes.audit_service, "event", legacy_audit(self.audit)),
         ]
 
         for p in patchers:
@@ -830,8 +833,8 @@ class Export(CostBase):
         self.assertEqual(captured, {"search": "ana", "filters": [{"field": "EDAD", "min": "18"}], "columns": 2})
         self.assertIn(b"Ana", response.body)
         self.assertEqual(self.audit[-1]["accion"], "EXPORT_RECORDS")
-        self.assertLessEqual(len(self.audit[-1]["valor_nuevo"]), 500)
-        self.assertNotIn("Ana,30", self.audit[-1]["valor_nuevo"])
+        self.assertEqual(self.audit[-1]["metadata"]["row_count"], 1)
+        self.assertNotIn("Ana", str(self.audit[-1]))             # ni filas ni valores de filtros/busqueda
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from app.services.audit_service import audit_service
+from app.services.audit_service import AuditAction, audit_service, mask_email
 from app.services.auth_service import auth_service
 from app.services.bq_policy import MAX_AUDIT_LIMIT
 from app.utils.auth import get_current_user, require_super_admin
@@ -35,12 +35,21 @@ def assign_organization_role(
         rol=data["rol"],
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="ASSIGN_ROLE",
-        organizacion_id=organization_id,
-        campo=data["email"],
-        valor_nuevo=data["rol"],
+    # A-16: alta de alta importancia. El usuario objetivo va enmascarado (nunca el correo completo) y el
+    # identificador del vinculo usuario-organizacion permite investigarlo.
+    audit_service.event(
+        current_user,
+        AuditAction.ASSIGN_ROLE,
+        organization_id=organization_id,
+        field=mask_email(data["email"]),
+        after=str(data["rol"]).upper(),
+        resource_type="usuario_organizacion",
+        resource_id=result.get("usuario_organizacion_id"),
+        metadata={
+            "rol": str(data["rol"]).upper(),
+            "rol_existente": result.get("rol_existente", False),
+            "usuario_pendiente": result.get("usuario_pendiente", False),
+        },
     )
 
     return result
@@ -70,12 +79,19 @@ def revoke_organization_role(
     usuario_organizacion_id: str,
     current_user: dict = Depends(get_current_user),
 ):
+    # Antes de revocar se lee el vinculo para que el evento diga a que organizacion y rol afecto.
+    assignment = auth_service.get_role_assignment(usuario_organizacion_id) or {}
+
     result = auth_service.revoke_role(usuario_organizacion_id)
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="REVOKE_ROLE",
-        campo=usuario_organizacion_id,
+    audit_service.event(
+        current_user,
+        AuditAction.REVOKE_ROLE,
+        organization_id=assignment.get("organizacion_id"),
+        before=assignment.get("rol"),
+        resource_type="usuario_organizacion",
+        resource_id=usuario_organizacion_id,
+        metadata={"rol": assignment.get("rol")},
     )
 
     return result

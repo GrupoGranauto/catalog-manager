@@ -696,7 +696,7 @@ class RouteBase(unittest.TestCase):
             mock.patch.object(catalog_import_service, "import_from_file", record("import-file")),
             mock.patch.object(catalog_import_service, "import_records_into_catalog", record("import-records")),
             mock.patch.object(catalog_service, "get_catalog_organization_id", lambda cid: "orgA"),
-            mock.patch.object(catalogs_routes.audit_service, "log", lambda **kw: None),
+            mock.patch.object(catalogs_routes.audit_service, "event", lambda *a, **kw: None),
         ]
         for p in patches:
             p.start()

@@ -141,6 +141,12 @@ repetir este paso.
 4. `GET <backend>/docs` debe dar 404 (producción).
 5. Revisar los logs en Cloud Run por errores.
 
+## Investigar una operación (A-16)
+Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
+`catalog_manager.auditoria` (`WHERE request_id = '…'`; consulta completa en `docs/auditoria.md`). Antes del
+primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
+tabla de auditoría).
+
 ## Pendientes antes de abrir a usuarios
 - FTPS: ya implementado (FTP_SECURITY=tls, valida el certificado; FTP_HOST debe ser svgs422.serverneubox.com.mx). FTP_SECURITY=plain vuelve al FTP sin cifrar si hiciera falta.
 - ¿El servidor FTP restringe por IP? Si sí, hace falta IP de salida fija

@@ -42,6 +42,9 @@ GOOD = {"managed_by": "catalog-manager", "catalogo_id": CAT_A}
 SUPER_ADMIN = {"usuario_id": "u1", "email": "root@x.mx", "is_super_admin": True, "roles": []}
 
 
+from audit_helpers import legacy_audit
+
+
 class FakeField:
     def __init__(self, name):
         self.name = name
@@ -150,8 +153,8 @@ class ManagedBase(unittest.TestCase):
                 lambda cid: {**self.catalog, "borrado_solicitado": True, "activo": False},
             ),
             mock.patch.object(
-                catalogs_routes.audit_service, "log",
-                lambda **kw: self.audit.append(kw),
+                catalogs_routes.audit_service, "event",
+                legacy_audit(self.audit),
             ),
         ]
 

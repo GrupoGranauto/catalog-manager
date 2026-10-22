@@ -12,7 +12,7 @@ from fastapi import (
 )
 from starlette.concurrency import run_in_threadpool
 
-from app.services.audit_service import audit_service
+from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_service import catalog_service
 from app.services.ftp_service import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -202,14 +202,20 @@ async def upload_record_image(
             filename=filename,
         )
 
-        audit_service.log(
-            usuario_id=current_user["usuario_id"],
-            accion="UPLOAD_IMAGE",
-            organizacion_id=catalog["organizacion_id"],
-            catalogo_id=catalog_id,
-            registro_id=registro_id,
-            campo=field_name,
-            valor_nuevo=filename,
+        # A-16: sin el nombre del archivo (sale del valor de negocio, p. ej. un nombre de persona) ni la ruta
+        # del FTP; solo extension, tamano y si reemplazo una imagen previa.
+        audit_service.event(
+            current_user,
+            AuditAction.UPLOAD_IMAGE,
+            organization_id=catalog["organizacion_id"],
+            catalog_id=catalog_id,
+            record_id=registro_id,
+            field=field_name,
+            metadata={
+                "extension": extension,
+                "size_bytes": len(content),
+                "replaced": bool(record.get(field_name)),
+            },
         )
 
         return {

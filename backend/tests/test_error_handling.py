@@ -675,7 +675,8 @@ class SourceGuard(unittest.TestCase):
                         context = text_line.strip()
                         self.assertTrue(
                             "exc_info" in context or "type(" in context or "chunk_error_message" in context
-                            or "log_unhandled" in context or "isinstance" in context or "raise" in context,
+                            or "log_unhandled" in context or "isinstance" in context or "raise" in context
+                            or "audit_operation_error" in context or "AuditAction" in context,  # A-16: solo el estado HTTP
                             f"{path.name}:{n + 1}: usa `{name}` en `{context}`",
                         )
 

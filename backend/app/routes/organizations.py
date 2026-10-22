@@ -3,7 +3,7 @@ import copy
 from fastapi import APIRouter, Body, Depends
 
 from app.config import settings
-from app.services.audit_service import audit_service
+from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.organization_service import organization_service
 from app.utils.auth import get_current_user, require_super_admin
@@ -85,11 +85,11 @@ def create_organization(
         url_publica_base=data.get("url_publica_base") or None,
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="CREATE_ORGANIZATION",
-        organizacion_id=result.get("organizacion_id"),
-        valor_nuevo=data["nombre"],
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_ORGANIZATION,
+        organization_id=result.get("organizacion_id"),
+        after=data["nombre"],
     )
 
     return result
@@ -114,11 +114,11 @@ def update_organization(
         url_publica_base=data.get("url_publica_base") or None,
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="UPDATE_ORGANIZATION",
-        organizacion_id=organization_id,
-        valor_nuevo=data["nombre"],
+    audit_service.event(
+        current_user,
+        AuditAction.UPDATE_ORGANIZATION,
+        organization_id=organization_id,
+        after=data["nombre"],
     )
 
     return result

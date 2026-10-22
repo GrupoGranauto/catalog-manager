@@ -452,6 +452,7 @@ class AuthService:
                 "message": "Rol actualizado correctamente",
                 "usuario_organizacion_id": usuario_organizacion_id,
                 "usuario_pendiente": pending_user_created,
+                "rol_existente": True,
             }
 
         usuario_organizacion_id = str(uuid.uuid4())
@@ -493,6 +494,27 @@ class AuthService:
             "usuario_organizacion_id": usuario_organizacion_id,
             "usuario_pendiente": pending_user_created,
         }
+
+    def get_role_assignment(self, usuario_organizacion_id: str) -> dict | None:
+        """organizacion y rol de un vinculo activo (para auditar su revocacion); None si no existe."""
+
+        rows = list(
+            bigquery_service.client.query(
+                f"""
+                SELECT organizacion_id, rol
+                FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuario_organizacion`
+                WHERE usuario_organizacion_id = @usuario_organizacion_id AND activo = TRUE
+                LIMIT 1
+                """,
+                job_config=bigquery.QueryJobConfig(
+                    query_parameters=[
+                        bigquery.ScalarQueryParameter("usuario_organizacion_id", "STRING", usuario_organizacion_id),
+                    ]
+                ),
+            ).result()
+        )
+
+        return dict(rows[0].items()) if rows else None
 
     @invalidates_users
     def revoke_role(self, usuario_organizacion_id: str) -> dict:

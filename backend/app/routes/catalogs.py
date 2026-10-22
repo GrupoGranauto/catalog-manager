@@ -7,7 +7,7 @@ import os
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from app.services.audit_service import audit_service
+from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
@@ -55,14 +55,29 @@ def parse_filters_param(raw: str | None) -> list:
 def audit_query_rejection(current_user, organization_id, catalog_id, operation, reason="QueryBudgetExceeded"):
     """Constancia (metadatos minimos, sin SQL ni filas) de una consulta rechazada por limite."""
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="QUERY_REJECTED_LIMIT",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        campo=operation,
-        valor_nuevo=reason,
+    audit_service.event(
+        current_user,
+        AuditAction.QUERY_REJECTED_LIMIT,
+        outcome=Outcome.REJECTED,
+        status_code=400 if reason == "ExportTooLarge" else 422,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        field=operation,
+        metadata={"motivo": reason},
     )
+
+
+def audit_operation_error(current_user, action, error, **context):
+    """Constancia de una operacion sensible que no termino. HTTPException 4xx = REJECTED (el sistema la
+    rechazo a proposito: permiso, validacion, limite); cualquier otra cosa = FAILURE (fallo inesperado).
+    Solo el estado HTTP: nunca el mensaje de la excepcion (puede traer SQL, rutas o datos)."""
+
+    if isinstance(error, HTTPException) and error.status_code < 500:
+        outcome, status = Outcome.REJECTED, error.status_code
+    else:
+        outcome, status = Outcome.FAILURE, getattr(error, "status_code", 500)
+
+    audit_service.event(current_user, action, outcome=outcome, status_code=status, **context)
 
 
 def parse_json_form(name: str, raw: str | None, expected: type):
@@ -190,20 +205,22 @@ def create_catalog_table(
         )
     except UnmanagedTableError:
         # Intento de adoptar/alterar una tabla que no es de este catalogo.
-        audit_service.log(
-            usuario_id=current_user["usuario_id"],
-            accion="CREATE_TABLE_REJECTED_UNMANAGED",
-            organizacion_id=organization_id,
-            catalogo_id=catalog_id,
+        audit_service.event(
+            current_user,
+            AuditAction.CREATE_TABLE_REJECTED_UNMANAGED,
+            outcome=Outcome.REJECTED,
+            status_code=409,
+            organization_id=organization_id,
+            catalog_id=catalog_id,
         )
         raise
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="CREATE_OR_UPDATE_TABLE",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        valor_nuevo=result.get("added_columns"),
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_OR_UPDATE_TABLE,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        metadata={"added_columns": result.get("added_columns")},
     )
 
     return result
@@ -245,12 +262,12 @@ def update_catalog_field(
         orden=data["orden"],
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="UPDATE_FIELD",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        campo=campo_id,
+    audit_service.event(
+        current_user,
+        AuditAction.UPDATE_FIELD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        field=campo_id,
     )
 
     return result
@@ -272,12 +289,12 @@ def delete_catalog_field(
         campo_id=campo_id,
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="DELETE_FIELD",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        campo=campo_id,
+    audit_service.event(
+        current_user,
+        AuditAction.DELETE_FIELD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        field=campo_id,
     )
 
     return result
@@ -295,11 +312,11 @@ def delete_catalog(
 
     result = catalog_service.deactivate_catalog(catalog_id)
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="DEACTIVATE_CATALOG",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
+    audit_service.event(
+        current_user,
+        AuditAction.DEACTIVATE_CATALOG,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
     )
 
     return result
@@ -317,11 +334,11 @@ def reactivate_catalog(
 
     result = catalog_service.reactivate_catalog(catalog_id)
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="REACTIVATE_CATALOG",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
+    audit_service.event(
+        current_user,
+        AuditAction.REACTIVATE_CATALOG,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
     )
 
     return result
@@ -341,11 +358,11 @@ def request_catalog_deletion(
         catalog_id, current_user["email"]
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="REQUEST_DELETE_CATALOG",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
+    audit_service.event(
+        current_user,
+        AuditAction.REQUEST_DELETE_CATALOG,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
     )
 
     return result
@@ -370,19 +387,21 @@ def approve_catalog_deletion(
     except UnmanagedTableError:
         # El DROP se rechazo: la tabla fisica no es de este catalogo. Queda
         # constancia del intento y no se borro ni la tabla ni el catalogo.
-        audit_service.log(
-            usuario_id=current_user["usuario_id"],
-            accion="DROP_TABLE_REJECTED_UNMANAGED",
-            catalogo_id=catalog_id,
-            valor_nuevo=f"delete_physical_table={delete_physical_table}",
+        audit_service.event(
+            current_user,
+            AuditAction.DROP_TABLE_REJECTED_UNMANAGED,
+            outcome=Outcome.REJECTED,
+            status_code=409,
+            catalog_id=catalog_id,
+            metadata={"delete_physical_table": bool(delete_physical_table)},
         )
         raise
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="APPROVE_DELETE_CATALOG",
-        catalogo_id=catalog_id,
-        valor_nuevo=f"delete_physical_table={delete_physical_table}",
+    audit_service.event(
+        current_user,
+        AuditAction.APPROVE_DELETE_CATALOG,
+        catalog_id=catalog_id,
+        metadata={"delete_physical_table": bool(delete_physical_table)},
     )
 
     return result
@@ -398,10 +417,10 @@ def reject_catalog_deletion(
 ):
     result = catalog_service.reject_permanent_deletion(catalog_id)
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="REJECT_DELETE_CATALOG",
-        catalogo_id=catalog_id,
+    audit_service.event(
+        current_user,
+        AuditAction.REJECT_DELETE_CATALOG,
+        catalog_id=catalog_id,
     )
 
     return result
@@ -536,16 +555,20 @@ def export_catalog_records(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="EXPORT_RECORDS",
-        organizacion_id=catalog["organizacion_id"],
-        catalogo_id=catalog_id,
-        valor_nuevo=(
-            f"{len(records)} registros, {len(fields)} columnas ({format})"
-            + (f"; filtros: {json.dumps(parsed_filters, ensure_ascii=False)}" if parsed_filters else "")
-            + (f"; busqueda: {search_term}" if search_term else "")
-        )[:500],
+    # A-16: salida de datos. Solo conteos y banderas; nunca el contenido ni los valores de filtros/busqueda
+    # (pueden llevar datos de clientes).
+    audit_service.event(
+        current_user,
+        AuditAction.EXPORT_RECORDS,
+        organization_id=catalog["organizacion_id"],
+        catalog_id=catalog_id,
+        metadata={
+            "row_count": len(records),
+            "column_count": len(fields),
+            "format": format,
+            "filters_applied": bool(parsed_filters),
+            "search_applied": bool(search_term),
+        },
     )
 
     return Response(
@@ -597,12 +620,12 @@ def create_catalog_record(
         data=data,
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="CREATE_RECORD",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        registro_id=result.get("registro_id"),
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_RECORD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        record_id=result.get("registro_id"),
     )
 
     return result
@@ -724,20 +747,24 @@ def update_catalog_record(
         data=data,
     )
 
-    for field_name, new_value in data.items():
-        old_value = current_record.get(field_name)
+    # A-16: UN evento por actualizacion con los NOMBRES de los campos cambiados; no se guardan ni los valores
+    # anteriores ni los nuevos (son datos de negocio/clientes).
+    changed_fields = [
+        field_name
+        for field_name, new_value in data.items()
+        if str(current_record.get(field_name)) != str(new_value)
+    ]
 
-        if str(old_value) != str(new_value):
-            audit_service.log(
-                usuario_id=current_user["usuario_id"],
-                accion="UPDATE_RECORD",
-                organizacion_id=catalog["organizacion_id"],
-                catalogo_id=catalog_id,
-                registro_id=registro_id,
-                campo=field_name,
-                valor_anterior=old_value,
-                valor_nuevo=new_value,
-            )
+    if changed_fields:
+        audit_service.event(
+            current_user,
+            AuditAction.UPDATE_RECORD,
+            organization_id=catalog["organizacion_id"],
+            catalog_id=catalog_id,
+            record_id=registro_id,
+            field=", ".join(changed_fields),
+            metadata={"changed_fields": changed_fields},
+        )
 
     for image_field, old_filename, new_filename in rename_plan:
         try:
@@ -791,12 +818,12 @@ def create_catalog(
         ),
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="CREATE_CATALOG",
-        organizacion_id=data["organizacion_id"],
-        catalogo_id=result.get("catalogo_id"),
-        valor_nuevo=data["nombre"],
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_CATALOG,
+        organization_id=data["organizacion_id"],
+        catalog_id=result.get("catalogo_id"),
+        after=data["nombre"],
     )
 
     return result
@@ -834,44 +861,57 @@ async def import_records_into_catalog(
     on_duplicate: str = Form("skip"),
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, EDITOR_ROLES)
+    organization_id = None
+    parsed_key_fields: list = []
 
-    parsed_key_fields = parse_json_form("key_fields", key_fields, list)
-
-    if not all(isinstance(key, str) for key in parsed_key_fields):
-        raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
-
-    # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
-    # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
-    content = await read_import_upload(file)
-
-    async with _import_slots:
-        result = await run_in_threadpool(
-            catalog_import_service.import_records_into_catalog,
-            catalog_id=catalog_id,
-            filename=file.filename or "",
-            content=content,
-            user=current_user["email"],
-            key_fields=parsed_key_fields,
-            on_duplicate=on_duplicate,
+    try:
+        organization_id = catalog_service.get_catalog_organization_id(
+            catalog_id
         )
+        check_org_permission(current_user, organization_id, EDITOR_ROLES)
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="IMPORT_RECORDS",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        valor_nuevo=(
-            f"{result['registros_insertados']} insertados, "
-            f"{result['registros_actualizados']} actualizados, "
-            f"{result['duplicados_omitidos']} duplicados omitidos, "
-            f"{result['filas_omitidas']} con error "
-            f"(clave: {', '.join(parsed_key_fields) or 'ninguna'}; "
-            f"duplicados: {on_duplicate})"
-        ),
+        parsed_key_fields = parse_json_form("key_fields", key_fields, list)
+
+        if not all(isinstance(key, str) for key in parsed_key_fields):
+            raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
+
+        # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
+        # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
+        content = await read_import_upload(file)
+
+        async with _import_slots:
+            result = await run_in_threadpool(
+                catalog_import_service.import_records_into_catalog,
+                catalog_id=catalog_id,
+                filename=file.filename or "",
+                content=content,
+                user=current_user["email"],
+                key_fields=parsed_key_fields,
+                on_duplicate=on_duplicate,
+            )
+    except Exception as error:
+        # A-16: constancia del rechazo/fallo de la importacion (un solo evento; sin contenido del archivo).
+        audit_operation_error(
+            current_user, AuditAction.IMPORT_RECORDS, error,
+            organization_id=organization_id, catalog_id=catalog_id,
+            metadata={"on_duplicate": on_duplicate},
+        )
+        raise
+
+    # A-16: UN evento resumen por importacion (nunca uno por fila).
+    audit_service.event(
+        current_user,
+        AuditAction.IMPORT_RECORDS,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        metadata={
+            "inserted": result["registros_insertados"],
+            "updated": result["registros_actualizados"],
+            "duplicates_skipped": result["duplicados_omitidos"],
+            "rejected_rows": result["filas_omitidas"],
+            "key_fields": parsed_key_fields,
+            "on_duplicate": on_duplicate,
+        },
     )
 
     return result
@@ -910,36 +950,43 @@ async def import_catalog_from_file(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    try:
+        check_org_permission(current_user, organization_id, ADMIN_ROLES)
 
-    parsed_field_types = parse_json_form("field_types", field_types, dict)
+        parsed_field_types = parse_json_form("field_types", field_types, dict)
 
-    content = await read_import_upload(file)
+        content = await read_import_upload(file)
 
-    async with _import_slots:
-        result = await run_in_threadpool(
-            catalog_import_service.import_from_file,
-            organization_id=organization_id,
-            nombre=nombre,
-            descripcion=descripcion,
-            tabla_bigquery=tabla_bigquery,
-            permite_imagenes=permite_imagenes,
-            campo_nombre_imagen=campo_nombre_imagen or None,
-            filename=file.filename or "",
-            content=content,
-            user=current_user["email"],
-            field_types=parsed_field_types,
+        async with _import_slots:
+            result = await run_in_threadpool(
+                catalog_import_service.import_from_file,
+                organization_id=organization_id,
+                nombre=nombre,
+                descripcion=descripcion,
+                tabla_bigquery=tabla_bigquery,
+                permite_imagenes=permite_imagenes,
+                campo_nombre_imagen=campo_nombre_imagen or None,
+                filename=file.filename or "",
+                content=content,
+                user=current_user["email"],
+                field_types=parsed_field_types,
+            )
+    except Exception as error:
+        audit_operation_error(
+            current_user, AuditAction.IMPORT_CATALOG_FROM_FILE, error, organization_id=organization_id,
         )
+        raise
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="IMPORT_CATALOG_FROM_FILE",
-        organizacion_id=organization_id,
-        catalogo_id=result["catalogo_id"],
-        valor_nuevo=(
-            f"{len(result['campos_creados'])} campos, "
-            f"{result['registros_insertados']} registros"
-        ),
+    audit_service.event(
+        current_user,
+        AuditAction.IMPORT_CATALOG_FROM_FILE,
+        organization_id=organization_id,
+        catalog_id=result["catalogo_id"],
+        metadata={
+            "fields_created": len(result["campos_creados"]),
+            "inserted": result["registros_insertados"],
+            "row_errors": len(result.get("errores", [])),
+        },
     )
 
     return result
@@ -968,12 +1015,12 @@ def create_catalog_field(
         orden=data["orden"],
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="CREATE_FIELD",
-        organizacion_id=organization_id,
-        catalogo_id=catalog_id,
-        campo=data["nombre_campo"],
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_FIELD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        field=data["nombre_campo"],
     )
 
     return result
@@ -1050,12 +1097,17 @@ def delete_catalog_record(
         registro_id=registro_id,
     )
 
-    audit_service.log(
-        usuario_id=current_user["usuario_id"],
-        accion="DELETE_RECORD",
-        organizacion_id=catalog["organizacion_id"],
-        catalogo_id=catalog_id,
-        registro_id=registro_id,
+    audit_service.event(
+        current_user,
+        AuditAction.DELETE_RECORD,
+        organization_id=catalog["organizacion_id"],
+        catalog_id=catalog_id,
+        record_id=registro_id,
+        metadata={
+            "deleted_images": len(deleted_images),
+            "missing_images": len(missing_images),
+            "rejected_images": len(rejected_images),
+        },
     )
 
     return {
