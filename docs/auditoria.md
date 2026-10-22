@@ -78,6 +78,7 @@ correlacionar con los logs del servidor.
 | `POST /catalogs/import-file` | `IMPORT_CATALOG_FROM_FILE` | idem | org, catálogo | `fields_created`, `inserted`, `row_errors` | SUCCESS / REJECTED / FAILURE |
 | `GET …/export` | `EXPORT_RECORDS` | idem | org, catálogo | `row_count`, `column_count`, `format`, `filters_applied`, `search_applied` (sin valores) | SUCCESS |
 | consulta rechazada por presupuesto / exportación demasiado grande | `QUERY_REJECTED_LIMIT` | idem | org, catálogo, operación | `motivo` | REJECTED 422 / 400 |
+| usuario autenticado sin permiso sobre una organización/catálogo (A-17) | `ACCESS_REJECTED` — como máximo uno cada 5 min por usuario + recurso + permiso | idem | org y catálogo **reales** | `permission` | REJECTED 403 |
 | `POST /images/catalogs/{id}/records/{id}` | `UPLOAD_IMAGE` | idem | registro, campo | `extension`, `size_bytes`, `replaced` | SUCCESS |
 
 Las imágenes borradas junto con un registro quedan contadas en `DELETE_RECORD`.
@@ -90,8 +91,8 @@ Para que un ataque no se convierta en consumo de BigQuery, esto queda solo en lo
 - `preview-file` y la descarga de la plantilla (no persisten datos).
 - `/health`, `/`, `OPTIONS` (preflight).
 - Peticiones anónimas, tokens inválidos (401) y los 429 (A-15: log `WARNING` con `request_id`).
-- Denegaciones genéricas 403/404 de autorización: se evalúa en **A-17** (matriz de autorización) si alguna merece
-  evento.
+- Un 404 de catálogo inexistente y las rutas solo-SUPER_ADMIN rechazadas por `require_super_admin`. Los rechazos de
+  autorización de usuarios autenticados sí se auditan (`ACCESS_REJECTED`, A-17, acotado).
 - Un evento por fila de una importación: nunca (50 000 filas = 1 evento).
 
 La **exportación**, aunque es una lectura, sí se audita porque saca datos del sistema.

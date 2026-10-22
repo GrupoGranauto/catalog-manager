@@ -26,12 +26,11 @@ from app.services.image_service import (
     process_uploaded_image,
     read_upload_limited,
 )
-from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+from app.utils.auth import get_current_user, require_super_admin
+from app.utils.authorization import Permission, authorize_catalog
 
 logger = logging.getLogger(__name__)
 
-EDITOR_ROLES = {"ADMIN", "EDITOR"}
-ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
 
 # Decodificar imagenes es CPU y memoria: se limita cuantas se procesan a la vez.
 _processing_slots = asyncio.Semaphore(MAX_CONCURRENT_PROCESSING)
@@ -67,11 +66,7 @@ async def upload_record_image(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(catalog_id)
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], EDITOR_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.UPLOAD_IMAGE, load_catalog=True).catalog
 
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
@@ -255,13 +250,7 @@ def check_record_image_exists(
     current_user: dict = Depends(get_current_user),
 ):
     # Obtener configuración del catálogo
-    catalog = catalog_service.get_catalog(
-        catalog_id
-    )
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], ANY_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
 
     # Obtener organización
     organization = catalog_service.get_organization(

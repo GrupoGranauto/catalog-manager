@@ -67,22 +67,5 @@ def require_super_admin(
     return current_user
 
 
-def check_org_permission(
-    current_user: dict,
-    organization_id: str,
-    allowed_roles: set[str],
-) -> None:
-    if current_user.get("is_super_admin"):
-        return
-
-    for role in current_user.get("roles", []):
-        if (
-            role["organizacion_id"] == organization_id
-            and role["rol"] in allowed_roles
-        ):
-            return
-
-    raise HTTPException(
-        status_code=403,
-        detail="No tienes permiso para esta accion en esta organizacion",
-    )
+# A-17: la autorizacion por organizacion/catalogo vive en app/utils/authorization.py
+# (authorize_organization / authorize_catalog); aqui solo queda la identidad y SUPER_ADMIN.

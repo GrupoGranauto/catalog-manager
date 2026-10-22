@@ -19,13 +19,10 @@ from app.services.ftp_service import (
     ftp_service,
 )
 from app.services.tabular_file_service import read_import_upload
-from app.utils.auth import check_org_permission, get_current_user, require_super_admin
+from app.utils.auth import get_current_user, require_super_admin
+from app.utils.authorization import Permission, authorize_catalog, authorize_organization
 
 logger = logging.getLogger(__name__)
-
-ADMIN_ROLES = {"ADMIN"}
-EDITOR_ROLES = {"ADMIN", "EDITOR"}
-ANY_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
 
 # Leer/procesar archivos tabulares cuesta CPU y memoria: se limita cuantos a la vez.
 MAX_CONCURRENT_IMPORTS = 3
@@ -137,7 +134,7 @@ def get_catalogs(
     activo: bool = True,
     current_user: dict = Depends(get_current_user),
 ):
-    check_org_permission(current_user, organization_id, ANY_ROLES)
+    authorize_organization(current_user, organization_id, Permission.READ)
 
     catalogs = catalog_service.get_catalogs(
         organization_id,
@@ -155,13 +152,7 @@ def get_catalog(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(
-        catalog_id
-    )
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], ANY_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
 
     return catalog
 
@@ -171,13 +162,7 @@ def get_catalog_schema(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(
-        catalog_id
-    )
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], ANY_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
 
     fields = catalog_service.get_catalog_fields(
         catalog_id
@@ -194,10 +179,7 @@ def create_catalog_table(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
     try:
         result = catalog_service.create_physical_table(
@@ -231,10 +213,7 @@ def get_catalog_table_status(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ANY_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
     return {
         "exists": catalog_service.table_exists(catalog_id)
@@ -248,10 +227,7 @@ def update_catalog_field(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
     result = catalog_service.update_catalog_field(
         catalog_id=catalog_id,
@@ -279,10 +255,7 @@ def delete_catalog_field(
     campo_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
     result = catalog_service.deactivate_catalog_field(
         catalog_id=catalog_id,
@@ -305,10 +278,7 @@ def delete_catalog(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
     result = catalog_service.deactivate_catalog(catalog_id)
 
@@ -327,10 +297,7 @@ def reactivate_catalog(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
     result = catalog_service.reactivate_catalog(catalog_id)
 
@@ -349,10 +316,7 @@ def request_catalog_deletion(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
     result = catalog_service.request_permanent_deletion(
         catalog_id, current_user["email"]
@@ -435,10 +399,7 @@ def get_catalog_records(
     filters: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ANY_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
     parsed_filters = parse_filters_param(filters)
 
@@ -464,10 +425,7 @@ def get_catalog_distinct_values(
     """Valores distintos (con conteo) de una columna, para el filtro de cabecera. Debe ir
     ANTES de /records/{registro_id}."""
 
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ANY_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
     try:
         return catalog_service.get_distinct_values(catalog_id, field)
@@ -491,11 +449,7 @@ def export_catalog_records(
             detail="El formato debe ser 'xlsx' o 'csv'",
         )
 
-    catalog = catalog_service.get_catalog(catalog_id)
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], ANY_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.EXPORT, load_catalog=True).catalog
 
     fields = catalog_service.get_catalog_fields(catalog_id)
 
@@ -588,10 +542,7 @@ def get_catalog_record(
     registro_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ANY_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
     return catalog_service.get_record(
         catalog_id=catalog_id,
@@ -605,10 +556,7 @@ def create_catalog_record(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, EDITOR_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
     # El valor que nombra la imagen alimenta nombres de archivo en el FTP.
     validate_image_name_value(
@@ -638,13 +586,7 @@ def update_catalog_record(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(
-        catalog_id
-    )
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], EDITOR_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
 
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
@@ -800,9 +742,7 @@ def create_catalog(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    check_org_permission(
-        current_user, data["organizacion_id"], ADMIN_ROLES
-    )
+    authorize_organization(current_user, data["organizacion_id"], Permission.MANAGE_CATALOG)
 
     result = catalog_service.create_catalog(
         organization_id=data["organizacion_id"],
@@ -834,11 +774,7 @@ def download_import_template(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(catalog_id)
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], EDITOR_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS, load_catalog=True).catalog
 
     fields = catalog_service.get_catalog_fields(catalog_id)
 
@@ -865,10 +801,7 @@ async def import_records_into_catalog(
     parsed_key_fields: list = []
 
     try:
-        organization_id = catalog_service.get_catalog_organization_id(
-            catalog_id
-        )
-        check_org_permission(current_user, organization_id, EDITOR_ROLES)
+        organization_id = authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS).organization_id
 
         parsed_key_fields = parse_json_form("key_fields", key_fields, list)
 
@@ -926,7 +859,7 @@ async def preview_catalog_file(
     # A-08: parsear un archivo es costoso; no basta con estar autenticado. La organizacion
     # viene en el request pero el permiso se comprueba aqui, en el backend (VIEWER, otra
     # organizacion o sin rol -> 403; SUPER_ADMIN pasa).
-    check_org_permission(current_user, organization_id, EDITOR_ROLES)
+    authorize_organization(current_user, organization_id, Permission.IMPORT_RECORDS)
 
     content = await read_import_upload(file)
 
@@ -951,7 +884,7 @@ async def import_catalog_from_file(
     current_user: dict = Depends(get_current_user),
 ):
     try:
-        check_org_permission(current_user, organization_id, ADMIN_ROLES)
+        authorize_organization(current_user, organization_id, Permission.IMPORT_FILE)
 
         parsed_field_types = parse_json_form("field_types", field_types, dict)
 
@@ -998,10 +931,7 @@ def create_catalog_field(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = catalog_service.get_catalog_organization_id(
-        catalog_id
-    )
-    check_org_permission(current_user, organization_id, ADMIN_ROLES)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
     result = catalog_service.create_catalog_field(
         catalog_id=catalog_id,
@@ -1031,13 +961,7 @@ def delete_catalog_record(
     registro_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    catalog = catalog_service.get_catalog(
-        catalog_id
-    )
-
-    check_org_permission(
-        current_user, catalog["organizacion_id"], EDITOR_ROLES
-    )
+    catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
 
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
