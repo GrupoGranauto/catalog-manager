@@ -147,7 +147,18 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
-## Pendientes antes de abrir a usuarios
+## Respaldo y recuperación de datos (A-20)
+Detalle, inventario y límites en `docs/backups-recuperacion.md`. Siempre con `bdccenter@grupogranauto.mx`.
+- Respaldo manual: `backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup` (plan) y luego
+  `… backup --apply`. Es idempotente: no sobrescribe snapshots existentes. Antes del primer despliegue y antes de
+  operaciones destructivas, ejecutar un `--apply`.
+- Validar: `… list`; los snapshots llevan vencimiento (diario 30 días, semanal 12 semanas, mensual 12 meses).
+- Restaurar a tabla temporal: `… restore --snapshot <nombre> --target restore_<algo> --apply`, luego
+  `… verify --snapshot <nombre> --target restore_<algo>` y, al terminar, `… drop-restore --target restore_<algo> --apply`.
+- Restore productivo: decisión humana, con un snapshot `manual` previo de la tabla actual; nunca con este script.
+- Las imágenes del FTPS **no** tienen respaldo verificable todavía (depende de A-05 / hosting).
+
+
 - FTPS: ya implementado (FTP_SECURITY=tls, valida el certificado; FTP_HOST debe ser svgs422.serverneubox.com.mx). FTP_SECURITY=plain vuelve al FTP sin cifrar si hiciera falta.
 - ¿El servidor FTP restringe por IP? Si sí, hace falta IP de salida fija
   (conector VPC + Cloud NAT) o permitir el rango de Cloud Run.

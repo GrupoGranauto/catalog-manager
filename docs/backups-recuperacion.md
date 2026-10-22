@@ -1,0 +1,186 @@
+# Respaldos y recuperación (A-20)
+
+Objetivo: poder responder **qué** se respalda, **cada cuánto**, **dónde**, **por cuánto tiempo**, **cómo** se restaura,
+**cómo** se valida y **quién** puede hacerlo. Estado: **PARCIAL** — datos de BigQuery con backup y restore
+verificados; las **imágenes del FTPS no tienen recuperación verificable** (ver "Imágenes").
+
+## Dominios de datos
+
+| Dominio | Dónde vive | Cómo se recupera |
+|---|---|---|
+| Código | Git | clonar el repositorio |
+| Secretos | Secret Manager | versiones propias del secreto (no se respaldan en A-20) |
+| Datos (BigQuery) | `catalog_manager` + tablas de catálogo | **este documento** |
+| Imágenes | FTPS `/public_html/Fotos/{Organizacion}/APV/` | **pendiente** (A-05 / hosting) |
+
+A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni claves de API.
+
+## Inventario (verificado 2026-10-22, solo lectura)
+
+| Recurso | Clase | Crítico | Cambia | Filas | Respaldo | Restore verificado |
+|---|---|:-:|---|--:|---|---|
+| `catalog_manager.organizaciones` | CONTROL | sí | poco | 11 | snapshot | sí |
+| `catalog_manager.storage_config` | CONFIGURACIÓN | sí | casi nunca | 1 | snapshot | sí |
+| `catalog_manager.usuarios` | CONTROL | sí | poco | 3 | snapshot | sí |
+| `catalog_manager.usuario_organizacion` | CONTROL (roles) | sí | poco | 5 | snapshot | sí |
+| `catalog_manager.catalogos` | CONTROL | sí | poco | 5 | snapshot | sí |
+| `catalog_manager.catalogos_campos` | CONTROL | sí | poco | 26 | snapshot | sí |
+| `catalog_manager.auditoria` | AUDITORÍA | sí | cada operación | 66 | snapshot | sí |
+| 4 tablas de catálogo administradas (2 proyectos) | CATÁLOGOS | sí | según uso | 0–5 | snapshot | sí (una por clase) |
+| Imágenes `Fotos/<Org>/APV/` | IMÁGENES | sí | según uso | — | **ninguno verificable** | no |
+
+- Las tablas de control suman unos 0,02 MB; las de catálogo, menos de 1 KB. El costo de un respaldo diario es despreciable.
+- Los catálogos salen de `catalog_manager.catalogos` (proyecto, dataset, tabla), **no** de una lista manual, y solo se
+  respaldan si la tabla existe y lleva las etiquetas `managed_by=catalog-manager` y `catalogo_id=<id>` (A-06). Hoy: 5
+  catálogos registrados, 4 con tabla (`nis_fandi` está registrado pero su tabla aún no se creó), repartidos en
+  `base-maestra-huerpel` y `base-maestra-mena`.
+- Las organizaciones actuales usan los proyectos `base-maestra-delbravo`, `-gn`, `-huerpel`, `-mena`, `-sado`,
+  `-sierra` y `gasme-bi` (dataset `raw_catalogos`). No hay otras tablas administradas hoy; el script recalcula la lista
+  en cada ejecución. **No se respalda nada más** de esos proyectos (son compartidos).
+
+## Estrategia por capas
+
+| Capa | Qué da | Estado |
+|---|---|---|
+| 1. Time Travel | volver atrás hasta **7 días** (`maxTimeTravelHours=168`, valor real, el máximo) + 7 días de fail-safe solo recuperables por Google | activo (nativo); no se cambió |
+| 2. **Snapshots** | copia inmutable de solo lectura, con esquema, particiones y clustering; vence sola | **implementada y probada** |
+| 3. Export a GCS (Parquet) | copia fuera de BigQuery | **no implementada** (ver motivo) |
+
+Por qué snapshots y no export: las tablas son diminutas, un snapshot es instantáneo, no duplica almacenamiento hasta que
+la base cambia, conserva el esquema exacto y se restaura con una sentencia (`CREATE TABLE … CLONE`). Un export a CSV
+perdería tipos (NULL, JSON, TIMESTAMP); Parquet los conserva, pero exige un bucket adecuado y el único conocido,
+`gs://base_maestra_data`, **no es adecuado**: lo usan otros sistemas (decenas de CSV de cargas), no tiene bloqueo de
+acceso público documentado y su política es compartida. Propuesta si se quiere la capa 3: un bucket nuevo, ubicación
+`US`, `uniform bucket-level access`, *public access prevention* **enforced**, cifrado por defecto de Google
+(suficiente), prefijo `catalog-manager-backups/{control|catalogs/<catalog_id>}/YYYY-MM-DD/`, Parquet.
+
+Limitación asumida: los snapshots están en el mismo proyecto (`base-maestra-gn`). Protegen contra borrado accidental,
+errores de la app y corrupción; **no** contra la pérdida total del proyecto. Para eso sirve la capa 3.
+
+## Dónde, cómo se nombra y cuánto dura
+
+- Dataset `base-maestra-gn.catalog_manager_backups` (ubicación `US`, igual que las tablas de origen; creado en A-20).
+  Acceso: **solo** `projectOwners` y `bdccenter`; se quitaron `projectReaders` y `projectWriters` (los respaldos
+  contienen usuarios y roles) y **la cuenta de servicio de la app no tiene acceso**, de modo que una app comprometida
+  (R-06) no puede borrar sus respaldos. Nada de esto es público.
+- Nombre: `<tier>_<YYYYMMDD>_<ctl|cat>_<tabla | catalogo_id>`, p. ej. `daily_20261022_ctl_usuarios`. Sin correos ni datos.
+- Un snapshot por tabla y día. Si existe, **se omite** (nunca `CREATE OR REPLACE`, no se sobrescribe historia).
+- Cifrado en reposo: el de Google por defecto (sin KMS propio).
+
+| Tier | Cuándo (`--tier auto`) | Retención (vencimiento nativo del snapshot) |
+|---|---|---|
+| `daily` | todos los días | 30 días |
+| `weekly` | domingos | 12 semanas (84 días) |
+| `monthly` | día 1 | 12 meses (365 días) |
+| `manual` | a demanda | 30 días |
+
+No hay limpieza que mantener: cada snapshot lleva `expiration_timestamp`.
+
+## RPO y RTO (objetivos técnicos propuestos; no son un SLA corporativo)
+
+- **RPO: 24 h** con el respaldo diario (menos con Time Travel dentro de los 7 días: hasta el segundo exacto).
+- **RTO medido**: restaurar las 7 tablas de control + 1 catálogo y verificarlas tomó del orden de **1–2 minutos en
+  total** (cada `CREATE TABLE … CLONE` tarda segundos). Un catálogo grande escalaría con su tamaño; hoy no hay ninguno.
+  Un restore productivo suma el tiempo de decisión y de cambio de puntero (ver abajo).
+
+## Procedimiento de backup (manual)
+
+Requiere sesión de `bdccenter@grupogranauto.mx` (el script aborta con otra cuenta). Desde la raíz del repositorio:
+
+```powershell
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup                 # dry-run: muestra tablas y SQL
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup --apply         # crea los snapshots
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py list
+```
+
+`--manifest <ruta>` con `--apply` guarda un JSON (backup_id, fecha, tier, tabla origen/destino, filas, estado; sin
+datos). **No lo guardes dentro del repositorio** (`backup-manifest-*.json` está en `.gitignore`).
+
+## Procedimiento de restore
+
+1. **Restaurar a una tabla temporal, nunca encima de producción.**
+
+```powershell
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py restore --snapshot daily_20261022_ctl_usuarios --target restore_usuarios_1 --apply
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapshot daily_20261022_ctl_usuarios --target restore_usuarios_1
+```
+
+   `restore` crea la tabla **nueva** `catalog_manager_backups.restore_*` (falla si ya existe). `verify` compara
+   esquema, particiones/clustering, número de filas y un hash lógico (`FARM_FINGERPRINT` de cada fila) contra el
+   snapshot, sin sacar datos. El destino no puede estar en `catalog_manager` ni en un dataset de catálogos.
+2. Inspeccionar la tabla restaurada (solo `bdccenter`).
+3. **Escalar a restore productivo** (decisión humana, con respaldo previo de la tabla actual):
+   - Primero un snapshot `manual` de la tabla actual.
+   - Para recuperar filas concretas: `INSERT … SELECT` desde la tabla `restore_*` filtrando por clave.
+   - Para reemplazar la tabla completa: renombrar/copiar con una sentencia revisada por dos personas, fuera de este script.
+4. Limpiar: `drop-restore --target restore_usuarios_1 --apply` (solo borra tablas `restore_*` del dataset de respaldos).
+
+**Orden recomendado de restauración de tablas de control** (de padres a hijos, del modelo real):
+`organizaciones` → `storage_config` → `usuarios` → `catalogos` → `catalogos_campos` → `usuario_organizacion` → `auditoria`.
+
+**Auditoría**: restaurar siempre a una tabla paralela (`restore_*`) para investigar; no mezclar filas históricas con la
+tabla viva (duplicaría eventos). La arquitectura inmutable/append-only es A-32.
+
+Propiedades al restaurar con `CLONE` desde un snapshot: se recuperan **esquema, tipos (NUMERIC, JSON, TIMESTAMP, NULL),
+particiones, clustering y las etiquetas de la tabla original** (`managed_by`, `catalogo_id`). No se restauran
+permisos IAM de la tabla ni vistas/rutinas que dependan de ella (se recrean aparte). El snapshot lleva además las
+etiquetas `backup_tier`, `backup_of`, `backup_kind`.
+
+## Prueba realizada (2026-10-22)
+
+1. **Controlada, con datos sintéticos** (tabla `a20_test_src`, particionada por fecha y con clustering, con INT64, STRING,
+   NUMERIC, BOOL, TIMESTAMP, DATE, JSON, NULL, cadena vacía y acentos): snapshot → se modificó una fila y se borraron
+   dos → `restore` a tabla temporal → `verify`: 3 filas, esquema, partición, clustering y hash lógico **idénticos al
+   snapshot** (el origen modificado tenía 1 fila y hash distinto). Etiquetas originales recuperadas. Limpieza: tabla
+   restaurada, snapshot y tabla de prueba eliminados.
+2. **Real**: `backup --apply` creó 11 snapshots (7 de control y 4 de catálogo; vencen 2026-11-21). Segunda ejecución:
+   11 `SKIPPED_EXISTS` (idempotente). Se restauraron a tablas temporales las 7 tablas de control y un catálogo
+   (`nis_apv_app_prueba_2`): `verify` OK en las 8 (filas 11, 1, 3, 5, 26, 5, 66 y 5; esquema, hash lógico). Producción
+   no se tocó (mismos conteos antes y después). Las tablas `restore_*` se eliminaron; se conservan los 11 snapshots
+   reales como primer respaldo (vencen solos).
+
+## Imágenes (FTPS) — PENDIENTE
+
+Las imágenes están en `/public_html/Fotos/{Organizacion}/APV/` del hosting. **No hay recuperación verificable**:
+
+- No se pudo comprobar desde aquí si el hosting (Neubox/cPanel) hace copias, con qué frecuencia ni si se pueden restaurar.
+- **No se creó un respaldo por FTPS**: la cuenta actual ve todo el hosting (`.env`, `.cpanel`, `public_html`, otros
+  sitios; A-05 sigue PARCIAL) y automatizar una copia con ella ampliaría el riesgo; además copiaría contenido ajeno.
+- Camino cuando A-05 cierre: con la cuenta FTP exclusiva enjaulada en `Fotos/`, copiar solo `Fotos/<Org>/APV/` a un
+  bucket nuevo (prefijo `catalog-manager-backups/images/`) y probar la restauración de un archivo. Mientras tanto,
+  pedir al responsable del hosting la política de backups de cPanel y una prueba de restauración de `Fotos/`.
+
+Los registros de BigQuery conservan los nombres de imagen; la pérdida de los archivos no se recupera con estos snapshots.
+
+## Permisos mínimos propuestos para producción (no otorgados)
+
+Cuenta de servicio dedicada a respaldos (p. ej. `catalog-manager-backup`), separada de `catalog-manager-api`:
+
+| Dónde | Rol | Para |
+|---|---|---|
+| proyecto `base-maestra-gn` | `roles/bigquery.jobUser` | ejecutar las sentencias |
+| dataset `catalog_manager` y datasets `raw_catalogos` de las organizaciones | lectura de tablas con permiso de crear snapshots (`roles/bigquery.dataViewer`; confirmar que incluye `bigquery.tables.createSnapshot`, si no, rol personalizado) | clonar |
+| dataset `catalog_manager_backups` | `roles/bigquery.dataEditor` (solo ese dataset) | crear snapshots y tablas `restore_*` |
+
+Sin `Owner`, `BigQuery Admin` ni `Storage Admin`. El restore productivo lo hace una persona con `bdccenter`.
+Modificar IAM sigue siendo A-12 (Owner).
+
+## Automatización (documentada, no desplegada)
+
+Catalog Manager aún no está en Cloud Run. Al desplegar (A-22/A-26): un **Cloud Run job** con la cuenta de respaldos que
+ejecute `backup --apply --tier auto`, disparado por **Cloud Scheduler** una vez al día (p. ej. 02:00 UTC), con alerta si
+falla (A-24). Mientras tanto el backup es manual.
+
+## Antes de operaciones destructivas (recomendado, no automático)
+
+Antes de `DROP` de un catálogo, cambios destructivos de esquema o una importación masiva destructiva, ejecutar un
+`backup --apply --tier manual`. A-28 (orden seguro de borrado) usará este mecanismo; no hay hooks automáticos.
+
+## Limitaciones
+
+- Imágenes sin respaldo verificable (arriba).
+- Snapshots en el mismo proyecto (sin copia externa hasta la capa 3).
+- Respaldo manual hasta que se despliegue el job; el RPO real depende de que alguien lo ejecute.
+- Time Travel (7 días) no sustituye al respaldo: un error descubierto tarde ya no se recupera con él.
+- La auditoría respaldada es la misma tabla mutable por la app (A-32 pendiente).
+- Los nombres de snapshot incluyen el `catalogo_id` (UUID, sin datos personales).

@@ -36,3 +36,6 @@ Thumbs.db
 
 # Estado local de Claude Code
 .claude/
+
+# A-20: manifiestos de respaldo (nunca versionar)
+backup-manifest-*.json
