@@ -1,8 +1,11 @@
+import logging
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.environments import describe
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.health import router as health_router
@@ -34,6 +37,9 @@ from app.utils.error_handling import (
 )
 
 configure_logging()
+
+# A-21: el entorno y los recursos activos quedan en el log de arranque (sin secretos).
+logging.getLogger("app").info("Catalog Manager starting %s", describe(settings))
 
 
 # En produccion no se publica la documentacion interactiva de la API.

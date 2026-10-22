@@ -5,12 +5,14 @@ tipos y no toca las filas existentes. Usa UNICAMENTE la cuenta bdccenter@grupogr
 `gcloud auth print-access-token --account=...`); si falta sesion o permiso, se detiene.
 
     python scripts/migrate_audit_schema.py            # solo muestra el plan (dry-run)
-    python scripts/migrate_audit_schema.py --apply    # ejecuta el plan
+    python scripts/migrate_audit_schema.py --apply --environment production   # ejecuta el plan (A-21: explicito)
 """
 
 import shutil
 import subprocess
 import sys
+
+from _environment import environment_from_argv, require_environment
 
 ACCOUNT = "bdccenter@grupogranauto.mx"
 PROJECT = "base-maestra-gn"
@@ -48,6 +50,7 @@ def token() -> str:
 
 def main() -> None:
     apply = "--apply" in sys.argv
+    require_environment(environment_from_argv(sys.argv), apply, "migrate_audit_schema.py")
 
     from google.cloud import bigquery
     from google.oauth2.credentials import Credentials

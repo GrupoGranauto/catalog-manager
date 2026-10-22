@@ -1,7 +1,17 @@
 import re
 
-from pydantic import model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.environments import (
+    Environment,
+    install_test_guards,
+    running_under_test_runner,
+    validate_settings,
+)
+
+# La suite de pruebas (unittest/pytest) siempre corre en `test`: no lee `.env` y no necesita credenciales.
+UNDER_TEST = running_under_test_runner()
 
 # Dominio de correo completo: etiquetas [a-z0-9-] separadas por punto, al menos
 # dos (descarta "*", "@", espacios, rutas, etc.).
@@ -42,15 +52,19 @@ def parse_email_domains(raw: str) -> list[str]:
 class Settings(BaseSettings):
     app_name: str = "Catalog Manager API"
     app_version: str = "0.1.0"
-    environment: str = "development"
+    # Nunca se asume production: sin ENVIRONMENT el entorno es development, y DEV no admite recursos de PROD
+    # (app/environments.py). Un valor desconocido impide arrancar.
+    environment: Environment = Environment.TEST if UNDER_TEST else Environment.DEVELOPMENT
 
     google_cloud_project: str = "base-maestra-gn"
     catalog_manager_dataset: str = "catalog_manager"
+    # Proyecto de Firebase Auth (audiencia/emisor del token). Vacio = el mismo que GOOGLE_CLOUD_PROJECT.
+    firebase_project_id: str = ""
 
-    ftp_host: str
+    ftp_host: str = "ftp.test.invalid" if UNDER_TEST else Field(...)
     ftp_port: int = 21
-    ftp_user: str
-    ftp_password: str
+    ftp_user: str = "test" if UNDER_TEST else Field(...)
+    ftp_password: str = "test" if UNDER_TEST else Field(...)
     # "tls" (FTPS explicito con validacion de certificado) o "plain" (sin cifrar).
     ftp_security: str = "tls"
 
@@ -67,9 +81,21 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=None if UNDER_TEST else ".env",
         env_file_encoding="utf-8"
     )
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def parse_environment(cls, value):
+        return Environment.parse(value)
+
+    @model_validator(mode="after")
+    def validate_environment_resources(self):
+        # A-21: DEV/PROD no se mezclan (recursos, FTP, CORS); falla al arrancar.
+        validate_settings(self)
+
+        return self
 
     @model_validator(mode="after")
     def validate_allowed_email_domains(self):
@@ -82,7 +108,15 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.environment.strip().lower() == "production"
+        return Environment.parse(self.environment) is Environment.PRODUCTION
+
+    @property
+    def is_test(self) -> bool:
+        return Environment.parse(self.environment) is Environment.TEST
+
+    @property
+    def firebase_project(self) -> str:
+        return (self.firebase_project_id or self.google_cloud_project).strip()
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -106,3 +140,6 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+if settings.is_test:
+    install_test_guards()

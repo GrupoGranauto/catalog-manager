@@ -9,17 +9,17 @@ Nada de esto se ejecuta todavía: son las decisiones y requisitos para el Paso 4
 ### Backend
 | Variable | Local | Producción |
 |---|---|---|
-| `ENVIRONMENT` | `development` | `production` (oculta `/docs`, `/redoc` y `/openapi.json`) |
+| `ENVIRONMENT` | `development` (sin definir es development, nunca production) | `production` (oculta `/docs`, `/redoc` y `/openapi.json`; exige recursos y CORS de producción, A-21) |
 | `GOOGLE_CLOUD_PROJECT` | `base-maestra-gn` | `base-maestra-gn` |
-| `CATALOG_MANAGER_DATASET` | `catalog_manager` | `catalog_manager` |
-| `CORS_ORIGINS` | no se define (usa `localhost:3000`) | URL(s) exacta(s) del frontend, sin `/` final |
+| `CATALOG_MANAGER_DATASET` | `catalog_manager_dev` (A-21; con `catalog_manager` no arranca) | `catalog_manager` |
+| `CORS_ORIGINS` | no se define (usa `localhost:3000`) | URL(s) exacta(s) del frontend, `https` y sin `/` final (`localhost` o `http` impiden arrancar, A-21) |
 | `FTP_HOST`, `FTP_PORT`, `FTP_USER`, `FTP_PASSWORD` | `.env` | Secret Manager |
 | `SUPER_ADMIN_EMAILS` | `.env` | variable del servicio |
 | `ALLOWED_EMAIL_DOMAINS` | `.env` (por defecto `grupogranauto.mx`) | variable del servicio (no es secreto); dominios de correo separados por coma, obligatoria: vacía impide arrancar |
 
 ### Frontend
-Todas son `NEXT_PUBLIC_*` (públicas por diseño): `NEXT_PUBLIC_API_URL` (URL del
-backend en producción) y las seis de Firebase. Ver `frontend/.env.example`.
+Todas son `NEXT_PUBLIC_*` (públicas por diseño): `NEXT_PUBLIC_APP_ENV` (`development` | `production`, A-21),
+`NEXT_PUBLIC_API_URL` (URL del backend en producción) y las seis de Firebase. Detalle: `docs/entornos-dev-prod.md`. Ver `frontend/.env.example`.
 
 ## Credenciales de BigQuery
 Hoy el backend usa las credenciales del usuario que ejecutó

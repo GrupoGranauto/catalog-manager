@@ -307,9 +307,16 @@ def main(argv=None, client=None):
     parser.add_argument("--snapshot")
     parser.add_argument("--target")
     parser.add_argument("--manifest", help="ruta donde guardar el manifiesto JSON (no versionar)")
+    parser.add_argument("--environment", help="obligatorio con --apply: production (A-21)")
     args = parser.parse_args(argv)
 
     try:
+        # Estos respaldos son de PRODUCCION: escribir exige decirlo; DEV no tiene modo propio.
+        if args.environment not in (None, "production"):
+            raise Abort(f"Este script solo opera sobre production; no tiene modo '{args.environment}'.")
+        if args.apply and args.environment != "production":
+            raise Abort("Escribir exige --environment production. No se hace nada.")
+
         backups = Backups(client or build_client(), apply=args.apply)
 
         if args.command == "init":

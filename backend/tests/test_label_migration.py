@@ -209,10 +209,14 @@ class DryRunByDefault(unittest.TestCase):
         self.assertIn("[ELEGIBLE]", output)
 
     def test_con_apply_si_modifica(self):
-        api, output = self.run_main("--apply")
+        api, output = self.run_main("--apply", "--environment", "production")
 
         self.assertEqual(len(api.patches), 1)
         self.assertIn("ETIQUETADA", output)
+
+    def test_apply_sin_entorno_explicito_no_modifica_nada(self):
+        with self.assertRaises(SystemExit):
+            self.run_main("--apply")
 
     def test_la_cuenta_es_bdccenter(self):
         self.assertEqual(mig.ACCOUNT, "bdccenter@grupogranauto.mx")

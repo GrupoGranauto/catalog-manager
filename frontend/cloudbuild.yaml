@@ -9,6 +9,8 @@ steps:
       - -t
       - ${_IMAGE}
       - --build-arg
+      - NEXT_PUBLIC_APP_ENV=${_APP_ENV}
+      - --build-arg
       - NEXT_PUBLIC_API_URL=${_API_URL}
       - --build-arg
       - NEXT_PUBLIC_FIREBASE_API_KEY=${_FIREBASE_API_KEY}

@@ -888,7 +888,12 @@ class ProductionStartup(unittest.TestCase):
             f"features.check = lambda name, *a, **k: {webp_available} if name == 'webp' else real(name, *a, **k);"
             "import app.services.image_service as m; print('IMPORT_OK', m.WEBP_AVAILABLE)"
         )
-        env = {**os.environ, "ENVIRONMENT": environment, "FTP_HOST": "h", "FTP_USER": "u", "FTP_PASSWORD": "p"}
+        resources = (
+            {"CORS_ORIGINS": "https://catalogos.example.com", "FTP_HOST": "ftp.example.com"}
+            if environment == "production"
+            else {"CATALOG_MANAGER_DATASET": "catalog_manager_dev", "FTP_HOST": "localhost"}
+        )
+        env = {**os.environ, "ENVIRONMENT": environment, "FTP_USER": "u", "FTP_PASSWORD": "p", **resources}
 
         return subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=BACKEND, env=env,
                               capture_output=True, text=True, timeout=60)

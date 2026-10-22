@@ -85,11 +85,11 @@ No hay limpieza que mantener: cada snapshot lleva `expiration_timestamp`.
 
 ## Procedimiento de backup (manual)
 
-Requiere sesión de `bdccenter@grupogranauto.mx` (el script aborta con otra cuenta). Desde la raíz del repositorio:
+Requiere sesión de `bdccenter@grupogranauto.mx` (el script aborta con otra cuenta). Todo `--apply` exige además `--environment production` (A-21: la identidad no decide dónde se escribe; estos respaldos son de PROD y el script no tiene modo DEV). Desde la raíz del repositorio:
 
 ```powershell
 backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup                 # dry-run: muestra tablas y SQL
-backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup --apply         # crea los snapshots
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup --apply --environment production   # crea los snapshots (A-21: explícito)
 backend\.venv\Scripts\python scripts\backup_catalog_manager.py list
 ```
 
@@ -101,7 +101,7 @@ datos). **No lo guardes dentro del repositorio** (`backup-manifest-*.json` está
 1. **Restaurar a una tabla temporal, nunca encima de producción.**
 
 ```powershell
-backend\.venv\Scripts\python scripts\backup_catalog_manager.py restore --snapshot daily_20261022_ctl_usuarios --target restore_usuarios_1 --apply
+backend\.venv\Scripts\python scripts\backup_catalog_manager.py restore --snapshot daily_20261022_ctl_usuarios --target restore_usuarios_1 --apply --environment production
 backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapshot daily_20261022_ctl_usuarios --target restore_usuarios_1
 ```
 
@@ -113,7 +113,7 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapsho
    - Primero un snapshot `manual` de la tabla actual.
    - Para recuperar filas concretas: `INSERT … SELECT` desde la tabla `restore_*` filtrando por clave.
    - Para reemplazar la tabla completa: renombrar/copiar con una sentencia revisada por dos personas, fuera de este script.
-4. Limpiar: `drop-restore --target restore_usuarios_1 --apply` (solo borra tablas `restore_*` del dataset de respaldos).
+4. Limpiar: `drop-restore --target restore_usuarios_1 --apply --environment production` (solo borra tablas `restore_*` del dataset de respaldos).
 
 **Orden recomendado de restauración de tablas de control** (de padres a hijos, del modelo real):
 `organizaciones` → `storage_config` → `usuarios` → `catalogos` → `catalogos_campos` → `usuario_organizacion` → `auditoria`.

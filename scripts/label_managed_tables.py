@@ -33,7 +33,13 @@ import shutil
 import subprocess
 import sys
 
+import pathlib
+
 import requests
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # tambien al cargarlo con importlib (pruebas)
+
+from _environment import require_environment  # noqa: E402
 
 PROJECT = "base-maestra-gn"
 ACCOUNT = "bdccenter@grupogranauto.mx"
@@ -259,7 +265,9 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="Modifica las etiquetas (sin esto es dry-run)")
     parser.add_argument("--table", help="Limitar a una tabla (prueba con una antes de aplicar el resto)")
     parser.add_argument("--catalog-id", help="Limitar a un catalogo (por su catalogo_id)")
+    parser.add_argument("--environment", help="Obligatorio con --apply: production (A-21)")
     args = parser.parse_args()
+    require_environment(args.environment, args.apply, "label_managed_tables.py")
 
     api = BigQueryApi(access_token())
     catalogs = api.catalogs()

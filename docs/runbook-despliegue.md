@@ -66,7 +66,7 @@ gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:cata
 gcloud run deploy catalog-manager-api --source backend --region us-central1 `
   --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
   --allow-unauthenticated --memory 512Mi --max-instances 3 `
-  --set-env-vars "^@^ENVIRONMENT=production@GOOGLE_CLOUD_PROJECT=base-maestra-gn@CATALOG_MANAGER_DATASET=catalog_manager@FTP_HOST=svgs422.serverneubox.com.mx@FTP_PORT=21@FTP_SECURITY=tls@SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx@ALLOWED_EMAIL_DOMAINS=grupogranauto.mx@CORS_ORIGINS=http://localhost:3000" `
+  --set-env-vars "^@^ENVIRONMENT=production@GOOGLE_CLOUD_PROJECT=base-maestra-gn@CATALOG_MANAGER_DATASET=catalog_manager@FTP_HOST=svgs422.serverneubox.com.mx@FTP_PORT=21@FTP_SECURITY=tls@SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx@ALLOWED_EMAIL_DOMAINS=grupogranauto.mx@CORS_ORIGINS=https://pendiente.invalid" `
   --set-secrets "FTP_USER=ftp-user:latest,FTP_PASSWORD=ftp-password:latest"
 ```
 El prefijo `^@^` cambia el separador de variables de `,` a `@`, porque
@@ -118,7 +118,7 @@ Los valores `NEXT_PUBLIC_*` salen de `frontend/.env.local`.
 gcloud artifacts repositories create catalog-manager --repository-format docker --location us-central1
 
 $img = "us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager/web:latest"
-gcloud builds submit frontend --config frontend/cloudbuild.yaml --substitutions "_IMAGE=$img,_API_URL=URL_DEL_BACKEND,_FIREBASE_API_KEY=...,_FIREBASE_AUTH_DOMAIN=...,_FIREBASE_PROJECT_ID=...,_FIREBASE_STORAGE_BUCKET=...,_FIREBASE_MESSAGING_SENDER_ID=...,_FIREBASE_APP_ID=..."
+gcloud builds submit frontend --config frontend/cloudbuild.yaml --substitutions "_IMAGE=$img,_APP_ENV=production,_API_URL=URL_DEL_BACKEND,_FIREBASE_API_KEY=...,_FIREBASE_AUTH_DOMAIN=...,_FIREBASE_PROJECT_ID=...,_FIREBASE_STORAGE_BUCKET=...,_FIREBASE_MESSAGING_SENDER_ID=...,_FIREBASE_APP_ID=..."
 
 gcloud run deploy catalog-manager-web --image $img --region us-central1 --allow-unauthenticated --memory 512Mi --max-instances 3
 ```
@@ -147,14 +147,21 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## Entornos DEV / PROD (A-21)
+Detalle en `docs/entornos-dev-prod.md`. `ENVIRONMENT` es `development` | `test` | `production` (desconocido = no arranca; ausente = development).
+- Arrancar DEV: `backend/.env` desde `.env.example` (`catalog_manager_dev`, `FTP_HOST=localhost`) y `frontend/.env.local` con `NEXT_PUBLIC_APP_ENV=development`. Comprobar en el log `Catalog Manager starting environment=development …`.
+- Arrancar PROD (Cloud Run): `ENVIRONMENT=production`, `catalog_manager`, FTP real y secretos de Secret Manager, `CORS_ORIGINS` https. Usar `https://pendiente.invalid` hasta conocer la URL del frontend (paso 6): `localhost` o `http` impiden arrancar.
+- Validar el entorno: la primera línea del log al iniciar. DEV con recursos de PROD (o PROD con recursos DEV) aborta con `Configuracion de entorno no valida`.
+- Migraciones y scripts administrativos (auditoría, etiquetas, permisos, backups) operan sobre PRODUCCIÓN: escribir exige `--environment production` (sin él, solo dry-run). No tienen modo DEV.
+
 ## Respaldo y recuperación de datos (A-20)
 Detalle, inventario y límites en `docs/backups-recuperacion.md`. Siempre con `bdccenter@grupogranauto.mx`.
 - Respaldo manual: `backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup` (plan) y luego
-  `… backup --apply`. Es idempotente: no sobrescribe snapshots existentes. Antes del primer despliegue y antes de
+  `… backup --apply --environment production`. Es idempotente: no sobrescribe snapshots existentes. Antes del primer despliegue y antes de
   operaciones destructivas, ejecutar un `--apply`.
 - Validar: `… list`; los snapshots llevan vencimiento (diario 30 días, semanal 12 semanas, mensual 12 meses).
-- Restaurar a tabla temporal: `… restore --snapshot <nombre> --target restore_<algo> --apply`, luego
-  `… verify --snapshot <nombre> --target restore_<algo>` y, al terminar, `… drop-restore --target restore_<algo> --apply`.
+- Restaurar a tabla temporal: `… restore --snapshot <nombre> --target restore_<algo> --apply --environment production`, luego
+  `… verify --snapshot <nombre> --target restore_<algo>` y, al terminar, `… drop-restore --target restore_<algo> --apply --environment production`.
 - Restore productivo: decisión humana, con un snapshot `manual` previo de la tabla actual; nunca con este script.
 - Las imágenes del FTPS **no** tienen respaldo verificable todavía (depende de A-05 / hosting).
 

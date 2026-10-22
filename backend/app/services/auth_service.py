@@ -12,6 +12,7 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
 from app.config import settings
+from app.environments import firebase_project
 from app.services.bigquery_service import bigquery_service
 from app.utils.cache import invalidates_users, user_cache
 from google.cloud import bigquery
@@ -79,7 +80,7 @@ class AuthService:
             claims = id_token.verify_firebase_token(
                 token,
                 _certs_request,
-                audience=settings.google_cloud_project,
+                audience=firebase_project(settings),
             )
         except google_exceptions.TransportError:
             raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
@@ -90,7 +91,7 @@ class AuthService:
 
         if (
             claims.get("iss")
-            != f"{FIREBASE_ISSUER_PREFIX}{settings.google_cloud_project}"
+            != f"{FIREBASE_ISSUER_PREFIX}{firebase_project(settings)}"
             or not isinstance(subject, str)
             or not subject
         ):

@@ -231,12 +231,24 @@ class GovernedClient:
     """Envuelve bigquery.Client. Toda `query()` sale con maximum_bytes_billed y etiquetas; lo
     ya configurado por el llamador (operacion, presupuesto especifico) se respeta."""
 
-    def __init__(self, client, metadata_dataset: str):
+    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None):
         self._client = client
         self._metadata_mark = f".{metadata_dataset}."
+        # A-21: comprueba que la consulta / tabla pertenezca al entorno activo ANTES de salir a BigQuery.
+        self._sql_guard = sql_guard
+        self._ref_guard = ref_guard
+
+    def get_table(self, table, *args, **kwargs):
+        if self._ref_guard is not None and isinstance(table, str):
+            self._ref_guard(table)
+
+        return self._client.get_table(table, *args, **kwargs)
 
     def query(self, query, job_config=None, **kwargs):
-        config = job_config if job_config is not None else bigquery.QueryJobConfig()
+        if self._sql_guard is not None:
+            self._sql_guard(query)
+
+        config =job_config if job_config is not None else bigquery.QueryJobConfig()
         kind = statement_kind(query)
         labels = dict(config.labels or {})
         operation = labels.get("operation")

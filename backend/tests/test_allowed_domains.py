@@ -36,10 +36,22 @@ from test_auth_security import (  # noqa: E402  (mismos dobles que A-02)
 MULTI = "grupogranauto.mx,huerpel.com,mena.com.mx"
 
 
+def resources_for(environment):
+    """Recursos coherentes con el entorno (A-21): estas pruebas son sobre dominios, no sobre recursos."""
+
+    if str(environment).strip().lower() == "production":
+        return {"cors_origins": "https://catalogos.example.com", "ftp_host": "ftp.example.com"}
+    if str(environment).strip().lower() == "development":
+        return {"catalog_manager_dataset": "catalog_manager_dev", "ftp_host": "localhost"}
+
+    return {}
+
+
 def build_settings(**overrides):
     """Settings aislado: ni lee el .env real ni las variables del entorno."""
 
     values = {"ftp_host": "h", "ftp_user": "u", "ftp_password": "p"}
+    values.update(resources_for(overrides.get("environment", "test")))
     values.update(overrides)
 
     with mock.patch.dict(os.environ, {}, clear=False):
@@ -241,7 +253,8 @@ class NoHardcodedDomain(unittest.TestCase):
         for path in app_dir.rglob("*.py"):
             text = path.read_text(encoding="utf-8")
 
-            if path.name != "config.py" and re.search(r"grupogranauto|huerpel|mena\.com", text, re.I):
+            # environments.py nombra proyectos de GCP (allowlist de recursos A-21), no dominios de correo.
+            if path.name not in ("config.py", "environments.py") and re.search(r"grupogranauto|huerpel|mena\.com", text, re.I):
                 offenders.append(str(path.relative_to(app_dir)))
 
             if re.search(r"""endswith\(\s*['"]@""", text):

@@ -26,6 +26,8 @@ warnings.filterwarnings("ignore")
 
 from google.cloud import bigquery  # noqa: E402
 
+from _environment import require_environment  # noqa: E402
+
 BACKUP_DIR = pathlib.Path(__file__).parent / "backups"
 
 
@@ -63,7 +65,9 @@ def main() -> int:
     parser.add_argument("--metadata-dataset", default="catalog_manager")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--revoke", action="store_true")
+    parser.add_argument("--environment", help="Obligatorio con --apply: production (A-21)")
     args = parser.parse_args()
+    require_environment(args.environment, args.apply, "grant_bigquery_access.py")
 
     sa = args.service_account.strip().lower()
     client = bigquery.Client(project=args.project)
