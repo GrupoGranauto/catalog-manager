@@ -246,6 +246,14 @@ class GovernedClient:
 
         return self._client.get_table(table, *args, **kwargs)
 
+    def delete_table(self, table, *args, **kwargs):
+        # A-28: el borrado fisico usa la API estructurada (no SQL con la referencia incrustada) y pasa por la
+        # guardia de entorno de A-21 como cualquier otra operacion.
+        if self._ref_guard is not None and isinstance(table, str):
+            self._ref_guard(table)
+
+        return self._client.delete_table(table, *args, **kwargs)
+
     def query(self, query, job_config=None, **kwargs):
         if self._sql_guard is not None:
             self._sql_guard(query)

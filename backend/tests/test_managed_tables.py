@@ -82,6 +82,15 @@ class FakeBQ:
 
         return self.tables[ref]
 
+    def delete_table(self, ref, not_found_ok=False):
+        # A-28: el borrado fisico usa la API estructurada; se registra como DROP para conservar las aserciones.
+        self.statements.append(f"DROP TABLE `{ref}`")
+
+        if ref not in self.tables:
+            raise NotFound(ref)
+
+        del self.tables[ref]
+
     def query(self, sql, job_config=None):
         text = " ".join(sql.split())
         self.statements.append(text)
@@ -448,8 +457,9 @@ class DropOfForeignTable(ManagedBase):
         self.assertEqual(self.bq.get_table_calls, [])
         self.assertIn(REF, self.bq.tables)
 
-    def test_si_la_tabla_ya_no_existe_se_elimina_solo_el_catalogo(self):
-        result = catalog_service.approve_permanent_deletion(CAT_A, True)
+    def test_si_la_tabla_ya_no_existe_se_elimina_solo_el_catalogo_si_se_confirma(self):
+        # A-28: una tabla ausente sin constancia previa no se oculta; el SUPER_ADMIN debe confirmarlo expresamente.
+        result = catalog_service.approve_permanent_deletion(CAT_A, True, acknowledge_missing_table=True)
 
         self.assertFalse(result["table_dropped"])
         self.assertNotIn("DROP", self.bq.heads())
@@ -461,7 +471,9 @@ class DropOfForeignTable(ManagedBase):
         catalogs_routes.approve_catalog_deletion(
             catalog_id=CAT_A, data={"delete_physical_table": True}, current_user=SUPER_ADMIN)
 
-        self.assertEqual([a["accion"] for a in self.audit], ["APPROVE_DELETE_CATALOG"])
+        # A-28: el avance queda auditado y APPROVE_DELETE_CATALOG sigue siendo el evento final de exito.
+        self.assertEqual([a["accion"] for a in self.audit],
+                         ["DELETE_CATALOG_STARTED", "DELETE_CATALOG_TABLE_DELETED", "APPROVE_DELETE_CATALOG"])
 
 
 class CreateTableRoute(ManagedBase):

@@ -342,12 +342,22 @@ def approve_catalog_deletion(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    delete_physical_table = data.get("delete_physical_table", False)
+    # Solo `true` JSON borra la tabla; cualquier otra cosa ("true", 1...) la conserva. Ni el proyecto, ni el dataset,
+    # ni la tabla, ni la organizacion se toman del cuerpo: se resuelven en el servidor desde catalog_id.
+    delete_physical_table = data.get("delete_physical_table", False) is True
+    acknowledge_missing_table = data.get("acknowledge_missing_table", False) is True
+    trace: list[str] = []
+
+    def audit(action, **details):
+        audit_service.event(current_user, AuditAction(action), catalog_id=catalog_id, **details)
 
     try:
         result = catalog_service.approve_permanent_deletion(
             catalog_id,
             delete_physical_table=delete_physical_table,
+            acknowledge_missing_table=acknowledge_missing_table,
+            audit=audit,
+            trace=trace,
         )
     except UnmanagedTableError:
         # El DROP se rechazo: la tabla fisica no es de este catalogo. Queda
@@ -358,7 +368,30 @@ def approve_catalog_deletion(
             outcome=Outcome.REJECTED,
             status_code=409,
             catalog_id=catalog_id,
-            metadata={"delete_physical_table": bool(delete_physical_table)},
+            metadata={"delete_physical_table": delete_physical_table},
+        )
+        raise
+    except HTTPException as error:
+        if trace and trace[-1] != "validar_solicitud":
+            # Conflicto con la eliminacion en curso (tabla ausente sin constancia, etc.): visible y reintentable.
+            audit_service.event(
+                current_user,
+                AuditAction.DELETE_CATALOG_FAILED,
+                outcome=Outcome.REJECTED,
+                status_code=error.status_code,
+                catalog_id=catalog_id,
+                metadata={"phase": trace[-1]},
+            )
+        raise
+    except Exception:
+        # Fallo inesperado (BigQuery...): la metadata queda intacta para reintentar; el cliente recibe el 500 generico (A-10).
+        audit_service.event(
+            current_user,
+            AuditAction.DELETE_CATALOG_FAILED,
+            outcome=Outcome.FAILURE,
+            status_code=500,
+            catalog_id=catalog_id,
+            metadata={"phase": trace[-1] if trace else "inicio"},
         )
         raise
 
@@ -366,7 +399,7 @@ def approve_catalog_deletion(
         current_user,
         AuditAction.APPROVE_DELETE_CATALOG,
         catalog_id=catalog_id,
-        metadata={"delete_physical_table": bool(delete_physical_table)},
+        metadata={"delete_physical_table": delete_physical_table, "table_dropped": result["table_dropped"]},
     )
 
     return result

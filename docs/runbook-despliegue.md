@@ -148,6 +148,9 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## Eliminación definitiva de catálogos (A-28)
+Detalle en `docs/eliminacion-catalogos.md`. Antes del primer despliegue aplicar la columna de estado: `python scripts/migrate_catalog_delete_state.py` (dry-run) y luego `--apply --environment production`. Aprobar (solo SUPER_ADMIN) elimina en orden seguro: valida propiedad (A-06) → marca `DELETING` → borra la tabla → `TABLE_DELETED` → campos → fila principal AL FINAL. Si falla a la mitad, reintentar la aprobación (continúa donde quedó). Una tabla ausente sin constancia da 409; solo se continúa confirmando `acknowledge_missing_table: true`. No borra imágenes del FTPS ni respaldos.
+
 ## Versiones fijas de secretos (A-27)
 Detalle en `docs/secretos-versiones.md`. Producción nunca usa el alias `latest`: cada revisión referencia `ftp-user:<n>` y `ftp-password:<m>` (números fijos, existentes y ENABLED; pueden ser distintos). Procedimiento: `gcloud secrets versions list <secreto>` → elegir una ENABLED (`gcloud secrets versions describe <n> --secret=<secreto>`) → dry-run de `scripts/deploy_cloud_run.py` con `--ftp-user-secret-version` y `--ftp-password-secret-version` (muestra `exists/enabled/payload accessed: no`) → desplegar → QA → mover tráfico. Rollback: volver a la revisión anterior (conserva sus versiones). Deshabilitar versiones antiguas solo tras la ventana de rollback y revisar consumidores. Nunca leer el valor del secreto para validar.
 

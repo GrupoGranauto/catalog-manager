@@ -38,6 +38,31 @@ MSG_TABLE_NOT_MANAGED = "La tabla no está administrada por Catalog Manager"
 
 _LABEL_VALUE_RE = re.compile(r"[a-z0-9_-]{1,63}")
 
+# A-28: estado de la eliminacion definitiva (columna `borrado_estado` de `catalogos`; NULL = solo solicitada).
+DELETE_STATE_DELETING = "DELETING"             # aprobada y en curso: bloquea reactivar / rechazar
+DELETE_STATE_TABLE_DELETED = "TABLE_DELETED"   # la fase fisica ya se confirmo: es la EVIDENCIA para reintentar
+DELETE_IN_PROGRESS = (DELETE_STATE_DELETING, DELETE_STATE_TABLE_DELETED)
+
+MSG_DELETE_IN_PROGRESS = "El catalogo tiene una eliminacion definitiva en curso"
+MSG_TABLE_MISSING = (
+    "La tabla fisica de este catalogo ya no existe y no hay constancia de una eliminacion previa. "
+    "Revisa el catalogo y, si es correcto continuar solo con la metadata, repite la aprobacion confirmando que la tabla falta"
+)
+
+
+def deletion_plan(delete_physical_table: bool, state: str | None) -> list[str]:
+    """Orden de la eliminacion definitiva (A-28). La fila principal de `catalogos` va SIEMPRE al final y la fase
+    fisica ocurre antes de tocar la metadata dependiente. Si `state` ya es TABLE_DELETED, la fase fisica no se repite."""
+
+    steps = ["resolver_catalogo", "validar_solicitud"]
+
+    if delete_physical_table and state != DELETE_STATE_TABLE_DELETED:
+        steps += ["validar_propiedad", "marcar_eliminando", "revalidar_propiedad", "eliminar_tabla", "marcar_tabla_eliminada"]
+    elif state not in DELETE_IN_PROGRESS:
+        steps += ["marcar_eliminando"]
+
+    return steps + ["eliminar_campos", "eliminar_catalogo"]
+
 
 class ExportTooLarge(HTTPException):
     """La exportacion supera el maximo de filas permitido (400)."""
@@ -57,6 +82,18 @@ class UnmanagedTableError(HTTPException):
 
     def __init__(self):
         super().__init__(status_code=409, detail=MSG_TABLE_NOT_MANAGED)
+
+
+class TableMissingError(HTTPException):
+    """Falta la tabla fisica y no hay evidencia de una eliminacion previa (409): no se oculta."""
+
+    def __init__(self):
+        super().__init__(status_code=409, detail=MSG_TABLE_MISSING)
+
+
+class DeleteInProgressError(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=409, detail=MSG_DELETE_IN_PROGRESS)
 
 
 def ownership_labels(catalog_id: str) -> dict:
@@ -1920,6 +1957,8 @@ class CatalogService:
 
     @invalidates_metadata
     def reactivate_catalog(self, catalog_id: str):
+        self._assert_not_deleting(catalog_id)
+
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         SET
@@ -1959,16 +1998,9 @@ class CatalogService:
         }
 
     def get_catalog_any_status(self, catalog_id: str) -> dict | None:
+        # SELECT *: incluye `borrado_estado` (A-28) cuando la columna ya existe y sigue funcionando antes de migrarla.
         query = f"""
-        SELECT
-            catalogo_id,
-            organizacion_id,
-            nombre,
-            proyecto_bigquery,
-            dataset_bigquery,
-            tabla_bigquery,
-            activo,
-            borrado_solicitado
+        SELECT *
         FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         WHERE catalogo_id = @catalog_id
         LIMIT 1
@@ -2066,6 +2098,9 @@ class CatalogService:
 
     @invalidates_metadata
     def reject_permanent_deletion(self, catalog_id: str) -> dict:
+        # Una eliminacion ya aprobada y en curso no se "rechaza": se termina (reintento) o se investiga.
+        self._assert_not_deleting(catalog_id)
+
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         SET
@@ -2102,13 +2137,59 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    def _assert_not_deleting(self, catalog_id: str) -> None:
+        catalog = self.get_catalog_any_status(catalog_id)
+
+        if catalog and catalog.get("borrado_estado") in DELETE_IN_PROGRESS:
+            raise DeleteInProgressError()
+
+    def _set_delete_state(self, catalog_id: str, state: str) -> None:
+        """Marca el avance de la eliminacion. Solo si la solicitud sigue vigente; 0 filas = conflicto (409)."""
+
+        job = bigquery_service.client.query(
+            f"""
+            UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+            SET borrado_estado = @state, fecha_actualizacion = CURRENT_TIMESTAMP()
+            WHERE catalogo_id = @catalog_id AND borrado_solicitado = TRUE
+            """,
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("state", "STRING", state),
+                bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
+            ]),
+        )
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise DeleteInProgressError()
+
     @invalidates_metadata
     def approve_permanent_deletion(
         self,
         catalog_id: str,
         delete_physical_table: bool,
+        acknowledge_missing_table: bool = False,
+        audit=None,
+        trace: list | None = None,
     ) -> dict:
+        """Eliminacion definitiva (A-28): segura, reintentable e idempotente. Orden en `deletion_plan`.
+
+        Reglas: todo se resuelve en el servidor a partir de `catalog_id`; la propiedad A-06 se verifica de nuevo en
+        CADA intento y justo antes del borrado; la fila principal de `catalogos` se borra al FINAL; una tabla ausente
+        solo se acepta si hay constancia de la fase fisica (estado TABLE_DELETED) o si el SUPER_ADMIN lo confirma
+        expresamente. No hay atomicidad entre BigQuery DDL/DML: la consistencia sale de la maquina de estados."""
+
+        def step(name: str) -> None:
+            if trace is not None:
+                trace.append(name)
+
+        def emit(action, **details) -> None:
+            if audit is not None:
+                audit(action, **details)
+
+        step("resolver_catalogo")
         catalog = self.get_catalog_any_status(catalog_id)
+
+        step("validar_solicitud")
 
         if not catalog or not catalog.get("borrado_solicitado"):
             raise HTTPException(
@@ -2116,48 +2197,87 @@ class CatalogService:
                 detail="No hay solicitud de borrado pendiente para este catalogo",
             )
 
+        if catalog.get("activo"):
+            raise HTTPException(
+                status_code=409,
+                detail="El catalogo debe estar inactivo antes de eliminarlo definitivamente",
+            )
+
+        state = catalog.get("borrado_estado") or None
+        table_ref = self._table_ref(catalog)       # valida proyecto / dataset / tabla; nunca vienen del cliente
+        physical = delete_physical_table is True
         table_dropped = False
+        marked = state in DELETE_IN_PROGRESS
 
-        if delete_physical_table:
-            table_ref = self._table_ref(catalog)
+        def mark_deleting() -> None:
+            nonlocal marked
 
-            # Ni un SUPER_ADMIN puede borrar una tabla ajena porque una fila de
-            # `catalogos` apunte a ella: se exige propiedad (consulta fresca) y,
-            # si falla, no se borra nada (ni la tabla ni el catalogo).
+            step("marcar_eliminando")
+
+            if not marked:
+                self._set_delete_state(catalog_id, DELETE_STATE_DELETING)
+                marked = True
+
+            emit("DELETE_CATALOG_STARTED", metadata={"delete_physical_table": physical, "resumed": state in DELETE_IN_PROGRESS})
+
+        def missing_table_allowed() -> bool:
+            # Evidencia de la fase fisica: estado TABLE_DELETED en una lectura FRESCA (otro intento pudo completarla).
+            fresh = self.get_catalog_any_status(catalog_id) or {}
+
+            return fresh.get("borrado_estado") == DELETE_STATE_TABLE_DELETED or acknowledge_missing_table is True
+
+        if physical and state != DELETE_STATE_TABLE_DELETED:
+            step("validar_propiedad")
             bq_table = self._fetch_table(table_ref)
 
+            if bq_table is None:
+                if not missing_table_allowed():
+                    raise TableMissingError()
+            elif not self._is_managed(bq_table, catalog):
+                raise UnmanagedTableError()
+
+            mark_deleting()
+
             if bq_table is not None:
-                if not self._is_managed(bq_table, catalog):
-                    raise UnmanagedTableError()
+                step("revalidar_propiedad")
+                bq_table = self._fetch_table(table_ref)
 
-                try:
-                    bigquery_service.execute_query(f"DROP TABLE `{table_ref}`")
-                    table_dropped = True
-                except NotFound:
-                    table_dropped = False  # ya no existia
+                if bq_table is not None and not self._is_managed(bq_table, catalog):
+                    raise UnmanagedTableError()          # la tabla fue reemplazada entre intentos / pasos
 
-        delete_job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "catalog_id", "STRING", catalog_id
-                ),
-            ]
+                if bq_table is None and not missing_table_allowed():
+                    raise TableMissingError()
+
+                if bq_table is not None:
+                    step("eliminar_tabla")
+
+                    try:
+                        bigquery_service.client.delete_table(table_ref, not_found_ok=False)
+                        table_dropped = True
+                    except NotFound:
+                        if not missing_table_allowed():      # desaparecio entre la verificacion y el borrado
+                            raise TableMissingError()
+
+                    step("marcar_tabla_eliminada")
+                    emit("DELETE_CATALOG_TABLE_DELETED", metadata={"table_dropped": table_dropped})
+                    self._set_delete_state(catalog_id, DELETE_STATE_TABLE_DELETED)
+        elif not marked:
+            mark_deleting()
+
+        params = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id)]
         )
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
 
+        step("eliminar_campos")
         bigquery_service.client.query(
-            f"""
-            DELETE FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
-            WHERE catalogo_id = @catalog_id
-            """,
-            job_config=delete_job_config,
+            f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id", job_config=params
         ).result()
 
+        # La fila principal, AL FINAL: mientras exista, un reintento puede localizar y validar lo que falte.
+        step("eliminar_catalogo")
         bigquery_service.client.query(
-            f"""
-            DELETE FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-            WHERE catalogo_id = @catalog_id
-            """,
-            job_config=delete_job_config,
+            f"DELETE FROM `{base}.catalogos` WHERE catalogo_id = @catalog_id AND borrado_solicitado = TRUE", job_config=params
         ).result()
 
         return {
@@ -2166,6 +2286,5 @@ class CatalogService:
             "catalogo_id": catalog_id,
             "table_dropped": table_dropped,
         }
-
 
 catalog_service = CatalogService()
