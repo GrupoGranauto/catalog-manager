@@ -1,0 +1,1897 @@
+{
+ "account": "bdccenter@grupogranauto.mx",
+ "cloud_run": {
+  "catalog_manager_deployed": false,
+  "public": [
+   "auto-version",
+   "backend-inventario-gemini",
+   "cloudtalk-allcalls",
+   "inventario-api",
+   "kommo-webhook",
+   "my-flask-app"
+  ],
+  "total": 8
+ },
+ "date": "2026-10-22",
+ "entries": [
+  "dataset|base-maestra-delbravo.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-delbravo.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-delbravo.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-delbravo.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-delbravo.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-gn.catalog_manager_backups|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-gn.catalog_manager_backups|user:bd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-gn.catalog_manager_dev|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-gn.catalog_manager_dev|user:bd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-gn.catalog_manager|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-gn.catalog_manager|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-gn.catalog_manager|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-gn.catalog_manager|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-gn.catalog_manager|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-gn.raw_catalogos_dev|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-gn.raw_catalogos_dev|user:bd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-gn.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-gn.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-gn.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-gn.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-gn.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-huerpel.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-huerpel.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-huerpel.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-huerpel.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-huerpel.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-mena.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-mena.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-mena.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-mena.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-mena.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-sado.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-sado.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-sado.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-sado.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-sado.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|base-maestra-sierra.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|base-maestra-sierra.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|base-maestra-sierra.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|base-maestra-sierra.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|base-maestra-sierra.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "dataset|gasme-bi.raw_catalogos|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|WRITER",
+  "dataset|gasme-bi.raw_catalogos|specialGroup:projectOwners|OWNER",
+  "dataset|gasme-bi.raw_catalogos|specialGroup:projectReaders|READER",
+  "dataset|gasme-bi.raw_catalogos|specialGroup:projectWriters|WRITER",
+  "dataset|gasme-bi.raw_catalogos|user:gd***@grupogranauto.mx|OWNER",
+  "iam|base-maestra-delbravo|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-delbravo|serviceAccount:419892321147-compute@developer.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-delbravo|serviceAccount:419892321147-compute@developer.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-delbravo|serviceAccount:419892321147@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-delbravo|serviceAccount:419892321147@cloudservices.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-delbravo|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/bigquery.dataEditor|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/bigquery.dataViewer|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/bigquery.user|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-delbravo|serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/bigquery.dataOwner|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/bigquery.dataViewer|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-delbravo|serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|roles/storage.admin|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@compute-system.iam.gserviceaccount.com|roles/compute.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcf-admin-robot.iam.gserviceaccount.com|roles/cloudfunctions.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-pubsub.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@gs-project-accounts.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-delbravo|serviceAccount:service-419892321147@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|base-maestra-delbravo|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-delbravo|user:dr***@grupogranauto.mx|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-delbravo|user:dr***@grupogranauto.mx|roles/editor|-",
+  "iam|base-maestra-delbravo|user:dr***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-delbravo|user:dr***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-delbravo|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-delbravo|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-delbravo|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/bigquery.dataEditor|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/bigquery.user|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/chat.owner|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/dataflow.admin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/dataflow.worker|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/pubsub.admin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/run.admin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/secretmanager.secretAccessor|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/storage.objectViewer|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-gn|serviceAccount:573195873234@cloudservices.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-gn|serviceAccount:api-382@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.dataEditor|-",
+  "iam|base-maestra-gn|serviceAccount:api-382@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.dataViewer|-",
+  "iam|base-maestra-gn|serviceAccount:api-382@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.user|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/dataflow.admin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/pubsub.admin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/run.admin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectViewer|-",
+  "iam|base-maestra-gn|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/viewer|-",
+  "iam|base-maestra-gn|serviceAccount:base-maestra-gn@appspot.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:base-maestra-gn@appspot.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-gn|serviceAccount:base-maestra-gn@appspot.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-gn|serviceAccount:base-maestra-gn@appspot.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:bqcx-573195873234-otc4@gcp-sa-bigquery-condel.iam.gserviceaccount.com|roles/aiplatform.user|-",
+  "iam|base-maestra-gn|serviceAccount:bqcx-573195873234-otc4@gcp-sa-bigquery-condel.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|roles/secretmanager.secretAccessor|solo-secretos-ftp-catalog-manager#1f618503",
+  "iam|base-maestra-gn|serviceAccount:drive-gpt@base-maestra-gn.iam.gserviceaccount.com|roles/billing.projectManager|-",
+  "iam|base-maestra-gn|serviceAccount:drive-gpt@base-maestra-gn.iam.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:drive-gpt@base-maestra-gn.iam.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-gn|serviceAccount:drive-gpt@base-maestra-gn.iam.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-gn|serviceAccount:drive-gpt@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-gn|serviceAccount:firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com|roles/firebase.sdkAdminServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com|roles/firebaseauth.admin|-",
+  "iam|base-maestra-gn|serviceAccount:firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-gn|serviceAccount:grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com|roles/compute.admin|-",
+  "iam|base-maestra-gn|serviceAccount:grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com|roles/config.agent|-",
+  "iam|base-maestra-gn|serviceAccount:grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountUser|-",
+  "iam|base-maestra-gn|serviceAccount:mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|serviceAccount:mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.metadataViewer|-",
+  "iam|base-maestra-gn|serviceAccount:mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com|roles/viewer|-",
+  "iam|base-maestra-gn|serviceAccount:openclaw-chat@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.dataViewer|-",
+  "iam|base-maestra-gn|serviceAccount:openclaw-chat@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|serviceAccount:openclaw-chat@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@compute-system.iam.gserviceaccount.com|roles/compute.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@container-engine-robot.iam.gserviceaccount.com|roles/container.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@dataflow-service-producer-prod.iam.gserviceaccount.com|roles/dataflow.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcf-admin-robot.iam.gserviceaccount.com|roles/cloudfunctions.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-gae-service.iam.gserviceaccount.com|roles/appengine.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-aiplatform-re.iam.gserviceaccount.com|roles/aiplatform.reasoningEngineServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-aiplatform-vm.iam.gserviceaccount.com|roles/aiplatform.notebookServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-aiplatform.iam.gserviceaccount.com|roles/aiplatform.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-cloudaicompanion.iam.gserviceaccount.com|roles/cloudaicompanion.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-config.iam.gserviceaccount.com|roles/cloudconfig.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-dataplex.iam.gserviceaccount.com|roles/dataplex.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-dialogflow.iam.gserviceaccount.com|roles/dialogflow.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-discoveryengine.iam.gserviceaccount.com|roles/discoveryengine.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-firebase.iam.gserviceaccount.com|roles/firebase.managementServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-firestore.iam.gserviceaccount.com|roles/firestore.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-geminidataanalytics.iam.gserviceaccount.com|roles/geminidataanalytics.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-looker.iam.gserviceaccount.com|roles/looker.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-networkmanagement.iam.gserviceaccount.com|roles/networkmanagement.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-notebooks.iam.gserviceaccount.com|roles/notebooks.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-osconfig.iam.gserviceaccount.com|roles/osconfig.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-pubsub.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gcp-sa-vertex-nb.iam.gserviceaccount.com|roles/aiplatform.colabServiceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@gs-project-accounts.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-gn|serviceAccount:service-573195873234@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|base-maestra-gn|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/compute.admin|-",
+  "iam|base-maestra-gn|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/config.agent|-",
+  "iam|base-maestra-gn|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountUser|-",
+  "iam|base-maestra-gn|serviceAccount:vertex-express@base-maestra-gn.iam.gserviceaccount.com|roles/aiplatform.expressUser|-",
+  "iam|base-maestra-gn|user:aa***@grupogranauto.mx|roles/orgpolicy.policyViewer|-",
+  "iam|base-maestra-gn|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-gn|user:aa***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-gn|user:aa***@grupogranauto.mx|roles/secretmanager.admin|-",
+  "iam|base-maestra-gn|user:aa***@grupogranauto.mx|roles/secretmanager.secretAccessor|-",
+  "iam|base-maestra-gn|user:ce***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:ce***@grupogranauto.mx|roles/storage.objectCreator|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/billing.projectManager|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/editor|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/iam.serviceAccountAdmin|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/iam.serviceAccountUser|-",
+  "iam|base-maestra-gn|user:dr***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-gn|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/bigquery.jobUser|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/bigquery.user|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/logging.viewAccessor|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/mapsplatformdatasets.viewer|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-gn|user:ja***@grupogranauto.mx|roles/storage.objectAdmin|-",
+  "iam|base-maestra-gn|user:mb***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:mb***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-gn|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-gn|user:mq***@grupogranauto.mx|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-gn|user:mq***@grupogranauto.mx|roles/run.admin|-",
+  "iam|base-maestra-gn|user:mq***@grupogranauto.mx|roles/run.invoker|-",
+  "iam|base-maestra-gn|user:no***@autoinsights.mx|roles/bigquery.user|-",
+  "iam|base-maestra-huerpel|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:481020022541-compute@developer.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-huerpel|serviceAccount:481020022541-compute@developer.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-huerpel|serviceAccount:481020022541@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-huerpel|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:api-382@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:base-maestra-huerpel@appspot.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-huerpel|serviceAccount:cliente@base-maestra-huerpel.iam.gserviceaccount.com|roles/storage.objectUser|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/artifactregistry.createOnPushWriter|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/dataflow.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/dataflow.worker|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/logging.logWriter|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-huerpel|serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcf-admin-robot.iam.gserviceaccount.com|roles/cloudfunctions.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-cloudaicompanion.iam.gserviceaccount.com|roles/cloudaicompanion.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-dataplex.iam.gserviceaccount.com|roles/dataplex.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-pubsub.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@gs-project-accounts.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-huerpel|serviceAccount:service-481020022541@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|base-maestra-huerpel|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/compute.admin|-",
+  "iam|base-maestra-huerpel|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/config.agent|-",
+  "iam|base-maestra-huerpel|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountUser|-",
+  "iam|base-maestra-huerpel|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-huerpel|user:bd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|user:bd***@grupogranauto.mx|roles/editor|-",
+  "iam|base-maestra-huerpel|user:bd***@grupogranauto.mx|roles/run.invoker|-",
+  "iam|base-maestra-huerpel|user:dr***@grupogranauto.mx|roles/iam.securityAdmin|-",
+  "iam|base-maestra-huerpel|user:dr***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-huerpel|user:dr***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-huerpel|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-huerpel|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-huerpel|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/storage.admin|-",
+  "iam|base-maestra-mena|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-mena|serviceAccount:service-362633398048@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-mena|serviceAccount:service-362633398048@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-mena|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-mena|user:bd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|user:bd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-mena|user:dr***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-mena|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-mena|user:ja***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|user:ja***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-mena|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-mena|user:mq***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-sado|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330-compute@developer.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330-compute@developer.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330-compute@developer.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330-compute@developer.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330-compute@developer.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-sado|serviceAccount:107703790330@cloudservices.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-sado|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/bigquery.dataEditor|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/bigquery.user|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/cloudfunctions.invoker|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/dataflow.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/dataflow.worker|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/owner|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/pubsub.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/run.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/run.invoker|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/secretmanager.admin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sado|serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com|roles/storage.objectViewer|-",
+  "iam|base-maestra-sado|serviceAccount:gsbi-uploader@base-maestra-sado.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|serviceAccount:gsbi-uploader@base-maestra-sado.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@compute-system.iam.gserviceaccount.com|roles/compute.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@dataproc-accounts.iam.gserviceaccount.com|roles/dataproc.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-pubsub.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@gs-project-accounts.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-sado|serviceAccount:service-107703790330@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|base-maestra-sado|user:54***@gruposado.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-sado|user:bd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|user:dr***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-sado|user:dr***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-sado|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-sado|user:gd***@grupogranauto.mx|roles/storage.bucketViewer|-",
+  "iam|base-maestra-sado|user:gd***@grupogranauto.mx|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|user:gd***@grupogranauto.mx|roles/storage.objectViewer|-",
+  "iam|base-maestra-sado|user:ja***@grupogranauto.mx|roles/iam.serviceAccountAdmin|-",
+  "iam|base-maestra-sado|user:ja***@grupogranauto.mx|roles/iam.serviceAccountCreator|-",
+  "iam|base-maestra-sado|user:ja***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/artifactregistry.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/artifactregistry.repoAdmin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/cloudbuild.builds.editor|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/eventarc.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/iam.serviceAccountAdmin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/iam.serviceAccountViewer|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/pubsub.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/run.admin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/serviceusage.serviceUsageAdmin|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/storage.bucketViewer|-",
+  "iam|base-maestra-sado|user:mb***@grupogranauto.mx|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sado|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sado|user:mq***@grupogranauto.mx|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sierra|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:573195873234-compute@developer.gserviceaccount.com|roles/storage.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327-compute@developer.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327-compute@developer.gserviceaccount.com|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327-compute@developer.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327-compute@developer.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327-compute@developer.gserviceaccount.com|roles/run.developer|-",
+  "iam|base-maestra-sierra|serviceAccount:929125838327@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|base-maestra-sierra|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-sierra|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sierra|serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com|roles/editor|-",
+  "iam|base-maestra-sierra|serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com|roles/eventarc.eventReceiver|-",
+  "iam|base-maestra-sierra|serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-sierra|serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com|roles/pubsub.editor|-",
+  "iam|base-maestra-sierra|serviceAccount:depositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|serviceAccount:repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|serviceAccount:repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcf-admin-robot.iam.gserviceaccount.com|roles/cloudfunctions.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-dataplex.iam.gserviceaccount.com|roles/dataplex.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-pubsub.iam.gserviceaccount.com|roles/iam.serviceAccountTokenCreator|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@gs-project-accounts.iam.gserviceaccount.com|roles/pubsub.publisher|-",
+  "iam|base-maestra-sierra|serviceAccount:service-929125838327@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|base-maestra-sierra|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/compute.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/config.agent|-",
+  "iam|base-maestra-sierra|serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com|roles/iam.serviceAccountUser|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/bigquery.jobUser|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/bigquery.metadataViewer|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/dataflow.admin|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/dataflow.worker|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.objectAdmin|-",
+  "iam|base-maestra-sierra|serviceAccount:sierra@base-maestra-sierra.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|base-maestra-sierra|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-sierra|user:dr***@grupogranauto.mx|roles/cloudfunctions.admin|-",
+  "iam|base-maestra-sierra|user:dr***@grupogranauto.mx|roles/editor|-",
+  "iam|base-maestra-sierra|user:dr***@grupogranauto.mx|roles/resourcemanager.organizationAdmin|-",
+  "iam|base-maestra-sierra|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|user:gd***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/artifactregistry.admin|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/owner|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/run.admin|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/run.developer|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/storage.admin|-",
+  "iam|base-maestra-sierra|user:mq***@grupogranauto.mx|roles/storage.objectAdmin|-",
+  "iam|gasme-bi|deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|gasme-bi|serviceAccount:241688905571-compute@developer.gserviceaccount.com|roles/editor|-",
+  "iam|gasme-bi|serviceAccount:241688905571@cloudbuild.gserviceaccount.com|roles/cloudbuild.builds.builder|-",
+  "iam|gasme-bi|serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|gasme-bi|serviceAccount:compute-engine-default-service@gasme-bi.iam.gserviceaccount.com|roles/bigquery.admin|-",
+  "iam|gasme-bi|serviceAccount:compute-engine-default-service@gasme-bi.iam.gserviceaccount.com|roles/storage.admin|-",
+  "iam|gasme-bi|serviceAccount:compute-engine-default-service@gasme-bi.iam.gserviceaccount.com|roles/storage.objectCreator|-",
+  "iam|gasme-bi|serviceAccount:openclaw-gasme@gasme-bi.iam.gserviceaccount.com|roles/bigquery.user|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@containerregistry.iam.gserviceaccount.com|roles/containerregistry.ServiceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-artifactregistry.iam.gserviceaccount.com|roles/artifactregistry.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-bigqueryconnection.iam.gserviceaccount.com|roles/bigqueryconnection.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com|roles/bigquerydatatransfer.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-cloudaicompanion.iam.gserviceaccount.com|roles/cloudaicompanion.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-cloudbuild.iam.gserviceaccount.com|roles/cloudbuild.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-dataform.iam.gserviceaccount.com|roles/dataform.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-dataplex.iam.gserviceaccount.com|roles/dataplex.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-eventarc.iam.gserviceaccount.com|roles/eventarc.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@gcp-sa-pubsub.iam.gserviceaccount.com|roles/pubsub.serviceAgent|-",
+  "iam|gasme-bi|serviceAccount:service-241688905571@serverless-robot-prod.iam.gserviceaccount.com|roles/run.serviceAgent|-",
+  "iam|gasme-bi|user:aa***@gasme.mx|roles/editor|-",
+  "iam|gasme-bi|user:aa***@grupogranauto.mx|roles/owner|-",
+  "iam|gasme-bi|user:dr***@grupogranauto.mx|roles/iam.serviceAccountAdmin|-",
+  "iam|gasme-bi|user:dr***@grupogranauto.mx|roles/owner|-",
+  "iam|gasme-bi|user:gd***@grupogranauto.mx|roles/bigquery.admin|-",
+  "iam|gasme-bi|user:gr***@gasme.mx|roles/editor|-",
+  "iam|gasme-bi|user:ja***@grupogranauto.mx|roles/editor|-",
+  "iam|gasme-bi|user:mq***@grupogranauto.mx|roles/bigquery.admin|-",
+  "public|run:auto-version|allUsers|roles/run.invoker",
+  "public|run:backend-inventario-gemini|allUsers|roles/run.invoker",
+  "public|run:cloudtalk-allcalls|allUsers|roles/run.invoker",
+  "public|run:inventario-api|allUsers|roles/run.invoker",
+  "public|run:kommo-webhook|allUsers|roles/run.invoker",
+  "public|run:my-flask-app|allUsers|roles/run.invoker",
+  "sakey|107703790330-compute@developer.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|241688905571-compute@developer.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|419892321147-compute@developer.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|481020022541-compute@developer.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|573195873234-compute@developer.gserviceaccount.com|USER_MANAGED=3",
+  "sakey|929125838327-compute@developer.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|ais-gemini-key-3994da48a1074d5@107703790330.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|ais-gemini-key-53f33fd5c0cd4e6@573195873234.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|ais-gemini-key-8a65d73a14ac457@241688905571.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|ais-gemini-key-9ea0519d428d4bc@573195873234.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|ais-gemini-key-b086ea88a5fd4e1@573195873234.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|api-382@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|autoinsights@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|base-maestra-delbravo@appspot.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|base-maestra-gn@appspot.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|base-maestra-huerpel@appspot.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|base-maestra-sierra@appspot.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|cliente-delbravo@base-maestra-delbravo.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|cliente@base-maestra-huerpel.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|compute-engine-default-service@gasme-bi.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|depositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|drive-gpt@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=4",
+  "sakey|drive-py@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|granauto@gasme-bi.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|gs-abd@base-maestra-sado.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|gsbi-uploader@base-maestra-sado.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|jaaron@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|openclaw-chat@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|openclaw-gasme@gasme-bi.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|sado-uploader@base-maestra-sado.iam.gserviceaccount.com|USER_MANAGED=1",
+  "sakey|sftp-gateway@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "sakey|sftp-load@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|sierra@base-maestra-sierra.iam.gserviceaccount.com|USER_MANAGED=2",
+  "sakey|vertex-express@base-maestra-gn.iam.gserviceaccount.com|USER_MANAGED=0",
+  "secret-access|catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|credenciales-json|no",
+  "secret-access|catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|ftp-password|si",
+  "secret-access|catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com|ftp-user|si"
+ ],
+ "findings": [
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio 107703790330-compute@developer.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 3 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio 573195873234-compute@developer.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio 929125838327-compute@developer.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio api-382@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio autoinsights@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio base-maestra-delbravo@appspot.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio cliente-delbravo@base-maestra-delbravo.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio cliente@base-maestra-huerpel.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio compute-engine-default-service@gasme-bi.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio depositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 4 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio drive-gpt@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio drive-py@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio granauto@gasme-bi.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio gs-abd@base-maestra-sado.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio gsbi-uploader@base-maestra-sado.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio openclaw-chat@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio openclaw-gasme@gasme-bi.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 1 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio sado-uploader@base-maestra-sado.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio sftp-load@base-maestra-gn.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Tiene 2 llave(s) USER_MANAGED.",
+   "owner": "Owner/Seguridad",
+   "resource": "cuenta de servicio sierra@base-maestra-sierra.iam.gserviceaccount.com",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:419892321147-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:419892321147@cloudservices.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:service-419892321147@gcp-sa-pubsub.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234@cloudservices.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-gn@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountUser sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:openclaw-chat@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:service-573195873234@gcp-sa-pubsub.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountUser sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/secretmanager.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/iam.serviceAccountAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/iam.serviceAccountUser sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:481020022541-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-huerpel@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:service-481020022541@gcp-sa-pubsub.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountUser sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:bd***@grupogranauto.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/iam.securityAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:107703790330-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:107703790330@cloudservices.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com (cuenta de servicio) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com (cuenta de servicio) tiene roles/secretmanager.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:service-107703790330@gcp-sa-pubsub.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/iam.serviceAccountAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/iam.serviceAccountAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:929125838327-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-sierra@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:service-929125838327@gcp-sa-pubsub.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountTokenCreator sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:sftp-load@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/iam.serviceAccountUser sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/resourcemanager.organizationAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:241688905571-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@gasme.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:aa***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/iam.serviceAccountAdmin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/owner sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gr***@gasme.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/editor sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "HIGH",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run auto-version",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run backend-inventario-gemini",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run cloudtalk-allcalls",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run inventario-api",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run kommo-webhook",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "allUsers con roles/run.invoker (servicio de otro sistema; ver A-12)",
+   "owner": "Duenos del servicio",
+   "resource": "Cloud Run my-flask-app",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "La cuenta de runtime es WRITER de catalog_manager: puede modificar o borrar la auditoria mutable (A-32).",
+   "owner": "Owner/Seguridad",
+   "resource": "dataset base-maestra-gn.catalog_manager",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:base-maestra-delbravo@appspot.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com (cuenta de servicio) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal de dominio externo: user:no***@autoinsights.mx (roles/bigquery.user).",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ce***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-gn",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:api-382@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:bd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:bd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:bd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:ja***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal de dominio externo: user:54***@gruposado.com (roles/storage.objectAdmin).",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal de dominio externo: user:54***@gruposado.com (roles/storage.objectAdmin).",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:107703790330-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com (cuenta de servicio) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:gs-abd@base-maestra-sado.iam.gserviceaccount.com (cuenta de servicio) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:bd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mb***@grupogranauto.mx (persona) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:573195873234-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:929125838327-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:929125838327-compute@developer.gserviceaccount.com (cuenta de servicio) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com (cuenta de servicio) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:dr***@grupogranauto.mx (persona) tiene roles/cloudfunctions.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/run.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal de dominio externo: user:aa***@gasme.mx (roles/editor).",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal de dominio externo: user:gr***@gasme.mx (roles/editor).",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:autoinsights@base-maestra-gn.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:compute-engine-default-service@gasme-bi.iam.gserviceaccount.com (cuenta de servicio) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "serviceAccount:compute-engine-default-service@gasme-bi.iam.gserviceaccount.com (cuenta de servicio) tiene roles/storage.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:gd***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "user:mq***@grupogranauto.mx (persona) tiene roles/bigquery.admin sin condicion.",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "MEDIUM",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-delbravo",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-huerpel",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/storage.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-mena",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sado",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/storage.objectAdmin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/storage.objectCreator: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto base-maestra-sierra",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "Principal eliminado con rol roles/bigquery.admin: deleted:serviceAccount:au***@base-maestra-gn.iam.gserviceaccount.com",
+   "owner": "Owner/Seguridad",
+   "resource": "proyecto gasme-bi",
+   "severity": "LOW",
+   "status": "OPEN"
+  },
+  {
+   "finding": "WIF y la cuenta de despliegue de Catalog Manager NO existen (A-22 pendiente).",
+   "owner": "Dev",
+   "resource": "CI/CD",
+   "severity": "INFO",
+   "status": "BLOCKED"
+  },
+  {
+   "finding": "Catalog Manager NO esta desplegado (A-26).",
+   "owner": "Dev",
+   "resource": "Cloud Run",
+   "severity": "INFO",
+   "status": "BLOCKED"
+  },
+  {
+   "finding": "IAM de los buckets NO_VERIFICABLE con bdccenter (sin storage.buckets.getIamPolicy): exposicion publica por IAM no confirmada.",
+   "owner": "Operador tecnico",
+   "resource": "Cloud Storage",
+   "severity": "INFO",
+   "status": "BLOCKED"
+  },
+  {
+   "finding": "IAM de la organizacion NO_VERIFICABLE. Un resumen de proyecto no es una auditoria org-wide; Workspace/2SV fuera de alcance.",
+   "owner": "Owner de la organizacion",
+   "resource": "Organizacion",
+   "severity": "INFO",
+   "status": "BLOCKED"
+  }
+ ],
+ "human_principals_seen": 110,
+ "identities": {
+  "custom_roles": 0,
+  "deploy_service_account": false,
+  "workload_identity_pools": 0
+ },
+ "logging": {
+  "audit_bucket": false,
+  "audit_sink": false
+ },
+ "not_verifiable": [
+  "IAM de la organizacion",
+  "IAM de los buckets de Cloud Storage"
+ ],
+ "projects": [
+  "base-maestra-gn",
+  "base-maestra-delbravo",
+  "gasme-bi",
+  "base-maestra-huerpel",
+  "base-maestra-mena",
+  "base-maestra-sado",
+  "base-maestra-sierra"
+ ],
+ "runtime_secret_access": {
+  "credenciales-json": "no",
+  "ftp-password": "si",
+  "ftp-user": "si"
+ },
+ "schema": 1,
+ "service_accounts": {
+  "base-maestra-delbravo": {
+   "419892321147-compute@developer.gserviceaccount.com": 0,
+   "base-maestra-delbravo@appspot.gserviceaccount.com": 2,
+   "cliente-delbravo@base-maestra-delbravo.iam.gserviceaccount.com": 2,
+   "delbravo-py@base-maestra-delbravo.iam.gserviceaccount.com": 2
+  },
+  "base-maestra-gn": {
+   "573195873234-compute@developer.gserviceaccount.com": 3,
+   "ais-gemini-key-53f33fd5c0cd4e6@573195873234.iam.gserviceaccount.com": 0,
+   "ais-gemini-key-9ea0519d428d4bc@573195873234.iam.gserviceaccount.com": 0,
+   "ais-gemini-key-b086ea88a5fd4e1@573195873234.iam.gserviceaccount.com": 0,
+   "api-382@base-maestra-gn.iam.gserviceaccount.com": 1,
+   "autoinsights@base-maestra-gn.iam.gserviceaccount.com": 1,
+   "base-maestra-gn@appspot.gserviceaccount.com": 0,
+   "catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com": 0,
+   "drive-gpt@base-maestra-gn.iam.gserviceaccount.com": 4,
+   "drive-py@base-maestra-gn.iam.gserviceaccount.com": 2,
+   "firebase-adminsdk-fbsvc@base-maestra-gn.iam.gserviceaccount.com": 0,
+   "grupo-sierra-ai@base-maestra-gn.iam.gserviceaccount.com": 0,
+   "jaaron@base-maestra-gn.iam.gserviceaccount.com": 0,
+   "mcp-bigquery-reader@base-maestra-gn.iam.gserviceaccount.com": 1,
+   "openclaw-chat@base-maestra-gn.iam.gserviceaccount.com": 2,
+   "sftp-gateway@base-maestra-gn.iam.gserviceaccount.com": 0,
+   "sftp-load@base-maestra-gn.iam.gserviceaccount.com": 2,
+   "vertex-express@base-maestra-gn.iam.gserviceaccount.com": 0
+  },
+  "base-maestra-huerpel": {
+   "481020022541-compute@developer.gserviceaccount.com": 0,
+   "base-maestra-huerpel@appspot.gserviceaccount.com": 0,
+   "cliente@base-maestra-huerpel.iam.gserviceaccount.com": 2,
+   "huerpelpy@base-maestra-huerpel.iam.gserviceaccount.com": 2
+  },
+  "base-maestra-sado": {
+   "107703790330-compute@developer.gserviceaccount.com": 1,
+   "ais-gemini-key-3994da48a1074d5@107703790330.iam.gserviceaccount.com": 0,
+   "gs-abd@base-maestra-sado.iam.gserviceaccount.com": 2,
+   "gsbi-uploader@base-maestra-sado.iam.gserviceaccount.com": 1,
+   "sado-uploader@base-maestra-sado.iam.gserviceaccount.com": 1
+  },
+  "base-maestra-sierra": {
+   "929125838327-compute@developer.gserviceaccount.com": 1,
+   "base-maestra-sierra@appspot.gserviceaccount.com": 0,
+   "depositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com": 2,
+   "repositorio-sierra@base-maestra-sierra.iam.gserviceaccount.com": 2,
+   "sierra@base-maestra-sierra.iam.gserviceaccount.com": 2
+  },
+  "gasme-bi": {
+   "241688905571-compute@developer.gserviceaccount.com": 0,
+   "ais-gemini-key-8a65d73a14ac457@241688905571.iam.gserviceaccount.com": 0,
+   "compute-engine-default-service@gasme-bi.iam.gserviceaccount.com": 2,
+   "granauto@gasme-bi.iam.gserviceaccount.com": 2,
+   "openclaw-gasme@gasme-bi.iam.gserviceaccount.com": 1
+  }
+ },
+ "storage": {
+  "catalog_manager_bucket": false,
+  "total": 26
+ }
+}

@@ -341,6 +341,8 @@ class RuntimeIsolation(unittest.TestCase):
     def test_ningun_script_ni_doc_concede_roles_de_logging_a_la_cuenta_de_runtime(self):
         root = BACKEND.parent
         for path in list((root / "scripts").glob("*.py")):
+            if path.name == "quarterly_iam_review.py":
+                continue         # A-36: auditoria de SOLO LECTURA; nombra esos roles para DETECTARLOS (su test prueba que no concede nada)
             text = path.read_text(encoding="utf-8")
             if "catalog-manager-api@" in text:
                 for role in ("logging.admin", "logging.configWriter", "logging.bucketWriter", "bigquery.admin", "roles/owner", "roles/editor"):
