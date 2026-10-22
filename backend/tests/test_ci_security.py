@@ -385,6 +385,25 @@ class Docs(unittest.TestCase):
         self.assertIn(f"pip install PyYAML=={match.group(1)}", read("ci.yml"))
         self.assertFalse((ROOT / "backend" / "requirements-ci.txt").exists())
 
+    def test_las_protecciones_de_github_documentan_los_checks_reales_de_ci(self):
+        # El contexto de un check es el `name:` del job (no su id): el documento y ci.yml deben coincidir.
+        text = (ROOT / "docs" / "github-protecciones.md").read_text(encoding="utf-8")
+        jobs = yaml.safe_load(read("ci.yml"))["jobs"]
+
+        for job_id, job in jobs.items():
+            self.assertIn(f"| `{job_id}` | `{job['name']}` |", text, job_id)
+
+        for needle in ("PENDIENTE POST-PUSH", "no auditado", "Cambios remotos realizados: ninguno", "secuencia", "CODEOWNERS"):
+            self.assertIn(needle.lower(), text.lower(), needle)
+
+    def test_codeowners_si_existe_no_tiene_usuarios_inventados(self):
+        for candidate in (ROOT / ".github" / "CODEOWNERS", ROOT / "CODEOWNERS", ROOT / "docs" / "CODEOWNERS"):
+            if candidate.exists():
+                owners = re.findall(r"@[A-Za-z0-9_\-/]+", candidate.read_text(encoding="utf-8"))
+
+                self.assertTrue(owners)
+                self.assertFalse([o for o in owners if re.search(r"example|placeholder|tbd|todo|usuario|owner", o, re.I)])
+
 
 if __name__ == "__main__":
     unittest.main()
