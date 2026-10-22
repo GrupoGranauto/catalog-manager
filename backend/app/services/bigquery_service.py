@@ -15,6 +15,7 @@ class BigQueryService:
             metadata_dataset=settings.catalog_manager_dataset,
             sql_guard=lambda sql: check_sql(settings, sql),
             ref_guard=lambda ref: check_table_ref(settings, ref),
+            base_labels={"application": "catalog-manager", "environment": str(getattr(settings.environment, "value", settings.environment))},
         )
 
     def execute_query(self, query: str):

@@ -231,8 +231,10 @@ class GovernedClient:
     """Envuelve bigquery.Client. Toda `query()` sale con maximum_bytes_billed y etiquetas; lo
     ya configurado por el llamador (operacion, presupuesto especifico) se respeta."""
 
-    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None):
+    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None):
         self._client = client
+        # A-25: etiquetas de baja cardinalidad para atribuir costos (application, environment); nunca ids ni PII.
+        self._base_labels = {k: v for k, v in (base_labels or {}).items() if safe_label_value(v)}
         self._metadata_mark = f".{metadata_dataset}."
         # A-21: comprueba que la consulta / tabla pertenezca al entorno activo ANTES de salir a BigQuery.
         self._sql_guard = sql_guard
@@ -272,6 +274,9 @@ class GovernedClient:
 
         else:
             operation = operation or OP_DDL
+
+        for key, value in self._base_labels.items():
+            labels.setdefault(key, value)
 
         labels.setdefault("app", APP_LABEL)
         labels["operation"] = safe_label_value(operation) or "unknown"

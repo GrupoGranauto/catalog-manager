@@ -147,6 +147,9 @@ Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
 primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
 tabla de auditoría).
 
+## Presupuesto y alertas de costos (A-25)
+Detalle en `docs/presupuesto-costos.md`. El presupuesto (50 % / 90 % / 100 %) **no está aplicado**: falta permiso de Billing sobre la cuenta de facturación, habilitar Cloud Billing Budget API, el monto mensual y el canal de notificación aprobados. Mide el gasto TOTAL del proyecto compartido `base-maestra-gn`. Para revisar: `python scripts/configure_budget_alerts.py` (dry-run). Aplicar solo con permiso, monto y canal aprobados: `--monthly-amount <N> --notification-channel <ID> --environment production --apply`.
+
 ## Monitoreo y alertas (A-24)
 Detalle en `docs/monitoreo-alertas.md`. Los eventos alertables salen como JSON por el logger `app.ops` (campos fijos, sin datos sensibles, con `request_id`). Antes de abrir a usuarios: aprobar un canal de notificación y, con el servicio de Cloud Run ya creado (A-26), ejecutar `python scripts/configure_monitoring_alerts.py --service-name <servicio>` (dry-run) y luego con `--notification-channel <ID> --environment production --apply`. Requiere sesión válida de `bdccenter`. Los umbrales son provisionales hasta tener tráfico real.
 

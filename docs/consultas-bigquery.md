@@ -100,7 +100,8 @@ siguen detectando en memoria, sin consultas.
 
 ## Etiquetas de jobs
 
-Todo job lleva `app=catalog-manager` y `operation=<operación>`, y cuando son valores seguros
+Todo job lleva `app=catalog-manager`, `operation=<operación>` y, desde A-25, `application=catalog-manager` y
+`environment=development|production|test` (atribución de costos; ver `docs/presupuesto-costos.md`), y cuando son valores seguros
 (minúsculas, dígitos, `_`, `-`) `organization=<id>` y `catalog=<id>`; nunca correos, nombres ni
 datos de registros. Operaciones: `list-records`, `count-records`, `get-record`,
 `distinct-values`, `export-records`, `duplicate-lookup`, `record-insert/update/delete`,
