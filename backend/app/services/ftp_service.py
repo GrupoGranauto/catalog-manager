@@ -6,6 +6,7 @@ from ftplib import FTP, FTP_TLS
 from io import BytesIO
 
 from app.config import settings
+from app.environments import LOCAL_FTP_HOST
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +170,19 @@ class OrgFolder:
             raise UnsafeFtpPath(MSG_PATH)
 
 
+def tls_context() -> ssl.SSLContext:
+    """Contexto TLS EXPLICITO del cliente FTPS (A-35): cadena de confianza del sistema, nombre del servidor y vigencia verificados, TLS 1.2 o
+    superior. Las tres propiedades se fijan aqui (no se depende de los valores por defecto de la version de Python) y hay pruebas que las
+    comprueban. La verificacion del certificado y del nombre nunca se desactiva."""
+
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+
+    return context
+
+
 class FTPService:
 
     # --- Validacion expuesta como parte del servicio ---------------------
@@ -214,8 +228,8 @@ class FTPService:
 
         Por defecto (FTP_SECURITY=tls) usa FTPS explicito (AUTH TLS) validando
         el certificado y el nombre del servidor, y cifra tambien el canal de
-        datos (PROT P). FTP_SECURITY=plain conserva el FTP sin cifrar como
-        salida de emergencia si el servidor dejara de ofrecer TLS.
+        datos (PROT P). FTP_SECURITY=plain solo existe para un FTP local/falso
+        de desarrollo (A-35): en produccion o con un servidor real se rechaza.
 
         El certificado debe ser valido para FTP_HOST: en el hosting actual
         corresponde a svgs422.serverneubox.com.mx.
@@ -229,26 +243,43 @@ class FTPService:
             )
 
         if mode == "plain":
+            # A-35: el FTP sin cifrar ya no es una "salida de emergencia". Solo se admite contra un FTP local/falso fuera de
+            # produccion; con un servidor real o en produccion se rechaza antes de abrir cualquier conexion.
+            if settings.is_production or not LOCAL_FTP_HOST.fullmatch(settings.ftp_host.strip()):
+                raise ValueError(
+                    "FTP_SECURITY=plain solo se admite con un FTP local fuera de produccion"
+                )
+
             ftp = FTP()
         else:
-            ftp = FTP_TLS(context=ssl.create_default_context())
+            ftp = FTP_TLS(context=tls_context())
 
-        ftp.connect(
-            host=settings.ftp_host,
-            port=settings.ftp_port,
-            timeout=20
-        )
+        try:
+            ftp.connect(
+                host=settings.ftp_host,
+                port=settings.ftp_port,
+                timeout=20
+            )
 
-        if mode == "tls":
-            ftp.auth()
+            # Las credenciales solo se envian DESPUES de AUTH TLS, y los datos solo despues de PROT P (canal de datos cifrado).
+            # Cualquier fallo (certificado, nombre, handshake, AUTH, login, PROT P) aborta: no hay reintento sin TLS.
+            if mode == "tls":
+                ftp.auth()
 
-        ftp.login(
-            user=settings.ftp_user,
-            passwd=settings.ftp_password
-        )
+            ftp.login(
+                user=settings.ftp_user,
+                passwd=settings.ftp_password
+            )
 
-        if mode == "tls":
-            ftp.prot_p()
+            if mode == "tls":
+                ftp.prot_p()
+        except BaseException:
+            try:
+                ftp.close()
+            except Exception:
+                pass
+
+            raise
 
         return ftp
 

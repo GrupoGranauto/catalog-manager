@@ -139,6 +139,9 @@ def validate_settings(settings) -> None:
     if env is Environment.PRODUCTION and local_ftp:
         problems.append("FTP_HOST es un FTP local/falso: no es valido en production")
 
+    if env is Environment.PRODUCTION and settings.ftp_security.strip().lower() != "tls":
+        problems.append("FTP_SECURITY debe ser 'tls' en production: el FTP sin cifrar no esta permitido (A-35)")
+
     if env is Environment.PRODUCTION:
         for origin in settings.cors_origins_list:
             if LOCAL_ORIGIN.match(origin):

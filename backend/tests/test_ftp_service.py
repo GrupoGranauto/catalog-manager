@@ -1,5 +1,4 @@
-"""Conexion al FTP: FTPS con validacion por defecto y modo plano como salida
-de emergencia. No abre conexiones reales: se sustituyen las clases de ftplib."""
+"""Conexion al FTP: FTPS con validacion explicita; el modo plano solo para un FTP local de desarrollo (A-35). No abre conexiones reales: se sustituyen las clases de ftplib."""
 
 import os
 import ssl
@@ -97,7 +96,11 @@ class FtpConnection(unittest.TestCase):
         self.assertTrue(context.check_hostname)
 
     def test_modo_plain_no_usa_tls(self):
+        # A-35: el FTP sin cifrar solo existe para un FTP local/falso fuera de produccion.
         self.set_mode("plain")
+        host = mock.patch.object(mod.settings, "ftp_host", "localhost")
+        host.start()
+        self.addCleanup(host.stop)
         mod.ftp_service.connect()
 
         self.assertEqual([c[1] for c in self.calls], ["connect", "login"])
