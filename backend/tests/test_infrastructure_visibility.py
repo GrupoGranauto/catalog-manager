@@ -233,17 +233,22 @@ class Serializer(unittest.TestCase):
 class ViewerAndEditorPayloads(HttpCase):
     """Lo que viajaria por la pestana Network: el JSON de cada endpoint que usan VIEWER y EDITOR."""
 
-    ENDPOINTS = ["/organizations", "/catalogs?organization_id=orgA", "/catalogs/c1", "/catalogs/c1/schema", "/catalogs/c1/table-status",
-                 "/catalogs/c1/records", "/auth/me"]
+    ENDPOINTS = ["/organizations", "/catalogs?organization_id=orgA", "/catalogs/c1", "/catalogs/c1/schema", "/catalogs/c1/records", "/auth/me"]
 
     def test_ningun_endpoint_expone_infraestructura_a_viewer_ni_editor(self):
         for actor in (VIEWER, EDITOR):
-            for path in self.ENDPOINTS:
+            for path in self.ENDPOINTS + (["/catalogs/c1/table-status"] if actor is EDITOR else []):
                 with self.subTest(actor=actor["usuario_id"], path=path):
                     status, text, payload = self.get(path, actor)
 
                     self.assertEqual(status, 200)
                     self.assertClean(text, payload, f"{actor['usuario_id']} {path}")
+
+    def test_viewer_no_puede_consultar_el_estado_de_la_tabla_fisica(self):
+        status, text, _ = self.get("/catalogs/c1/table-status", VIEWER)
+
+        self.assertEqual(status, 403)
+        self.assertNotIn("exists", text)
 
     def test_organizaciones_solo_trae_los_campos_funcionales(self):
         for actor in (VIEWER, EDITOR):
@@ -251,7 +256,11 @@ class ViewerAndEditorPayloads(HttpCase):
 
             self.assertEqual(payload["total"], 1)
             self.assertEqual(set(payload["data"][0]), set(vis.ORGANIZATION_FUNCTIONAL))
-            self.assertEqual((payload["data"][0]["nombre"], payload["data"][0]["codigo"]), ("Huerpel", "HUERPEL"))
+            self.assertEqual(payload["data"][0]["nombre"], "Huerpel")
+
+            # Ni el codigo ni el estado (activa/inactiva) son del VIEWER/EDITOR: las claves estan AUSENTES (no son null).
+            self.assertNotIn("codigo", payload["data"][0])
+            self.assertNotIn("activo", payload["data"][0])
 
     def test_catalogos_solo_trae_metadata_funcional_y_solo_los_asignados(self):
         for actor in (VIEWER, EDITOR):
@@ -260,13 +269,37 @@ class ViewerAndEditorPayloads(HttpCase):
             self.assertEqual([c["catalogo_id"] for c in payload["data"]], ["c1"])
             self.assertEqual(set(payload["data"][0]), set(vis.CATALOG_FUNCTIONAL))
 
-    def test_el_esquema_conserva_lo_que_la_interfaz_necesita(self):
+    def test_el_esquema_del_viewer_es_solo_lo_necesario_para_dibujar_la_tabla(self):
         _, _, payload = self.get("/catalogs/c1/schema", VIEWER)
 
+        self.assertEqual(set(payload["fields"][0]), {"campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo"})
+        self.assertEqual(payload["fields"][0]["tipo"], "STRING")                      # los filtros y las celdas lo necesitan
+        self.assertNotIn("obligatorio", payload["fields"][0])
+        self.assertNotIn("catalogo_id", payload["fields"][0])
+        self.assertNotIn("permite_imagenes", payload["catalog"])                       # configuracion del catalogo: no es del VIEWER
+
+    def test_el_esquema_del_editor_conserva_lo_que_los_formularios_necesitan(self):
+        _, _, payload = self.get("/catalogs/c1/schema", EDITOR)
+
         self.assertEqual(set(payload["fields"][0]), {"campo_id", "catalogo_id", "nombre_campo", "etiqueta", "tipo", "obligatorio", "orden", "activo"})
-        self.assertEqual(payload["fields"][0]["tipo"], "STRING")
-        self.assertEqual(payload["catalog"]["campo_nombre_imagen"], "NOMBRE")          # el formulario lo necesita
-        self.assertTrue(payload["catalog"]["permite_imagenes"])
+        self.assertEqual(payload["catalog"]["campo_nombre_imagen"], "NOMBRE")          # el formulario y la importacion lo necesitan
+        self.assertNotIn("permite_imagenes", payload["catalog"])
+
+    def test_admin_y_super_admin_reciben_codigo_estado_y_permite_imagenes(self):
+        for actor in (ADMIN_A, SUPER):
+            _, _, orgs = self.get("/organizations", actor)
+            _, _, schema = self.get("/catalogs/c1/schema", actor)
+
+            self.assertEqual((orgs["data"][0]["codigo"], orgs["data"][0]["activo"]), ("HUERPEL", True))
+            self.assertTrue(schema["catalog"]["permite_imagenes"])
+            self.assertIn("obligatorio", schema["fields"][0])
+
+    def test_serialize_fields_sin_rol_no_devuelve_nada(self):
+        fields = [{"campo_id": "f", "nombre_campo": "X", "etiqueta": "X", "tipo": "STRING", "obligatorio": True, "orden": 1, "activo": True, "catalogo_id": "c1"}]
+
+        self.assertEqual(vis.serialize_fields(person("n"), A, fields), [])
+        self.assertEqual(vis.serialize_fields(ADMIN_B, A, fields), [])
+        self.assertEqual(vis.serialize_fields(VIEWER, None, fields), [])
 
     def test_los_registros_siguen_llegando(self):
         _, _, payload = self.get("/catalogs/c1/records", VIEWER)

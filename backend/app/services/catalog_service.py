@@ -7,6 +7,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
     MAX_DISTINCT_VALUES,
     MAX_EXPORT_CELLS,
@@ -981,7 +982,7 @@ class CatalogService:
                         detail=f"Campo obligatorio vacio: {field_name}",
                     )
 
-        # Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 15 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
+        # Limites de entrada (STRING 60 caracteres, INT64/NUMERIC 12 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
         for field in fields:
             if field["nombre_campo"] in data:
                 validate_field_value(field, data[field["nombre_campo"]])
@@ -1401,6 +1402,8 @@ class CatalogService:
         # Si es False no se crea el campo FOTO (lo usa la importacion desde
         # archivo, que lo crea ella misma respetando las columnas del archivo).
         create_image_field: bool = True,
+        # Nombre (humano, sin ruta) de la carpeta de imagenes de ESTE catalogo dentro de la carpeta FTP de la organizacion. Obligatorio si permite_imagenes.
+        carpeta_imagenes: str | None = None,
     ):
         organization = self.get_organization(
             organization_id
@@ -1466,6 +1469,15 @@ class CatalogService:
             table,
         )
 
+        # Carpeta de imagenes propia del catalogo: se valida, se comprueba que ningun otro catalogo de la organizacion la use y se crea (o reutiliza) en el FTPS ANTES de
+        # registrar el catalogo. Un catalogo con imagenes nunca queda apuntando a una carpeta que no existe.
+        folder_plan = None
+
+        if permite_imagenes:
+            folder_plan = catalog_folder_service.prepare(
+                organization, carpeta_imagenes, self._image_catalogs(organization_id)
+            )
+
         query = f"""
         INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         (
@@ -1497,8 +1509,8 @@ class CatalogService:
             @tabla_bigquery,
             @permite_imagenes,
             NULL,
-            NULL,
-            NULL,
+            @ruta_imagenes,
+            @url_publica_imagenes,
             @campo_nombre_imagen,
             TRUE,
             CURRENT_TIMESTAMP(),
@@ -1555,6 +1567,16 @@ class CatalogService:
                     campo_nombre_imagen,
                 ),
                 bigquery.ScalarQueryParameter(
+                    "ruta_imagenes",
+                    "STRING",
+                    folder_plan.reference if folder_plan else None,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "url_publica_imagenes",
+                    "STRING",
+                    folder_plan.public_url if folder_plan else None,
+                ),
+                bigquery.ScalarQueryParameter(
                     "creado_por",
                     "STRING",
                     user,
@@ -1562,10 +1584,17 @@ class CatalogService:
             ]
         )
 
-        bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        ).result()
+        try:
+            bigquery_service.client.query(
+                query,
+                job_config=job_config,
+            ).result()
+        except Exception:
+            # Compensacion: si el registro no se pudo guardar, la carpeta que creo ESTA operacion se retira solo si esta vacia (nunca una preexistente).
+            if folder_plan is not None:
+                catalog_folder_service.rollback(folder_plan)
+
+            raise
 
         campo_nombre_imagen_creado = False
         campo_imagen_creado = False
@@ -1611,6 +1640,25 @@ class CatalogService:
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
             "campo_imagen_creado": campo_imagen_creado,
         }
+
+    def _image_catalogs(self, organization_id: str) -> list[dict]:
+        """Catalogos de la organizacion con imagenes (activos o no: un catalogo desactivado puede reactivarse y conserva su carpeta)."""
+
+        rows = bigquery_service.client.query(
+            f"""
+            SELECT catalogo_id, ruta_imagenes
+            FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
+            WHERE organizacion_id = @organizacion_id
+              AND permite_imagenes = TRUE
+            """,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter("organizacion_id", "STRING", organization_id),
+                ]
+            ),
+        ).result()
+
+        return [dict(row.items()) for row in rows]
 
     @invalidates_metadata
     def create_catalog_field(

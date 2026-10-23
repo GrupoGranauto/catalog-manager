@@ -8,7 +8,9 @@ import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
+import { folderNameError, folderNameLiveError } from "@/lib/catalogFolder";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -49,6 +51,8 @@ export default function NewCatalogForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [permiteImagenes, setPermiteImagenes] = useState(false);
+  // Nombre (no ruta) de la carpeta de imagenes de ESTE catalogo; el backend arma la ruta dentro de la carpeta FTP de la organizacion.
+  const [carpetaImagenes, setCarpetaImagenes] = useState("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [hasFile, setHasFile] = useState(false);
   const [previewFields, setPreviewFields] = useState<PreviewField[] | null>(null);
@@ -126,6 +130,15 @@ export default function NewCatalogForm({
         ? String(formData.get("campo_nombre_imagen") || "") || null
         : null;
 
+      // Con imagenes la carpeta es obligatoria; sin imagenes no se pide ni se envia.
+      const carpetaError = permiteImagenes ? folderNameError(carpetaImagenes) : null;
+
+      if (carpetaError) {
+        setError(carpetaError);
+
+        return;
+      }
+
       if (file && file.size > 0) {
         const uploadData = new FormData();
 
@@ -136,6 +149,9 @@ export default function NewCatalogForm({
         uploadData.append("permite_imagenes", String(permiteImagenes));
         if (campoNombreImagen) {
           uploadData.append("campo_nombre_imagen", campoNombreImagen);
+        }
+        if (permiteImagenes) {
+          uploadData.append("carpeta_imagenes", carpetaImagenes);
         }
         if (previewFields) {
           const fieldTypes = Object.fromEntries(
@@ -151,10 +167,10 @@ export default function NewCatalogForm({
         });
 
         if (!response.ok) {
-          const errorData = await response.json();
+          const errorData = await response.json().catch(() => null);
 
           throw new Error(
-            errorData.detail || "No se pudo importar el archivo"
+            parseApiError(response.status, errorData, "No se pudo importar el archivo").message
           );
         }
 
@@ -173,6 +189,7 @@ export default function NewCatalogForm({
         tabla_bigquery: String(formData.get("tabla_bigquery") || ""),
         permite_imagenes: permiteImagenes,
         campo_nombre_imagen: campoNombreImagen,
+        ...(permiteImagenes ? { carpeta_imagenes: carpetaImagenes } : {}),
       };
 
       const response = await authFetch(`${API_URL}/catalogs`, {
@@ -184,10 +201,10 @@ export default function NewCatalogForm({
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => null);
 
         throw new Error(
-          errorData.detail || "No se pudo crear el catálogo"
+          parseApiError(response.status, errorData, "No se pudo crear el catálogo").message
         );
       }
 
@@ -437,6 +454,27 @@ export default function NewCatalogForm({
                   className={inputClass}
                 />
               </FormField>
+
+              <div className="mt-4">
+                <FormField
+                  label="Nombre de la carpeta de imágenes"
+                  htmlFor="carpeta_imagenes"
+                  required
+                  error={folderNameLiveError(carpetaImagenes)}
+                  hint="Carpeta propia de este catálogo dentro de la carpeta de la organización (por ejemplo APV o Gerentes generales). Solo el nombre, no una ruta."
+                >
+                  <input
+                    id="carpeta_imagenes"
+                    name="carpeta_imagenes"
+                    type="text"
+                    value={carpetaImagenes}
+                    onChange={(event) => setCarpetaImagenes(event.target.value)}
+                    placeholder="Gerentes generales"
+                    aria-invalid={folderNameLiveError(carpetaImagenes) !== null}
+                    className={inputClass}
+                  />
+                </FormField>
+              </div>
             </div>
           )}
         </div>
@@ -461,7 +499,7 @@ export default function NewCatalogForm({
 
         <button
           type="submit"
-          disabled={saving || previewLoading || (hasFile && !previewFields)}
+          disabled={saving || previewLoading || (hasFile && !previewFields) || (permiteImagenes && folderNameError(carpetaImagenes) !== null)}
           className={btnPrimary}
         >
           {saving ? "Creando..." : "Crear catálogo"}

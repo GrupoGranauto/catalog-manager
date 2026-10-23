@@ -1,4 +1,4 @@
-"""Limites de entrada de los campos de un catalogo: STRING 120 caracteres, INT64 y NUMERIC 15 digitos. Una sola funcion (app/services/field_limits.py) para alta, edicion,
+"""Limites de entrada de los campos de un catalogo: STRING 60 caracteres, INT64 y NUMERIC 15 digitos. Una sola funcion (app/services/field_limits.py) para alta, edicion,
 API directa e importacion; sin tocar BigQuery cuando se rechaza.
 
     python -m unittest discover -s tests -v
@@ -31,9 +31,9 @@ SUPER = {"usuario_id": "sa", "email": "sa@grupogranauto.mx", "nombre": "sa", "is
 
 # Mismos casos que tests/fieldLimits.test.mjs: el frontend y el backend cuentan igual.
 DIGIT_VECTORS = [
-    ("0", 0), ("-1", 1), ("1", 1), ("123.45", 5), ("-123.45", 5), ("123456789012345", 15), ("-123456789012345", 15), ("1234567890123456", 16),
-    ("1234567890.12345", 15), ("-1234567890.12345", 15), ("12345678901.12345", 16), ("123456789012345.67", 17), ("000000000000001", 1),
-    ("0.05", 2), ("1.50", 3), (".5", 1), ("5.", 1), ("0.0", 1), ("00012", 2), ("+5", 1), ("-0", 0), ("0.000000000000001", 15),
+    ("0", 0), ("-1", 1), ("1", 1), ("123.45", 5), ("-123.45", 5), ("123456789012", 12), ("-123456789012", 12), ("1234567890123", 13),
+    ("1234567890.12", 12), ("-1234567890.12", 12), ("12345678901.12", 13), ("123456789012.34", 14), ("000000000001", 1),
+    ("0.05", 2), ("1.50", 3), (".5", 1), ("5.", 1), ("0.0", 1), ("00012", 2), ("+5", 1), ("-0", 0), ("0.000000000001", 12),
 ]
 
 
@@ -68,25 +68,25 @@ class Digits(unittest.TestCase):
 
 
 class MeasureString(unittest.TestCase):
-    def test_120_si_121_no(self):
-        self.assertIsNone(limits.measure("STRING", "a" * 120))
-        self.assertEqual(limits.measure("STRING", "a" * 121), (limits.LENGTH, 121))
+    def test_60_si_61_no(self):
+        self.assertIsNone(limits.measure("STRING", "a" * 60))
+        self.assertEqual(limits.measure("STRING", "a" * 61), (limits.LENGTH, 61))
 
     def test_unicode_cuenta_caracteres_no_bytes(self):
-        accents = "é" * 120                                    # 240 bytes en UTF-8, 120 caracteres
-        self.assertEqual(len(accents.encode("utf-8")), 240)
+        accents = "é" * 60                                    # 120 bytes en UTF-8, 60 caracteres
+        self.assertEqual(len(accents.encode("utf-8")), 120)
         self.assertIsNone(limits.measure("STRING", accents))
-        self.assertEqual(limits.measure("STRING", "é" * 121), (limits.LENGTH, 121))
-        self.assertIsNone(limits.measure("STRING", "ñ" * 60 + "José Pérez".ljust(60, "x")))
-        self.assertIsNone(limits.measure("STRING", "😀" * 120))                   # 120 puntos de codigo (480 bytes)
-        self.assertEqual(limits.measure("STRING", "😀" * 121), (limits.LENGTH, 121))
-        self.assertIsNone(limits.measure("STRING", "日本語" * 40))
-        self.assertEqual(limits.measure("STRING", "日本語" * 40 + "x"), (limits.LENGTH, 121))
+        self.assertEqual(limits.measure("STRING", "é" * 61), (limits.LENGTH, 61))
+        self.assertIsNone(limits.measure("STRING", "ñ" * 30 + "José Pérez".ljust(30, "x")))
+        self.assertIsNone(limits.measure("STRING", "😀" * 60))                   # 60 puntos de codigo (240 bytes)
+        self.assertEqual(limits.measure("STRING", "😀" * 61), (limits.LENGTH, 61))
+        self.assertIsNone(limits.measure("STRING", "日本語" * 20))
+        self.assertEqual(limits.measure("STRING", "日本語" * 20 + "x"), (limits.LENGTH, 61))
 
     def test_no_se_recorta_ni_se_normaliza(self):
-        value = "  " + "a" * 119                                # 121 con los espacios: la medida es la del valor tal como se almacenara (sin trim nuevo)
-        self.assertEqual(limits.measure("STRING", value), (limits.LENGTH, 121))
-        self.assertIsNone(limits.measure("STRING", " " * 120))
+        value = "  " + "a" * 59                                # 61 con los espacios: la medida es la del valor tal como se almacenara (sin trim nuevo)
+        self.assertEqual(limits.measure("STRING", value), (limits.LENGTH, 61))
+        self.assertIsNone(limits.measure("STRING", " " * 60))
 
     def test_nulo_vacio_y_bool(self):
         for value in (None, "", True, False):
@@ -97,13 +97,13 @@ class MeasureString(unittest.TestCase):
         self.assertIsNone(limits.measure("STRING", 12345))
 
     def test_el_tipo_se_compara_sin_distinguir_mayusculas(self):
-        self.assertEqual(limits.measure("string", "a" * 121), (limits.LENGTH, 121))
+        self.assertEqual(limits.measure("string", "a" * 61), (limits.LENGTH, 61))
 
 
 class MeasureNumeric(unittest.TestCase):
-    CASES = [(0, True), (-1, True), (123456789012345, True), (-123456789012345, True), (1234567890123456, False), (-1234567890123456, False)]
+    CASES = [(0, True), (-1, True), (123456789012, True), (-123456789012, True), (1234567890123, False), (-1234567890123, False)]
 
-    def test_enteros_15_si_16_no_el_signo_no_cuenta(self):
+    def test_enteros_12_si_13_no_el_signo_no_cuenta(self):
         for value, valid in self.CASES:
             for field_type in ("INT64", "NUMERIC"):
                 for shape in (value, str(value)):
@@ -114,11 +114,11 @@ class MeasureNumeric(unittest.TestCase):
         for text, digits in DIGIT_VECTORS:
             for shape in (text, decimal.Decimal(text)):
                 with self.subTest(text=text, shape=type(shape).__name__):
-                    self.assertEqual(limits.measure("NUMERIC", shape) is None, digits <= 15)
+                    self.assertEqual(limits.measure("NUMERIC", shape) is None, digits <= 12)
 
     def test_el_float_de_un_json_se_mide_como_lo_escribio_el_usuario(self):
-        self.assertIsNone(limits.measure("NUMERIC", 1234567890.12345))
-        self.assertEqual(limits.measure("NUMERIC", 12345678901.12345), (limits.DIGITS, 16))
+        self.assertIsNone(limits.measure("NUMERIC", 1234567890.12))
+        self.assertEqual(limits.measure("NUMERIC", 12345678901.12), (limits.DIGITS, 13))
         self.assertIsNone(limits.measure("NUMERIC", 123.45))
         self.assertIsNone(limits.measure("NUMERIC", -123.45))
         self.assertEqual(limits.measure("NUMERIC", 1e20)[0], limits.DIGITS)
@@ -153,31 +153,31 @@ class OtherTypesAreUntouched(unittest.TestCase):
             self.assertIsNone(limits.measure(field_type, "9" * 50))
 
     def test_las_constantes_son_globales(self):
-        self.assertEqual((limits.STRING_MAX_LENGTH, limits.NUMERIC_MAX_DIGITS), (120, 15))
+        self.assertEqual((limits.STRING_MAX_LENGTH, limits.NUMERIC_MAX_DIGITS), (60, 12))
         sources = [p for p in (ROOT / "backend" / "app").rglob("*.py") if p.name != "field_limits.py"]
 
         for path in sources:
             text = path.read_text(encoding="utf-8")
-            for forbidden in ("[:120]", "> 120", "< 120", "== 120", "> 15)", "len(text) > 15"):
+            for forbidden in ("[:60]", "> 60", "< 60", "== 60", "> 12)", "len(text) > 12"):
                 self.assertNotIn(forbidden, text, f"{path.name}: {forbidden}")
 
 
 class Messages(unittest.TestCase):
     def test_mensaje_de_texto(self):
-        self.assertEqual(limits.limit_message("DESCRIPCION", limits.LENGTH), 'El campo "DESCRIPCION" permite un máximo de 120 caracteres.')
+        self.assertEqual(limits.limit_message("DESCRIPCION", limits.LENGTH), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
 
     def test_mensaje_numerico_habla_de_digitos_no_de_caracteres(self):
         message = limits.limit_message("EDAD", limits.DIGITS)
 
-        self.assertEqual(message, 'El campo "EDAD" permite un máximo de 15 dígitos.')
+        self.assertEqual(message, 'El campo "EDAD" permite un máximo de 12 dígitos.')
         self.assertNotIn("caracteres", message)
 
     def test_validate_field_value_lanza_400_funcional(self):
         with self.assertRaises(HTTPException) as caught:
-            limits.validate_field_value(field("NOMBRE", "STRING"), "x" * 121)
+            limits.validate_field_value(field("NOMBRE", "STRING"), "x" * 61)
 
-        self.assertEqual((caught.exception.status_code, caught.exception.detail), (400, 'El campo "NOMBRE" permite un máximo de 120 caracteres.'))
-        limits.validate_field_value(field("NOMBRE", "STRING"), "x" * 120)
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (400, 'El campo "NOMBRE" permite un máximo de 60 caracteres.'))
+        limits.validate_field_value(field("NOMBRE", "STRING"), "x" * 60)
         limits.validate_field_value(field("NOMBRE", "STRING"), None)
 
     def test_ni_el_mensaje_ni_el_log_llevan_el_valor_ni_el_esquema(self):
@@ -197,8 +197,8 @@ class Messages(unittest.TestCase):
         self.assertIn("medida=138", text)                      # solo campo y medida
 
     def test_el_motivo_corto_de_las_filas_de_importacion(self):
-        self.assertEqual(limits.limit_reason(limits.LENGTH), "máximo 120 caracteres")
-        self.assertEqual(limits.limit_reason(limits.DIGITS), "máximo 15 dígitos")
+        self.assertEqual(limits.limit_reason(limits.LENGTH), "máximo 60 caracteres")
+        self.assertEqual(limits.limit_reason(limits.DIGITS), "máximo 12 dígitos")
 
 
 class RecordingClient:
@@ -248,35 +248,35 @@ class ServiceCase(unittest.TestCase):
 
 
 class Create(ServiceCase):
-    def test_string_120_ok_121_no(self):
-        self.create(DESCRIPCION="a" * 120)
+    def test_string_60_ok_61_no(self):
+        self.create(DESCRIPCION="a" * 60)
         self.assertEqual(len(self.client.writes()), 1)
 
         self.client.statements.clear()
-        self.assertRejected(lambda: self.create(DESCRIPCION="a" * 121), 'El campo "DESCRIPCION" permite un máximo de 120 caracteres.')
+        self.assertRejected(lambda: self.create(DESCRIPCION="a" * 61), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
 
     def test_el_nombre_tambien_se_valida_aunque_sea_obligatorio(self):
-        self.assertRejected(lambda: catalog_service.create_record("c1", {"NOMBRE": "n" * 121}), 'El campo "NOMBRE" permite un máximo de 120 caracteres.')
+        self.assertRejected(lambda: catalog_service.create_record("c1", {"NOMBRE": "n" * 61}), 'El campo "NOMBRE" permite un máximo de 60 caracteres.')
 
-    def test_int_15_ok_16_no(self):
-        for value in (123456789012345, -123456789012345, 0, -1):
+    def test_int_12_ok_13_no(self):
+        for value in (123456789012, -123456789012, 0, -1):
             self.client.statements.clear()
             self.create(EDAD=value)
             self.assertEqual(len(self.client.writes()), 1, value)
 
         self.client.statements.clear()
-        for value in (1234567890123456, -1234567890123456, "1234567890123456"):
-            self.assertRejected(lambda v=value: self.create(EDAD=v), 'El campo "EDAD" permite un máximo de 15 dígitos.')
+        for value in (1234567890123, -1234567890123, "1234567890123"):
+            self.assertRejected(lambda v=value: self.create(EDAD=v), 'El campo "EDAD" permite un máximo de 12 dígitos.')
 
-    def test_numeric_15_ok_16_no(self):
-        for value in (0, -1, 123.45, -123.45, 1234567890.12345, "1234567890.12345", decimal.Decimal("-1234567890.12345")):
+    def test_numeric_12_ok_13_no(self):
+        for value in (0, -1, 123.45, -123.45, 1234567890.12, "1234567890.12", decimal.Decimal("-1234567890.12")):
             self.client.statements.clear()
             self.create(SUELDO=value)
             self.assertEqual(len(self.client.writes()), 1, value)
 
         self.client.statements.clear()
-        for value in (12345678901.12345, "12345678901.12345", 123456789012345.67, 1e20, "1e999"):
-            self.assertRejected(lambda v=value: self.create(SUELDO=v), 'El campo "SUELDO" permite un máximo de 15 dígitos.')
+        for value in (12345678901.12, "12345678901.12", 123456789012.34, 1e20, "1e999"):
+            self.assertRejected(lambda v=value: self.create(SUELDO=v), 'El campo "SUELDO" permite un máximo de 12 dígitos.')
 
     def test_nulo_y_vacio_siguen_como_antes(self):
         self.create(DESCRIPCION=None, EDAD=None, SUELDO=None)
@@ -293,20 +293,20 @@ class Create(ServiceCase):
         self.assertEqual(len(self.client.writes()), 1)
 
     def test_la_validacion_ocurre_antes_de_cualquier_escritura_aunque_otro_campo_sea_valido(self):
-        self.assertRejected(lambda: self.create(DESCRIPCION="a" * 10, EDAD=10 ** 16), 'El campo "EDAD" permite un máximo de 15 dígitos.')
+        self.assertRejected(lambda: self.create(DESCRIPCION="a" * 10, EDAD=10 ** 13), 'El campo "EDAD" permite un máximo de 12 dígitos.')
 
 
 class Update(ServiceCase):
-    def test_no_se_puede_crear_valido_y_editar_a_121_ni_a_16_digitos(self):
+    def test_no_se_puede_crear_valido_y_editar_a_61_ni_a_13_digitos(self):
         self.create(NOMBRE="Ana")
         self.client.statements.clear()
 
-        self.assertRejected(lambda: self.update(DESCRIPCION="x" * 121), 'El campo "DESCRIPCION" permite un máximo de 120 caracteres.')
-        self.assertRejected(lambda: self.update(EDAD=1234567890123456), 'El campo "EDAD" permite un máximo de 15 dígitos.')
-        self.assertRejected(lambda: self.update(SUELDO=12345678901.12345), 'El campo "SUELDO" permite un máximo de 15 dígitos.')
+        self.assertRejected(lambda: self.update(DESCRIPCION="x" * 61), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
+        self.assertRejected(lambda: self.update(EDAD=1234567890123), 'El campo "EDAD" permite un máximo de 12 dígitos.')
+        self.assertRejected(lambda: self.update(SUELDO=12345678901.12), 'El campo "SUELDO" permite un máximo de 12 dígitos.')
 
     def test_el_limite_exacto_si_se_puede_guardar(self):
-        self.update(DESCRIPCION="x" * 120, EDAD=123456789012345, SUELDO=1234567890.12345)
+        self.update(DESCRIPCION="x" * 60, EDAD=123456789012, SUELDO=1234567890.12)
 
         self.assertEqual(len(self.client.writes()), 1)
 
@@ -316,10 +316,10 @@ class Update(ServiceCase):
         self.assertEqual(len(self.client.writes()), 1)
 
     def test_pero_cambiarlo_a_otro_valor_largo_si_se_rechaza(self):
-        self.assertRejected(lambda: self.update(current_record=self.current, DESCRIPCION="e" * 150), 'El campo "DESCRIPCION" permite un máximo de 120 caracteres.')
+        self.assertRejected(lambda: self.update(current_record=self.current, DESCRIPCION="e" * 150), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
 
     def test_sin_el_registro_actual_se_valida_todo_lo_enviado(self):
-        self.assertRejected(lambda: self.update(DESCRIPCION="d" * 150), 'El campo "DESCRIPCION" permite un máximo de 120 caracteres.')
+        self.assertRejected(lambda: self.update(DESCRIPCION="d" * 150), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
 
     def test_solo_se_validan_los_campos_enviados(self):
         self.update(current_record=self.current, NOMBRE="Otra")                 # DESCRIPCION legacy (150) no se envia: no se toca ni se valida
@@ -348,9 +348,9 @@ class DirectApi(ServiceCase):
 
         return status, json.loads(payload)
 
-    def test_post_rechaza_121_caracteres_y_16_digitos_sin_escribir(self):
-        for body, field_name, tail in (({"NOMBRE": "a" * 121}, "NOMBRE", "120 caracteres"), ({"NOMBRE": "Ana", "EDAD": 1234567890123456}, "EDAD", "15 dígitos"),
-                                       ({"NOMBRE": "Ana", "SUELDO": "12345678901.12345"}, "SUELDO", "15 dígitos")):
+    def test_post_rechaza_61_caracteres_y_13_digitos_sin_escribir(self):
+        for body, field_name, tail in (({"NOMBRE": "a" * 61}, "NOMBRE", "60 caracteres"), ({"NOMBRE": "Ana", "EDAD": 1234567890123}, "EDAD", "12 dígitos"),
+                                       ({"NOMBRE": "Ana", "SUELDO": "12345678901.12"}, "SUELDO", "12 dígitos")):
             status, payload = self.call("POST", "/catalogs/c1/records", body)
 
             self.assertEqual(status, 400)
@@ -359,13 +359,13 @@ class DirectApi(ServiceCase):
         self.assertEqual(self.client.writes(), [])
 
     def test_post_acepta_los_limites_exactos(self):
-        status, _ = self.call("POST", "/catalogs/c1/records", {"NOMBRE": "a" * 120, "EDAD": 123456789012345, "SUELDO": 1234567890.12345})
+        status, _ = self.call("POST", "/catalogs/c1/records", {"NOMBRE": "a" * 60, "EDAD": 123456789012, "SUELDO": 1234567890.12})
 
         self.assertEqual(status, 200)
         self.assertEqual(len(self.client.writes()), 1)
 
     def test_put_rechaza_y_no_escribe(self):
-        for body, field_name, tail in (({"DESCRIPCION": "a" * 121}, "DESCRIPCION", "120 caracteres"), ({"EDAD": 10 ** 16}, "EDAD", "15 dígitos")):
+        for body, field_name, tail in (({"DESCRIPCION": "a" * 61}, "DESCRIPCION", "60 caracteres"), ({"EDAD": 10 ** 13}, "EDAD", "12 dígitos")):
             status, payload = self.call("PUT", "/catalogs/c1/records/r1", body)
 
             self.assertEqual(status, 400)
@@ -401,54 +401,54 @@ class ImportToExistingCatalog(ImportBase):
 
         return [base[h] for h in HEADERS]
 
-    def test_string_120_ok_121_no(self):
-        r = self.run_import([self.row(NOMBRE="n" * 120), self.row(ID="2", NOMBRE="n" * 121)])
+    def test_string_60_ok_61_no(self):
+        r = self.run_import([self.row(NOMBRE="n" * 60), self.row(ID="2", NOMBRE="n" * 61)])
 
         self.assertEqual((r["registros_insertados"], r["filas_omitidas"]), (1, 1))
-        self.assertEqual(r["errores"], ["Fila 3: NOMBRE: máximo 120 caracteres"])
+        self.assertEqual(r["errores"], ["Fila 3: NOMBRE: máximo 60 caracteres"])
 
-    def test_int_15_ok_16_no(self):
-        r = self.run_import([self.row(EDAD="123456789012345"), self.row(ID="2", EDAD="1234567890123456")])
+    def test_int_12_ok_13_no(self):
+        r = self.run_import([self.row(EDAD="123456789012"), self.row(ID="2", EDAD="1234567890123")])
 
-        self.assertEqual((r["registros_insertados"], r["errores"]), (1, ["Fila 3: EDAD: máximo 15 dígitos"]))
+        self.assertEqual((r["registros_insertados"], r["errores"]), (1, ["Fila 3: EDAD: máximo 12 dígitos"]))
 
-    def test_numeric_15_digitos_ok_16_no(self):
-        r = self.run_import([self.row(SUELDO="1234567890.12345"), self.row(ID="2", SUELDO="12345678901.12345"), self.row(ID="3", SUELDO="-123.45")])
+    def test_numeric_12_digitos_ok_13_no(self):
+        r = self.run_import([self.row(SUELDO="1234567890.12"), self.row(ID="2", SUELDO="12345678901.12"), self.row(ID="3", SUELDO="-123.45")])
 
         self.assertEqual(r["registros_insertados"], 2)
-        self.assertEqual(r["errores"], ["Fila 3: SUELDO: máximo 15 dígitos"])
+        self.assertEqual(r["errores"], ["Fila 3: SUELDO: máximo 12 dígitos"])
 
     def test_notacion_cientifica_no_evade_el_limite(self):
         r = self.run_import([self.row(SUELDO="1e999"), self.row(ID="2", EDAD="1E+20")])
 
         self.assertEqual(r["registros_insertados"], 0)
-        self.assertEqual(r["errores"], ["Fila 2: SUELDO: máximo 15 dígitos", "Fila 3: EDAD: máximo 15 dígitos"])
+        self.assertEqual(r["errores"], ["Fila 2: SUELDO: máximo 12 dígitos", "Fila 3: EDAD: máximo 12 dígitos"])
 
     def test_varias_filas_invalidas_se_acumulan_con_fila_campo_y_motivo(self):
         r = self.run_import([
-            self.row(NOMBRE="n" * 121),
+            self.row(NOMBRE="n" * 61),
             self.row(ID="2"),
-            self.row(ID="3", EDAD="1234567890123456", SUELDO="12345678901.12345"),
+            self.row(ID="3", EDAD="1234567890123", SUELDO="12345678901.12"),
             self.row(ID="4", NOMBRE="n" * 130),
         ])
 
         self.assertEqual(r["registros_insertados"], 1)
         self.assertEqual(r["filas_omitidas"], 3)
-        self.assertEqual(r["errores"], ["Fila 2: NOMBRE: máximo 120 caracteres", "Fila 4: EDAD: máximo 15 dígitos; SUELDO: máximo 15 dígitos",
-                                        "Fila 5: NOMBRE: máximo 120 caracteres"])
+        self.assertEqual(r["errores"], ["Fila 2: NOMBRE: máximo 60 caracteres", "Fila 4: EDAD: máximo 12 dígitos; SUELDO: máximo 12 dígitos",
+                                        "Fila 5: NOMBRE: máximo 60 caracteres"])
 
     def test_la_semantica_existente_se_conserva_las_filas_validas_se_importan_y_las_invalidas_no_se_escriben(self):
-        r = self.run_import([self.row(NOMBRE="n" * 121), self.row(ID="2", NOMBRE="Beto")])
+        r = self.run_import([self.row(NOMBRE="n" * 61), self.row(ID="2", NOMBRE="Beto")])
 
         rows = self.inserted_params()
 
         self.assertEqual(r["registros_insertados"], 1)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "Beto")
-        self.assertNotIn("n" * 121, json.dumps(rows, default=str))
+        self.assertNotIn("n" * 61, json.dumps(rows, default=str))
 
     def test_si_todas_son_invalidas_no_hay_ningun_insert(self):
-        r = self.run_import([self.row(NOMBRE="n" * 121), self.row(ID="2", EDAD="9" * 16)])
+        r = self.run_import([self.row(NOMBRE="n" * 61), self.row(ID="2", EDAD="9" * 13)])
 
         self.assertEqual(r["registros_insertados"], 0)
         self.assertEqual(self.client.statements("INSERT INTO"), [])
@@ -456,14 +456,14 @@ class ImportToExistingCatalog(ImportBase):
     def test_el_modo_actualizar_aplica_las_mismas_reglas(self):
         existing = [{"registro_id": "r1", "ID": "1"}]
 
-        r = self.run_import([self.row(NOMBRE="n" * 121)], key_fields=["ID"], on_duplicate="update", existing=existing)
+        r = self.run_import([self.row(NOMBRE="n" * 61)], key_fields=["ID"], on_duplicate="update", existing=existing)
 
         self.assertEqual(r["registros_actualizados"], 0)
-        self.assertEqual(r["errores"], ["Fila 2: NOMBRE: máximo 120 caracteres"])
+        self.assertEqual(r["errores"], ["Fila 2: NOMBRE: máximo 60 caracteres"])
         self.assertEqual(self.client.statements("UPDATE `"), [])
 
     def test_unicode_se_cuenta_por_caracteres(self):
-        r = self.run_import([self.row(NOMBRE="é" * 120), self.row(ID="2", NOMBRE="é" * 121)])
+        r = self.run_import([self.row(NOMBRE="é" * 60), self.row(ID="2", NOMBRE="é" * 61)])
 
         self.assertEqual((r["registros_insertados"], len(r["errores"])), (1, 1))
 
@@ -505,16 +505,16 @@ class ImportCreatingACatalog(unittest.TestCase):
             filename="d.csv", content=content, user="u", field_types={"NOMBRE": "STRING", "EDAD": "INT64", "SUELDO": "NUMERIC"})
 
     def test_filas_validas_se_insertan_y_las_invalidas_se_informan(self):
-        result = self.run_import([["Ana", "30", "1500.50"], ["n" * 121, "1", "1"], ["Beto", "1234567890123456", "1"], ["Cris", "1", "12345678901.12345"],
-                                  ["é" * 120, "123456789012345", "1234567890.12345"]])
+        result = self.run_import([["Ana", "30", "1500.50"], ["n" * 61, "1", "1"], ["Beto", "1234567890123", "1"], ["Cris", "1", "12345678901.12"],
+                                  ["é" * 60, "123456789012", "1234567890.12"]])
 
         self.assertEqual(result["registros_insertados"], 2)
         self.assertEqual(result["filas_omitidas"], 3)
-        self.assertEqual(result["errores"], ["Fila 3: NOMBRE: máximo 120 caracteres", "Fila 4: EDAD: máximo 15 dígitos", "Fila 5: SUELDO: máximo 15 dígitos"])
+        self.assertEqual(result["errores"], ["Fila 3: NOMBRE: máximo 60 caracteres", "Fila 4: EDAD: máximo 12 dígitos", "Fila 5: SUELDO: máximo 12 dígitos"])
         self.assertEqual(len(self.client.writes()), 1)
 
     def test_nada_se_trunca(self):
-        self.run_import([["n" * 121, "1", "1"]])
+        self.run_import([["n" * 61, "1", "1"]])
 
         self.assertEqual(self.client.writes(), [])
 
@@ -528,7 +528,7 @@ class Docs(unittest.TestCase):
     def test_la_documentacion_cubre_la_regla(self):
         text = (ROOT / "docs" / "validacion-campos.md").read_text(encoding="utf-8")
 
-        for needle in ("120 caracteres", "15 dígitos", "INT64", "NUMERIC", "alta", "edición", "importación", "API", "legacy", "no se trunca", "STRING_MAX_LENGTH",
+        for needle in ("60 caracteres", "12 dígitos", "INT64", "NUMERIC", "alta", "edición", "importación", "API", "legacy", "no se trunca", "STRING_MAX_LENGTH",
                        "NUMERIC_MAX_DIGITS", "El campo", "notación científica", "ceros"):
             self.assertIn(needle, text)
 

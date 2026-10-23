@@ -3,6 +3,7 @@ nombra la imagen y el campo FOTO (tipo IMAGEN). Sin BigQuery: cliente falso."""
 
 import os
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("FTP_HOST", "ftp.test")
@@ -47,6 +48,11 @@ class CreateCatalogFields(unittest.TestCase):
             ),
             mock.patch.object(mod.bigquery_service, "client", FakeClient()),
             mock.patch.object(catalog_service, "create_catalog_field", record),
+            # La carpeta FTP de imagenes se prueba en test_catalog_image_folders.py; aqui solo importan los campos.
+            mock.patch.object(
+                mod.catalog_folder_service, "prepare",
+                lambda organization, name, rows: SimpleNamespace(reference=f"{name}/", public_url=None, created=False),
+            ),
         ]
 
         for p in patchers:
@@ -59,6 +65,7 @@ class CreateCatalogFields(unittest.TestCase):
             nombre="Vendedores",
             descripcion="",
             tabla_bigquery="vendedores",
+            carpeta_imagenes="Gerentes",
         )
         defaults.update(kwargs)
 

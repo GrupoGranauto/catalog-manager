@@ -193,7 +193,10 @@ class SafeDirectory(unittest.TestCase):
             "/public_html/FotosX/",
             "/public_html/Fotos/Mena\\APV/",
             "\\public_html\\Fotos\\Mena\\",
-            "/public_html/Fotos/Me na/",
+            "/public_html/Fotos/Me  na/",          # dos espacios seguidos
+            "/public_html/Fotos/ Mena/",           # espacio al inicio
+            "/public_html/Fotos/Mena /",           # espacio al final
+            "/public_html/Fotos/Me\tna/",          # tabulador
             "/public_html/Fotos/Mena/%2e%2e/",
             "/public_html/Fotos/Mena/\x00/",
             "/public_html/Fotos/Mena/\n/",

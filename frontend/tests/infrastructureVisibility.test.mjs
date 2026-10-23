@@ -105,7 +105,7 @@ test("la pagina de organizacion solo dibuja Proyecto BigQuery, Dataset y Ruta FT
   }
 
   assert.match(code, /catalog\.tabla_bigquery !== undefined/);
-  assert.match(code, /label="Código" value=\{organization\.codigo\}/);        // lo funcional siempre
+  assert.match(code, /label="Código" value=\{organization\.codigo \?\? null\}/);        // el codigo es metadata administrativa: dentro del bloque que solo ve ADMIN/SUPER_ADMIN
 });
 
 test("la tarjeta de organizacion y el buscador no usan el proyecto de BigQuery si no llego", () => {
@@ -113,6 +113,7 @@ test("la tarjeta de organizacion y el buscador no usan el proyecto de BigQuery s
 
   assert.match(code, /organization\.proyecto_bigquery !== undefined/);
   assert.match(code, /\[org\.nombre, org\.codigo\]\.some/);
+  assert.match(code, /organization\.codigo !== undefined/);                    // el codigo solo se dibuja si el backend lo envio
   assert.doesNotMatch(code, /org\.proyecto_bigquery/);
 });
 

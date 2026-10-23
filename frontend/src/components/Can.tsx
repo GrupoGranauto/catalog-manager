@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { useAuth } from "@/context/AuthContext";
-import { can, effectiveRole, type Capability, type Role } from "@/lib/uiPermissions";
+import { can, effectiveRole, type Role, type UiCapability } from "@/lib/uiPermissions";
 
 // Rol efectivo del usuario en una organizacion (de la sesion que devolvio el backend).
 export function useRole(organizationId: string | null | undefined): Role | null {
@@ -19,7 +19,7 @@ export default function Can({
   children,
 }: {
   organizationId: string;
-  capability: Capability;
+  capability: UiCapability;
   children: ReactNode;
 }) {
   const role = useRole(organizationId);

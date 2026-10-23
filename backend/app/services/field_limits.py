@@ -1,8 +1,8 @@
 """Limites globales de entrada de los campos DINAMICOS de un catalogo: la unica fuente de verdad para alta, edicion e importacion.
 
-    STRING                  maximo STRING_MAX_LENGTH (120) caracteres
-    INT64                   maximo NUMERIC_MAX_DIGITS (15) digitos
-    NUMERIC                 maximo NUMERIC_MAX_DIGITS (15) digitos TOTALES (enteros + decimales)
+    STRING                  maximo STRING_MAX_LENGTH (60) caracteres
+    INT64                   maximo NUMERIC_MAX_DIGITS (12) digitos
+    NUMERIC                 maximo NUMERIC_MAX_DIGITS (12) digitos TOTALES (enteros + decimales)
 
 Los demas tipos (BOOL, DATE, DATETIME, TIMESTAMP, IMAGEN) conservan sus validaciones. La regla vive en Catalog Manager: el esquema fisico de BigQuery no cambia. No se
 aplica a identificadores, tokens, correos del sistema, rutas ni configuracion: solo a los valores de los campos editables de un catalogo.
@@ -10,7 +10,7 @@ aplica a identificadores, tokens, correos del sistema, rutas ni configuracion: s
 Como se mide:
   * Caracteres: `len(str)` de Python (puntos de codigo Unicode), NUNCA bytes ("Jose Perez" y un texto con acentos o emoji se cuentan por caracter). No se trunca: se rechaza.
   * Digitos: de la representacion NUMERICA CANONICA. El signo y el punto no cuentan. Los ceros a la izquierda de la parte entera no cuentan (el valor guardado no los conserva);
-    los decimales escritos si, ceros finales incluidos. `1234567890.12345` = 15; `123456789012345.67` = 17; `0.05` = 2; `000000000000001` = 1. El frontend aplica
+    los decimales escritos si, ceros finales incluidos. `1234567890.12` = 12; `12345678901.12` = 13; `0.05` = 2; `000000000001` = 1. El frontend aplica
     exactamente esta definicion (lib/fieldLimits.ts) y ambos comparten los mismos casos de prueba.
   * Notacion cientifica: la API y la importacion ya aceptaban `1e3` (los archivos de Excel la usan); se conserva, pero el conteo se hace sobre el valor EXPANDIDO sin expandirlo en
     memoria: `1e999` tiene 1000 digitos y se rechaza. La interfaz manual no la acepta.
@@ -25,15 +25,15 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-STRING_MAX_LENGTH = 120
-NUMERIC_MAX_DIGITS = 15
+STRING_MAX_LENGTH = 60
+NUMERIC_MAX_DIGITS = 12
 
 LENGTH = "length"
 DIGITS = "digits"
 
 NUMERIC_TYPES = frozenset({"INT64", "NUMERIC"})
 
-# Un entero de mas de 64 bits ya supera 15 digitos: no se convierte a texto (Python limita esa conversion y seria trabajo inutil).
+# Un entero de mas de 64 bits ya supera el maximo de digitos: no se convierte a texto (Python limita esa conversion y seria trabajo inutil).
 _HUGE_INT_BITS = 64
 
 
@@ -113,7 +113,7 @@ def measure(field_type, value) -> tuple[str, int] | None:
 
 
 def limit_reason(kind: str) -> str:
-    """Motivo corto (filas de una importacion): `maximo 120 caracteres` / `maximo 15 digitos`."""
+    """Motivo corto (filas de una importacion): `maximo 60 caracteres` / `maximo 12 digitos`."""
 
     if kind == LENGTH:
         return f"máximo {STRING_MAX_LENGTH} caracteres"

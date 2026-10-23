@@ -13,6 +13,7 @@ from fastapi import (
 from starlette.concurrency import run_in_threadpool
 
 from app.services.audit_service import AuditAction, audit_service
+from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
 from app.services.ftp_service import (
     ALLOWED_IMAGE_EXTENSIONS,
@@ -132,10 +133,7 @@ async def upload_record_image(
 
     # La carpeta se confina a la de la organizacion del catalogo.
     try:
-        folder = ftp_service.resolve_folder(
-            organization["ruta_ftp_base"],
-            catalog["ruta_imagenes"],
-        )
+        folder = images_folder(organization, catalog)
     except UnsafeFtpPath:
         raise HTTPException(
             status_code=400,
@@ -290,10 +288,7 @@ def check_record_image_exists(
         )
 
     try:
-        folder = ftp_service.resolve_folder(
-            organization["ruta_ftp_base"],
-            catalog["ruta_imagenes"],
-        )
+        folder = images_folder(organization, catalog)
     except UnsafeFtpPath:
         raise HTTPException(
             status_code=400,

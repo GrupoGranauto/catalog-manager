@@ -24,7 +24,7 @@ export default function OrganizationsGrid({
   const visible = term
     ? organizations.filter((org) =>
         [org.nombre, org.codigo].some((value) =>
-          value.toLowerCase().includes(term)
+          (value ?? "").toLowerCase().includes(term)
         )
       )
     : organizations;
@@ -73,9 +73,12 @@ export default function OrganizationsGrid({
                     {organization.nombre}
                   </h3>
 
-                  <p className="mt-0.5 text-sm font-medium text-muted">
-                    {organization.codigo}
-                  </p>
+                  {/* El codigo es metadata administrativa: solo se dibuja si el backend lo envio (SUPER_ADMIN / ADMIN de esa organizacion). */}
+                  {organization.codigo !== undefined && (
+                    <p className="mt-0.5 text-sm font-medium text-muted">
+                      {organization.codigo}
+                    </p>
+                  )}
 
                   {/* Solo se dibuja si el backend lo envió (SUPER_ADMIN / ADMIN de la organización). */}
                   {organization.proyecto_bigquery !== undefined && (

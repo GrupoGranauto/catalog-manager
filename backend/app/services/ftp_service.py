@@ -26,7 +26,9 @@ _FILENAME_RE = re.compile(
     r"[A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|webp)",
     re.ASCII | re.IGNORECASE,
 )
-_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+", re.ASCII)
+# Segmento de ruta: letras ASCII, numeros, guion y guion bajo; se admiten espacios INTERNOS simples (carpetas reales como "Gerentes generales"). Nunca puntos, separadores,
+# espacios al inicio o al final, acentos ni caracteres de control.
+_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*", re.ASCII)
 _STEM_INVALID_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]", re.ASCII)
 MAX_STEM_LENGTH = 100
 

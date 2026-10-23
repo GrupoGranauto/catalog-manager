@@ -20,7 +20,8 @@ from app.services.ftp_service import (
     ftp_service,
 )
 from app.services.tabular_file_service import read_import_upload
-from app.services.visibility import serialize_catalog, serialize_catalogs
+from app.services.catalog_folders import images_folder
+from app.services.visibility import serialize_catalog, serialize_catalogs, serialize_fields
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_catalog, authorize_organization, catalog_scope
 from app.utils.ops_events import emit_error
@@ -182,7 +183,8 @@ def get_catalog_schema(
 
     return {
         "catalog": serialize_catalog(current_user, catalog),
-        "fields": fields,
+        # VIEWER recibe solo el esquema minimo para dibujar la tabla (columna, etiqueta, orden, tipo); la configuracion de campos no sale.
+        "fields": serialize_fields(current_user, catalog["organizacion_id"], fields),
     }
 
 
@@ -225,7 +227,8 @@ def get_catalog_table_status(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+    # Estado de la tabla fisica: es configuracion del catalogo (pantalla de Campos), no hace falta para leer registros. VIEWER (solo lectura) recibe 403.
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
     return {
         "exists": catalog_service.table_exists(catalog_id)
@@ -685,10 +688,7 @@ def update_catalog_record(
         and (catalog["ruta_imagenes"] or organization["ruta_ftp_base"])
     ):
         try:
-            folder = ftp_service.resolve_folder(
-                organization["ruta_ftp_base"],
-                catalog["ruta_imagenes"],
-            )
+            folder = images_folder(organization, catalog)
         except UnsafeFtpPath:
             raise HTTPException(
                 status_code=400,
@@ -803,6 +803,8 @@ def create_catalog(
         campo_nombre_imagen=data.get(
             "campo_nombre_imagen"
         ),
+        # Solo el NOMBRE de la carpeta (nunca una ruta): el backend arma la ruta dentro de la carpeta FTP de la organizacion.
+        carpeta_imagenes=data.get("carpeta_imagenes"),
     )
 
     audit_service.event(
@@ -926,6 +928,7 @@ async def import_catalog_from_file(
     tabla_bigquery: str = Form(...),
     permite_imagenes: bool = Form(False),
     campo_nombre_imagen: str | None = Form(None),
+    carpeta_imagenes: str | None = Form(None),
     field_types: str | None = Form(None),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
@@ -950,6 +953,7 @@ async def import_catalog_from_file(
                 content=content,
                 user=current_user["email"],
                 field_types=parsed_field_types,
+                carpeta_imagenes=carpeta_imagenes,
             )
     except Exception as error:
         audit_operation_error(

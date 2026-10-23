@@ -12,6 +12,8 @@ import {
   canImportRecords,
   canManageCatalog,
   canManageFields,
+  canViewCatalogAdminMetadata,
+  canViewFieldConfiguration,
   canViewOrganizationAdminMetadata,
   effectiveRole,
   hasRecordActions,
@@ -173,7 +175,7 @@ test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADM
 test("el codigo de la organizacion y su bloque completo solo se dibujan para ADMIN y SUPER_ADMIN", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<dl className=[^>]*>\s*<MetaItem label="Código" value=\{organization\.codigo\} \/>/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<dl className=[^>]*>\s*<MetaItem label="Código" value=\{organization\.codigo \?\? null\} \/>/);
   assert.equal((page.match(/label="Código"/g) ?? []).length, 1);
 });
 
@@ -233,4 +235,76 @@ test("no hay comparaciones de rol dispersas en las pantallas migradas", () => {
   ]) {
     assert.doesNotMatch(source(path), /\brol\s*[!=]==?\s*"|role\s*[!=]==?\s*"(VIEWER|EDITOR|ADMIN)"/, path);
   }
+});
+
+// --- ronda de QA: Campos, estado de la organizacion y "Permite imagenes" ---------------------------------------------------------------
+
+test("VIEWER no entra a Campos; EDITOR, ADMIN y SUPER_ADMIN conservan la pantalla", () => {
+  assert.equal(canViewFieldConfiguration(roleOf(user("VIEWER"))), false);
+  assert.equal(canViewFieldConfiguration(null), false);
+
+  for (const account of [user("EDITOR"), user("ADMIN"), SUPER]) {
+    assert.equal(canViewFieldConfiguration(roleOf(account)), true);
+  }
+});
+
+test("el estado de la organizacion, 'Permite imagenes' y el codigo son metadata administrativa: VIEWER y EDITOR no, ADMIN y SUPER_ADMIN si", () => {
+  for (const [account, expected] of [[user("VIEWER"), false], [user("EDITOR"), false], [user("ADMIN"), true], [SUPER, true]]) {
+    const role = roleOf(account);
+
+    assert.equal(canViewOrganizationAdminMetadata(role), expected, role);
+    assert.equal(canViewCatalogAdminMetadata(role), expected, role);
+  }
+});
+
+test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderizan solo con VIEW_ADMIN_METADATA (sin hueco)", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<div className="mt-3">\s*<Badge tone=\{catalog\.permite_imagenes/);
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 3);                // Activa, Codigo/datos y Permite imagenes
+  assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
+});
+
+test("la foto de un registro sigue siendo contenido: el render de IMAGEN no depende de permite_imagenes", () => {
+  const table = source("components/RecordsTable.tsx");
+
+  assert.match(table, /fieldType === "IMAGEN"/);
+  assert.doesNotMatch(table, /permite_imagenes/);
+});
+
+test("el catalogo oculta el enlace Campos a VIEWER y el menu lateral tambien", () => {
+  const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(page, /capability="VIEW_FIELD_CONFIGURATION">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`\}/);
+  assert.match(sidebar, /canViewFieldConfiguration\(effectiveRole\(appUser, orgId\)\)/);
+  assert.equal((page.match(/\/fields`/g) ?? []).length, 1);                                          // ningun otro enlace a Campos sin guarda
+});
+
+test("la pantalla Campos para VIEWER muestra acceso restringido (el backend responde 403) en lugar de la configuracion", () => {
+  const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
+
+  assert.match(page, /\/Error API: 403\/\.test\(error\.message\)/);
+  assert.match(page, /No tienes acceso a esta sección\./);
+  assert.match(page, /Volver al catálogo/);
+  assert.ok(page.indexOf("Error API: 403") < page.indexOf("Nuevo campo"));                            // la guarda va antes de dibujar la configuracion
+});
+
+test("la rejilla de organizaciones solo dibuja el codigo si el backend lo envio", () => {
+  const grid = source("components/OrganizationsGrid.tsx");
+
+  assert.match(grid, /\{organization\.codigo !== undefined && \(/);
+  assert.match(grid, /\(value \?\? ""\)\.toLowerCase\(\)\.includes\(term\)/);
+});
+
+test("VIEWER conserva solo lectura: ver, buscar, filtrar, paginar y exportar siguen sin guarda de rol", () => {
+  const table = source("components/RecordsTable.tsx");
+  const catalog = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
+
+  assert.match(table, /<SearchInput/);
+  assert.match(table, /<ColumnHeaderFilter/);
+  assert.match(table, /<Pagination/);
+  assert.match(catalog, /<ExportButton/);
+  assert.doesNotMatch(catalog.match(/<ExportButton[\s\S]*?\/>/)[0], /Can/);
 });

@@ -92,7 +92,7 @@ def cell_to_text(value) -> str | None:
 
 MSG_CHUNK_FAILED = "no se pudo guardar"
 
-# Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 15 digitos): las mismas reglas y la misma funcion que el alta y la edicion manuales.
+# Limites de entrada (STRING 60 caracteres, INT64/NUMERIC 12 digitos): las mismas reglas y la misma funcion que el alta y la edicion manuales.
 from app.services.field_limits import measure as exceeded_limit, limit_reason as limit_reason_text
 
 
@@ -898,6 +898,7 @@ class CatalogImportService:
         content: bytes,
         user: str,
         field_types: dict[str, str] | None = None,
+        carpeta_imagenes: str | None = None,
     ) -> dict:
         headers, data_rows = parse_file(filename, content)
 
@@ -927,6 +928,7 @@ class CatalogImportService:
             permite_imagenes=permite_imagenes,
             campo_nombre_imagen=campo_nombre_imagen,
             user=user,
+            carpeta_imagenes=carpeta_imagenes,
             # El campo FOTO se crea justo debajo, evitando choques con las
             # columnas del archivo.
             create_image_field=False,

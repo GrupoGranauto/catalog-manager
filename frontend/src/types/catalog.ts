@@ -3,9 +3,9 @@ export interface Catalog {
   organizacion_id: string;
   nombre: string;
   descripcion: string | null;
-  permite_imagenes: boolean;
   campo_nombre_imagen: string | null;
   // Metadata de infraestructura: solo SUPER_ADMIN y el ADMIN de la organización (ausente para VIEWER y EDITOR).
+  permite_imagenes?: boolean;
   proyecto_bigquery?: string;
   dataset_bigquery?: string;
   tabla_bigquery?: string;

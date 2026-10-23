@@ -244,7 +244,7 @@ class Storage(BrandingCase):
                     storage.parse_logo_ref(bad)
 
     def test_una_ruta_base_invalida_no_llega_al_ftp(self):
-        for base in ("/etc/passwd", "/public_html/Fotos/../x/", "/public_html/Fotos/", "relativa/", "/public_html/Fotos/Hu erpel/"):
+        for base in ("/etc/passwd", "/public_html/Fotos/../x/", "/public_html/Fotos/", "relativa/", "/public_html/Fotos/Hu  erpel/"):
             self.repo.orgs[A]["ruta_ftp_base"] = base
 
             with self.subTest(base=base):

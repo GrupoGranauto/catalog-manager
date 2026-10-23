@@ -27,6 +27,7 @@ from app.config import settings
 from app.services import ftp_trash
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import OP_DATA_READ, build_job_config
+from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
 from app.services.ftp_service import OrgFolder, UnsafeFtpValue, ftp_service, organization_root
 from app.utils.ops_events import emit_error
@@ -75,7 +76,7 @@ class ImageCleanupService:
             return [], [image["field_name"] for image in image_files]
 
         try:
-            folder = ftp_service.resolve_folder(organization.get("ruta_ftp_base"), catalog.get("ruta_imagenes"))
+            folder = images_folder(organization, catalog)
         except UnsafeFtpValue:
             return [], [image["field_name"] for image in image_files]
 
@@ -156,7 +157,7 @@ class ImageCleanupService:
 
         for catalog in catalogs.values():
             try:
-                folder = ftp_service.resolve_folder(organization.get("ruta_ftp_base"), catalog.get("ruta_imagenes"))
+                folder = images_folder(organization, catalog)
             except UnsafeFtpValue:
                 continue
 

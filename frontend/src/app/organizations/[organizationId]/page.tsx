@@ -128,10 +128,13 @@ export default async function OrganizationPage({
                   {organization?.nombre || "Organización"}
                 </h1>
 
+                {/* Estado (Activa/Inactiva): metadata administrativa, solo ADMIN y SUPER_ADMIN; sin badge no queda hueco en el encabezado. */}
                 {organization && (
-                  <Badge tone={organization.activo ? "success" : "neutral"}>
-                    {organization.activo ? "Activa" : "Inactiva"}
-                  </Badge>
+                  <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                    <Badge tone={organization.activo ? "success" : "neutral"}>
+                      {organization.activo ? "Activa" : "Inactiva"}
+                    </Badge>
+                  </Can>
                 )}
               </div>
 
@@ -156,9 +159,9 @@ export default async function OrganizationPage({
 
         {/* Código y datos administrativos: solo ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben una vista funcional; el bloque completo, con su borde, no se dibuja). */}
         {organization && (
-          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+          <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
             <dl className="mt-6 grid gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-2 lg:grid-cols-4">
-              <MetaItem label="Código" value={organization.codigo} />
+              <MetaItem label="Código" value={organization.codigo ?? null} />
 
               {/* Metadata de infraestructura: solo se dibuja lo que el backend envió (SUPER_ADMIN / ADMIN de la organización). */}
               {organization.proyecto_bigquery !== undefined && (
@@ -272,13 +275,16 @@ export default async function OrganizationPage({
                     </p>
                   )}
 
-                  <div className="mt-3">
-                    <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>
-                      {catalog.permite_imagenes
-                        ? "Permite imágenes"
-                        : "Sin imágenes"}
-                    </Badge>
-                  </div>
+                  {/* "Permite imágenes" describe la configuración del catálogo: solo ADMIN y SUPER_ADMIN. (La foto de un registro sí la ve quien puede ver el registro.) */}
+                  <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                    <div className="mt-3">
+                      <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>
+                        {catalog.permite_imagenes
+                          ? "Permite imágenes"
+                          : "Sin imágenes"}
+                      </Badge>
+                    </div>
+                  </Can>
                 </div>
 
                 <ChevronRight

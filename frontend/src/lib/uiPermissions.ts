@@ -27,6 +27,16 @@ export const ROLE_CAPABILITIES: Record<Exclude<Role, "SUPER_ADMIN">, readonly Ca
   ADMIN: ADMIN_CAPABILITIES,
 };
 
+// Capacidades PROPIAS de la interfaz (no son permisos del backend): se resuelven con una capacidad real.
+//   VIEW_ADMIN_METADATA        codigo y estado de la organizacion, "Permite imagenes", carpeta y rutas de imagenes... solo ADMIN y SUPER_ADMIN
+//   VIEW_FIELD_CONFIGURATION   pantalla "Campos" (nombre, tipo y configuracion de cada campo): VIEWER es solo lectura y no entra
+export type UiCapability = Capability | "VIEW_ADMIN_METADATA" | "VIEW_FIELD_CONFIGURATION";
+
+const UI_CAPABILITY_BACKING: Record<"VIEW_ADMIN_METADATA" | "VIEW_FIELD_CONFIGURATION", Capability> = {
+  VIEW_ADMIN_METADATA: "MANAGE_CATALOG",
+  VIEW_FIELD_CONFIGURATION: "WRITE_RECORDS",
+};
+
 export interface SessionUser {
   is_super_admin?: boolean;
   roles?: { organizacion_id: string; rol: string }[];
@@ -61,12 +71,14 @@ export function effectiveRole(user: SessionUser | null | undefined, organization
   return best;
 }
 
-export function can(role: Role | null, capability: Capability): boolean {
+export function can(role: Role | null, capability: UiCapability): boolean {
   if (role === null) {
     return false;
   }
 
-  return role === "SUPER_ADMIN" || ROLE_CAPABILITIES[role].includes(capability);
+  const backing: Capability = capability === "VIEW_ADMIN_METADATA" || capability === "VIEW_FIELD_CONFIGURATION" ? UI_CAPABILITY_BACKING[capability] : capability;
+
+  return role === "SUPER_ADMIN" || ROLE_CAPABILITIES[role].includes(backing);
 }
 
 // --- Helpers semanticos: las pantallas usan estos nombres, no comparan roles ------------------------------------------------------------------
@@ -77,7 +89,9 @@ export const canCreateRecords = (role: Role | null) => can(role, "WRITE_RECORDS"
 export const canImportRecords = (role: Role | null) => can(role, "IMPORT_RECORDS");
 export const canManageFields = (role: Role | null) => can(role, "MANAGE_FIELDS");
 export const canManageCatalog = (role: Role | null) => can(role, "MANAGE_CATALOG");        // crear, desactivar y reactivar catalogos; crear la tabla
-export const canViewOrganizationAdminMetadata = (role: Role | null) => can(role, "MANAGE_CATALOG");  // codigo y datos administrativos de la organizacion
+export const canViewOrganizationAdminMetadata = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");  // codigo, estado y datos administrativos de la organizacion
+export const canViewCatalogAdminMetadata = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");        // "Permite imagenes", carpeta de imagenes, tabla...
+export const canViewFieldConfiguration = (role: Role | null) => can(role, "VIEW_FIELD_CONFIGURATION");     // pantalla Campos
 
 // ¿Hay alguna accion sobre registros? Si no, la columna ACCIONES no se dibuja.
 export const hasRecordActions = (role: Role | null) => canEditRecords(role) || canDeleteRecords(role);

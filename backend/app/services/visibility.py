@@ -16,8 +16,9 @@ Clases de campo:
 
 from app.utils.authorization import Role, role_for
 
-ORGANIZATION_FUNCTIONAL = ("organizacion_id", "nombre", "codigo", "activo")
-ORGANIZATION_ADMIN_TECHNICAL = ("proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base", "url_publica_base")
+# VIEWER y EDITOR reciben una vista funcional: ni el codigo de la organizacion ni su estado (activa/inactiva) son suyos; es metadata administrativa.
+ORGANIZATION_FUNCTIONAL = ("organizacion_id", "nombre")
+ORGANIZATION_ADMIN_TECHNICAL = ("codigo", "activo", "proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base", "url_publica_base")
 ORGANIZATION_INTERNAL_ONLY = ("logo_ruta",)          # referencia interna al logo en el FTPS: nunca sale; el frontend recibira una URL logica
 
 CATALOG_FUNCTIONAL = (
@@ -25,13 +26,13 @@ CATALOG_FUNCTIONAL = (
     "organizacion_id",
     "nombre",
     "descripcion",
-    "permite_imagenes",
     "campo_nombre_imagen",
     "activo",
     "fecha_creacion",
     "fecha_actualizacion",
 )
 CATALOG_ADMIN_TECHNICAL = (
+    "permite_imagenes",           # configuracion del catalogo (la foto de un registro SI se ve: es contenido, no configuracion)
     "proyecto_bigquery",
     "dataset_bigquery",
     "tabla_bigquery",
@@ -41,6 +42,11 @@ CATALOG_ADMIN_TECHNICAL = (
     "borrado_solicitado_por",
 )
 CATALOG_INTERNAL_ONLY = ("storage_id",)
+
+# Campos (esquema) de un catalogo. VIEWER recibe solo lo necesario para DIBUJAR la tabla de registros (columna, etiqueta, orden y tipo, que necesitan los filtros y las celdas);
+# la configuracion de los campos (obligatoriedad, identificador del catalogo...) es de quien captura o administra.
+FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo")
+FIELD_FULL = FIELD_VIEWER + ("catalogo_id", "obligatorio")
 
 
 def can_view_infrastructure_metadata(user: dict, organization_id: str | None) -> bool:
@@ -80,3 +86,16 @@ def serialize_organizations(user: dict, organizations: list[dict]) -> list[dict]
 
 def serialize_catalogs(user: dict, catalogs: list[dict]) -> list[dict]:
     return [serialize_catalog(user, catalog) for catalog in catalogs]
+
+
+def serialize_fields(user: dict, organization_id: str | None, fields: list[dict]) -> list[dict]:
+    """VIEWER: esquema funcional minimo. EDITOR, ADMIN y SUPER_ADMIN: esquema completo (lo necesitan los formularios). Sin rol en esa organizacion: nada."""
+
+    role = role_for(user, organization_id) if organization_id else None
+
+    if role is None:
+        return []
+
+    allowed = FIELD_VIEWER if role == Role.VIEWER.value else FIELD_FULL
+
+    return [_pick(field, allowed) for field in fields]

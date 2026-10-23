@@ -479,11 +479,14 @@ class PrecisionRules(ImportBase):
     def test_entero_grande_no_pierde_precision(self):
         # 9007199254740993 = 2**53 + 1 no cabe exacto en un float: el parseo exacto no pasa por float (parse_exact_int no aplica limites).
         self.assertEqual(parse_exact_int("9007199254740993"), 9007199254740993)
-        # Con el limite de 15 digitos, el valor mas grande permitido es exacto incluso como float, y el de 16 digitos se rechaza (no se trunca).
-        self.assertEqual(parse_value_strict("999999999999999", "INT64")[0], 999999999999999)
+        # Con el limite de 12 digitos, el valor mas grande permitido es exacto incluso como float, y el de 13 digitos se rechaza (no se trunca).
+        self.assertEqual(parse_value_strict("999999999999", "INT64")[0], 999999999999)
+        with self.assertRaises(ValueError) as caught:
+            parse_value_strict("1000000000000", "INT64")
+        self.assertEqual(str(caught.exception), "máximo 12 dígitos")
         with self.assertRaises(ValueError) as caught:
             parse_value_strict("9007199254740993", "INT64")
-        self.assertEqual(str(caught.exception), "máximo 15 dígitos")
+        self.assertEqual(str(caught.exception), "máximo 12 dígitos")
 
     def test_fecha_y_hora_de_excel_conserva_la_hora(self):
         text = cell_to_text(datetime.datetime(2026, 1, 31, 14, 30, 5))

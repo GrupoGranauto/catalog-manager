@@ -1,4 +1,4 @@
-// Limites de entrada de los campos de un catalogo (docs/validacion-campos.md): STRING 120 caracteres, INT64 y NUMERIC 15 digitos.
+// Limites de entrada de los campos de un catalogo (docs/validacion-campos.md): STRING 60 caracteres, INT64 y NUMERIC 12 digitos.
 //
 // Este modulo REPITE en el navegador la regla del backend (app/services/field_limits.py) para avisar antes de enviar; la fuente de verdad es el backend, que rechaza igual una
 // peticion directa. Misma definicion y mismos casos de prueba:
@@ -8,8 +8,8 @@
 //
 // Modulo puro (sin React) para probarlo con `npm test`.
 
-export const STRING_MAX_LENGTH = 120;
-export const NUMERIC_MAX_DIGITS = 15;
+export const STRING_MAX_LENGTH = 60;
+export const NUMERIC_MAX_DIGITS = 12;
 
 export type LimitKind = "length" | "digits";
 

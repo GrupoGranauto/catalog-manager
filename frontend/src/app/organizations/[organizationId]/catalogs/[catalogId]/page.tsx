@@ -124,13 +124,16 @@ export default async function CatalogPage({
                 />
               )}
 
-              <Link
-                href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
-                className={btnSecondary}
-              >
-                <Columns3 className="h-4 w-4" aria-hidden="true" />
-                Campos
-              </Link>
+              {/* Campos es configuración del catálogo: VIEWER solo ve y descarga los datos. */}
+              <Can organizationId={organizationId} capability="VIEW_FIELD_CONFIGURATION">
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
+                  className={btnSecondary}
+                >
+                  <Columns3 className="h-4 w-4" aria-hidden="true" />
+                  Campos
+                </Link>
+              </Can>
 
               {/* VIEWER es solo lectura: importar y crear registros se dibujan solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
               {!tableMissing && (
@@ -167,15 +170,8 @@ export default async function CatalogPage({
               title="El catálogo todavía no está inicializado."
               description={
                 <>
-                  Este catálogo aún no está listo para guardar registros. Revisa su
-                  estructura en{" "}
-                  <Link
-                    href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
-                    className="font-semibold text-primary underline-offset-2 hover:underline"
-                  >
-                    Campos
-                  </Link>
-                  . Un administrador puede inicializarlo.
+                  Este catálogo aún no está listo para guardar registros. Un
+                  administrador puede inicializarlo.
                 </>
               }
               action={

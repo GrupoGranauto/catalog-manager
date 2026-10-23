@@ -21,7 +21,7 @@ import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
-import { canImportRecords, canManageCatalog, effectiveRole } from "@/lib/uiPermissions";
+import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
   label: string;
@@ -143,12 +143,17 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             section === "new" ||
             section === "records",
         },
-        {
-          label: "Campos",
-          href: `${catalogBase}/fields`,
-          icon: Columns3,
-          active: section === "fields",
-        },
+        // Campos es configuración del catálogo: VIEWER (solo lectura y descarga) no lo ve.
+        ...(canViewFieldConfiguration(effectiveRole(appUser, orgId))
+          ? [
+              {
+                label: "Campos",
+                href: `${catalogBase}/fields`,
+                icon: Columns3,
+                active: section === "fields",
+              },
+            ]
+          : []),
         // Importar modifica registros: VIEWER (solo lectura) no lo ve.
         ...(canImportRecords(effectiveRole(appUser, orgId))
           ? [

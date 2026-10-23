@@ -1,4 +1,4 @@
-import { Columns3, Pencil, Plus } from "lucide-react";
+import { Columns3, Pencil, Plus, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 import Can from "@/components/Can";
@@ -11,7 +11,8 @@ import EmptyState from "@/components/ui/EmptyState";
 import FieldTypeBadge from "@/components/ui/FieldTypeBadge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
-import { btnPrimary } from "@/components/ui/buttons";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { isRedirectError } from "@/services/api";
 import {
   tableClass,
   tbodyClass,
@@ -36,10 +37,44 @@ export default async function CatalogFieldsPage({
 }: CatalogFieldsPageProps) {
   const { organizationId, catalogId } = await params;
 
-  const [schema, tableStatus] = await Promise.all([
-    getCatalogSchema(catalogId),
-    getTableStatus(catalogId),
-  ]);
+  let schema: Awaited<ReturnType<typeof getCatalogSchema>>;
+  let tableStatus: Awaited<ReturnType<typeof getTableStatus>>;
+
+  try {
+    [schema, tableStatus] = await Promise.all([
+      getCatalogSchema(catalogId),
+      getTableStatus(catalogId),
+    ]);
+  } catch (error) {
+    if (isRedirectError(error)) {
+      throw error;
+    }
+
+    // El backend es la autoridad: para VIEWER (solo ver y descargar) el estado de la tabla es un 403. Se muestra una pantalla funcional, no un error técnico.
+    if (error instanceof Error && /Error API: 403/.test(error.message)) {
+      return (
+        <PageContainer narrow>
+          <Card padded={false}>
+            <EmptyState
+              icon={ShieldAlert}
+              title="No tienes acceso a esta sección."
+              description="Tu rol permite consultar y descargar los registros del catálogo, pero no su configuración."
+              action={
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/${catalogId}`}
+                  className={btnSecondary}
+                >
+                  Volver al catálogo
+                </Link>
+              }
+            />
+          </Card>
+        </PageContainer>
+      );
+    }
+
+    throw error;
+  }
 
   const fields = schema.fields
     .filter((field) => field.activo)
