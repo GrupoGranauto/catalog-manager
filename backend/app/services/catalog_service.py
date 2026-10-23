@@ -24,6 +24,7 @@ from app.services.bq_policy import (
 )
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.record_filters import build_condition, key_expression, where_clause
+from app.services.field_limits import validate_field_value
 from app.services.record_filters import column as column_sql
 from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
 from app.utils.sql_identifiers import (
@@ -980,6 +981,11 @@ class CatalogService:
                         detail=f"Campo obligatorio vacio: {field_name}",
                     )
 
+        # Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 15 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
+        for field in fields:
+            if field["nombre_campo"] in data:
+                validate_field_value(field, data[field["nombre_campo"]])
+
         registro_id = str(uuid.uuid4())
 
         columns = [
@@ -1094,7 +1100,8 @@ class CatalogService:
         catalog_id: str,
         registro_id: str,
         data: dict,
-        user: str = "sistema"
+        user: str = "sistema",
+        current_record: dict | None = None,
     ):
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
@@ -1128,6 +1135,13 @@ class CatalogService:
                     status_code=400,
                     detail=f"Campo no permitido: {key}",
                 )
+
+        # Limites de entrada: solo sobre lo que se modifica. Un valor existente que se reenvia sin cambios (dato anterior al limite) no obliga a corregirlo.
+        for key, value in data.items():
+            if current_record is not None and key in current_record and str(current_record.get(key)) == str(value):
+                continue
+
+            validate_field_value(allowed_fields[key], value)
 
         set_clauses = []
 

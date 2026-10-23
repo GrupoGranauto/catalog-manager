@@ -733,6 +733,7 @@ def update_catalog_record(
         catalog_id=catalog_id,
         registro_id=registro_id,
         data=data,
+        current_record=current_record,
     )
 
     # A-16: UN evento por actualizacion con los NOMBRES de los campos cambiados; no se guardan ni los valores

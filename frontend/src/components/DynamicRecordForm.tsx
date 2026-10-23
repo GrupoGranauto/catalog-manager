@@ -8,6 +8,12 @@ import SectionCard from "@/components/ui/SectionCard";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import {
+  fieldInputError,
+  needsValidation,
+  parseNumericInput,
+  stringCounter,
+} from "@/lib/fieldLimits";
 import type { CatalogField } from "@/services/catalogSchema";
 
 interface DynamicRecordFormProps {
@@ -25,6 +31,20 @@ interface DynamicRecordFormProps {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+// Tipos con limite de entrada (docs/validacion-campos.md): sus valores se controlan para validar al escribir, pegar o autocompletar.
+const LIMITED_TYPES = ["STRING", "INT64", "NUMERIC"];
+
+function initialText(
+  fieldType: string,
+  value: unknown
+): string {
+  if (fieldType === "BOOL") {
+    return value === true ? "true" : value === false ? "false" : "";
+  }
+
+  return value !== null && value !== undefined ? String(value) : "";
+}
+
 export default function DynamicRecordForm({
   organizationId,
   catalogId,
@@ -37,6 +57,35 @@ export default function DynamicRecordForm({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      fields
+        .filter((field) =>
+          LIMITED_TYPES.includes(field.tipo.toUpperCase())
+        )
+        .map((field) => [
+          field.nombre_campo,
+          initialText(field.tipo.toUpperCase(), initialData[field.nombre_campo]),
+        ])
+    )
+  );
+
+  // Error de cada campo con su texto ACTUAL (derivado: funciona igual al escribir, pegar o autocompletar). En una edicion, un valor sin cambios
+  // (p. ej. un dato anterior al limite) no se valida.
+  function errorOf(field: CatalogField, text: string): string | null {
+    const type = field.tipo.toUpperCase();
+
+    if (!LIMITED_TYPES.includes(type)) {
+      return null;
+    }
+
+    if (!needsValidation(mode, text, initialText(type, initialData[field.nombre_campo]))) {
+      return null;
+    }
+
+    return fieldInputError(field.etiqueta || field.nombre_campo, type, text);
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -56,6 +105,9 @@ export default function DynamicRecordForm({
         fieldName: string;
         file: File;
       }[] = [];
+
+      // Se valida otra vez al enviar (cubre el autocompletado y cualquier cambio que no disparara el evento).
+      const problems: string[] = [];
 
       for (const field of fields) {
         const fieldName = field.nombre_campo;
@@ -83,34 +135,54 @@ export default function DynamicRecordForm({
           continue;
         }
 
-        if (value === null || value === "") {
+        const text = value === null ? "" : value.toString();
+
+        // En edición solo se envía lo que cambió: lo demás no se revalida (dato anterior al límite) ni se reconvierte (sin pérdida de precisión).
+        if (
+          mode === "edit" &&
+          text === initialText(fieldType, initialData[fieldName])
+        ) {
+          continue;
+        }
+
+        if (text === "") {
           payload[fieldName] = null;
+          continue;
+        }
+
+        const problem = errorOf(field, text);
+
+        if (problem) {
+          problems.push(problem);
           continue;
         }
 
         switch (fieldType) {
           case "INT64":
-            payload[fieldName] =
-              Number.parseInt(
-                value.toString(),
-                10
-              );
-            break;
+          case "NUMERIC": {
+            const parsed = parseNumericInput(fieldType, text);
 
-          case "NUMERIC":
-            payload[fieldName] =
-              Number(value.toString());
+            if (!parsed.ok) {
+              problems.push(parsed.message);
+            } else {
+              payload[fieldName] = parsed.value;
+            }
+
             break;
+          }
 
           case "BOOL":
-            payload[fieldName] =
-              value.toString() === "true";
+            payload[fieldName] = text === "true";
             break;
 
           default:
-            payload[fieldName] =
-              value.toString();
+            payload[fieldName] = text;
         }
+      }
+
+      if (problems.length > 0) {
+        setError(problems[0]);
+        return;
       }
 
       let finalRegistroId = registroId;
@@ -151,25 +223,28 @@ export default function DynamicRecordForm({
           );
         }
 
-        const updateResponse = await authFetch(
-          `${API_URL}/catalogs/${catalogId}/records/${registroId}`,
-          {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-          }
-        );
-
-        if (!updateResponse.ok) {
-          const errorData =
-            await updateResponse.json();
-
-          throw new Error(
-            errorData.detail ||
-            "No se pudo actualizar el registro"
+        // Sin cambios en los datos no hay PUT (el backend exige al menos un campo); una imagen nueva se sube igual.
+        if (Object.keys(payload).length > 0) {
+          const updateResponse = await authFetch(
+            `${API_URL}/catalogs/${catalogId}/records/${registroId}`,
+            {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(payload),
+            }
           );
+
+          if (!updateResponse.ok) {
+            const errorData =
+              await updateResponse.json();
+
+            throw new Error(
+              errorData.detail ||
+              "No se pudo actualizar el registro"
+            );
+          }
         }
       }
 
@@ -238,6 +313,11 @@ export default function DynamicRecordForm({
     (field) => field.tipo.toUpperCase() !== "IMAGEN"
   );
 
+  const hasFieldErrors = dataFields.some(
+    (field) =>
+      errorOf(field, values[field.nombre_campo] ?? "") !== null
+  );
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <div
@@ -259,12 +339,22 @@ export default function DynamicRecordForm({
               const initialValue =
                 initialData[fieldName];
 
+              const limited = LIMITED_TYPES.includes(fieldType);
+              const text = values[fieldName] ?? "";
+              const fieldError = limited ? errorOf(field, text) : null;
+
               return (
                 <FormField
                   key={field.campo_id}
                   label={field.etiqueta}
                   htmlFor={fieldName}
                   required={field.obligatorio}
+                  error={fieldError}
+                  hint={
+                    fieldType === "STRING" && text.length > 0
+                      ? stringCounter(text)
+                      : undefined
+                  }
                 >
                   {fieldType === "BOOL" ? (
                     <select
@@ -293,6 +383,33 @@ export default function DynamicRecordForm({
                       </option>
                     </select>
 
+                  ) : limited ? (
+                    // Controlado: el límite se evalúa sobre el VALOR (escribir, pegar, autocompletar), nunca sobre teclas. Sin el atributo nativo de longitud
+                    // máxima: el navegador truncaría en silencio un texto pegado; aquí se muestra el error y no se envía.
+                    <input
+                      id={fieldName}
+                      name={fieldName}
+                      type={getInputType(
+                        field.tipo
+                      )}
+                      required={field.obligatorio}
+                      value={text}
+                      onChange={(event) => {
+                        const next = event.target.value;
+
+                        setValues((current) => ({
+                          ...current,
+                          [fieldName]: next,
+                        }));
+                      }}
+                      step={
+                        fieldType === "NUMERIC"
+                          ? "any"
+                          : undefined
+                      }
+                      aria-invalid={fieldError !== null}
+                      className={inputClass}
+                    />
                   ) : (
                     <input
                       id={fieldName}
@@ -306,11 +423,6 @@ export default function DynamicRecordForm({
                           initialValue !== undefined
                           ? String(initialValue)
                           : ""
-                      }
-                      step={
-                        fieldType === "NUMERIC"
-                          ? "any"
-                          : undefined
                       }
                       className={inputClass}
                     />
@@ -389,7 +501,7 @@ export default function DynamicRecordForm({
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || hasFieldErrors}
           className={btnPrimary}
         >
           {saving

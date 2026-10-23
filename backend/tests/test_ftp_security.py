@@ -441,7 +441,7 @@ class ApiBase(FtpTestCase):
                 self.bq_queries.append(sql)
                 raise AssertionError("no debe escribirse en BigQuery")
 
-        def update_record(catalog_id, registro_id, data, user="sistema"):
+        def update_record(catalog_id, registro_id, data, user="sistema", current_record=None):
             self.updated.append(data)
             return {"status": "ok"}
 

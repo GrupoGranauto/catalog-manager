@@ -92,6 +92,9 @@ def cell_to_text(value) -> str | None:
 
 MSG_CHUNK_FAILED = "no se pudo guardar"
 
+# Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 15 digitos): las mismas reglas y la misma funcion que el alta y la edicion manuales.
+from app.services.field_limits import measure as exceeded_limit, limit_reason as limit_reason_text
+
 
 def chunk_error_message(error: Exception) -> str:
     """Texto que ve el usuario cuando falla el guardado de un lote de filas (A-10).
@@ -306,6 +309,11 @@ def parse_value_strict(text: str, field_type: str):
     field_type = field_type.upper()
 
     if field_type == "STRING":
+        exceeded = exceeded_limit("STRING", text)
+
+        if exceeded:
+            raise ValueError(limit_reason_text(exceeded[0]))
+
         return text, "STRING"
 
     if field_type == "IMAGEN":
@@ -324,13 +332,25 @@ def parse_value_strict(text: str, field_type: str):
         if exact is None:
             raise ValueError(f"'{text}' no es un entero")
 
+        exceeded = exceeded_limit("INT64", exact)
+
+        if exceeded:
+            raise ValueError(limit_reason_text(exceeded[0]))
+
         return exact, "INT64"
 
     if field_type == "NUMERIC":
         try:
-            return decimal.Decimal(text), "NUMERIC"
+            number = decimal.Decimal(text)
         except decimal.InvalidOperation:
             raise ValueError(f"'{text}' no es un numero")
+
+        exceeded = exceeded_limit("NUMERIC", number)
+
+        if exceeded:
+            raise ValueError(limit_reason_text(exceeded[0]))
+
+        return number, "NUMERIC"
 
     if field_type == "BOOL":
         upper = text.strip().upper()
@@ -988,6 +1008,8 @@ class CatalogImportService:
 
         # Filtrar filas vacias antes de armar los lotes.
         valid_rows = []
+        errors = []
+        skipped = 0
 
         for row_index, row in enumerate(data_rows, start=2):
             values = [cell_to_text(v) for v in row]
@@ -1000,10 +1022,23 @@ class CatalogImportService:
             if all(v is None for v in values):
                 continue
 
+            # Limites de entrada: una fila que los excede se omite y se informa fila por fila (como en la importacion a un catalogo existente); nunca se trunca.
+            row_errors = []
+
+            for name, column_type, raw_value in zip(field_names, column_types, values):
+                exceeded = exceeded_limit(column_type, raw_value)
+
+                if exceeded:
+                    row_errors.append(f"{name}: {limit_reason_text(exceeded[0])}")
+
+            if row_errors:
+                skipped += 1
+                errors.append(f"Fila {row_index}: " + "; ".join(row_errors))
+                continue
+
             valid_rows.append((row_index, values))
 
         inserted = 0
-        errors = []
 
         CHUNK_SIZE = 200
 
@@ -1076,6 +1111,7 @@ class CatalogImportService:
             "catalogo_id": catalog_id,
             "campos_creados": created_fields,
             "registros_insertados": inserted,
+            "filas_omitidas": skipped,
             "errores": errors,
             "table": table_result,
         }
