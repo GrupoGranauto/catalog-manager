@@ -41,6 +41,15 @@ from app.utils.sql_identifiers import (
 # A-06: Catalog Manager solo opera sobre tablas que el mismo creo. La prueba de
 # propiedad son dos etiquetas de la tabla en BigQuery (la fila de `catalogos` no
 # basta: un ADMIN podria apuntarla a una tabla ajena).
+# Columnas que Catalog Manager agrega a toda tabla de catalogo, ademas de registro_id y los campos (ver create_physical_table).
+INTERNAL_COLUMNS = ("fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por")
+
+# Nombres con los que BigQuery informa el tipo de una columna (estandar y heredado) -> el tipo SQL que usa esta aplicacion.
+_BQ_TYPE_ALIASES = {"INTEGER": "INT64", "BOOLEAN": "BOOL", "FLOAT": "FLOAT64", "BIGNUMERIC": "BIGNUMERIC"}
+
+MSG_TYPE_LOCKED = "El tipo de dato no puede modificarse después de crear la tabla física."
+MSG_TYPE_CLASH = "La tabla física ya tiene una columna con ese nombre y otro tipo de dato. Usa el mismo tipo de la columna o elige otro nombre."
+
 MANAGED_BY_LABEL = "managed_by"
 MANAGED_BY_VALUE = "catalog-manager"
 CATALOG_ID_LABEL = "catalogo_id"
@@ -455,6 +464,85 @@ class CatalogService:
             raise UnmanagedTableError()
 
         return True
+
+    def table_sync_status(self, catalog_id: str) -> dict:
+        """Estado REAL de la tabla fisica frente a la definicion actual de campos (siempre consulta BigQuery; sin cache).
+
+        - exists:          la tabla existe y es de este catalogo (si existe sin ser suya: 409, como en table_exists)
+        - missing_columns: columnas de la definicion actual (campos activos + columnas internas) que la tabla fisica aun no tiene.
+                           Es exactamente lo que `create_physical_table` agrega con ALTER (solo agrega columnas), asi que
+                           "Actualizar tabla" lo resuelve.
+        - type_mismatches: campos cuya columna fisica existe con OTRO tipo que el de la definicion (`expected` = tipo SQL de la
+                           definicion, `actual` = tipo en BigQuery). "Actualizar tabla" NO puede resolverlo (solo agrega columnas);
+                           se corrige devolviendo el campo a un tipo compatible con la columna (ver update_catalog_field).
+        - physical_fields: campos activos que ya tienen columna fisica: su tipo ya no se puede cambiar.
+        - pending:         hay algo por resolver: la tabla no existe y hay campos configurados, faltan columnas o hay tipos que no
+                           coinciden. Un catalogo sin campos y sin tabla NO esta pendiente (no hay nada que crear).
+        - synchronized:    la tabla existe, no le falta ninguna columna y los tipos coinciden.
+
+        Etiqueta, orden y obligatoriedad son metadata LOGICA: no forman parte de la estructura fisica (las columnas se crean
+        siempre nullable; la obligatoriedad se valida en la aplicacion), asi que cambiarlas no deja la tabla pendiente.
+        Funciona para catalogos activos e inactivos."""
+
+        catalog = self.get_catalog_any_status(catalog_id)
+
+        if not catalog:
+            raise HTTPException(status_code=404, detail="Catalogo no encontrado")
+
+        fields = self.get_catalog_fields(catalog_id)
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None:
+            return {
+                "exists": False,
+                "synchronized": False,
+                "pending": bool(fields),
+                "missing_columns": [],
+                "type_mismatches": [],
+                "physical_fields": [],
+            }
+
+        if not self._is_managed(bq_table, catalog):
+            raise UnmanagedTableError()
+
+        physical = self._physical_types(bq_table)
+        expected = ["registro_id", *[field["nombre_campo"] for field in fields], *INTERNAL_COLUMNS]
+        missing = [name for name in expected if name.upper() not in physical]
+
+        mismatches = []
+        physical_fields = []
+
+        for field in fields:
+            actual = physical.get(field["nombre_campo"].upper())
+
+            if actual is None:
+                continue
+
+            physical_fields.append(field["nombre_campo"])
+            wanted = sql_type(field["tipo"])
+
+            if actual != wanted:
+                mismatches.append({"field": field["nombre_campo"], "expected": wanted, "actual": actual})
+
+        pending = bool(missing or mismatches)
+
+        return {
+            "exists": True,
+            "synchronized": not pending,
+            "pending": pending,
+            "missing_columns": missing,
+            "type_mismatches": mismatches,
+            "physical_fields": physical_fields,
+        }
+
+    @staticmethod
+    def _physical_types(bq_table) -> dict[str, str]:
+        """{NOMBRE_EN_MAYUSCULAS: tipo SQL normalizado} de las columnas fisicas."""
+
+        return {
+            schema_field.name.upper(): _BQ_TYPE_ALIASES.get(str(schema_field.field_type).upper(), str(schema_field.field_type).upper())
+            for schema_field in bq_table.schema
+        }
 
     @invalidates_metadata
     def create_physical_table(self, catalog_id: str):
@@ -1609,6 +1697,7 @@ class CatalogService:
                 obligatorio=False,
                 orden=next_orden,
                 user=user,
+                check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
             )
 
             campo_nombre_imagen_creado = True
@@ -1670,8 +1759,10 @@ class CatalogService:
         obligatorio: bool,
         orden: int,
         user: str = "sistema",
+        # False solo en catalogos recien creados (alta e importacion): sin tabla fisica no hay columna con la que chocar y se evita una consulta a BigQuery por campo.
+        check_physical: bool = True,
     ):
-        self.get_catalog(catalog_id)
+        catalog = self.get_catalog(catalog_id)
 
         field_type = tipo.upper()
 
@@ -1698,6 +1789,9 @@ class CatalogService:
                     status_code=409,
                     detail=f"Ya existe un campo con el orden {orden} en este catalogo",
                 )
+
+        if check_physical:
+            self._assert_no_type_clash(catalog, field_name, field_type)
 
         campo_id = str(uuid.uuid4())
 
@@ -1791,7 +1885,7 @@ class CatalogService:
         obligatorio: bool,
         orden: int,
     ):
-        self.get_catalog(catalog_id)
+        catalog = self.get_catalog(catalog_id)
 
         field_type = tipo.upper()
 
@@ -1812,6 +1906,13 @@ class CatalogService:
                     status_code=409,
                     detail=f"Ya existe un campo con el orden {orden} en este catalogo",
                 )
+
+        # Una vez que el campo tiene columna fisica su tipo no se puede cambiar (la aplicacion solo agrega columnas, no altera tipos): evita metadata != BigQuery.
+        # Unica excepcion: un campo que YA quedo con otro tipo que su columna (datos anteriores) puede volver a un tipo compatible con ella.
+        current = next((item for item in existing_fields if item["campo_id"] == campo_id), None)
+
+        if current is not None and field_type != str(current["tipo"]).upper():
+            self._assert_type_change_allowed(catalog, current, field_type)
 
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
@@ -1878,6 +1979,40 @@ class CatalogService:
             "message": "Campo actualizado correctamente",
             "campo_id": campo_id,
         }
+
+    def _assert_type_change_allowed(self, catalog: dict, current: dict, new_type: str) -> None:
+        """409 si el campo ya tiene columna fisica y el cambio de tipo no es una reparacion hacia el tipo de esa columna. Consulta BigQuery (sin cache)."""
+
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None:
+            return                                    # sin tabla fisica el tipo sigue siendo editable
+
+        if not self._is_managed(bq_table, catalog):
+            raise UnmanagedTableError()
+
+        actual = self._physical_types(bq_table).get(str(current["nombre_campo"]).upper())
+
+        if actual is None:
+            return                                    # el campo aun no tiene columna fisica
+
+        stored_matches_column = sql_type(current["tipo"]) == actual
+
+        if stored_matches_column or sql_type(new_type) != actual:
+            raise HTTPException(status_code=409, detail=MSG_TYPE_LOCKED)
+
+    def _assert_no_type_clash(self, catalog: dict, field_name: str, field_type: str) -> None:
+        """Un campo NUEVO (p. ej. recreado tras desactivar otro con el mismo nombre) no puede tener otro tipo que una columna fisica ya existente con ese nombre."""
+
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None or not self._is_managed(bq_table, catalog):
+            return
+
+        actual = self._physical_types(bq_table).get(field_name.upper())
+
+        if actual is not None and actual != sql_type(field_type):
+            raise HTTPException(status_code=409, detail=MSG_TYPE_CLASH)
 
     @invalidates_metadata
     def deactivate_catalog_field(

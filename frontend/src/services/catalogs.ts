@@ -1,4 +1,5 @@
 import { apiGet } from "./api";
+import type { TableSyncStatus } from "@/lib/tableSync";
 import type { CatalogsResponse } from "@/types/catalog";
 
 export async function getCatalogs(
@@ -12,8 +13,8 @@ export async function getCatalogs(
 
 export async function getTableStatus(
   catalogId: string
-): Promise<{ exists: boolean }> {
-  return apiGet<{ exists: boolean }>(
+): Promise<TableSyncStatus> {
+  return apiGet<TableSyncStatus>(
     `/catalogs/${encodeURIComponent(catalogId)}/table-status`
   );
 }

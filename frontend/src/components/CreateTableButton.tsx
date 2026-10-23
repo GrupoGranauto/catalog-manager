@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 
 interface CreateTableButtonProps {
   catalogId: string;
@@ -56,6 +57,7 @@ export default function CreateTableButton({
       );
 
       router.refresh();
+      window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la pantalla Campos vuelve a leer el estado real de la tabla
 
     } catch (err) {
       setError(

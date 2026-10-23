@@ -291,6 +291,7 @@ class CreateField(Base):
         self.assertEqual(self.bq.statements, [])
 
     def test_nombre_valido_inserta_el_nombre_como_parametro(self):
+        self.bq.get_table = lambda ref: (_ for _ in ()).throw(mod.NotFound(ref))        # el catalogo aun no tiene tabla fisica
         self.create("NuevoCampo")
         self.assertEqual(len(self.bq.statements), 1)
         sql = self.bq.statements[0]

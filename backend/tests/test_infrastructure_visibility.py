@@ -92,6 +92,9 @@ class FakeCatalogs:
         return [{"campo_id": "f1", "catalogo_id": catalog_id, "nombre_campo": "NOMBRE", "etiqueta": "Nombre", "tipo": "STRING", "obligatorio": True,
                  "orden": 1, "activo": True}]
 
+    def table_sync_status(self, catalog_id):
+        return {"exists": True, "synchronized": True, "pending": False, "missing_columns": [], "type_mismatches": [], "physical_fields": []}
+
     def table_exists(self, catalog_id):
         return True
 
@@ -237,18 +240,27 @@ class ViewerAndEditorPayloads(HttpCase):
 
     def test_ningun_endpoint_expone_infraestructura_a_viewer_ni_editor(self):
         for actor in (VIEWER, EDITOR):
-            for path in self.ENDPOINTS + (["/catalogs/c1/table-status"] if actor is EDITOR else []):
+            for path in self.ENDPOINTS:
                 with self.subTest(actor=actor["usuario_id"], path=path):
                     status, text, payload = self.get(path, actor)
 
                     self.assertEqual(status, 200)
                     self.assertClean(text, payload, f"{actor['usuario_id']} {path}")
 
-    def test_viewer_no_puede_consultar_el_estado_de_la_tabla_fisica(self):
-        status, text, _ = self.get("/catalogs/c1/table-status", VIEWER)
+    def test_ni_viewer_ni_editor_pueden_consultar_el_estado_de_la_tabla_fisica(self):
+        for actor in (VIEWER, EDITOR):
+            status, text, _ = self.get("/catalogs/c1/table-status", actor)
 
-        self.assertEqual(status, 403)
-        self.assertNotIn("exists", text)
+            self.assertEqual(status, 403, actor["usuario_id"])
+            self.assertNotIn("exists", text)
+            self.assertNotIn("missing_columns", text)
+
+    def test_admin_y_super_admin_consultan_el_estado_de_la_tabla_fisica(self):
+        for actor in (ADMIN_A, SUPER):
+            status, _, payload = self.get("/catalogs/c1/table-status", actor)
+
+            self.assertEqual(status, 200)
+            self.assertEqual(set(payload), {"exists", "synchronized", "pending", "missing_columns", "type_mismatches", "physical_fields"})
 
     def test_organizaciones_solo_trae_los_campos_funcionales(self):
         for actor in (VIEWER, EDITOR):
@@ -281,7 +293,9 @@ class ViewerAndEditorPayloads(HttpCase):
     def test_el_esquema_del_editor_conserva_lo_que_los_formularios_necesitan(self):
         _, _, payload = self.get("/catalogs/c1/schema", EDITOR)
 
-        self.assertEqual(set(payload["fields"][0]), {"campo_id", "catalogo_id", "nombre_campo", "etiqueta", "tipo", "obligatorio", "orden", "activo"})
+        # Esquema funcional + `obligatorio` (formularios de captura); nada de la configuracion completa de campos (catalogo_id...).
+        self.assertEqual(set(payload["fields"][0]), {"campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo", "obligatorio"})
+        self.assertNotIn("catalogo_id", payload["fields"][0])
         self.assertEqual(payload["catalog"]["campo_nombre_imagen"], "NOMBRE")          # el formulario y la importacion lo necesitan
         self.assertNotIn("permite_imagenes", payload["catalog"])
 
@@ -293,6 +307,7 @@ class ViewerAndEditorPayloads(HttpCase):
             self.assertEqual((orgs["data"][0]["codigo"], orgs["data"][0]["activo"]), ("HUERPEL", True))
             self.assertTrue(schema["catalog"]["permite_imagenes"])
             self.assertIn("obligatorio", schema["fields"][0])
+            self.assertIn("catalogo_id", schema["fields"][0])
 
     def test_serialize_fields_sin_rol_no_devuelve_nada(self):
         fields = [{"campo_id": "f", "nombre_campo": "X", "etiqueta": "X", "tipo": "STRING", "obligatorio": True, "orden": 1, "activo": True, "catalogo_id": "c1"}]

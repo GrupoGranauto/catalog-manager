@@ -400,7 +400,7 @@ export default function NewCatalogFieldForm({
 
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => router.push(`/organizations/${organizationId}/catalogs/${catalogId}/fields`)}
           disabled={submitting}
           className={btnSecondary}
         >

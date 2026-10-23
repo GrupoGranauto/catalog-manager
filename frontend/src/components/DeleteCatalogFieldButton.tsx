@@ -7,6 +7,7 @@ import { useState } from "react";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btnIconDanger } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 
 interface DeleteCatalogFieldButtonProps {
   catalogId: string;
@@ -49,6 +50,7 @@ export default function DeleteCatalogFieldButton({
       }
 
       router.refresh();
+    window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la estructura cambio: la pantalla Campos vuelve a leer el estado de la tabla
 
     } catch (err) {
       setError(

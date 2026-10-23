@@ -1,10 +1,15 @@
 import { notFound } from "next/navigation";
 
 import EditCatalogFieldForm from "@/components/EditCatalogFieldForm";
+import FieldsAccessDenied from "@/components/FieldsAccessDenied";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import { typeLockOf } from "@/lib/fieldTypes";
+import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
+import { getTableStatus } from "@/services/catalogs";
+import type { TableSyncStatus } from "@/lib/tableSync";
 
 interface EditCatalogFieldPageProps {
   params: Promise<{
@@ -21,6 +26,23 @@ export default async function EditCatalogFieldPage({
 
   const schema = await getCatalogSchema(catalogId);
 
+  // Administrar campos es de ADMIN y SUPER_ADMIN: VIEWER y EDITOR reciben 403 del backend y aqui una pantalla funcional. El mismo dato dice si el tipo del campo ya esta bloqueado.
+  let status: TableSyncStatus;
+
+  try {
+    status = await getTableStatus(catalogId);
+  } catch (error) {
+    if (isRedirectError(error)) {
+      throw error;
+    }
+
+    if (error instanceof Error && /Error API: 403/.test(error.message)) {
+      return <FieldsAccessDenied organizationId={organizationId} catalogId={catalogId} />;
+    }
+
+    throw error;
+  }
+
   const field = schema.fields.find(
     (item) => item.campo_id === campoId
   );
@@ -28,6 +50,8 @@ export default async function EditCatalogFieldPage({
   if (!field) {
     notFound();
   }
+
+  const typeLock = typeLockOf(field.nombre_campo, status);
 
   return (
     <PageContainer narrow>
@@ -45,6 +69,8 @@ export default async function EditCatalogFieldPage({
         organizationId={organizationId}
         catalogId={catalogId}
         field={field}
+        typeLock={typeLock.lock}
+        physicalType={typeLock.actual}
       />
     </PageContainer>
   );

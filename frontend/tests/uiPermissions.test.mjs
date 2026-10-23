@@ -239,13 +239,26 @@ test("no hay comparaciones de rol dispersas en las pantallas migradas", () => {
 
 // --- ronda de QA: Campos, estado de la organizacion y "Permite imagenes" ---------------------------------------------------------------
 
-test("VIEWER no entra a Campos; EDITOR, ADMIN y SUPER_ADMIN conservan la pantalla", () => {
-  assert.equal(canViewFieldConfiguration(roleOf(user("VIEWER"))), false);
+test("Campos es administracion: VIEWER y EDITOR no entran; ADMIN y SUPER_ADMIN si", () => {
   assert.equal(canViewFieldConfiguration(null), false);
 
-  for (const account of [user("EDITOR"), user("ADMIN"), SUPER]) {
+  for (const account of [user("VIEWER"), user("EDITOR"), user("ADMIN", "orgB")]) {
+    assert.equal(canViewFieldConfiguration(roleOf(account)), false);
+  }
+
+  for (const account of [user("ADMIN"), SUPER]) {
     assert.equal(canViewFieldConfiguration(roleOf(account)), true);
   }
+});
+
+test("EDITOR conserva crear, editar, eliminar e importar registros aunque no vea Campos", () => {
+  const role = roleOf(user("EDITOR"));
+
+  assert.equal(canCreateRecords(role), true);
+  assert.equal(canEditRecords(role), true);
+  assert.equal(canDeleteRecords(role), true);
+  assert.equal(canImportRecords(role), true);
+  assert.equal(canViewFieldConfiguration(role), false);
 });
 
 test("el estado de la organizacion, 'Permite imagenes' y el codigo son metadata administrativa: VIEWER y EDITOR no, ADMIN y SUPER_ADMIN si", () => {

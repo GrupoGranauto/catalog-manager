@@ -227,12 +227,11 @@ def get_catalog_table_status(
     catalog_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    # Estado de la tabla fisica: es configuracion del catalogo (pantalla de Campos), no hace falta para leer registros. VIEWER (solo lectura) recibe 403.
-    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+    # Estado de la tabla fisica frente a la definicion de campos: administracion de campos (pantalla Campos y dialogo de borrado). Solo ADMIN y SUPER_ADMIN;
+    # VIEWER y EDITOR reciben 403 (no lo necesitan para leer ni capturar registros).
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
-    return {
-        "exists": catalog_service.table_exists(catalog_id)
-    }
+    return catalog_service.table_sync_status(catalog_id)
 
 
 @router.put("/{catalog_id}/fields/{campo_id}")

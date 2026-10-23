@@ -45,8 +45,10 @@ CATALOG_INTERNAL_ONLY = ("storage_id",)
 
 # Campos (esquema) de un catalogo. VIEWER recibe solo lo necesario para DIBUJAR la tabla de registros (columna, etiqueta, orden y tipo, que necesitan los filtros y las celdas);
 # la configuracion de los campos (obligatoriedad, identificador del catalogo...) es de quien captura o administra.
+# EDITOR ademas necesita saber que campos son obligatorios para capturar registros; la configuracion completa de campos (catalogo_id, etc.) es de ADMIN/SUPER_ADMIN.
 FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo")
-FIELD_FULL = FIELD_VIEWER + ("catalogo_id", "obligatorio")
+FIELD_EDITOR = FIELD_VIEWER + ("obligatorio",)
+FIELD_FULL = FIELD_EDITOR + ("catalogo_id",)
 
 
 def can_view_infrastructure_metadata(user: dict, organization_id: str | None) -> bool:
@@ -89,13 +91,13 @@ def serialize_catalogs(user: dict, catalogs: list[dict]) -> list[dict]:
 
 
 def serialize_fields(user: dict, organization_id: str | None, fields: list[dict]) -> list[dict]:
-    """VIEWER: esquema funcional minimo. EDITOR, ADMIN y SUPER_ADMIN: esquema completo (lo necesitan los formularios). Sin rol en esa organizacion: nada."""
+    """VIEWER: esquema funcional minimo para dibujar la tabla. EDITOR: ese esquema mas `obligatorio` (formularios de captura). ADMIN y SUPER_ADMIN: completo. Sin rol: nada."""
 
     role = role_for(user, organization_id) if organization_id else None
 
     if role is None:
         return []
 
-    allowed = FIELD_VIEWER if role == Role.VIEWER.value else FIELD_FULL
+    allowed = {Role.VIEWER.value: FIELD_VIEWER, Role.EDITOR.value: FIELD_EDITOR}.get(role, FIELD_FULL)
 
     return [_pick(field, allowed) for field in fields]

@@ -955,6 +955,7 @@ class CatalogImportService:
                 obligatorio=False,
                 orden=next_orden,
                 user=user,
+                check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
             )
 
             existing_names.add(foto_name.upper())
@@ -973,6 +974,7 @@ class CatalogImportService:
                 obligatorio=False,
                 orden=next_orden,
                 user=user,
+                check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
             )
 
             existing_names.add(name.upper())

@@ -80,7 +80,7 @@ ROUTE_SECURITY = {
     ("GET", "/catalogs"): ("READ", "organization_id=orgA", None),
     ("GET", "/catalogs/{catalog_id}"): ("READ", "", None),
     ("GET", "/catalogs/{catalog_id}/schema"): ("READ", "", None),
-    ("GET", "/catalogs/{catalog_id}/table-status"): ("WRITE_RECORDS", "", None),   # configuracion del catalogo: no para VIEWER
+    ("GET", "/catalogs/{catalog_id}/table-status"): ("MANAGE_FIELDS", "", None),   # administracion de campos: solo ADMIN y SUPER_ADMIN
     ("GET", "/catalogs/{catalog_id}/records"): ("READ", "", None),
     ("GET", "/catalogs/{catalog_id}/records/distinct"): ("READ", "field=X", None),
     ("GET", "/catalogs/{catalog_id}/records/{registro_id}"): ("READ", "", None),
@@ -430,7 +430,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 11, "EDITOR": 19, "ADMIN": 31, "SUPER_ADMIN": 44})
+        self.assertEqual(allowed_by_role, {"VIEWER": 11, "EDITOR": 18, "ADMIN": 31, "SUPER_ADMIN": 44})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

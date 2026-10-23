@@ -7,32 +7,35 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import {
+  FIELD_TYPES,
+  MSG_TYPE_LOCKED,
+  MSG_TYPE_REPAIR,
+  typeToSend,
+  typesCompatibleWith,
+  type TypeLock,
+} from "@/lib/fieldTypes";
 import type { CatalogField } from "@/services/catalogSchema";
 
 interface EditCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
   field: CatalogField;
+  // Estado del tipo segun la tabla fisica (lo calcula la pagina con table-status): free = sin columna aun; locked = ya tiene columna, solo lectura;
+  // repair = la columna existe con otro tipo, solo se puede volver a uno compatible con ella (`physicalType`).
+  typeLock?: TypeLock;
+  physicalType?: string | null;
 }
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-const FIELD_TYPES = [
-  "STRING",
-  "INT64",
-  "NUMERIC",
-  "BOOL",
-  "DATE",
-  "DATETIME",
-  "TIMESTAMP",
-  "IMAGEN",
-];
-
 export default function EditCatalogFieldForm({
   organizationId,
   catalogId,
   field,
+  typeLock = "free",
+  physicalType = null,
 }: EditCatalogFieldFormProps) {
   const router = useRouter();
 
@@ -53,7 +56,8 @@ export default function EditCatalogFieldForm({
 
       const payload = {
         etiqueta: String(formData.get("etiqueta") || ""),
-        tipo: String(formData.get("tipo") || "STRING"),
+        // Con el tipo bloqueado el select va deshabilitado (no viaja en el formulario): se envia el actual. El backend lo exige igual.
+        tipo: typeToSend(typeLock, field.tipo, String(formData.get("tipo") || "")),
         obligatorio: formData.get("obligatorio") === "on",
         orden: Number(formData.get("orden") || field.orden),
       };
@@ -146,17 +150,18 @@ export default function EditCatalogFieldForm({
             label="Tipo"
             htmlFor="tipo"
             required
-            hint="Si la tabla física ya existe, cambiar el tipo aquí no altera la columna ya creada."
+            hint={typeLock === "locked" ? MSG_TYPE_LOCKED : typeLock === "repair" ? MSG_TYPE_REPAIR : "Podrás cambiarlo mientras la tabla física no tenga esta columna."}
             className="sm:col-span-2"
           >
             <select
               id="tipo"
               name="tipo"
               required
+              disabled={typeLock === "locked"}
               defaultValue={field.tipo.toUpperCase()}
               className={inputClass}
             >
-              {FIELD_TYPES.map((type) => (
+              {(typeLock === "repair" && physicalType ? [...typesCompatibleWith(physicalType)] : [...FIELD_TYPES]).map((type) => (
                 <option key={type} value={type}>
                   {type}
                 </option>
@@ -194,7 +199,7 @@ export default function EditCatalogFieldForm({
 
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => router.push(`/organizations/${organizationId}/catalogs/${catalogId}/fields`)}
           disabled={saving}
           className={btnSecondary}
         >

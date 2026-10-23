@@ -84,7 +84,7 @@ ROUTES = [
     ("READ", "GET", "/catalogs?organization_id=orgA", None),
     ("READ", "GET", "/catalogs/c1", None),
     ("READ", "GET", "/catalogs/c1/schema", None),
-    ("WRITE_RECORDS", "GET", "/catalogs/c1/table-status", None),      # configuracion del catalogo: VIEWER (solo lectura) no la consulta
+    ("MANAGE_FIELDS", "GET", "/catalogs/c1/table-status", None),      # administracion de campos: solo ADMIN y SUPER_ADMIN
     ("READ", "GET", "/catalogs/c1/records", None),
     ("READ", "GET", "/catalogs/c1/records/distinct?field=X", None),
     ("READ", "GET", "/catalogs/c1/records/r1", None),

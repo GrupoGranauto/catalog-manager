@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { AlertTriangle, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -13,7 +13,18 @@ import {
   btnSmall,
 } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
+import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
+import {
+  MISSING_TABLE_CONFIRM_LABEL,
+  MISSING_TABLE_DESCRIPTION,
+  MISSING_TABLE_TITLE,
+  TABLE_MISSING_WARNING_BODY,
+  TABLE_MISSING_WARNING_TITLE,
+  buildApprovalBody,
+  isMissingTableConflict,
+  tableExistsFrom,
+} from "@/lib/deletionApproval";
 
 interface DeletionRequestControlsProps {
   catalogId: string;
@@ -41,6 +52,9 @@ export default function DeletionRequestControls({
   const [approveOpen, setApproveOpen] = useState(false);
   const [deleteFromBigQuery, setDeleteFromBigQuery] = useState(false);
   const [typedName, setTypedName] = useState("");
+  // Estado fisico de la tabla (ayuda previa: null = no se pudo saber) y confirmacion de A-28 cuando el backend responde que la tabla falta.
+  const [tableExists, setTableExists] = useState<boolean | null>(null);
+  const [missingTableOpen, setMissingTableOpen] = useState(false);
 
   async function handleRequest() {
     setRequestOpen(false);
@@ -70,17 +84,21 @@ export default function DeletionRequestControls({
   function openApprove() {
     setDeleteFromBigQuery(false);
     setTypedName("");
+    setTableExists(null);
     setApproveOpen(true);
+
+    // Solo informativo: si falla, el dialogo funciona igual y el 409 de A-28 sigue protegiendo.
+    authFetch(`${API_URL}/catalogs/${catalogId}/table-status`)
+      .then(async (response) => (response.ok ? tableExistsFrom(await response.json()) : null))
+      .then(setTableExists)
+      .catch(() => setTableExists(null));
   }
 
-  // Solo se ejecuta si el nombre escrito coincide exactamente (el botón del
-  // diálogo permanece deshabilitado mientras no coincida).
-  async function handleApprove() {
-    if (typedName !== catalogName) {
-      return;
-    }
-
+  // Envia la aprobacion. Con la tabla fisica ausente y sin constancia, el backend responde el 409 de A-28: se pide confirmacion y se reenvia con
+  // `acknowledge_missing_table`. Cualquier otro error se muestra tal cual.
+  async function submitApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
     setApproveOpen(false);
+    setMissingTableOpen(false);
     setBusy(true);
     setError(null);
 
@@ -90,15 +108,20 @@ export default function DeletionRequestControls({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            delete_physical_table: deleteFromBigQuery,
-          }),
+          body: JSON.stringify(buildApprovalBody(deletePhysicalTable, acknowledgeMissingTable)),
         }
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo completar el borrado");
+        const errorData = await response.json().catch(() => null);
+
+        if (!acknowledgeMissingTable && isMissingTableConflict(response.status, errorData)) {
+          setMissingTableOpen(true);
+
+          return;
+        }
+
+        throw new Error(parseApiError(response.status, errorData, "No se pudo completar el borrado").message);
       }
 
       router.refresh();
@@ -108,6 +131,16 @@ export default function DeletionRequestControls({
     } finally {
       setBusy(false);
     }
+  }
+
+  // Solo se ejecuta si el nombre escrito coincide exactamente (el botón del
+  // diálogo permanece deshabilitado mientras no coincida). Si se sabe que la tabla no existe, no se pide borrarla.
+  function handleApprove() {
+    if (typedName !== catalogName) {
+      return;
+    }
+
+    void submitApproval(tableExists === false ? false : deleteFromBigQuery, false);
   }
 
   async function handleReject() {
@@ -213,24 +246,35 @@ export default function DeletionRequestControls({
         onCancel={() => setApproveOpen(false)}
       >
         <div className="space-y-4">
-          <label className="flex items-start gap-2 text-sm text-ink">
-            <input
-              type="checkbox"
-              checked={deleteFromBigQuery}
-              onChange={(event) => setDeleteFromBigQuery(event.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-line accent-danger"
-            />
-            <span>
-              También borrar la tabla física en BigQuery{" "}
-              <span className="text-danger">
-                (irreversible, se pierden los datos)
+          {tableExists === false ? (
+            // La tabla no existe: no hay nada fisico que borrar, asi que no se ofrece la casilla; solo se elimina la metadata.
+            <div role="status" className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                <strong>{TABLE_MISSING_WARNING_TITLE}</strong>{" "}
+                {TABLE_MISSING_WARNING_BODY}
               </span>
-              <span className="block text-xs text-muted">
-                Si no lo marcas, solo se borra el catálogo de la app y la tabla
-                física queda intacta.
+            </div>
+          ) : (
+            <label className="flex items-start gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                checked={deleteFromBigQuery}
+                onChange={(event) => setDeleteFromBigQuery(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line accent-danger"
+              />
+              <span>
+                También borrar la tabla física en BigQuery{" "}
+                <span className="text-danger">
+                  (irreversible, se pierden los datos)
+                </span>
+                <span className="block text-xs text-muted">
+                  Si no lo marcas, solo se borra el catálogo de la app y la tabla
+                  física queda intacta.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
 
           <div>
             <label
@@ -253,6 +297,15 @@ export default function DeletionRequestControls({
           </div>
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={missingTableOpen}
+        title={MISSING_TABLE_TITLE}
+        description={MISSING_TABLE_DESCRIPTION}
+        confirmLabel={MISSING_TABLE_CONFIRM_LABEL}
+        onConfirm={() => void submitApproval(true, true)}
+        onCancel={() => setMissingTableOpen(false)}
+      />
     </div>
   );
 }

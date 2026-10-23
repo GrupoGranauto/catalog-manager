@@ -29,12 +29,12 @@ export const ROLE_CAPABILITIES: Record<Exclude<Role, "SUPER_ADMIN">, readonly Ca
 
 // Capacidades PROPIAS de la interfaz (no son permisos del backend): se resuelven con una capacidad real.
 //   VIEW_ADMIN_METADATA        codigo y estado de la organizacion, "Permite imagenes", carpeta y rutas de imagenes... solo ADMIN y SUPER_ADMIN
-//   VIEW_FIELD_CONFIGURATION   pantalla "Campos" (nombre, tipo y configuracion de cada campo): VIEWER es solo lectura y no entra
+//   VIEW_FIELD_CONFIGURATION   pantalla "Campos" (nombre, tipo y configuracion de cada campo): solo ADMIN y SUPER_ADMIN; VIEWER y EDITOR no entran
 export type UiCapability = Capability | "VIEW_ADMIN_METADATA" | "VIEW_FIELD_CONFIGURATION";
 
 const UI_CAPABILITY_BACKING: Record<"VIEW_ADMIN_METADATA" | "VIEW_FIELD_CONFIGURATION", Capability> = {
   VIEW_ADMIN_METADATA: "MANAGE_CATALOG",
-  VIEW_FIELD_CONFIGURATION: "WRITE_RECORDS",
+  VIEW_FIELD_CONFIGURATION: "MANAGE_FIELDS",
 };
 
 export interface SessionUser {
