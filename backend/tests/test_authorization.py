@@ -30,6 +30,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.routes import catalogs as catalogs_routes
     from app.routes import images as images_routes
     from app.services import access_service as access_mod
+    from app.services import email_domains as domains_mod
     from app.services import auth_service as auth_mod
     from app.services.audit_service import audit_service
     from app.utils import authorization as az
@@ -238,6 +239,10 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(catalogs_routes, "ftp_service", self.service),
             mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
             mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),
+            mock.patch.object(domains_mod.email_domain_service, "list_domains", side_effect=Reached),
+            mock.patch.object(domains_mod.email_domain_service, "create_domain", side_effect=Reached),
+            mock.patch.object(domains_mod.email_domain_service, "update_domain", side_effect=Reached),
+            mock.patch.object(domains_mod.email_domain_service, "disable_domain", side_effect=Reached),
             mock.patch.object(users_service(), "list_organization_roles", side_effect=Reached),
             mock.patch.object(audit_service, "list_events", side_effect=Reached),
         ]

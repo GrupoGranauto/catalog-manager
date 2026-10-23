@@ -132,6 +132,7 @@ class FakeClient:
         self.users = users if users is not None else []
         self.roles = roles if roles is not None else []
         self.grants = grants if grants is not None else []     # catalogos efectivamente autorizados (VIEWER/EDITOR)
+        self.domains = []                                     # dominios de correo ACTIVOS de organizaciones activas (ademas de la lista global)
         self.queries = []   # (tipo, tabla)
         self.writes = []    # (tipo, params)
 
@@ -143,10 +144,14 @@ class FakeClient:
 
         head = sql.strip().upper().split()[0]
         upper = sql.upper()
-        table = "grants" if "USUARIO_CATALOGO`" in upper else "roles" if "USUARIO_ORGANIZACION`" in upper else "usuarios"
+        table = "domains" if "ORGANIZACION_DOMINIOS`" in upper else "grants" if "USUARIO_CATALOGO`" in upper else "roles" if "USUARIO_ORGANIZACION`" in upper else "usuarios"
         self.queries.append((head, table))
 
         if head == "SELECT":
+            if table == "domains":
+                # Dominios de organizacion activos (elegibilidad de login): solo los de la lista `domains` del doble.
+                return FakeJob([{"organizacion_dominio_id": "d1"}] if params.get("domain") in self.domains else [])
+
             if table == "grants":
                 return FakeJob(self.grants)
 
@@ -540,7 +545,7 @@ class SuperAdmin(AuthBase):
         self.client.users = [user_row(email="dueno@gmail.com", usuario_id="sa2")]
 
         self.assertStatus(403, email="dueno@gmail.com")
-        self.assertEqual(self.client.queries, [])
+        self.assertEqual([q for q in self.client.queries if q[1] != "domains"], [], "solo se consulta si el dominio es de una organizacion; nunca al usuario")
 
     def test_super_admin_inactivo_es_403(self):
         self.client.users = [user_row(email=self.ADMIN, usuario_id="sa1", activo=False)]

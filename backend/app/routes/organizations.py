@@ -6,9 +6,10 @@ from app.config import settings
 from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.organization_service import organization_service
+from app.services.email_domains import email_domain_service
 from app.services.visibility import serialize_organizations
 from app.utils.auth import get_current_user, require_super_admin
-from app.utils.authorization import visible_organization_ids
+from app.utils.authorization import Permission, authorize_organization, visible_organization_ids
 from app.utils.cache import metadata_cache
 
 ORGANIZATIONS_CACHE_KEY = ("organizations", "active")
@@ -125,3 +126,54 @@ def update_organization(
     )
 
     return result
+
+# --- Dominios de correo de la organizacion (elegibilidad de login; un dominio NUNCA concede acceso: docs/dominios-organizacion.md) -----------------------------
+@router.get("/{organization_id}/domains")
+def list_organization_domains(
+    organization_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    # SUPER_ADMIN y el ADMIN de ESTA organizacion (solo lectura); VIEWER, EDITOR y el ADMIN de otra organizacion reciben 403.
+    authorize_organization(current_user, organization_id, Permission.MANAGE_CATALOG)
+
+    return email_domain_service.list_domains(current_user, organization_id)
+
+
+@router.post(
+    "/{organization_id}/domains",
+    dependencies=[Depends(require_super_admin)],
+)
+def create_organization_domain(
+    organization_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    return email_domain_service.create_domain(
+        current_user, organization_id, data.get("dominio"), principal=data.get("principal") is True
+    )
+
+
+@router.put(
+    "/{organization_id}/domains/{domain_id}",
+    dependencies=[Depends(require_super_admin)],
+)
+def update_organization_domain(
+    organization_id: str,
+    domain_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    return email_domain_service.update_domain(current_user, organization_id, domain_id, data)
+
+
+@router.delete(
+    "/{organization_id}/domains/{domain_id}",
+    dependencies=[Depends(require_super_admin)],
+)
+def disable_organization_domain(
+    organization_id: str,
+    domain_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    # Baja logica (activo = FALSE): no borra usuarios, roles ni catalogos.
+    return email_domain_service.disable_domain(current_user, organization_id, domain_id)

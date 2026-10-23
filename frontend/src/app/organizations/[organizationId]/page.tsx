@@ -18,6 +18,8 @@ import OrgAvatar from "@/components/ui/OrgAvatar";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import OrganizationDomains from "@/components/OrganizationDomains";
+import { hasTechnicalMetadata } from "@/lib/infrastructureVisibility";
 import { getCatalogs } from "@/services/catalogs";
 import { getOrganizations } from "@/services/organizations";
 import { isRedirectError } from "@/services/api";
@@ -174,6 +176,11 @@ export default async function OrganizationPage({
           </dl>
         )}
       </Card>
+
+      {/* Dominio de correo: solo para quien recibe la metadata administrativa de la organización (la decide el backend; presencia del dato). */}
+      {organization && hasTechnicalMetadata(organization) && (
+        <OrganizationDomains organizationId={organizationId} />
+      )}
 
       <PageHeader
         title={`Catálogos (${response.total})`}

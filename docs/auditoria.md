@@ -64,6 +64,7 @@ correlacionar con los logs del servidor.
 |---|---|---|---|---|---|
 | `POST /users/organizations/{id}/roles` (página antigua; solo ADMIN) | `USER_CREATED` (si la persona no existía) y `ORG_ROLE_GRANTED` / `ORG_ROLE_CHANGED` — ya no `ASSIGN_ROLE`, que queda en el historial | usuario autenticado (SUPER_ADMIN) | org; `usuario_organizacion` | `campo` = correo objetivo **enmascarado**; ver las filas de `/access` | SUCCESS |
 | `DELETE /users/roles/{id}` (página antigua) | `ORG_ROLE_REVOKED` — ya no `REVOKE_ROLE`, que queda en el historial | idem | org; `usuario_organizacion` | `before` = rol revocado | SUCCESS |
+| `POST/PUT/DELETE /organizations/{id}/domains` | `ORG_DOMAIN_CREATED`, `ORG_DOMAIN_UPDATED` (con `anterior`), `ORG_DOMAIN_DISABLED`, `ORG_DOMAIN_ENABLED`, `ORG_DOMAIN_PRIMARY_CHANGED` | SUPER_ADMIN | org; `organizacion_dominio` | `after` = dominio; `principal` | SUCCESS |
 | `POST /access/users` | `USER_CREATED` | ADMIN o SUPER_ADMIN | `usuario` | `campo` = correo **enmascarado**; `dominio_permitido` | SUCCESS |
 | `POST /access/organizations` | `ORG_ROLE_GRANTED` | idem | org; `usuario_organizacion` | `after` = rol; `catalogos`, `cantidad_catalogos` | SUCCESS |
 | `PUT /access/organizations/{id}` | `ORG_ROLE_CHANGED` | idem | org; `usuario_organizacion` | `before`/`after` = rol; `rol_anterior`, `rol_nuevo`, `catalogos`, `ultimo_admin_confirmado` | SUCCESS |

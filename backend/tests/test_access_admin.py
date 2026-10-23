@@ -726,6 +726,10 @@ class CreateUser(AccessCase):
         patcher = mock.patch.object(access_mod.auth_service, "create_pending_user", create)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Elegibilidad del dominio sin red: solo la lista global (los dominios de organizacion se prueban en test_email_domains.py).
+        patcher = mock.patch.object(access_mod, "is_email_domain_allowed", lambda email: email.rpartition("@")[2] in access_mod.settings.allowed_email_domains_list)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_crea_un_usuario_activo_sin_acceso(self):
         result = self.service.create_user(ADMIN_A, "  Nueva@Grupogranauto.MX ")

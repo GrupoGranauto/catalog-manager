@@ -14,6 +14,7 @@ from google.oauth2 import id_token
 from app.config import settings
 from app.environments import firebase_project
 from app.services.bigquery_service import bigquery_service
+from app.services.email_domains import is_email_domain_allowed
 from app.services.platform_access import has_platform_access
 from app.services.token_revocation import (
     RevocationUnavailable,
@@ -131,8 +132,9 @@ class AuthService:
         if email is None:
             raise unauthorized()
 
-        # Comparacion exacta del dominio completo (nada de sufijos).
-        if email.rpartition("@")[2] not in settings.allowed_email_domains_list:
+        # Dominio ELEGIBLE (lista global o dominio activo de una organizacion; comparacion exacta, nada de sufijos). Elegible no es autorizado: la autorizacion
+        # sigue siendo usuario registrado y activo + organizacion + rol + catalogos (resolve_current_user).
+        if not is_email_domain_allowed(email):
             raise forbidden()
 
         return email

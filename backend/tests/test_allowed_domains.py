@@ -236,7 +236,7 @@ class SuperAdminFollowsAllowedDomains(AuthBase):
         self.set_setting("allowed_email_domains", "grupogranauto.mx")
 
         self.assertStatus(403, email=self.ADMIN)
-        self.assertEqual(self.client.queries, [], "ni siquiera se consulta al usuario")
+        self.assertEqual([q for q in self.client.queries if q[1] != "domains"], [], "ni siquiera se consulta al usuario")
 
     def test_super_admin_tambien_necesita_google_y_correo_verificado(self):
         self.set_setting("allowed_email_domains", "huerpel.com")

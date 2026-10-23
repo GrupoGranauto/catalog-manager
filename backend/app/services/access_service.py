@@ -36,6 +36,7 @@ from app.config import settings
 from app.services.audit_service import AuditAction, Outcome, audit_service, mask_email
 from app.services.auth_service import EMAIL_PATTERN, auth_service
 from app.services.bigquery_service import bigquery_service
+from app.services.email_domains import is_email_domain_allowed
 from app.utils.authorization import administrable_organization_ids
 from app.utils.cache import invalidates_users
 
@@ -456,7 +457,7 @@ class AccessService:
         if not EMAIL_PATTERN.fullmatch(email) or len(email) > 254:
             raise fail(400, "INVALID_EMAIL", "El correo no es válido.")
 
-        domain_allowed = email.rpartition("@")[2] in settings.allowed_email_domains_list
+        domain_allowed = is_email_domain_allowed(email)
         existing = self.repo.find_user_by_email(email)
 
         if existing:
@@ -490,7 +491,7 @@ class AccessService:
         if pending:
             user = auth_service.create_pending_user(email)
             self._audit(actor, AuditAction.USER_CREATED, field=mask_email(email), resource_type="usuario", resource_id=user["usuario_id"],
-                        metadata={"dominio_permitido": email.rpartition("@")[2] in settings.allowed_email_domains_list})
+                        metadata={"dominio_permitido": is_email_domain_allowed(email)})
 
         existing = self.repo.find_active_assignment(user["usuario_id"], organization_id)
 

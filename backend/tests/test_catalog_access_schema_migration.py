@@ -231,7 +231,8 @@ class Safety(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             if path.name not in ("auth_service.py", "access_service.py"):
                 self.assertNotIn("usuario_catalogo", text, path.name)
-            self.assertNotIn("organizacion_dominios", text, path.name)
+            if path.name != "email_domains.py":                  # el servicio de dominios es el unico que lee/escribe esa tabla
+                self.assertNotIn("organizacion_dominios", text, path.name)
             if path.name != "visibility.py":                     # alli solo se clasifica como INTERNAL_ONLY (nunca sale)
                 self.assertNotIn("logo_ruta", text, path.name)
 
