@@ -19,6 +19,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import OrganizationDomains from "@/components/OrganizationDomains";
+import OrganizationLogoManager from "@/components/OrganizationLogoManager";
 import { hasTechnicalMetadata } from "@/lib/infrastructureVisibility";
 import { getCatalogs } from "@/services/catalogs";
 import { getOrganizations } from "@/services/organizations";
@@ -180,6 +181,11 @@ export default async function OrganizationPage({
       {/* Dominio de correo: solo para quien recibe la metadata administrativa de la organización (la decide el backend; presencia del dato). */}
       {organization && hasTechnicalMetadata(organization) && (
         <OrganizationDomains organizationId={organizationId} />
+      )}
+
+      {/* Logo de la organización: mismo criterio (presencia de la metadata administrativa). VIEWER y EDITOR no ven controles; el backend vuelve a autorizar. */}
+      {organization && hasTechnicalMetadata(organization) && (
+        <OrganizationLogoManager organizationId={organizationId} organizationName={organization.nombre} />
       )}
 
       <PageHeader

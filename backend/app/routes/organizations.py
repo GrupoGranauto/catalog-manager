@@ -1,10 +1,16 @@
 import copy
+import os
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
+from app.services.branding_service import FORMAT_EXTENSION, LOGO_MAX_BYTES, branding_service
+from app.services.image_service import process_uploaded_image, read_upload_limited
+from app.routes.images import _processing_slots              # mismo tope global de imagenes decodificandose a la vez
 from app.services.organization_service import organization_service
 from app.services.email_domains import email_domain_service
 from app.services.visibility import serialize_organizations
@@ -177,3 +183,65 @@ def disable_organization_domain(
 ):
     # Baja logica (activo = FALSE): no borra usuarios, roles ni catalogos.
     return email_domain_service.disable_domain(current_user, organization_id, domain_id)
+
+
+# --- Logo de la organizacion (docs/logos-organizacion.md). El navegador recibe SOLO los bytes de la imagen; la referencia interna y la ruta FTP nunca salen. -----------------
+LOGO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+
+
+@router.get("/{organization_id}/logo")
+def get_organization_logo(
+    organization_id: str,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    # Acceso EFECTIVO a la organizacion (la regla de siempre): VIEWER/EDITOR con al menos un catalogo asignado, ADMIN de esa organizacion y SUPER_ADMIN.
+    # Que la URL del navegador diga /organizations/X no autoriza nada: se vuelve a comprobar aqui.
+    authorize_organization(current_user, organization_id, Permission.READ)
+
+    logo = branding_service.read(organization_id)
+    headers = {"ETag": logo.etag, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
+
+    if request.headers.get("if-none-match") == logo.etag:
+        return Response(status_code=304, headers=headers)
+
+    return Response(content=logo.data, media_type=logo.content_type, headers=headers)
+
+
+@router.put("/{organization_id}/logo")
+async def upload_organization_logo(
+    organization_id: str,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    # Solo SUPER_ADMIN y el ADMIN de ESTA organizacion (MANAGE_CATALOG); VIEWER, EDITOR y el ADMIN de otra organizacion reciben 403 antes de leer el archivo.
+    authorize_organization(current_user, organization_id, Permission.MANAGE_CATALOG)
+
+    extension = os.path.splitext(file.filename or "")[1].lower()
+
+    if extension not in LOGO_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Formato de imagen no permitido")
+
+    # Misma validacion que las fotos de registros (limite por bloques, firma real, Pillow, dimensiones, recodificacion sin metadatos), con el limite del logo (2 MB).
+    # Todo ocurre antes de abrir cualquier conexion FTP. SVG no se admite.
+    content = await read_upload_limited(file, LOGO_MAX_BYTES)
+
+    async with _processing_slots:
+        processed = await run_in_threadpool(
+            process_uploaded_image, content, extension, getattr(file, "content_type", None), LOGO_MAX_BYTES
+        )
+
+    # El nombre fisico lo decide el servidor a partir del formato REAL; el nombre del archivo subido se descarta.
+    return await run_in_threadpool(
+        branding_service.save, current_user, organization_id, processed.data, FORMAT_EXTENSION[processed.format]
+    )
+
+
+@router.delete("/{organization_id}/logo")
+def remove_organization_logo(
+    organization_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    authorize_organization(current_user, organization_id, Permission.MANAGE_CATALOG)
+
+    return branding_service.remove(current_user, organization_id)

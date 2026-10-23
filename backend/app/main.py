@@ -20,6 +20,7 @@ from app.services.ftp_service import (
     UnsafeFtpPath,
     UnsafeFtpValue,
 )
+from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
 from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
@@ -87,6 +88,13 @@ async def clear_metadata_cache_after_writes(request, call_next):
 app.add_middleware(
     BodySizeLimitMiddleware,
     rules=[("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE)],
+)
+
+# Logo de la organizacion: 2 MB (+ multipart), con su propio mensaje; el limite de las fotos de registros (5 MB) no cambia.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    rules=[("PUT", r"/organizations/[^/]+/logo/?", LOGO_MAX_REQUEST_SIZE)],
+    detail="La imagen supera el límite de 2 MB",
 )
 
 # A-08: igual para las importaciones CSV/XLSX, con su propio limite (10 MB) y mensaje; el

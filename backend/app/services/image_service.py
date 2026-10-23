@@ -61,8 +61,11 @@ MSG_WEBP_UNAVAILABLE = "El servidor no puede procesar imágenes WEBP"
 
 
 class ImageTooLarge(HTTPException):
-    def __init__(self):
-        super().__init__(status_code=413, detail=MSG_TOO_LARGE)
+    def __init__(self, max_size: int | None = None):
+        # El limite por defecto (5 MB) conserva el mensaje de siempre; otro limite (p. ej. el logo, 2 MB) lo indica en el mensaje.
+        detail = MSG_TOO_LARGE if max_size in (None, MAX_FILE_SIZE) else f"La imagen supera el límite de {max_size // (1024 * 1024)} MB"
+
+        super().__init__(status_code=413, detail=detail)
 
 
 class InvalidImage(HTTPException):
@@ -110,7 +113,7 @@ async def read_upload_limited(
     declared = getattr(upload, "size", None)
 
     if isinstance(declared, int) and declared > max_size:
-        raise ImageTooLarge()
+        raise ImageTooLarge(max_size)
 
     buffer = bytearray()
 
@@ -121,7 +124,7 @@ async def read_upload_limited(
             break
 
         if len(buffer) + len(chunk) > max_size:
-            raise ImageTooLarge()
+            raise ImageTooLarge(max_size)
 
         buffer += chunk
 
@@ -200,17 +203,21 @@ def process_uploaded_image(
     content: bytes,
     extension: str,
     content_type: str | None = None,
+    max_size: int | None = None,
 ) -> ProcessedImage:
     """Valida y recodifica una imagen subida. Lanza ImageTooLarge (413) o
     InvalidImage (400) con mensajes genericos (nunca errores internos de Pillow)."""
 
     expected = FORMAT_BY_EXTENSION.get((extension or "").lower())
 
+    if max_size is None:
+        max_size = MAX_FILE_SIZE              # se lee al llamar (no al definir): las pruebas ajustan el limite del modulo
+
     if expected is None:
         raise InvalidImage("Formato de imagen no permitido")
 
-    if len(content) > MAX_FILE_SIZE:
-        raise ImageTooLarge()
+    if len(content) > max_size:
+        raise ImageTooLarge(max_size)
 
     # 1) Firma real y coherencia con la extension (.jpg y .jpeg son ambos JPEG).
     sniffed = sniff_format(content[:16])
@@ -265,7 +272,7 @@ def process_uploaded_image(
                 for quality in JPEG_QUALITIES:
                     data = _encode(img, expected, quality, False)
 
-                    if len(data) <= MAX_FILE_SIZE:
+                    if len(data) <= max_size:
                         break
 
     except HTTPException:
@@ -274,8 +281,8 @@ def process_uploaded_image(
         raise InvalidImage()
 
     # 7) El resultado tambien respeta el limite.
-    if len(data) > MAX_FILE_SIZE:
-        raise ImageTooLarge()
+    if len(data) > max_size:
+        raise ImageTooLarge(max_size)
 
     # 8) Comprobacion final: lo que se va a publicar se abre como imagen del formato esperado.
     try:

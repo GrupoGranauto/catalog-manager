@@ -16,9 +16,9 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import BrandLogo from "@/components/shell/BrandLogo";
 import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
-import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
 interface NavItem {
@@ -161,7 +161,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           aria-label="Catalog Manager, ir al inicio"
           className="block"
         >
-          <Wordmark tone="light" className="w-40" />
+          <BrandLogo organizationId={orgId} organizationName={orgId ? organizationNames[orgId] : undefined} />
 
           <span className="mt-3 block text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
             Catalog Manager

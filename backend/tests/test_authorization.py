@@ -29,7 +29,9 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.routes import admin as admin_routes
     from app.routes import catalogs as catalogs_routes
     from app.routes import images as images_routes
+    from app.routes import organizations as organizations_routes
     from app.services import access_service as access_mod
+    from app.services import branding_service as branding_mod
     from app.services import email_domains as domains_mod
     from app.services import auth_service as auth_mod
     from app.services.audit_service import audit_service
@@ -104,6 +106,9 @@ ROUTES = [
     ("MANAGE_CATALOG", "DELETE", "/catalogs/c1", None),
     ("MANAGE_CATALOG", "POST", "/catalogs/c1/reactivate", None),
     ("MANAGE_CATALOG", "POST", "/catalogs/c1/request-deletion", None),
+    ("READ", "GET", "/organizations/orgA/logo", None),
+    ("MANAGE_CATALOG", "PUT", "/organizations/orgA/logo", "logo"),
+    ("MANAGE_CATALOG", "DELETE", "/organizations/orgA/logo", None),
 ]
 
 # Rutas que solo puede usar SUPER_ADMIN (require_super_admin): ningun rol de organizacion, ni ADMIN.
@@ -177,6 +182,9 @@ def body_for(kind, organization=ORG_A):
         return multipart({"organization_id": organization, "nombre": "n", "tabla_bigquery": "t"})
     if kind == "image":
         return multipart({"field_name": "FOTO"})
+    if kind == "logo":
+        return [("content-type", "multipart/form-data; boundary=xyz")], (
+            b'--xyz\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--xyz--\r\n')
 
     return [], b""
 
@@ -239,6 +247,10 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(catalogs_routes, "ftp_service", self.service),
             mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
             mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),
+            mock.patch.object(organizations_routes, "read_upload_limited", side_effect=Reached),
+            mock.patch.object(branding_mod.branding_service, "read", side_effect=Reached),
+            mock.patch.object(branding_mod.branding_service, "save", side_effect=Reached),
+            mock.patch.object(branding_mod.branding_service, "remove", side_effect=Reached),
             mock.patch.object(domains_mod.email_domain_service, "list_domains", side_effect=Reached),
             mock.patch.object(domains_mod.email_domain_service, "create_domain", side_effect=Reached),
             mock.patch.object(domains_mod.email_domain_service, "update_domain", side_effect=Reached),

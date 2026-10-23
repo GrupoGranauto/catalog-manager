@@ -233,7 +233,7 @@ class Safety(unittest.TestCase):
                 self.assertNotIn("usuario_catalogo", text, path.name)
             if path.name != "email_domains.py":                  # el servicio de dominios es el unico que lee/escribe esa tabla
                 self.assertNotIn("organizacion_dominios", text, path.name)
-            if path.name != "visibility.py":                     # alli solo se clasifica como INTERNAL_ONLY (nunca sale)
+            if path.name not in ("visibility.py", "branding_service.py"):   # visibility la clasifica INTERNAL_ONLY (nunca sale); branding_service es el unico que la lee/escribe
                 self.assertNotIn("logo_ruta", text, path.name)
 
 
