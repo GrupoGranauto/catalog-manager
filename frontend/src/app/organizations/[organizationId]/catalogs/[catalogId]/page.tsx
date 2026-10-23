@@ -1,6 +1,7 @@
 import { Columns3, Database, Plus, TableProperties, Upload } from "lucide-react";
 import Link from "next/link";
 
+import Can from "@/components/Can";
 import CreateTableButton from "@/components/CreateTableButton";
 import ExportButton from "@/components/ExportButton";
 import RecordsTable from "@/components/RecordsTable";
@@ -131,24 +132,29 @@ export default async function CatalogPage({
                 Campos
               </Link>
 
+              {/* VIEWER es solo lectura: importar y crear registros se dibujan solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
               {!tableMissing && (
-                <Link
-                  href={`/organizations/${organizationId}/catalogs/${catalogId}/import`}
-                  className={btnSecondary}
-                >
-                  <Upload className="h-4 w-4" aria-hidden="true" />
-                  Importar
-                </Link>
+                <Can organizationId={organizationId} capability="IMPORT_RECORDS">
+                  <Link
+                    href={`/organizations/${organizationId}/catalogs/${catalogId}/import`}
+                    className={btnSecondary}
+                  >
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    Importar
+                  </Link>
+                </Can>
               )}
 
               {!tableMissing && (
-                <Link
-                  href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                  className={btnPrimary}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Nuevo registro
-                </Link>
+                <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                  <Link
+                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                    className={btnPrimary}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Nuevo registro
+                  </Link>
+                </Can>
               )}
             </>
           }
@@ -168,12 +174,14 @@ export default async function CatalogPage({
                     className="font-semibold text-primary underline-offset-2 hover:underline"
                   >
                     Campos
-                  </Link>{" "}
-                  o inicialízalo directamente aquí:
+                  </Link>
+                  . Un administrador puede inicializarlo.
                 </>
               }
               action={
-                <CreateTableButton catalogId={catalogId} tableExists={false} />
+                <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                  <CreateTableButton catalogId={catalogId} tableExists={false} />
+                </Can>
               }
             />
           ) : recordsResponse && recordsResponse.total_unfiltered === 0 ? (
@@ -182,13 +190,15 @@ export default async function CatalogPage({
               title="Este catálogo todavía no tiene registros."
               description="Agrega el primero o importa varios desde un archivo."
               action={
-                <Link
-                  href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                  className={btnPrimary}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Nuevo registro
-                </Link>
+                <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                  <Link
+                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                    className={btnPrimary}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Nuevo registro
+                  </Link>
+                </Can>
               }
             />
           ) : recordsResponse ? (

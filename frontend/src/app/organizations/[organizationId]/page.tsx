@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
+import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import SuperAdminOnly from "@/components/SuperAdminOnly";
 import Badge from "@/components/ui/Badge";
@@ -153,28 +154,30 @@ export default async function OrganizationPage({
           )}
         </div>
 
+        {/* Código y datos administrativos: solo ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben una vista funcional; el bloque completo, con su borde, no se dibuja). */}
         {organization && (
-          <dl className="mt-6 grid gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetaItem label="Código" value={organization.codigo} />
+          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+            <dl className="mt-6 grid gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-2 lg:grid-cols-4">
+              <MetaItem label="Código" value={organization.codigo} />
 
-            {/* Metadata de infraestructura: solo se dibuja lo que el backend envió (SUPER_ADMIN / ADMIN de la organización); para VIEWER y EDITOR
-                estos campos no existen en la respuesta y el bloque se adapta sin huecos. */}
-            {organization.proyecto_bigquery !== undefined && (
-              <MetaItem
-                label="Proyecto BigQuery"
-                value={organization.proyecto_bigquery}
-              />
-            )}
-            {organization.dataset_catalogos !== undefined && (
-              <MetaItem
-                label="Dataset"
-                value={organization.dataset_catalogos}
-              />
-            )}
-            {organization.ruta_ftp_base !== undefined && (
-              <MetaItem label="Ruta FTP" value={organization.ruta_ftp_base} />
-            )}
-          </dl>
+              {/* Metadata de infraestructura: solo se dibuja lo que el backend envió (SUPER_ADMIN / ADMIN de la organización). */}
+              {organization.proyecto_bigquery !== undefined && (
+                <MetaItem
+                  label="Proyecto BigQuery"
+                  value={organization.proyecto_bigquery}
+                />
+              )}
+              {organization.dataset_catalogos !== undefined && (
+                <MetaItem
+                  label="Dataset"
+                  value={organization.dataset_catalogos}
+                />
+              )}
+              {organization.ruta_ftp_base !== undefined && (
+                <MetaItem label="Ruta FTP" value={organization.ruta_ftp_base} />
+              )}
+            </dl>
+          </Can>
         )}
       </Card>
 
@@ -193,21 +196,25 @@ export default async function OrganizationPage({
         description="Selecciona un catálogo para administrar sus registros."
         actions={
           <>
-            <Link
-              href={`/organizations/${organizationId}/catalogs/inactive`}
-              className={btnSecondary}
-            >
-              <Archive className="h-4 w-4" aria-hidden="true" />
-              Catálogos inactivos
-            </Link>
+            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+              <Link
+                href={`/organizations/${organizationId}/catalogs/inactive`}
+                className={btnSecondary}
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                Catálogos inactivos
+              </Link>
+            </Can>
 
-            <Link
-              href={`/organizations/${organizationId}/catalogs/new`}
-              className={btnPrimary}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Nuevo catálogo
-            </Link>
+            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+              <Link
+                href={`/organizations/${organizationId}/catalogs/new`}
+                className={btnPrimary}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nuevo catálogo
+              </Link>
+            </Can>
           </>
         }
       />
@@ -219,13 +226,15 @@ export default async function OrganizationPage({
             title="Esta organización todavía no tiene catálogos"
             description="Crea el primero para empezar a administrar sus registros."
             action={
-              <Link
-                href={`/organizations/${organizationId}/catalogs/new`}
-                className={btnPrimary}
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Nuevo catálogo
-              </Link>
+              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/new`}
+                  className={btnPrimary}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Nuevo catálogo
+                </Link>
+              </Can>
             }
           />
         </Card>
@@ -278,9 +287,12 @@ export default async function OrganizationPage({
                 />
               </Link>
 
-              <div className="border-t border-line px-5 py-3">
-                <DeactivateCatalogButton catalogId={catalog.catalogo_id} />
-              </div>
+              {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). */}
+              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                <div className="border-t border-line px-5 py-3">
+                  <DeactivateCatalogButton catalogId={catalog.catalogo_id} />
+                </div>
+              </Can>
             </Card>
           ))}
         </div>

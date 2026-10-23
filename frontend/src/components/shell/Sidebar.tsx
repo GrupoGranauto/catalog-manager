@@ -21,6 +21,8 @@ import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
+import { canImportRecords, canManageCatalog, effectiveRole } from "@/lib/uiPermissions";
+
 interface NavItem {
   label: string;
   href: string;
@@ -76,6 +78,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   if (orgId) {
     const orgBase = `/organizations/${orgId}`;
     const inInactive = afterOrg[0] === "catalogs" && afterOrg[1] === "inactive";
+    const role = effectiveRole(appUser, orgId);
 
     const items: NavItem[] = [
       {
@@ -88,13 +91,17 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           (afterOrg.length === 0 ||
             (afterOrg[0] === "catalogs" && afterOrg[1] === "new")),
       },
-      {
+    ];
+
+    // Catálogos inactivos es administración del catálogo: solo ADMIN y SUPER_ADMIN (rol efectivo de la sesión; el backend autoriza cada petición).
+    if (canManageCatalog(role)) {
+      items.push({
         label: "Catálogos inactivos",
         href: `${orgBase}/catalogs/inactive`,
         icon: Archive,
         active: inInactive,
-      },
-    ];
+      });
+    }
 
     // Mismas reglas de visibilidad que hoy (SuperAdminOnly).
     if (appUser?.is_super_admin) {
@@ -142,12 +149,17 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           icon: Columns3,
           active: section === "fields",
         },
-        {
-          label: "Importar",
-          href: `${catalogBase}/import`,
-          icon: Upload,
-          active: section === "import",
-        },
+        // Importar modifica registros: VIEWER (solo lectura) no lo ve.
+        ...(canImportRecords(effectiveRole(appUser, orgId))
+          ? [
+              {
+                label: "Importar",
+                href: `${catalogBase}/import`,
+                icon: Upload,
+                active: section === "import",
+              },
+            ]
+          : []),
       ],
     });
   }

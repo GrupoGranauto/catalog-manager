@@ -19,8 +19,10 @@ import {
   thStickyClass,
   trClass,
 } from "@/components/ui/table";
+import { useRole } from "@/components/Can";
 import { authFetch } from "@/lib/authFetch";
 import { isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
+import { canDeleteRecords, canEditRecords, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
 
@@ -97,6 +99,13 @@ export default function RecordsTable({
 }: RecordsTableProps) {
   const { search, setSearch, filters, setFilters } = useRecordsView();
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Rol efectivo (sesion del backend): VIEWER es solo lectura, asi que no recibe controles que modifiquen registros ni la columna ACCIONES vacia.
+  // El backend vuelve a autorizar cada peticion.
+  const role = useRole(organizationId);
+  const showEdit = canEditRecords(role);
+  const showDelete = canDeleteRecords(role);
+  const showActions = hasRecordActions(role);
 
   function applyFilter(fieldName: string, next: ColumnFilter | null) {
     const rest = filters.filter((f) => f.field !== fieldName);
@@ -303,14 +312,14 @@ export default function RecordsTable({
                 </th>
               ))}
 
-              <th className={thStickyClass}>Acciones</th>
+              {showActions && <th className={thStickyClass}>Acciones</th>}
             </tr>
           </thead>
 
           <tbody className={tbodyClass}>
             {pageRecords.length === 0 && !loading && (
               <tr>
-                <td colSpan={fields.length + 1} className="px-4 py-12">
+                <td colSpan={fields.length + (showActions ? 1 : 0)} className="px-4 py-12">
                   <div className="flex flex-col items-center text-center">
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary">
                       <SearchX className="h-6 w-6" aria-hidden="true" />
@@ -353,24 +362,29 @@ export default function RecordsTable({
                     );
                   })}
 
+                  {showActions && (
                   <td className={tdClass}>
                     <div className="flex items-center gap-1.5">
-                      <Link
-                        href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
-                        title="Editar registro"
-                        aria-label="Editar registro"
-                        className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden="true" />
-                        <span className="hidden lg:inline">Editar</span>
-                      </Link>
+                      {showEdit && (
+                        <Link
+                          href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
+                          title="Editar registro"
+                          aria-label="Editar registro"
+                          className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                          <span className="hidden lg:inline">Editar</span>
+                        </Link>
+                      )}
 
-                      <DeleteRecordButton
-                        catalogId={catalogId}
-                        registroId={registroId}
-                      />
+                      {showDelete && (
+                        <DeleteRecordButton
+                          catalogId={catalogId}
+                          registroId={registroId}
+                        />
+                      )}
 
-                      {hasEstadoFields && (
+                      {showEdit && hasEstadoFields && (
                         <VendorStatusToggle
                           catalogId={catalogId}
                           registroId={registroId}
@@ -384,6 +398,7 @@ export default function RecordsTable({
                       )}
                     </div>
                   </td>
+                  )}
                 </tr>
               );
             })}

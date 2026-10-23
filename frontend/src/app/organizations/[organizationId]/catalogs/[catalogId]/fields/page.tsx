@@ -1,6 +1,7 @@
 import { Columns3, Pencil, Plus } from "lucide-react";
 import Link from "next/link";
 
+import Can from "@/components/Can";
 import CreateTableButton from "@/components/CreateTableButton";
 import DeleteCatalogFieldButton from "@/components/DeleteCatalogFieldButton";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -58,18 +59,23 @@ export default async function CatalogFieldsPage({
         description="Define la estructura del catálogo antes de crear la tabla física."
         actions={
           <>
+            {/* Estructura del catálogo: solo ADMIN y SUPER_ADMIN la administran; los demás roles ven el esquema en solo lectura. */}
             {fields.length > 0 && (
-              <CreateTableButton
-                catalogId={catalogId}
-                tableExists={tableStatus.exists}
-                variant="secondary"
-              />
+              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                <CreateTableButton
+                  catalogId={catalogId}
+                  tableExists={tableStatus.exists}
+                  variant="secondary"
+                />
+              </Can>
             )}
 
-            <Link href={newFieldHref} className={btnPrimary}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Nuevo campo
-            </Link>
+            <Can organizationId={organizationId} capability="MANAGE_FIELDS">
+              <Link href={newFieldHref} className={btnPrimary}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nuevo campo
+              </Link>
+            </Can>
           </>
         }
       />
@@ -81,10 +87,12 @@ export default async function CatalogFieldsPage({
             title="Este catálogo todavía no tiene campos."
             description="Agrega los campos que definen la estructura de sus registros."
             action={
-              <Link href={newFieldHref} className={btnPrimary}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Nuevo campo
-              </Link>
+              <Can organizationId={organizationId} capability="MANAGE_FIELDS">
+                <Link href={newFieldHref} className={btnPrimary}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Nuevo campo
+                </Link>
+              </Can>
             }
           />
         ) : (
@@ -97,7 +105,9 @@ export default async function CatalogFieldsPage({
                   <th className={thClass}>Etiqueta</th>
                   <th className={thClass}>Tipo</th>
                   <th className={thClass}>Obligatorio</th>
-                  <th className={thClass}>Acciones</th>
+                  <Can organizationId={organizationId} capability="MANAGE_FIELDS">
+                    <th className={thClass}>Acciones</th>
+                  </Can>
                 </tr>
               </thead>
 
@@ -117,6 +127,7 @@ export default async function CatalogFieldsPage({
                         {field.obligatorio ? "Sí" : "No"}
                       </Badge>
                     </td>
+                    <Can organizationId={organizationId} capability="MANAGE_FIELDS">
                     <td className={tdClass}>
                       <div className="flex items-center gap-1.5">
                         <Link
@@ -135,6 +146,7 @@ export default async function CatalogFieldsPage({
                         />
                       </div>
                     </td>
+                    </Can>
                   </tr>
                 ))}
               </tbody>

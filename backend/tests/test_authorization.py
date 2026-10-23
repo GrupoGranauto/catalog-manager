@@ -731,5 +731,48 @@ class RouteCoverage(unittest.TestCase):
                     self.assertLess(auth, position, f"{func.__name__}: {marker} antes de autorizar")
 
 
+class UiHidingIsNotAuthorization(AuthzBase):
+    """Defensa en profundidad: la interfaz oculta controles segun el rol, pero quien llama a la API a mano sigue topandose con el backend."""
+
+    def status(self, role, method, path, kind=None):
+        self.as_actor(role)
+        rl.rate_limiter.reset()
+
+        return call(method, path, kind)[0]
+
+    def test_viewer_no_puede_modificar_registros_ni_el_catalogo_llamando_a_la_api(self):
+        for method, path, kind in (
+            ("PUT", "/catalogs/c1/records/r1", "json"),          # editar registro (la API usa PUT, no PATCH)
+            ("DELETE", "/catalogs/c1/records/r1", None),         # eliminar registro
+            ("POST", "/catalogs/c1/records", "json"),            # crear registro
+            ("POST", "/catalogs/c1/import-records", "file"),     # importar
+            ("POST", "/images/catalogs/c1/records/r1", "image"),  # subir imagen
+            ("DELETE", "/catalogs/c1", None),                    # eliminar (desactivar) catalogo
+            ("POST", "/catalogs/c1/fields", "json"),             # crear campo
+            ("POST", "/catalogs/c1/reactivate", None),
+        ):
+            with self.subTest(f"VIEWER {method} {path}"):
+                self.assertEqual(self.status("VIEWER", method, path, kind), 403)
+
+        self.assertEqual(self.service.work, [], "ninguna operacion de trabajo se ejecuto para un VIEWER")
+
+    def test_editor_conserva_la_edicion_de_registros_pero_no_puede_eliminar_el_catalogo(self):
+        for method, path, kind in (("PUT", "/catalogs/c1/records/r1", "json"), ("DELETE", "/catalogs/c1/records/r1", None), ("POST", "/catalogs/c1/records", "json")):
+            with self.subTest(f"EDITOR {method} {path}"):
+                self.assertEqual(self.status("EDITOR", method, path, kind), 418)      # llega al trabajo: autorizado
+
+        for method, path, kind in (("DELETE", "/catalogs/c1", None), ("POST", "/catalogs/c1/fields", "json"), ("POST", "/catalogs/c1/reactivate", None)):
+            with self.subTest(f"EDITOR {method} {path}"):
+                self.assertEqual(self.status("EDITOR", method, path, kind), 403)
+
+    def test_admin_y_super_admin_si_pueden_eliminar_el_catalogo(self):
+        for role in ("ADMIN", "SUPER_ADMIN"):
+            with self.subTest(role):
+                self.assertEqual(self.status(role, "DELETE", "/catalogs/c1"), 418)
+
+    def test_admin_de_otra_organizacion_no_puede_eliminar_el_catalogo(self):
+        self.assertEqual(self.status("ADMIN_OTRA_ORG", "DELETE", "/catalogs/c1"), 403)
+
+
 if __name__ == "__main__":
     unittest.main()

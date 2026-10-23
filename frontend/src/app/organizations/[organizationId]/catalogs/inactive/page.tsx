@@ -1,5 +1,6 @@
 import { Archive } from "lucide-react";
 
+import Can from "@/components/Can";
 import DeletionRequestControls from "@/components/DeletionRequestControls";
 import ReactivateCatalogButton from "@/components/ReactivateCatalogButton";
 import Badge from "@/components/ui/Badge";
@@ -53,10 +54,15 @@ export default async function InactiveCatalogsPage({
               <thead className={theadClass}>
                 <tr>
                   <th className={thClass}>Catálogo</th>
-                  <th className={thClass}>Tabla</th>
+                  {/* Tabla física, solicitud de borrado y acciones son administración del catálogo: solo ADMIN y SUPER_ADMIN. */}
+                  <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                    <th className={thClass}>Tabla</th>
+                  </Can>
                   <th className={thClass}>Última actualización</th>
-                  <th className={thClass}>Solicitud de eliminación</th>
-                  <th className={thClass}>Acciones</th>
+                  <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                    <th className={thClass}>Solicitud de eliminación</th>
+                    <th className={thClass}>Acciones</th>
+                  </Can>
                 </tr>
               </thead>
 
@@ -71,7 +77,9 @@ export default async function InactiveCatalogsPage({
                       </p>
                     </td>
 
-                    <td className={tdMutedClass}>{catalog.tabla_bigquery}</td>
+                    <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                      <td className={tdMutedClass}>{catalog.tabla_bigquery}</td>
+                    </Can>
 
                     <td className={tdMutedClass}>
                       {catalog.fecha_actualizacion
@@ -79,6 +87,7 @@ export default async function InactiveCatalogsPage({
                         : "—"}
                     </td>
 
+                    <Can organizationId={organizationId} capability="MANAGE_CATALOG">
                     <td className={tdClass}>
                       {catalog.borrado_solicitado ? (
                         <Badge tone="warning">
@@ -106,6 +115,7 @@ export default async function InactiveCatalogsPage({
                         />
                       </div>
                     </td>
+                    </Can>
                   </tr>
                 ))}
               </tbody>
