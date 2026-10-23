@@ -20,6 +20,7 @@ from app.services.ftp_service import (
     ftp_service,
 )
 from app.services.tabular_file_service import read_import_upload
+from app.services.visibility import serialize_catalog, serialize_catalogs
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_catalog, authorize_organization, catalog_scope
 from app.utils.ops_events import emit_error
@@ -149,6 +150,9 @@ def get_catalogs(
     if scope is not None:
         catalogs = [catalog for catalog in catalogs if catalog.get("catalogo_id") in scope]
 
+    # Metadata de infraestructura (proyecto, dataset, tabla fisica, rutas): solo SUPER_ADMIN y el ADMIN de la organizacion; VIEWER/EDITOR no la reciben.
+    catalogs = serialize_catalogs(current_user, catalogs)
+
     return {
         "total": len(catalogs),
         "data": catalogs,
@@ -162,7 +166,7 @@ def get_catalog(
 ):
     catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
 
-    return catalog
+    return serialize_catalog(current_user, catalog)
 
 
 @router.get("/{catalog_id}/schema")
@@ -177,7 +181,7 @@ def get_catalog_schema(
     )
 
     return {
-        "catalog": catalog,
+        "catalog": serialize_catalog(current_user, catalog),
         "fields": fields,
     }
 

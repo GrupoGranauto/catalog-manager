@@ -6,6 +6,7 @@ from app.config import settings
 from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.organization_service import organization_service
+from app.services.visibility import serialize_organizations
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import visible_organization_ids
 from app.utils.cache import metadata_cache
@@ -60,6 +61,9 @@ def get_organizations(
             org for org in organizations
             if org["organizacion_id"] in visible
         ]
+
+    # Metadata de infraestructura solo para SUPER_ADMIN y el ADMIN de cada organizacion; VIEWER/EDITOR reciben unicamente los campos funcionales.
+    organizations = serialize_organizations(current_user, organizations)
 
     return {
         "total": len(organizations),

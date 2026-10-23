@@ -127,7 +127,7 @@ async def upload_record_image(
     ):
         raise HTTPException(
             status_code=400,
-            detail="La organizacion no tiene ruta FTP configurada",
+            detail="La organizacion no tiene almacenamiento de imagenes configurado",
         )
 
     # La carpeta se confina a la de la organizacion del catalogo.
@@ -286,7 +286,7 @@ def check_record_image_exists(
     ):
         raise HTTPException(
             status_code=400,
-            detail="La organizacion no tiene ruta FTP configurada",
+            detail="La organizacion no tiene almacenamiento de imagenes configurado",
         )
 
     try:

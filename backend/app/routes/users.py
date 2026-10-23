@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from app.services.audit_service import AuditAction, audit_service, mask_email
+from app.services.audit_service import audit_service
+from app.services.access_service import access_service
 from app.services.auth_service import auth_service
 from app.services.bq_policy import MAX_AUDIT_LIMIT
 from app.utils.auth import get_current_user, require_super_admin
@@ -29,30 +30,9 @@ def assign_organization_role(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    result = auth_service.assign_role(
-        organization_id=organization_id,
-        email=data["email"],
-        rol=data["rol"],
-    )
-
-    # A-16: alta de alta importancia. El usuario objetivo va enmascarado (nunca el correo completo) y el
-    # identificador del vinculo usuario-organizacion permite investigarlo.
-    audit_service.event(
-        current_user,
-        AuditAction.ASSIGN_ROLE,
-        organization_id=organization_id,
-        field=mask_email(data["email"]),
-        after=str(data["rol"]).upper(),
-        resource_type="usuario_organizacion",
-        resource_id=result.get("usuario_organizacion_id"),
-        metadata={
-            "rol": str(data["rol"]).upper(),
-            "rol_existente": result.get("rol_existente", False),
-            "usuario_pendiente": result.get("usuario_pendiente", False),
-        },
-    )
-
-    return result
+    # Pagina antigua de roles: ahora pasa por el servicio central de accesos (/access). Solo ADMIN; VIEWER/EDITOR se conceden desde /accesos porque
+    # necesitan catalogos. La auditoria (ORG_ROLE_GRANTED / ORG_ROLE_CHANGED) la registra el servicio.
+    return access_service.assign_admin_by_email(current_user, organization_id, data["email"], data["rol"])
 
 
 @router.get("/organizations/{organization_id}/audit")
@@ -79,19 +59,5 @@ def revoke_organization_role(
     usuario_organizacion_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    # Antes de revocar se lee el vinculo para que el evento diga a que organizacion y rol afecto.
-    assignment = auth_service.get_role_assignment(usuario_organizacion_id) or {}
-
-    result = auth_service.revoke_role(usuario_organizacion_id)
-
-    audit_service.event(
-        current_user,
-        AuditAction.REVOKE_ROLE,
-        organization_id=assignment.get("organizacion_id"),
-        before=assignment.get("rol"),
-        resource_type="usuario_organizacion",
-        resource_id=usuario_organizacion_id,
-        metadata={"rol": assignment.get("rol")},
-    )
-
-    return result
+    # Revoca por el servicio central: baja logica del vinculo y de sus catalogos, proteccion del ultimo ADMIN, cache y auditoria (ORG_ROLE_REVOKED).
+    return access_service.revoke_organization(current_user, usuario_organizacion_id)

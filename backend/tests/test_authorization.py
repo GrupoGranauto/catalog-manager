@@ -29,6 +29,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.routes import admin as admin_routes
     from app.routes import catalogs as catalogs_routes
     from app.routes import images as images_routes
+    from app.services import access_service as access_mod
     from app.services import auth_service as auth_mod
     from app.services.audit_service import audit_service
     from app.utils import authorization as az
@@ -235,8 +236,8 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(catalogs_routes, "catalog_import_service", self.service),
             mock.patch.object(catalogs_routes, "catalog_export_service", self.service),
             mock.patch.object(catalogs_routes, "ftp_service", self.service),
-            mock.patch.object(users_service(), "revoke_role", side_effect=Reached),
-            mock.patch.object(users_service(), "assign_role", side_effect=Reached),
+            mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
+            mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),
             mock.patch.object(users_service(), "list_organization_roles", side_effect=Reached),
             mock.patch.object(audit_service, "list_events", side_effect=Reached),
         ]
@@ -564,30 +565,34 @@ class IdentityAndPolicy(AuthzBase):
 # 5) Revocacion inmediata (cache de identidad)
 # ---------------------------------------------------------------------------
 class Revocation(unittest.TestCase):
-    def test_revocar_o_asignar_un_rol_vacia_la_cache_de_identidad(self):
-        class Job:
-            num_dml_affected_rows = 1
+    def test_revocar_un_rol_vacia_la_cache_de_identidad(self):
+        repo = mock.Mock()
+        repo.get_assignment.return_value = {"usuario_organizacion_id": "uo-1", "usuario_id": "u", "organizacion_id": ORG_A, "rol": "VIEWER"}
+        repo.count_active_admins.return_value = 2
+        repo.deactivate_assignment.return_value = 1
+        repo.deactivate_catalog_rows.return_value = 0
+        repo.get_user.return_value = {"email": "x@y.mx"}
+        service = access_mod.AccessService(repo)
 
-            def result(self):
-                return []
+        user_cache.set("token-hash", {"usuario_id": "u", "roles": [{"organizacion_id": ORG_A, "rol": "ADMIN"}]})
+        self.assertTrue(user_cache.get("token-hash")[0])
 
-        client = mock.Mock()
-        client.query.return_value = Job()
+        with mock.patch.object(audit_service, "event", lambda *a, **k: True):
+            service.revoke_organization({"usuario_id": "sa", "is_super_admin": True, "roles": []}, "uo-1")
 
-        for operation in (lambda: auth_mod.auth_service.revoke_role("uo-1"),):
-            user_cache.set("token-hash", {"usuario_id": "u", "roles": [{"organizacion_id": ORG_A, "rol": "ADMIN"}]})
-            self.assertTrue(user_cache.get("token-hash")[0])
-
-            with mock.patch.object(auth_mod.bigquery_service, "client", client):
-                operation()
-
-            self.assertFalse(user_cache.get("token-hash")[0], "la cache de identidad debe vaciarse al revocar")
+        self.assertFalse(user_cache.get("token-hash")[0], "la cache de identidad debe vaciarse al revocar")
 
     def test_los_metodos_que_cambian_roles_estan_decorados(self):
-        for name in ("assign_role", "revoke_role"):
-            source = inspect.getsource(auth_mod.AuthService)
+        source = inspect.getsource(access_mod.AccessService)
 
+        for name in ("grant_organization", "change_role", "revoke_organization", "add_catalogs", "revoke_catalog"):
             self.assertRegex(source, rf"@invalidates_users\s+def {name}\(")
+
+    def test_la_pagina_antigua_usa_el_servicio_central_y_no_los_metodos_eliminados(self):
+        source = inspect.getsource(auth_mod.AuthService)
+
+        for name in ("assign_role", "revoke_role", "get_role_assignment"):
+            self.assertNotIn(f"def {name}(", source)
 
 
 # ---------------------------------------------------------------------------

@@ -153,15 +153,24 @@ export default async function OrganizationPage({
         {organization && (
           <dl className="mt-6 grid gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-2 lg:grid-cols-4">
             <MetaItem label="Código" value={organization.codigo} />
-            <MetaItem
-              label="Proyecto BigQuery"
-              value={organization.proyecto_bigquery}
-            />
-            <MetaItem
-              label="Dataset"
-              value={organization.dataset_catalogos}
-            />
-            <MetaItem label="Ruta FTP" value={organization.ruta_ftp_base} />
+
+            {/* Metadata de infraestructura: solo se dibuja lo que el backend envió (SUPER_ADMIN / ADMIN de la organización); para VIEWER y EDITOR
+                estos campos no existen en la respuesta y el bloque se adapta sin huecos. */}
+            {organization.proyecto_bigquery !== undefined && (
+              <MetaItem
+                label="Proyecto BigQuery"
+                value={organization.proyecto_bigquery}
+              />
+            )}
+            {organization.dataset_catalogos !== undefined && (
+              <MetaItem
+                label="Dataset"
+                value={organization.dataset_catalogos}
+              />
+            )}
+            {organization.ruta_ftp_base !== undefined && (
+              <MetaItem label="Ruta FTP" value={organization.ruta_ftp_base} />
+            )}
           </dl>
         )}
       </Card>
@@ -232,12 +241,14 @@ export default async function OrganizationPage({
                     {catalog.descripcion || "Sin descripción"}
                   </p>
 
-                  <p
-                    className="mt-3 truncate text-xs text-muted/80"
-                    title={catalog.tabla_bigquery}
-                  >
-                    Tabla: {catalog.tabla_bigquery}
-                  </p>
+                  {catalog.tabla_bigquery !== undefined && (
+                    <p
+                      className="mt-3 truncate text-xs text-muted/80"
+                      title={catalog.tabla_bigquery}
+                    >
+                      Tabla: {catalog.tabla_bigquery}
+                    </p>
+                  )}
 
                   <div className="mt-3">
                     <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>

@@ -257,44 +257,57 @@ class RoutesBase(unittest.TestCase):
 
 
 class Roles(RoutesBase):
-    def test_asignar_rol_un_evento_con_actor_real_y_usuario_objetivo_enmascarado(self):
-        self.stub(users_routes.auth_service, "assign_role",
-                  {"status": "ok", "usuario_organizacion_id": "uo-1", "usuario_pendiente": True})
+    """Pagina antigua de roles: las rutas pasan por el servicio central de accesos, que es quien audita."""
 
+    def setUp(self):
+        super().setUp()
+        from test_access_admin import AccessService, MemoryRepo
+
+        self.repo = MemoryRepo()
+        patcher = mock.patch.object(users_routes, "access_service", AccessService(self.repo))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_asignar_rol_un_evento_con_actor_real_y_usuario_objetivo_enmascarado(self):
         # El cliente intenta suplantar al actor y el rol efectivo desde el cuerpo.
-        status, _, _ = call("POST", "/users/organizations/org1/roles", **json_body(
-            {"email": "persona@grupogranauto.mx", "rol": "viewer", "usuario_id": "ATACANTE",
+        status, _, _ = call("POST", "/users/organizations/orgA/roles", **json_body(
+            {"email": "rh@x.mx", "rol": "admin", "usuario_id": "ATACANTE",
              "actualizado_por": "admin@evil.mx", "created_by": "otro", "fecha_evento": "2000-01-01"}))
 
         row = self.only()
 
         self.assertEqual(status, 200)
-        self.assertEqual((row["accion"], row["resultado"], row["organizacion_id"]), ("ASSIGN_ROLE", "SUCCESS", "org1"))
+        self.assertEqual((row["accion"], row["resultado"], row["organizacion_id"]), ("ORG_ROLE_GRANTED", "SUCCESS", "orgA"))
         self.assertEqual(row["usuario_id"], ACTOR["usuario_id"])
-        self.assertEqual((row["tipo_recurso"], row["recurso_id"]), ("usuario_organizacion", "uo-1"))
-        self.assertEqual(json.loads(row["metadata"]), {"rol": "VIEWER", "rol_existente": False, "usuario_pendiente": True})
-        self.assertEqual(row["campo"], "pe***@grupogranauto.mx")
-        self.assertNotIn("persona@grupogranauto.mx", json.dumps(row))
+        self.assertEqual(row["tipo_recurso"], "usuario_organizacion")
+        self.assertEqual(row["valor_nuevo"], "ADMIN")
+        self.assertEqual(row["campo"], "rh***@x.mx")
+        self.assertNotIn("rh@x.mx", json.dumps(row))
         self.assertNotIn("ATACANTE", json.dumps(row))
         self.assertNotIn("evil", json.dumps(row))
 
-    def test_revocar_rol_registra_organizacion_y_rol(self):
-        self.stub(users_routes.auth_service, "get_role_assignment", {"organizacion_id": "org1", "rol": "ADMIN"})
-        self.stub(users_routes.auth_service, "revoke_role", {"status": "ok"})
+    def test_la_pagina_antigua_ya_no_concede_viewer_ni_editor(self):
+        for rol in ("viewer", "EDITOR"):
+            status, _, body = call("POST", "/users/organizations/orgA/roles", **json_body({"email": "rh@x.mx", "rol": rol}))
 
-        call("DELETE", "/users/roles/uo-9")
+            self.assertEqual(status, 400)
+            self.assertEqual(json.loads(body)["detail"]["code"], "USE_ACCESS_ADMIN")
+
+        self.assertEqual(self.rows, [])
+        self.assertEqual(self.repo.uo_for("u-rh", "orgA"), [])
+
+    def test_revocar_rol_registra_organizacion_y_rol(self):
+        uo = self.repo.uo_for("u-both", "orgA")[0]["usuario_organizacion_id"]
+
+        call("DELETE", f"/users/roles/{uo}")
         row = self.only()
 
-        self.assertEqual((row["accion"], row["organizacion_id"], row["recurso_id"]), ("REVOKE_ROLE", "org1", "uo-9"))
-        self.assertEqual(json.loads(row["metadata"]), {"rol": "ADMIN"})
+        self.assertEqual((row["accion"], row["organizacion_id"], row["recurso_id"]), ("ORG_ROLE_REVOKED", "orgA", uo))
+        self.assertEqual(row["valor_anterior"], "VIEWER")
 
     def test_revocar_algo_inexistente_no_deja_evento_de_exito(self):
-        self.stub(users_routes.auth_service, "get_role_assignment", None)
-        self.stub(users_routes.auth_service, "revoke_role", HTTPException(404, "no"))
-
         self.assertEqual(call("DELETE", "/users/roles/uo-x")[0], 404)
         self.assertEqual(self.rows, [])
-
 
 class Records(RoutesBase):
     def setUp(self):

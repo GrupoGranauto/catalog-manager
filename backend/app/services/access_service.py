@@ -469,6 +469,55 @@ class AccessService:
         # Crear un usuario NO concede entrada: sin organizacion (y, si es VIEWER/EDITOR, sin catalogo) el gate de plataforma lo rechaza.
         return {"usuario_id": user["usuario_id"], "email": user["email"], "created": True, "domain_allowed": domain_allowed}
 
+    # --- ruta legacy (/users/organizations/{id}/roles, solo SUPER_ADMIN) ------------------------------------------
+    def assign_admin_by_email(self, actor: dict, organization_id: str, email: str, rol: str) -> dict:
+        """Camino de la pagina antigua de roles, ahora sobre ESTE servicio (un solo modelo de concesion): solo ADMIN. VIEWER y EDITOR necesitan catalogos
+        y se conceden desde Accesos; asi la pagina antigua no puede crear un vinculo VIEWER/EDITOR activo sin catalogos."""
+
+        if str(rol or "").upper() != "ADMIN":
+            raise fail(400, "USE_ACCESS_ADMIN", "VIEWER y EDITOR se conceden desde Accesos: necesitan al menos un catálogo.")
+
+        email = str(email or "").strip().lower()
+
+        if not EMAIL_PATTERN.fullmatch(email):
+            raise fail(400, "INVALID_EMAIL", "El correo no es válido.")
+
+        self.require_org(actor, organization_id)
+
+        user = self.repo.find_user_by_email(email)
+        pending = user is None
+
+        if pending:
+            user = auth_service.create_pending_user(email)
+            self._audit(actor, AuditAction.USER_CREATED, field=mask_email(email), resource_type="usuario", resource_id=user["usuario_id"],
+                        metadata={"dominio_permitido": email.rpartition("@")[2] in settings.allowed_email_domains_list})
+
+        existing = self.repo.find_active_assignment(user["usuario_id"], organization_id)
+
+        if existing and existing["rol"] == "ADMIN":
+            return {"status": "ok", "message": "Rol actualizado correctamente", "usuario_organizacion_id": existing["usuario_organizacion_id"],
+                    "usuario_pendiente": False, "rol_existente": True}
+
+        if existing:
+            self.change_role(actor, existing["usuario_organizacion_id"], "ADMIN")
+            assignment_id = existing["usuario_organizacion_id"]
+        else:
+            assignment_id = self.grant_organization(actor, usuario_id=user["usuario_id"], organizacion_id=organization_id, rol="ADMIN")[
+                "usuario_organizacion_id"
+            ]
+
+        return {
+            "status": "ok",
+            "message": (
+                "Rol asignado. La persona aun no ha iniciado sesion: tendra acceso en cuanto entre con su cuenta de Google"
+                if pending
+                else ("Rol actualizado correctamente" if existing else "Rol asignado correctamente")
+            ),
+            "usuario_organizacion_id": assignment_id,
+            "usuario_pendiente": pending,
+            "rol_existente": bool(existing),
+        }
+
     # --- organizaciones --------------------------------------------------------------------------------------------
     @invalidates_users
     def grant_organization(self, actor: dict, *, usuario_id: str, organizacion_id: str, rol: str, catalogo_ids=None) -> dict:

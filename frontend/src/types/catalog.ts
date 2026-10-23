@@ -3,14 +3,14 @@ export interface Catalog {
   organizacion_id: string;
   nombre: string;
   descripcion: string | null;
-  proyecto_bigquery: string;
-  dataset_bigquery: string;
-  tabla_bigquery: string;
   permite_imagenes: boolean;
-  storage_id: string | null;
-  ruta_imagenes: string | null;
-  url_publica_imagenes: string | null;
   campo_nombre_imagen: string | null;
+  // Metadata de infraestructura: solo SUPER_ADMIN y el ADMIN de la organización (ausente para VIEWER y EDITOR).
+  proyecto_bigquery?: string;
+  dataset_bigquery?: string;
+  tabla_bigquery?: string;
+  ruta_imagenes?: string | null;
+  url_publica_imagenes?: string | null;
   activo: boolean;
   borrado_solicitado?: boolean | null;
   borrado_solicitado_por?: string | null;

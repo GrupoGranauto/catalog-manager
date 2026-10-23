@@ -158,10 +158,10 @@ export default async function CatalogPage({
           {tableMissing ? (
             <EmptyState
               icon={Database}
-              title="La tabla física todavía no existe."
+              title="El catálogo todavía no está inicializado."
               description={
                 <>
-                  Este catálogo aún no tiene tabla en BigQuery. Revisa su
+                  Este catálogo aún no está listo para guardar registros. Revisa su
                   estructura en{" "}
                   <Link
                     href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
@@ -169,7 +169,7 @@ export default async function CatalogPage({
                   >
                     Campos
                   </Link>{" "}
-                  o créala directamente aquí:
+                  o inicialízalo directamente aquí:
                 </>
               }
               action={

@@ -13,8 +13,8 @@ export interface CatalogField {
 }
 
 export interface CatalogSchemaResponse {
-  // El backend devuelve el catálogo completo (incluida tabla_bigquery). Los
-  // campos de borrado y fechas son opcionales en el tipo y aquí no vienen.
+  // El backend devuelve el catálogo con sus campos funcionales; la metadata de infraestructura (p. ej. tabla_bigquery) solo llega a SUPER_ADMIN
+  // y al ADMIN de la organización. Los campos de borrado y fechas son opcionales en el tipo.
   catalog: Catalog;
 
   fields: CatalogField[];

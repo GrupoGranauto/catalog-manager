@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 
 interface RevokeRoleButtonProps {
@@ -36,10 +37,10 @@ export default function RevokeRoleButton({
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => null);
 
         throw new Error(
-          errorData.detail || "No se pudo revocar el rol"
+          parseApiError(response.status, errorData, "No se pudo revocar el rol").message
         );
       }
 

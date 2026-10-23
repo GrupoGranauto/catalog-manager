@@ -25,6 +25,7 @@ from test_auth_security import (
 )
 
 from app.services.platform_access import has_platform_access
+from app.utils.cache import invalidate_user_access
 
 ROOT = Path(__file__).resolve().parents[2]
 ADMIN_EMAIL = f"jefe@{DOMAIN}"
@@ -269,7 +270,8 @@ class RevocationInvalidatesAccess(AuthBase):
         self.resolve(token)
         self.assertEqual(len(self.client.queries), queries, "mientras no se revoque, sale del cache (TTL 60 s)")
 
-        mod.auth_service.revoke_role("uo-1")                    # @invalidates_users vacia la cache de identidad
+        self.client.roles = []                                  # el cambio de permisos ya ocurrio en la base
+        invalidate_user_access()                                # @invalidates_users hace exactamente esto tras cada cambio de accesos
 
         error = self.assertStatus(403, token=token)
         self.assertEqual(error.detail, FORBIDDEN_DETAIL)

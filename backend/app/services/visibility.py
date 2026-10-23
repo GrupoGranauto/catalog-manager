@@ -1,0 +1,82 @@
+"""Visibilidad de la metadata de infraestructura: la UNICA capa que decide que campos de una organizacion o de un catalogo salen del backend.
+
+VIEWER y EDITOR no deben recibir, ni poder descubrir, la infraestructura interna (proyectos y datasets de BigQuery, tablas fisicas, rutas y hosts del FTPS,
+almacenamiento de imagenes). Se resuelve en el servidor con LISTAS BLANCAS (allow-lists), no escondiendo elementos en React ni quitando campos de una lista
+negra: un campo nuevo de la base NO sale hasta que alguien lo clasifique aqui.
+
+Clases de campo:
+
+  FUNCTIONAL        puede verlo cualquier usuario autorizado sobre ese recurso (nombre, codigo, descripcion, estado...)
+  ADMIN_TECHNICAL   solo SUPER_ADMIN y el ADMIN de ESA organizacion (proyecto, dataset, tabla fisica, rutas de imagenes...)
+  INTERNAL_ONLY     no se envia a nadie (identificadores y rutas que solo necesita el servidor)
+
+`can_view_infrastructure_metadata(user, organization_id)` = SUPER_ADMIN, o ADMIN activo en esa organizacion. Ser ADMIN de una organizacion no da metadata de otra
+(de hecho la otra ni siquiera se le devuelve). El campo ausente esta AUSENTE de la respuesta (no `null`).
+"""
+
+from app.utils.authorization import Role, role_for
+
+ORGANIZATION_FUNCTIONAL = ("organizacion_id", "nombre", "codigo", "activo")
+ORGANIZATION_ADMIN_TECHNICAL = ("proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base", "url_publica_base")
+ORGANIZATION_INTERNAL_ONLY = ("logo_ruta",)          # referencia interna al logo en el FTPS: nunca sale; el frontend recibira una URL logica
+
+CATALOG_FUNCTIONAL = (
+    "catalogo_id",
+    "organizacion_id",
+    "nombre",
+    "descripcion",
+    "permite_imagenes",
+    "campo_nombre_imagen",
+    "activo",
+    "fecha_creacion",
+    "fecha_actualizacion",
+)
+CATALOG_ADMIN_TECHNICAL = (
+    "proyecto_bigquery",
+    "dataset_bigquery",
+    "tabla_bigquery",
+    "ruta_imagenes",
+    "url_publica_imagenes",
+    "borrado_solicitado",
+    "borrado_solicitado_por",
+)
+CATALOG_INTERNAL_ONLY = ("storage_id",)
+
+
+def can_view_infrastructure_metadata(user: dict, organization_id: str | None) -> bool:
+    """SUPER_ADMIN, o ADMIN activo de esa organizacion. VIEWER, EDITOR y cualquier otro rol: no."""
+
+    if user.get("is_super_admin") is True:
+        return True
+
+    return bool(organization_id) and role_for(user, organization_id) == Role.ADMIN.value
+
+
+def _pick(source: dict, fields: tuple[str, ...]) -> dict:
+    return {name: source[name] for name in fields if name in source}
+
+
+def serialize_organization(user: dict, organization: dict) -> dict:
+    fields = ORGANIZATION_FUNCTIONAL
+
+    if can_view_infrastructure_metadata(user, organization.get("organizacion_id")):
+        fields = fields + ORGANIZATION_ADMIN_TECHNICAL
+
+    return _pick(organization, fields)
+
+
+def serialize_catalog(user: dict, catalog: dict) -> dict:
+    fields = CATALOG_FUNCTIONAL
+
+    if can_view_infrastructure_metadata(user, catalog.get("organizacion_id")):
+        fields = fields + CATALOG_ADMIN_TECHNICAL
+
+    return _pick(catalog, fields)
+
+
+def serialize_organizations(user: dict, organizations: list[dict]) -> list[dict]:
+    return [serialize_organization(user, organization) for organization in organizations]
+
+
+def serialize_catalogs(user: dict, catalogs: list[dict]) -> list[dict]:
+    return [serialize_catalog(user, catalog) for catalog in catalogs]

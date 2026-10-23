@@ -1,5 +1,5 @@
-"""Asignacion de roles, incluido el pre-registro de personas que aun no han
-iniciado sesion. No toca BigQuery: se usa un cliente falso.
+"""Pre-registro de personas que aun no han iniciado sesion (primer inicio de sesion). Las concesiones de rol viven en el servicio central de accesos
+(app/services/access_service.py; sus pruebas, en test_access_admin.py). No toca BigQuery: se usa un cliente falso.
 
     python -m unittest discover -s tests -v
 """
@@ -83,82 +83,6 @@ class RolesBase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         cache.user_cache.clear()
-
-
-class AssignRole(RolesBase):
-    def test_usuario_existente_recibe_el_rol_sin_crear_usuario(self):
-        self.client.users = [
-            {"usuario_id": "u1", "email": "ana@x.mx", "nombre": "Ana", "activo": True}
-        ]
-
-        result = auth_service.assign_role("org1", "ANA@x.mx", "editor")
-
-        self.assertFalse(result["usuario_pendiente"])
-        self.assertEqual(result["message"], "Rol asignado correctamente")
-        self.assertEqual(
-            self.client.kinds(), [("INSERT", "usuario_organizacion")]
-        )
-
-    def test_persona_que_nunca_inicio_sesion_se_pre_registra(self):
-        result = auth_service.assign_role("org1", "  Nueva@Grupo.mx ", "viewer")
-
-        self.assertTrue(result["usuario_pendiente"])
-        self.assertIn("aun no ha iniciado sesion", result["message"])
-        self.assertEqual(
-            self.client.kinds(),
-            [("INSERT", "usuarios"), ("INSERT", "usuario_organizacion")],
-        )
-
-        created = self.client.users[0]
-        self.assertEqual(created["email"], "nueva@grupo.mx")
-        self.assertEqual(created["nombre"], "nueva@grupo.mx")
-
-    def test_el_pre_registro_y_el_rol_quedan_ligados_al_mismo_usuario(self):
-        auth_service.assign_role("org1", "nueva@grupo.mx", "admin")
-
-        user_id = self.client.users[0]["usuario_id"]
-        role_insert = [w for w in self.client.writes if w[0] == "INSERT"][-1]
-        self.assertEqual(role_insert[2]["usuario_id"], user_id)
-        self.assertEqual(role_insert[2]["rol"], "ADMIN")
-        self.assertEqual(role_insert[2]["organizacion_id"], "org1")
-
-    def test_asignar_dos_veces_no_duplica_el_usuario(self):
-        auth_service.assign_role("org1", "nueva@grupo.mx", "viewer")
-        self.client.roles = []
-        auth_service.assign_role("org2", "nueva@grupo.mx", "editor")
-
-        self.assertEqual(len(self.client.users), 1)
-
-    def test_correos_invalidos_se_rechazan_sin_escribir(self):
-        for bad in ("", "sin-arroba", "a@b", "a b@c.mx", "@x.mx"):
-            with self.assertRaises(HTTPException, msg=bad) as ctx:
-                auth_service.assign_role("org1", bad, "viewer")
-
-            self.assertEqual(ctx.exception.status_code, 400)
-
-        self.assertEqual(self.client.writes, [])
-
-    def test_rol_no_soportado_se_rechaza(self):
-        with self.assertRaises(HTTPException):
-            auth_service.assign_role("org1", "ana@x.mx", "SUPER_ADMIN")
-
-        self.assertEqual(self.client.writes, [])
-
-    def test_si_ya_tenia_rol_en_la_organizacion_se_actualiza(self):
-        self.client.users = [
-            {"usuario_id": "u1", "email": "ana@x.mx", "nombre": "Ana", "activo": True}
-        ]
-        self.client.roles = [{"usuario_organizacion_id": "uo1", "organizacion_id": "org1", "rol": "VIEWER"}]
-
-        result = auth_service.assign_role("org1", "ana@x.mx", "ADMIN")
-
-        self.assertEqual(result["message"], "Rol actualizado correctamente")
-        self.assertEqual(self.client.kinds(), [("UPDATE", "usuario_organizacion")])
-
-    def test_asignar_un_rol_vacia_el_cache_de_identificacion(self):
-        cache.user_cache.set("token", {"roles": []})
-        auth_service.assign_role("org1", "nueva@grupo.mx", "viewer")
-        self.assertEqual(cache.user_cache.get("token"), (False, None))
 
 
 class FirstLogin(RolesBase):

@@ -1,6 +1,6 @@
 # Administración global de accesos
 
-Pantalla **`/accesos`** (API **`/access`**) para que **ADMIN** y **SUPER_ADMIN** gestionen quién entra a Catalog Manager, con qué rol y a qué catálogos, sin entrar antes a una organización. Es el lugar principal de administración de accesos; la página por organización (`/organizations/[organizationId]/roles`, solo SUPER_ADMIN) sigue existiendo sin cambios.
+Pantalla **`/accesos`** (API **`/access`**) para que **ADMIN** y **SUPER_ADMIN** gestionen quién entra a Catalog Manager, con qué rol y a qué catálogos, sin entrar antes a una organización. Es el lugar principal de administración de accesos; la página por organización (`/organizations/[organizationId]/roles`, solo SUPER_ADMIN) sigue existiendo, pero sus acciones pasan por este mismo servicio: solo concede ADMIN (VIEWER y EDITOR se conceden aquí, porque necesitan catálogos) y revocar usa la misma lógica.
 
 Complementa `docs/acceso-plataforma.md` (quién entra) y `docs/acceso-catalogos.md` (qué catálogos ve cada rol).
 

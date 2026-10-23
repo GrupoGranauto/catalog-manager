@@ -61,7 +61,7 @@ export default function ImageStatus({
 
   if (error) {
     return (
-      <span title="No se pudo verificar la imagen en el FTP">
+      <span title="No se pudo verificar la imagen">
         <Badge tone="danger">
           <AlertCircle className="mr-1 h-3 w-3" aria-hidden="true" />
           Error
@@ -81,7 +81,7 @@ export default function ImageStatus({
 
   if (data.status === "available") {
     return (
-      <span title="La imagen existe en el FTP">
+      <span title="La imagen está disponible">
         <Badge tone="success">
           <Check className="mr-1 h-3 w-3" aria-hidden="true" />
           Sí

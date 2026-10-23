@@ -1,11 +1,13 @@
 "use client";
 
 import { UserPlus } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import { btnPrimary } from "@/components/ui/buttons";
+import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 
 interface AssignRoleFormProps {
@@ -15,7 +17,8 @@ interface AssignRoleFormProps {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-const ROLES = ["ADMIN", "EDITOR", "VIEWER"];
+// Esta página solo concede ADMIN. VIEWER y EDITOR necesitan catálogos y se conceden desde Accesos (un solo modelo de concesión).
+const ROLES = ["ADMIN"];
 
 export default function AssignRoleForm({
   organizationId,
@@ -39,7 +42,7 @@ export default function AssignRoleForm({
 
       const payload = {
         email: String(formData.get("email") || "").trim(),
-        rol: String(formData.get("rol") || "VIEWER"),
+        rol: String(formData.get("rol") || "ADMIN"),
       };
 
       const response = await authFetch(
@@ -52,10 +55,10 @@ export default function AssignRoleForm({
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
+        const errorData = await response.json().catch(() => null);
 
         throw new Error(
-          errorData.detail || "No se pudo asignar el rol"
+          parseApiError(response.status, errorData, "No se pudo asignar el rol").message
         );
       }
 
@@ -102,7 +105,7 @@ export default function AssignRoleForm({
           <select
             id="role_rol"
             name="rol"
-            defaultValue="VIEWER"
+            defaultValue="ADMIN"
             className={inputClass}
           >
             {ROLES.map((rol) => (
@@ -118,6 +121,14 @@ export default function AssignRoleForm({
           {saving ? "Asignando..." : "Asignar rol"}
         </button>
       </div>
+
+      <p className="mt-4 text-sm text-muted">
+        VIEWER y EDITOR necesitan al menos un catálogo:{" "}
+        <Link href="/accesos" className="font-semibold text-primary hover:underline">
+          Administrar desde Accesos
+        </Link>
+        .
+      </p>
 
       {notice && (
         <p

@@ -232,7 +232,8 @@ class Safety(unittest.TestCase):
             if path.name not in ("auth_service.py", "access_service.py"):
                 self.assertNotIn("usuario_catalogo", text, path.name)
             self.assertNotIn("organizacion_dominios", text, path.name)
-            self.assertNotIn("logo_ruta", text, path.name)
+            if path.name != "visibility.py":                     # alli solo se clasifica como INTERNAL_ONLY (nunca sale)
+                self.assertNotIn("logo_ruta", text, path.name)
 
 
 if __name__ == "__main__":
