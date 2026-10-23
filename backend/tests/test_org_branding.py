@@ -724,8 +724,9 @@ class Routes(BrandingCase):
 
         self.assertEqual((status, detail["code"], detail["message"]), (502, "LOGO_SAVE_FAILED", "No fue posible guardar el logo de la organización."))
 
+        # Se busca solo en el detalle (un request_id aleatorio podria contener "550" por azar).
         for private in ("550", "public_html", "Huerpel", "cuota"):
-            self.assertNotIn(private, body.decode())
+            self.assertNotIn(private, json.dumps(detail, ensure_ascii=False))
 
     def test_fallo_de_conexion_al_subir_no_expone_el_servidor(self):
         self.ftp.fail["connect"] = OSError("[Errno -2] svgs422.serverneubox.com.mx")

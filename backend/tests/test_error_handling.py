@@ -8,6 +8,7 @@ tipo de error y se las quita al terminar. Sin red ni BigQuery: dobles.
 
 import asyncio
 import ftplib
+import json
 import logging
 import os
 import re
@@ -395,16 +396,28 @@ class ExternalErrors(AppWithProbes):
         self.assertNoLeak(body.decode("utf-8"))
 
     def test_error_de_ftp_es_500_generico(self):
-        with self.assertLogs("app", level="ERROR"):
+        with self.assertLogs("app", level="ERROR") as logs:
             status, _, body = get("/__a10/ftp-error")
 
-        text = body.decode("utf-8")
+        # El detalle real SI queda en el log del servidor (donde se investiga); al navegador no llega.
+        self.assertIn("550 /public_html/Fotos/x", "\n".join(logs.output))
+
+        payload = json.loads(body.decode("utf-8"))
 
         self.assertEqual(status, 500)
-        self.assertNotIn("550", text)
-        self.assertNotIn("servidor-real", text)
-        self.assertNotIn("public_html", text)
-        self.assertNotIn("fotos@dominio", text)
+
+        # El request_id es un UUID aleatorio (puede contener "550" por azar): se excluye de la busqueda y se comprueba aparte que sea un identificador y nada mas.
+        request_id = payload.pop("request_id")
+        self.assertRegex(request_id, r"^[0-9a-f-]{36}$")
+
+        # Lo que queda (detail, message, error...) debe ser exactamente el mensaje generico, sin nada del FTP.
+        self.assertEqual(set(payload), {"detail"})
+        self.assertEqual(payload["detail"], "Ocurrió un error interno")
+
+        text = json.dumps(payload, ensure_ascii=False)
+
+        for leak in ("550", "servidor-real", "public_html", "fotos@dominio", "ftplib", "error_perm"):
+            self.assertNotIn(leak, text)
 
     def test_listado_de_organizaciones_ya_no_devuelve_el_error_de_bigquery(self):
         app.dependency_overrides[get_current_user] = lambda: {"usuario_id": "u", "is_super_admin": True, "roles": []}
