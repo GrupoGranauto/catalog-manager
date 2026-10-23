@@ -1,4 +1,4 @@
-"""Hosting en Railway: la credencial de GCP (cuenta de servicio exclusiva) llega como variable secreta, en memoria, y falla cerrada.
+"""Hosting en Railway: la credencial de GCP (cuenta de servicio compartida y aprobada) llega como variable secreta, en memoria, y falla cerrada.
 
 Cubre `app/services/gcp_credentials.py`, su uso por BigQuery y A-31, que la llave no sale por logs, auditoria, HTTP ni frontend, y la
 configuracion de Railway (`railway.json`, Dockerfiles). La llave de prueba se GENERA en cada ejecucion (no hay llaves en el repositorio).
@@ -31,6 +31,7 @@ with mock.patch("google.cloud.bigquery.Client"):
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent
 PROJECT = "base-maestra-gn"
+APPROVED = "autoinsights@base-maestra-gn.iam.gserviceaccount.com"
 KEY_MARKER = "BEGIN " + "PRIVATE KEY"
 
 
@@ -46,7 +47,7 @@ PEM = private_key_pem()
 def sa_info(**overrides):
     # Claves armadas por concatenacion: el escaner de secretos (A-22) no se debilita por un fixture que genera su propia llave.
     info = {"type": "service" + "_account", "project_id": PROJECT, "private_key_id": "0" * 16, "private" + "_key": PEM,
-            "client_email": gc.EXPECTED_CLIENT_EMAIL, "client_id": "1", "token_uri": gc.TOKEN_URI}
+            "client_email": APPROVED, "client_id": "1", "token_uri": gc.TOKEN_URI}
     info.update({k.replace("private_key", "private" + "_key"): v for k, v in overrides.items()})
 
     return {k: v for k, v in info.items() if v is not None}
@@ -68,7 +69,7 @@ class Loading(unittest.TestCase):
     def test_credencial_valida_se_carga_en_memoria_con_el_alcance_de_bigquery(self):
         credentials = load(json.dumps(sa_info()))
 
-        self.assertEqual(credentials.service_account_email, gc.EXPECTED_CLIENT_EMAIL)
+        self.assertEqual(credentials.service_account_email, APPROVED)
         self.assertEqual(list(credentials.scopes), ["https://www.googleapis.com/auth/bigquery"])
 
     def test_no_se_lee_ni_se_escribe_ningun_archivo(self):
@@ -101,8 +102,8 @@ class Loading(unittest.TestCase):
             "otro proyecto": json.dumps(sa_info(project_id="otro-proyecto")),
             "token_uri distinto": json.dumps(sa_info(token_uri="https://evil.example/token")),
         }
-        for emails in ("catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com",
-                       "573195873234-compute@developer.gserviceaccount.com", "otra@base-maestra-gn.iam.gserviceaccount.com", "", None):
+        for emails in ("catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com",
+                       "573195873234-compute@developer.gserviceaccount.com", "base-maestra-gn@appspot.gserviceaccount.com", "AUTOINSIGHTS@base-maestra-gn.iam.gserviceaccount.com", "autoinsights@otro.iam.gserviceaccount.com", "otra@base-maestra-gn.iam.gserviceaccount.com", "", None):
             bad[f"cuenta {emails}"] = json.dumps(sa_info(client_email=emails))
 
         for label, raw in bad.items():
@@ -125,6 +126,19 @@ class Loading(unittest.TestCase):
         config = settings_with(json.dumps(sa_info()))
 
         self.assertNotIn(KEY_MARKER, repr(config) + str(config) + str(config.model_dump()))
+    def test_la_lista_de_identidades_es_cerrada_y_con_una_sola_cuenta(self):
+        self.assertEqual(gc.ALLOWED_SERVICE_ACCOUNTS, {APPROVED: PROJECT})
+
+    def test_el_proyecto_de_la_llave_es_el_de_su_cuenta_no_el_de_los_jobs(self):
+        app = SimpleNamespace(is_production=True, google_cloud_project="otro-proyecto-de-jobs")
+
+        self.assertEqual(load(json.dumps(sa_info()), app).service_account_email, APPROVED)
+        with self.assertRaises(gc.CredentialsError):
+            load(json.dumps(sa_info(project_id="otro-proyecto-de-jobs")), app)
+
+    def test_solo_existe_el_nombre_canonico_de_la_variable(self):
+        self.assertNotIn("GOOGLE_CREDENTIALS_JSON", Path(gc.__file__).read_text(encoding="utf-8"))
+        self.assertEqual(list(gc.GcpCredentialSettings.model_fields), ["google_service_account_json"])
 
 
 class BigQueryClient(unittest.TestCase):
@@ -221,6 +235,8 @@ class NeverLeaks(unittest.TestCase):
         self.assertEqual(clean_text("-----" + KEY_MARKER + "-----\nabc"), "[redacted]")
         self.assertEqual(clean_text('{"private_key": "x"}'), "[redacted]")
         self.assertEqual(json.loads(clean_metadata({"google_service_account_json": PEM, "service_account": "x", "private_key": PEM, "ok": 1})), {"ok": 1})
+        fields = {"private" + "_key_id": "1", "client_id": "2", "auth_uri": "u", "token_uri": "t", "client_email": "a@b", "ok": 1}
+        self.assertEqual(json.loads(clean_metadata(fields)), {"ok": 1})
 
     def test_ninguna_ruta_ni_respuesta_la_menciona(self):
         for path in (BACKEND / "app" / "routes").glob("*.py"):
@@ -303,7 +319,7 @@ class RailwayConfig(unittest.TestCase):
         for section in ("Arquitectura", "BigQuery", "Variables", "Firebase", "CORS", "FTPS", "QA", "Rollback", "Cleanup", "Costos"):
             self.assertIn(section, text)
         self.assertIn("GOOGLE_SERVICE_ACCOUNT_JSON", text)
-        self.assertIn("catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com", text)
+        self.assertIn(APPROVED, text)
         self.assertNotIn(KEY_MARKER, text)
 
 

@@ -1,7 +1,7 @@
 # Despliegue completo en Railway (frontend y backend)
 
 Decisión: Catalog Manager corre en **Railway** (frontend Next.js y backend FastAPI). **BigQuery, Firebase Auth y el FTPS no cambian.** Cloud Run y Cloud Build dejan de ser necesarios para ejecutar la aplicación.
-Estado: **preparado, NO desplegado** (nada se subió a Railway; no se creó ninguna cuenta ni llave en GCP; sin push). Este documento reemplaza el plan de Cloud Run (`docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`), que queda como respaldo sin uso.
+Estado: **preparado, NO desplegado** (nada se subió a Railway; no se creó ninguna cuenta ni llave en GCP (se reutiliza una cuenta existente); sin push). Este documento reemplaza el plan de Cloud Run (`docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`), que queda como respaldo sin uso.
 
 ## Arquitectura
 
@@ -9,7 +9,7 @@ Estado: **preparado, NO desplegado** (nada se subió a Railway; no se creó ning
 navegador ──► Railway: catalog-manager-web-prod  (Next.js, público)
     │  Authorization: Bearer <ID token de Firebase>
     └──────► Railway: catalog-manager-api-prod   (FastAPI, dominio público; protegido por JWT + A-02 + A-17)
-                 ├─► BigQuery (Google Cloud, proyecto de jobs base-maestra-gn)   ← cuenta de servicio exclusiva + llave en variable secreta
+                 ├─► BigQuery (Google Cloud, proyecto de jobs base-maestra-gn)   ← cuenta de servicio compartida aprobada + llave en variable secreta
                  ├─► FTPS (hosting, svgs422…, TLS verificado A-35)               ← FTP_USER / FTP_PASSWORD en variables de Railway
                  └─► Firebase Auth: verificación del ID token (certificados públicos de Google; sin credenciales)
 ```
@@ -20,16 +20,25 @@ navegador ──► Railway: catalog-manager-web-prod  (Next.js, público)
 
 ## BigQuery: autenticación
 
-Fuera de Google Cloud no hay identidad de plataforma, así que el backend recibe **la llave de una cuenta de servicio exclusiva** como variable secreta:
+Fuera de Google Cloud no hay identidad de plataforma, así que el backend recibe **la llave de una cuenta de servicio que ya existe y ya usa otro proyecto de Railway** como variable secreta. Decisión aprobada: se reutiliza esa identidad en lugar de crear una exclusiva (`catalog-manager-railway` queda sin uso y sin tocar, y el código la rechaza).
 
-- Cuenta: `catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com` (**aún no existe**; ver «Handoff del Owner»).
-- Variable: `GOOGLE_SERVICE_ACCOUNT_JSON` (el JSON completo). Se parsea **en memoria** con `service_account.Credentials.from_service_account_info`; no se escribe a disco, no entra en la imagen, ni en `.env`, ni en logs, auditoría, respuestas HTTP ni en el frontend (pruebas).
-- Cliente: `bigquery.Client(project="base-maestra-gn", credentials=…)`. El proyecto de jobs sigue siendo `base-maestra-gn`; no cambia ninguna consulta, dataset, tabla ni la autorización A-17.
-- **Falla cerrada** (`app/services/gcp_credentials.py`): con `ENVIRONMENT=production`, sin llave, con JSON mal formado, con una cuenta distinta de `catalog-manager-railway`, de otro proyecto o con otro `token_uri`, el **arranque se rechaza** (evento `STARTUP_REJECTED`, A-24). No hay respaldo a ADC ni a otra identidad. En desarrollo sin llave se sigue usando ADC del desarrollador; la suite de pruebas usa dobles.
-- A-31 (revocación de sesiones, hoy apagada) usará esta misma credencial si se activa.
+- Cuenta aprobada (lista cerrada en `app/services/gcp_credentials.py`, `ALLOWED_SERVICE_ACCOUNTS`): `autoinsights@base-maestra-gn.iam.gserviceaccount.com`, proyecto propietario `base-maestra-gn`. Cualquier otra cuenta, aunque el JSON sea válido, se rechaza. Cambiar de cuenta exige cambiar el código.
+- Variable: `GOOGLE_SERVICE_ACCOUNT_JSON` (el JSON completo; único nombre, sin alias). Se carga **solo en `catalog-manager-api-prod`**, nunca en el frontend. Se parsea **en memoria** con `service_account.Credentials.from_service_account_info`; no se escribe a disco, no entra en la imagen, ni en `.env`, ni en logs, auditoría, respuestas HTTP ni en el frontend (pruebas).
+- Cliente: `bigquery.Client(project="base-maestra-gn", credentials=…)`. El proyecto de jobs sigue siendo `GOOGLE_CLOUD_PROJECT` (`base-maestra-gn`) y es independiente del `project_id` de la llave, que se valida contra el proyecto propietario de la cuenta. No cambia ninguna consulta, dataset, tabla ni la autorización A-17.
+- **Falla cerrada**: con `ENVIRONMENT=production`, sin llave, con JSON mal formado, de otro tipo, sin llave privada, de una cuenta fuera de la lista, con `project_id` distinto del esperado o con otro `token_uri`, el **arranque se rechaza** (evento `STARTUP_REJECTED`, A-24). No hay respaldo a ADC ni a otra identidad. En desarrollo sin llave se sigue usando ADC del desarrollador; la suite de pruebas usa dobles.
+- A-31 (revocación de sesiones, hoy apagada) usaría esta misma credencial si se activa (necesitaría `roles/firebaseauth.viewer`, no concedido).
 
-**Compromiso asumido:** es una llave de larga vida (hasta ahora el proyecto no tenía llaves de runtime). Mitigaciones: cuenta exclusiva con permisos mínimos; la llave solo existe en la variable de Railway (quien la crea la pega allí y borra cualquier copia local); rotación periódica (propuesta: cada 90 días);
-la revisión trimestral de IAM (A-36) registra esta llave como esperada (1 USER_MANAGED) y alerta si hay más; ante un incidente en Railway, revocar la llave de inmediato. Railway recibe además `FTP_USER`/`FTP_PASSWORD`: tratarlo como un proveedor con acceso a esos secretos.
+**Riesgo de credencial compartida (aceptado explícitamente):**
+
+| Propiedad | ¿Se cumple? |
+|---|---|
+| Aislamiento de credencial entre aplicaciones | **No**: la misma llave vive en dos proyectos de Railway |
+| Radio de impacto acotado a Catalog Manager | **No**: si se filtra desde cualquiera de las dos apps, ambas quedan comprometidas |
+| Revocación independiente | **No**: revocar la llave corta también a la otra aplicación (rotar exige actualizar ambos proyectos a la vez) |
+| Atribución por aplicación en logs de GCP | **No**: ambas actúan como la misma cuenta |
+| Mínimo privilegio | **No**: la cuenta es EXCESIVA (ver auditoría) |
+
+Mitigaciones: la llave solo se pega a mano en la variable del servicio backend (quien la pega borra cualquier copia local); rotación periódica coordinada con el otro proyecto (propuesta: cada 90 días); A-36 revisa las llaves de la cuenta cada trimestre; las operaciones de Catalog Manager quedan identificables por su propia auditoría de aplicación (A-24/A-32), no por la cuenta de GCP. Cuando se pueda, migrar a una cuenta exclusiva (`catalog-manager-railway`) con permisos mínimos y retirar la dependencia. Railway recibe además `FTP_USER`/`FTP_PASSWORD`: tratarlo como un proveedor con acceso a esos secretos.
 
 ## Variables de Railway
 
@@ -85,30 +94,32 @@ Nada de BigQuery, FTP ni llaves en el frontend. **No hardcodear URLs calculadas:
 Sin cambios funcionales: `FTP_SECURITY=tls`, validación de certificado y nombre, `AUTH TLS` antes del login y `PROT P` (A-35). El servidor del hosting sigue aceptando `USER` sin TLS (pendiente del Host); Catalog Manager no lo usa. Verificar que Railway puede alcanzar el puerto 21 del hosting
 (el hosting restringe por IP en algunos casos: ver `docs/despliegue.md`); si filtra por IP, pedir al Host que permita la salida de Railway o usar un plan con IP estática.
 
-## Handoff del Owner: cuenta `catalog-manager-railway` (no ejecutado)
+## Auditoría IAM de la cuenta compartida y puerta de despliegue (solo lectura, sin cambios)
 
-`bdccenter` puede crear cuentas de servicio y llaves pero **no puede conceder IAM**, así que no se creó nada. Permisos actuales de la runtime de Cloud Run (`catalog-manager-api`) sobre BigQuery, que es lo que se replica:
+Cuenta `autoinsights@base-maestra-gn.iam.gserviceaccount.com`, evaluada el 2026-10-22 con `bdccenter` (sin usar la llave). El acceso llega por rol de proyecto (`roles/bigquery.admin`), sin ACL directa en los datasets (los datasets lo heredan).
 
-| Recurso | Rol actual | Para la cuenta nueva |
-|---|---|---|
-| proyecto `base-maestra-gn` | `roles/bigquery.jobUser` | **sí**: ejecutar jobs |
-| dataset `base-maestra-gn.catalog_manager` | WRITER | `roles/bigquery.dataEditor` solo en ese dataset |
-| datasets `raw_catalogos` de `base-maestra-gn`, `-delbravo`, `gasme-bi`, `-huerpel`, `-mena`, `-sado`, `-sierra` | WRITER | `roles/bigquery.dataEditor` en cada uno |
-| Secret Manager (`ftp-*`, condicionado) | `secretAccessor` | **no**: FTP_USER/FTP_PASSWORD van en variables de Railway |
+| Recurso | Requerido | Real | Estado |
+|---|---|---|---|
+| jobs en `base-maestra-gn` | `bigquery.jobs.create` | `bigquery.admin` + `bigquery.jobUser` | OK |
+| `base-maestra-gn.catalog_manager` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-gn.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-delbravo.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `gasme-bi.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-huerpel.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-mena.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-sado.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
+| `base-maestra-sierra.raw_catalogos` | lectura/escritura | `bigquery.admin` (proyecto) | EXCESSIVE |
 
-Sin Owner, Editor, Storage, Run, Token Creator ni `credenciales-json`. Pasos (propuestos, sin ejecutar):
+Ningún recurso queda en MISSING: la cuenta cubre todo lo necesario, pero con más permisos de los requeridos. Roles adicionales no necesarios en `base-maestra-gn`: `run.admin`, `cloudfunctions.admin`, `dataflow.admin`, `pubsub.admin`, `storage.objectAdmin`, `viewer` (más invoker/creator/viewer asociados); en `base-maestra-mena`/`-sado`/`-sierra`: roles de Storage (`objectAdmin`/`objectCreator`). Sin Owner/Editor, sin Secret Manager, sin IAM admin, sin Cloud Build. La cuenta tiene 1 llave USER_MANAGED. **No se cambió ningún permiso.**
 
-```bash
-gcloud iam service-accounts create catalog-manager-railway --project base-maestra-gn --display-name "Catalog Manager - Railway"
-gcloud projects add-iam-policy-binding base-maestra-gn --member serviceAccount:catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com --role roles/bigquery.jobUser --condition=None
-# por cada dataset (catalog_manager y los 7 raw_catalogos):
-bq add-iam-policy-binding --member=serviceAccount:catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com --role=roles/bigquery.dataEditor <proyecto>:<dataset>
-# la llave se crea una vez y se pega directamente en la variable de Railway; no se guarda en el repositorio ni en el chat
-gcloud iam service-accounts keys create /dev/stdout --iam-account catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com
-```
+Puerta antes de desplegar (todas necesarias):
 
-Después, comprobar que la cuenta lee y escribe solo lo necesario (BigQuery job de Catalog Manager). Para A-31 se podrá conceder `roles/firebaseauth.viewer` y activar `TOKEN_REVOCATION_CHECK=enforce`.
-Mientras esa cuenta no exista, el backend de producción no arranca por diseño.
+- [ ] La llave pegada en `GOOGLE_SERVICE_ACCOUNT_JSON` corresponde exactamente a `autoinsights@base-maestra-gn.iam.gserviceaccount.com` (si no, el arranque se rechaza por diseño).
+- [ ] La variable existe solo en `catalog-manager-api-prod` (no en el frontend ni en `.env`/repositorio).
+- [ ] Se aceptó el riesgo de credencial compartida (tabla anterior) y el exceso de permisos.
+- [ ] El otro proyecto de Railway conoce que la rotación o revocación de la llave lo afecta.
+- [ ] `ENVIRONMENT=production`, `CORS_ORIGINS` y `FTP_*` configurados (tabla de variables).
+- [ ] `/health` responde y una consulta real a BigQuery (organización `Prueba`) funciona tras el despliegue.
 
 ## QA en Railway
 
@@ -136,7 +147,7 @@ Las pruebas con escritura se hacen sobre una organización de prueba (`Prueba`),
 
 ## Rollback
 
-No hay despliegue previo que restaurar. Si algo falla: detener los servicios en Railway, **revocar la llave** de `catalog-manager-railway` y dejar el acceso solo en desarrollo local (DEV). El plan de Cloud Run sigue preparado como respaldo
+No hay despliegue previo que restaurar. Si algo falla: detener los servicios en Railway, **retirar la llave** de `GOOGLE_SERVICE_ACCOUNT_JSON` (si hay que revocarla en GCP, avisar al otro proyecto que la usa) y dejar el acceso solo en desarrollo local (DEV). El plan de Cloud Run sigue preparado como respaldo
 (depende de los bindings pendientes de `docs/catalog-manager-build-iam.md`).
 
 ## Cleanup de GCP (futuro, separado)
@@ -157,4 +168,4 @@ Esto elimina los costos de hosting de Google Cloud, **no** toda la facturación 
 
 ## Pendientes
 
-Crear la cuenta/llave y sus permisos (Owner); crear los servicios y variables en Railway; dominios reales → CORS, `NEXT_PUBLIC_API_URL` y Firebase; validar `RATE_LIMIT_TRUSTED_PROXY_HOPS` y el acceso al FTP desde Railway; QA completo. A-05, A-30 a A-35 siguen como estaban.
+Pegar la llave aprobada (usuario); crear los servicios y variables en Railway; dominios reales → CORS, `NEXT_PUBLIC_API_URL` y Firebase; validar `RATE_LIMIT_TRUSTED_PROXY_HOPS` y el acceso al FTP desde Railway; QA completo. A-05, A-30 a A-35 siguen como estaban.

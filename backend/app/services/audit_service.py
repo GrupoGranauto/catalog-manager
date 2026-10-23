@@ -94,7 +94,7 @@ REDACTED = "[redacted]"
 FORBIDDEN_KEY = re.compile(
     r"pass|secret|token|authoriz|api[_-]?key|cookie|credential|bearer|sql|query|stack|trace|body|content|"
     r"contenido|file|archivo|path|ruta|filtros?|search|busqueda|email|correo|nombre|telefono|phone|"
-    r"service[_-]?account|private[_-]?key|google[_-]?service",
+    r"service[_-]?account|private[_-]?key|google[_-]?service|client[_-]?id|auth[_-]?uri|token[_-]?uri",
     re.IGNORECASE,
 )
 
