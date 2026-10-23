@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { isAccessNotAuthorizedResponse, LOGIN_DENIED_PATH } from "@/lib/accessGate";
+
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -25,6 +27,11 @@ export async function apiGet<T>(endpoint: string): Promise<T> {
 
   if (response.status === 401) {
     redirect("/login");
+  }
+
+  // 403 ACCESS_NOT_AUTHORIZED: la cuenta no está autorizada en Catalog Manager; ninguna página carga datos y el usuario va a /login.
+  if (await isAccessNotAuthorizedResponse(response)) {
+    redirect(LOGIN_DENIED_PATH);
   }
 
   if (!response.ok) {

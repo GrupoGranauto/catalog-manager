@@ -1,0 +1,82 @@
+// Gate de acceso a la plataforma (frontend). Modulo puro (sin dependencias de React ni de Firebase) para poder probarlo con `npm test`.
+//
+// Dos cosas distintas:
+//   * autenticado por Firebase  -> Google acepto a la persona (hay `user`);
+//   * autorizado en Catalog Manager -> el backend respondio 200 a /auth/me (hay `appUser`).
+// La aplicacion interna (AppShell, barra lateral, organizaciones, catalogos) solo se monta con lo segundo.
+//
+// Solo el 403 con codigo ACCESS_NOT_AUTHORIZED saca al usuario de la plataforma. Un 403 de recurso (otra organizacion, catalogo, rol
+// insuficiente) trae un detalle de texto y NO cierra la sesion.
+
+export const ACCESS_NOT_AUTHORIZED = "ACCESS_NOT_AUTHORIZED";
+export const ACCESS_DENIED_MESSAGE = "Tu cuenta no tiene acceso autorizado a Catalog Manager.";
+export const ACCESS_DENIED_EVENT = "catalog-manager:access-denied";
+export const LOGIN_PATH = "/login";
+export const LOGIN_DENIED_PATH = "/login?acceso=denegado";
+
+export type Bootstrap = "checking" | "authorized" | "denied" | "error";
+export type AuthView = "loading" | "login" | "app" | "error";
+
+export interface AuthState {
+  initialized: boolean;
+  hasFirebaseUser: boolean;
+  bootstrap: Bootstrap;
+}
+
+export function isAccessNotAuthorized(status: number, body: unknown): boolean {
+  if (status !== 403 || typeof body !== "object" || body === null) {
+    return false;
+  }
+
+  const detail = (body as { detail?: unknown }).detail;
+
+  return (
+    typeof detail === "object" &&
+    detail !== null &&
+    (detail as { code?: unknown }).code === ACCESS_NOT_AUTHORIZED
+  );
+}
+
+// Lee el cuerpo de una copia: la respuesta original sigue disponible para quien la llamo.
+export async function isAccessNotAuthorizedResponse(response: {
+  status: number;
+  clone: () => { json: () => Promise<unknown> };
+}): Promise<boolean> {
+  if (response.status !== 403) {
+    return false;
+  }
+
+  try {
+    return isAccessNotAuthorized(response.status, await response.clone().json());
+  } catch {
+    return false;
+  }
+}
+
+// Que debe verse. La aplicacion interna es "app" y solo "app"; un usuario de Firebase rechazado ve "login".
+export function authView(state: AuthState): AuthView {
+  if (!state.initialized) {
+    return "loading";
+  }
+
+  if (!state.hasFirebaseUser) {
+    return "login";
+  }
+
+  switch (state.bootstrap) {
+    case "authorized":
+      return "app";
+    case "denied":
+      return "login";
+    case "error":
+      return "error";
+    default:
+      return "loading";
+  }
+}
+
+// /login solo envia a "/" a quien YA esta autorizado. Estar autenticado por Firebase no basta: un usuario rechazado debe poder ver el
+// mensaje en /login sin rebotar a "/" (que lo devolveria a /login). `deniedByServer`: el servidor ya lo rechazo (?acceso=denegado).
+export function shouldLeaveLogin(state: AuthState, deniedByServer = false): boolean {
+  return authView(state) === "app" && !deniedByServer;
+}

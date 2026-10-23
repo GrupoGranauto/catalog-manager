@@ -41,7 +41,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.routes import organizations as organizations_routes
     from app.services import auth_service as mod
     from app.services.auth_service import (
-        MSG_FORBIDDEN,
+        FORBIDDEN_DETAIL,
         MSG_UNAUTHENTICATED,
         auth_service,
         normalize_email,
@@ -207,7 +207,7 @@ class AuthBase(unittest.TestCase):
             self.resolve(token, **overrides)
 
         self.assertEqual(ctx.exception.status_code, status, ctx.exception.detail)
-        expected = {401: MSG_UNAUTHENTICATED, 403: MSG_FORBIDDEN}.get(status)
+        expected = {401: MSG_UNAUTHENTICATED, 403: FORBIDDEN_DETAIL}.get(status)
 
         if expected is not None:
             self.assertEqual(ctx.exception.detail, expected)
@@ -510,6 +510,7 @@ class SuperAdmin(AuthBase):
 
     def test_un_usuario_normal_no_es_super_admin(self):
         self.client.users.append(user_row())
+        self.client.roles = [{"organizacion_id": "orgA", "rol": "VIEWER"}]      # sin organizacion no entraria (gate de acceso)
 
         self.assertFalse(self.resolve()["is_super_admin"])
 
@@ -717,7 +718,7 @@ class ProtectedEndpoints(AuthBase):
 
         for status, body in self.endpoints(make_token()):
             self.assertEqual(status, 403)
-            self.assertEqual(body, {"detail": MSG_FORBIDDEN})
+            self.assertEqual(body, {"detail": FORBIDDEN_DETAIL})
 
         self.assertEqual(len(self.client.users), before)
         self.assertNoWrites()
@@ -728,7 +729,7 @@ class ProtectedEndpoints(AuthBase):
 
         for status, body in self.endpoints(make_token()):
             self.assertEqual(status, 403)
-            self.assertEqual(body, {"detail": MSG_FORBIDDEN})
+            self.assertEqual(body, {"detail": FORBIDDEN_DETAIL})
 
         self.assertEqual((self.catalog_calls, self.org_calls), ([], []))
         self.assertEqual(self.client.role_queries(), [])

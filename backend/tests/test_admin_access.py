@@ -23,7 +23,7 @@ from test_auth_security import (
     make_token,
     user_row,
     cache,
-    MSG_FORBIDDEN,
+    FORBIDDEN_DETAIL,
     MSG_UNAUTHENTICATED,
 )
 
@@ -200,7 +200,7 @@ class SuperAdminRoutes(AuthBase):
                 status, body = call("/admin/deletion-requests", make_token(email=email))
 
                 self.assertEqual(status, expected)
-                self.assertEqual(body, {"detail": MSG_FORBIDDEN})
+                self.assertEqual(body, {"detail": FORBIDDEN_DETAIL})
 
     def test_el_super_admin_de_la_allowlist_pasa_la_autorizacion(self):
         status, body = call("/admin/deletion-requests", make_token(email=ADMIN))

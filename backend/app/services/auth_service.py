@@ -14,6 +14,7 @@ from google.oauth2 import id_token
 from app.config import settings
 from app.environments import firebase_project
 from app.services.bigquery_service import bigquery_service
+from app.services.platform_access import has_platform_access
 from app.services.token_revocation import (
     RevocationUnavailable,
     TokenRevoked,
@@ -35,7 +36,10 @@ FIREBASE_ISSUER_PREFIX = "https://securetoken.google.com/"
 
 # Mensajes unicos y genericos: no revelan que control fallo ni datos del usuario.
 MSG_UNAUTHENTICATED = "Token de autenticacion no valido"
-MSG_FORBIDDEN = "No tienes acceso a esta aplicacion"
+MSG_FORBIDDEN = "Tu cuenta no tiene acceso autorizado a Catalog Manager."
+# Codigo estable del 403 de acceso a la plataforma: el frontend lo distingue de un 403 de recurso (otra organizacion, catalogo, rol).
+ACCESS_NOT_AUTHORIZED = "ACCESS_NOT_AUTHORIZED"
+FORBIDDEN_DETAIL = {"code": ACCESS_NOT_AUTHORIZED, "message": MSG_FORBIDDEN}
 MSG_AUTH_UNAVAILABLE = "Servicio de autenticacion no disponible"
 
 # Certificados publicos de Firebase: google-auth los descarga en cada
@@ -55,7 +59,7 @@ def unauthorized() -> HTTPException:
 
 
 def forbidden() -> HTTPException:
-    return HTTPException(status_code=403, detail=MSG_FORBIDDEN)
+    return HTTPException(status_code=403, detail=dict(FORBIDDEN_DETAIL))
 
 
 def normalize_email(value) -> str | None:
@@ -148,6 +152,12 @@ class AuthService:
         """Usuario ya registrado (por un administrador) o None. Nunca crea."""
 
         return self.find_user_by_email(email)
+
+    def require_platform_access(self, user: dict) -> None:
+        """Identidad valida pero sin autorizacion efectiva en Catalog Manager = 403 ACCESS_NOT_AUTHORIZED (mensaje unico, sin motivo)."""
+
+        if not has_platform_access(user):
+            raise forbidden()
 
     def complete_pending_name(self, user: dict, email: str, nombre: str) -> dict:
         # Usuario pre-registrado por un administrador (su nombre es su
@@ -246,11 +256,15 @@ class AuthService:
         }
 
     def get_user_roles(self, usuario_id: str) -> list[dict]:
+        # Solo vinculos activos hacia organizaciones ACTIVAS: una organizacion dada de baja no cuenta como acceso efectivo.
         query = f"""
-        SELECT organizacion_id, rol
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuario_organizacion`
-        WHERE usuario_id = @usuario_id
-          AND activo = TRUE
+        SELECT uo.organizacion_id, uo.rol
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuario_organizacion` uo
+        JOIN `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones` o
+          ON o.organizacion_id = uo.organizacion_id
+        WHERE uo.usuario_id = @usuario_id
+          AND uo.activo = TRUE
+          AND o.activo = TRUE
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -285,7 +299,9 @@ class AuthService:
         # Cadena de control (cualquier fallo corta el acceso):
         # token valido (firma, exp, aud, iss) -> proveedor google.com ->
         # email_verified -> dominio permitido -> usuario registrado -> activo
-        # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles.
+        # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles
+        # de organizaciones activas -> acceso efectivo a la plataforma. El dominio
+        # solo da elegibilidad: sin autorizacion en Catalog Manager es 403.
         claims = self.verify_token(token)
         email = self.validate_identity(claims)
         self.check_revocation(claims)
@@ -316,6 +332,9 @@ class AuthService:
             "is_super_admin": is_super_admin,
             "roles": roles,
         }
+
+        # Antes de cachear: un usuario sin acceso efectivo nunca queda en la cache de identidad.
+        self.require_platform_access(resolved)
 
         # Nunca se conserva mas alla de la vigencia del propio token.
         ttl = user_cache.default_ttl

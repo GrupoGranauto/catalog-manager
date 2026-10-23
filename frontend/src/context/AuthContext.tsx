@@ -3,12 +3,19 @@
 import { onIdTokenChanged, signOut, type User } from "firebase/auth";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 
+import {
+  ACCESS_DENIED_EVENT,
+  isAccessNotAuthorizedResponse,
+  type Bootstrap,
+} from "@/lib/accessGate";
 import { auth } from "@/lib/firebase";
 
 const API_URL =
@@ -38,56 +45,129 @@ async function syncSessionCookie(user: User | null) {
 }
 
 interface AuthContextValue {
+  // Autenticado por Firebase (Google acepto a la persona).
   user: User | null;
+  // Autorizado en Catalog Manager (el backend respondio 200 a /auth/me). La aplicacion interna depende de este.
   appUser: AppUser | null;
-  loading: boolean;
+  initialized: boolean;
+  bootstrap: Bootstrap;
+  // El backend rechazo la cuenta (403 ACCESS_NOT_AUTHORIZED); sobrevive al cierre de sesion para mostrar el mensaje en /login.
+  accessDenied: boolean;
+  clearAccessDenied: () => void;
+  retry: () => void;
   getToken: () => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   appUser: null,
-  loading: true,
+  initialized: false,
+  bootstrap: "checking",
+  accessDenied: false,
+  clearAccessDenied: () => {},
+  retry: () => {},
   getToken: async () => null,
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [appUser, setAppUser] = useState<AppUser | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [initialized, setInitialized] = useState(false);
+  const [bootstrap, setBootstrap] = useState<Bootstrap>("checking");
+  const [accessDenied, setAccessDenied] = useState(false);
+
+  // uid ya autorizado: en un refresco horario del token se vuelve a comprobar sin desmontar la aplicacion.
+  const authorizedUid = useRef<string | null>(null);
+
+  const verifyAccess = useCallback(async (current: User, silent: boolean) => {
+    if (!silent) {
+      setBootstrap("checking");
+    }
+
+    try {
+      // La cookie de sesion (la usan las paginas del servidor) se publica antes de la primera consulta.
+      await syncSessionCookie(current);
+
+      const token = await current.getIdToken();
+
+      const response = await fetch(`${API_URL}/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (response.ok) {
+        authorizedUid.current = current.uid;
+        setAppUser(await response.json());
+        setBootstrap("authorized");
+        return;
+      }
+
+      authorizedUid.current = null;
+      setAppUser(null);
+
+      if (response.status === 401) {
+        // El backend rechazó el token (vencido, revocado o cuenta deshabilitada): se cierra la sesión local
+        // para volver a pedir autenticación. signOut dispara onIdTokenChanged(null), que limpia la cookie y
+        // no vuelve a llamar a /auth/me, así que no hay bucle de refresco.
+        setBootstrap("checking");
+        await signOut(auth);
+        return;
+      }
+
+      if (await isAccessNotAuthorizedResponse(response)) {
+        // Identidad válida pero sin autorización en Catalog Manager: no se monta la aplicación, se cierra la sesión de
+        // Firebase (esto también borra la cookie) y el usuario queda en /login con el mensaje.
+        setAccessDenied(true);
+        setBootstrap("denied");
+        await signOut(auth);
+        return;
+      }
+
+      setBootstrap("error");
+    } catch {
+      authorizedUid.current = null;
+      setAppUser(null);
+      setBootstrap("error");
+    }
+  }, []);
 
   useEffect(() => {
     return onIdTokenChanged(auth, async (current) => {
       setUser(current);
-      setLoading(false);
-      syncSessionCookie(current);
+      setInitialized(true);
 
       if (!current) {
+        authorizedUid.current = null;
         setAppUser(null);
+        void syncSessionCookie(null);
         return;
       }
 
-      try {
-        const token = await current.getIdToken();
-
-        const response = await fetch(`${API_URL}/auth/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        if (response.ok) {
-          setAppUser(await response.json());
-        } else if (response.status === 401) {
-          // El backend rechazó el token (vencido, revocado o cuenta deshabilitada): se cierra la sesión local
-          // para volver a pedir autenticación. signOut dispara onIdTokenChanged(null), que limpia la cookie y
-          // no vuelve a llamar a /auth/me, así que no hay bucle de refresco.
-          setAppUser(null);
-          await signOut(auth);
-        }
-      } catch {
-        setAppUser(null);
-      }
+      await verifyAccess(current, authorizedUid.current === current.uid);
     });
+  }, [verifyAccess]);
+
+  // authFetch avisa cuando una llamada posterior recibe el 403 de acceso a la plataforma (p. ej. se revocó el último acceso).
+  useEffect(() => {
+    function handleDenied() {
+      authorizedUid.current = null;
+      setAppUser(null);
+      setAccessDenied(true);
+      setBootstrap("denied");
+      void signOut(auth);
+    }
+
+    window.addEventListener(ACCESS_DENIED_EVENT, handleDenied);
+
+    return () => window.removeEventListener(ACCESS_DENIED_EVENT, handleDenied);
   }, []);
+
+  const retry = useCallback(() => {
+    if (auth.currentUser) {
+      void verifyAccess(auth.currentUser, false);
+    }
+  }, [verifyAccess]);
+
+  const clearAccessDenied = useCallback(() => setAccessDenied(false), []);
 
   async function getToken() {
     if (!auth.currentUser) {
@@ -98,7 +178,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, appUser, loading, getToken }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        appUser,
+        initialized,
+        bootstrap,
+        accessDenied,
+        clearAccessDenied,
+        retry,
+        getToken,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

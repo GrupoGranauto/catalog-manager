@@ -1,6 +1,6 @@
 "use client";
 
-import { signInWithPopup } from "firebase/auth";
+import { signInWithPopup, signOut } from "firebase/auth";
 import {
   ArrowLeftRight,
   Building2,
@@ -10,10 +10,11 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
+import { ACCESS_DENIED_MESSAGE, shouldLeaveLogin } from "@/lib/accessGate";
 import { auth, googleProvider } from "@/lib/firebase";
 
 const HIGHLIGHTS = [
@@ -47,31 +48,56 @@ function GoogleMark() {
   );
 }
 
+// ?acceso=denegado: una página del servidor recibió el 403 de acceso a la plataforma y envió aquí al usuario.
+function subscribeNothing() {
+  return () => {};
+}
+
+function readDeniedFromUrl() {
+  return new URLSearchParams(window.location.search).get("acceso") === "denegado";
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { user, initialized, bootstrap, accessDenied, clearAccessDenied } = useAuth();
+
+  const deniedByServer = useSyncExternalStore(subscribeNothing, readDeniedFromUrl, () => false);
 
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!loading && user) {
-      router.push("/");
-    }
-  }, [loading, user, router]);
+  const state = { initialized, hasFirebaseUser: user !== null, bootstrap };
 
-  if (!loading && user) {
+  // Solo se sale de /login estando AUTORIZADO en Catalog Manager. Estar autenticado por Firebase no basta: un usuario
+  // rechazado permanece aquí con el mensaje (si saliera a "/", el 403 lo devolvería a /login: bucle).
+  useEffect(() => {
+    if (shouldLeaveLogin({ initialized, hasFirebaseUser: user !== null, bootstrap }, deniedByServer)) {
+      router.replace("/");
+    }
+  }, [initialized, user, bootstrap, deniedByServer, router]);
+
+  // El servidor ya rechazó esta cuenta: se cierra también la sesión local de Firebase para no dejarla a medias.
+  useEffect(() => {
+    if (deniedByServer && user) {
+      void signOut(auth);
+    }
+  }, [deniedByServer, user]);
+
+  if (shouldLeaveLogin(state, deniedByServer)) {
     return null;
   }
 
+  const checking = user !== null && bootstrap === "checking";
+  const denied = accessDenied || deniedByServer;
+
   async function handleLogin() {
     setError(null);
+    clearAccessDenied();
     setSigningIn(true);
 
     try {
+      // La salida de /login la decide la autorización (effect de arriba), no el éxito del popup de Google.
       await signInWithPopup(auth, googleProvider);
-      router.push("/");
-
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Error al iniciar sesión"
@@ -137,12 +163,21 @@ export default function LoginPage() {
           <button
             type="button"
             onClick={handleLogin}
-            disabled={signingIn}
+            disabled={signingIn || checking}
             className="mt-8 flex w-full items-center justify-center gap-3 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink shadow-sm transition hover:border-primary/40 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
           >
             <GoogleMark />
-            {signingIn ? "Entrando..." : "Iniciar sesión con Google"}
+            {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
           </button>
+
+          {denied && !error && (
+            <p
+              role="alert"
+              className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger"
+            >
+              {ACCESS_DENIED_MESSAGE}
+            </p>
+          )}
 
           {error && (
             <p className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">

@@ -321,7 +321,7 @@ class Authentication(AuthzBase):
 
                     self.assertEqual(status, 403)
                     self.assertNotIn("www-authenticate", headers, "403 no finge ser 401")
-                    self.assertEqual(json.loads(body), {"detail": auth_mod.MSG_FORBIDDEN})
+                    self.assertEqual(json.loads(body), {"detail": auth_mod.FORBIDDEN_DETAIL})
 
         self.assertEqual(self.service.resolutions, [])
         self.assertEqual(self.events, [], "una identidad invalida no genera auditoria (evita DoS a BigQuery)")
