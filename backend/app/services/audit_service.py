@@ -42,6 +42,13 @@ class AuditAction(str, Enum):
     # Usuarios y permisos
     ASSIGN_ROLE = "ASSIGN_ROLE"
     REVOKE_ROLE = "REVOKE_ROLE"
+    # Administracion global de accesos (/access): roles por organizacion y catalogos asignados.
+    USER_CREATED = "USER_CREATED"
+    ORG_ROLE_GRANTED = "ORG_ROLE_GRANTED"
+    ORG_ROLE_CHANGED = "ORG_ROLE_CHANGED"
+    ORG_ROLE_REVOKED = "ORG_ROLE_REVOKED"
+    CATALOG_ACCESS_GRANTED = "CATALOG_ACCESS_GRANTED"
+    CATALOG_ACCESS_REVOKED = "CATALOG_ACCESS_REVOKED"
     # Organizaciones y catalogos
     CREATE_ORGANIZATION = "CREATE_ORGANIZATION"
     UPDATE_ORGANIZATION = "UPDATE_ORGANIZATION"

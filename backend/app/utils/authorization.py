@@ -153,6 +153,24 @@ def visible_organization_ids(user: dict) -> set[str] | None:
     return {org for org in candidates if catalog_scope(user, org) is None or catalog_scope(user, org)}
 
 
+def administrable_organization_ids(user: dict) -> set[str] | None:
+    """Organizaciones cuyos accesos puede administrar el usuario: None = todas (SUPER_ADMIN); si no, solo donde es ADMIN activo.
+    Se calcula con los roles que resolvio el backend; nunca con lo que mande el cliente."""
+
+    if user.get("is_super_admin") is True:
+        return None
+
+    candidates = {a.get("organizacion_id") for a in user.get("roles", []) if a.get("organizacion_id")}
+
+    return {org for org in candidates if role_for(user, org) == Role.ADMIN.value}
+
+
+def can_manage_access(user: dict) -> bool:
+    scope = administrable_organization_ids(user)
+
+    return scope is None or bool(scope)
+
+
 def _deny(
     user: dict,
     organization_id: str,

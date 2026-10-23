@@ -76,6 +76,12 @@ const ACTION_LABELS: Record<string, string> = {
   UPDATE_ORGANIZATION: "Actualizar organización",
   ASSIGN_ROLE: "Asignar rol",
   REVOKE_ROLE: "Revocar rol",
+  USER_CREATED: "Agregar usuario",
+  ORG_ROLE_GRANTED: "Conceder acceso a organización",
+  ORG_ROLE_CHANGED: "Cambiar rol",
+  ORG_ROLE_REVOKED: "Revocar acceso a organización",
+  CATALOG_ACCESS_GRANTED: "Conceder catálogo",
+  CATALOG_ACCESS_REVOKED: "Revocar catálogo",
 };
 
 function actionLabel(action: string): string {

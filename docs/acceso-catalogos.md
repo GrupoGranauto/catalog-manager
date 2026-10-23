@@ -23,7 +23,7 @@ La matriz de permisos por rol (`ROLE_PERMISSIONS`) **no cambió**; el catálogo 
 
 - `usuario_organizacion`: organización + rol (VIEWER, EDITOR, ADMIN) de cada usuario.
 - `usuario_catalogo`: catálogos asignados a un VIEWER/EDITOR dentro de una organización (`usuario_id`, `organizacion_id`, `catalogo_id`, `activo`). No guarda rol. La combinación usuario + organización + catálogo es **única lógicamente**: los duplicados no amplían permisos (la consulta usa `DISTINCT`).
-- Hoy `usuario_catalogo` está **vacía** a propósito: todos los accesos productivos son ADMIN/SUPER_ADMIN, que no la necesitan. Las asignaciones las creará la pantalla de Accesos (fase posterior); aquí no hay funciones que las escriban.
+- Hoy `usuario_catalogo` está **vacía** a propósito: todos los accesos productivos son ADMIN/SUPER_ADMIN, que no la necesitan. Las asignaciones se crean y revocan desde la pantalla **Accesos** (`/accesos`, API `/access`; ver `docs/administracion-accesos.md`).
 
 ## Asignación efectiva
 

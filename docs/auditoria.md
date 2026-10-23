@@ -64,6 +64,12 @@ correlacionar con los logs del servidor.
 |---|---|---|---|---|---|
 | `POST /users/organizations/{id}/roles` | `ASSIGN_ROLE` (alta o cambio) | usuario autenticado | org; `usuario_organizacion` | `rol`, `rol_existente`, `usuario_pendiente`; `campo` = correo objetivo **enmascarado** | SUCCESS |
 | `DELETE /users/roles/{id}` | `REVOKE_ROLE` | idem | org; `usuario_organizacion` | `rol` revocado | SUCCESS |
+| `POST /access/users` | `USER_CREATED` | ADMIN o SUPER_ADMIN | `usuario` | `campo` = correo **enmascarado**; `dominio_permitido` | SUCCESS |
+| `POST /access/organizations` | `ORG_ROLE_GRANTED` | idem | org; `usuario_organizacion` | `after` = rol; `catalogos`, `cantidad_catalogos` | SUCCESS |
+| `PUT /access/organizations/{id}` | `ORG_ROLE_CHANGED` | idem | org; `usuario_organizacion` | `before`/`after` = rol; `rol_anterior`, `rol_nuevo`, `catalogos`, `ultimo_admin_confirmado` | SUCCESS |
+| `DELETE /access/organizations/{id}` | `ORG_ROLE_REVOKED` | idem | org; `usuario_organizacion` | `before` = rol; `catalogos_revocados`, `ultimo_admin_confirmado` | SUCCESS |
+| `POST /access/organizations/{id}/catalogs` | `CATALOG_ACCESS_GRANTED` | idem | org; catálogo (si es uno) | `catalogos` | SUCCESS |
+| `DELETE /access/organizations/{id}/catalogs/{catálogo}` | `CATALOG_ACCESS_REVOKED` | idem | org; catálogo | `restantes`, `ultimo_catalogo` | SUCCESS (FAILURE si falla la compensación de una concesión) |
 | `POST /organizations`, `PUT /organizations/{id}` | `CREATE_ORGANIZATION`, `UPDATE_ORGANIZATION` | idem | org | nombre (en `valor_nuevo`) | SUCCESS |
 | `POST /catalogs` | `CREATE_CATALOG` | idem | org, catálogo | nombre | SUCCESS |
 | `DELETE /catalogs/{id}`, `POST …/reactivate` | `DEACTIVATE_CATALOG`, `REACTIVATE_CATALOG` | idem | org, catálogo | — | SUCCESS |

@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Columns3,
   Home,
+  KeyRound,
   Library,
   Table2,
   Trash2,
@@ -19,7 +20,7 @@ import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
 import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
-
+import { canSeeAccessMenu } from "@/lib/accessAdmin";
 interface NavItem {
   label: string;
   href: string;
@@ -51,6 +52,16 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       ],
     },
   ];
+
+  // Administracion global de accesos: ADMIN y SUPER_ADMIN (`can_manage_access` lo calcula el backend; VIEWER y EDITOR no lo ven).
+  if (canSeeAccessMenu(appUser)) {
+    sections[0].items.push({
+      label: "Accesos",
+      href: "/accesos",
+      icon: KeyRound,
+      active: pathname === "/accesos" || pathname.startsWith("/accesos/"),
+    });
+  }
 
   // Vistas globales (entre organizaciones): solo SUPER_ADMIN, como en el backend.
   if (appUser?.is_super_admin) {

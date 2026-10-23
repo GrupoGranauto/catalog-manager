@@ -1,0 +1,80 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+
+import FormField, { inputClass } from "@/components/ui/FormField";
+import Modal from "@/components/ui/Modal";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { AccessApiError, createAccessUser } from "@/services/access";
+
+interface AddUserDialogProps {
+  open: boolean;
+  onClose: () => void;
+  // Despues de agregar (o encontrar) al usuario se abre la concesion de acceso: agregar solo NO da entrada.
+  onCreated: (user: { usuario_id: string; email: string; domain_allowed: boolean }) => void;
+}
+
+export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialogProps) {
+  const [email, setEmail] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function close() {
+    setEmail("");
+    setError(null);
+    onClose();
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+
+    try {
+      const result = await createAccessUser(email.trim());
+
+      setEmail("");
+      onCreated({ usuario_id: result.usuario_id, email: result.email, domain_allowed: result.domain_allowed });
+    } catch (err) {
+      setError(err instanceof AccessApiError ? err.message : "Ocurrió un error inesperado.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      title="Agregar usuario"
+      description="Registra a una persona que aún no ha entrado. No tendrá acceso hasta que le concedas una organización, un rol y, si es VIEWER o EDITOR, al menos un catálogo."
+      onClose={close}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <FormField label="Correo" htmlFor="new_user_email" required>
+          <input
+            id="new_user_email"
+            type="email"
+            required
+            data-autofocus
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="persona@grupogranauto.mx"
+            className={inputClass}
+          />
+        </FormField>
+
+        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-2">
+          <button type="button" onClick={close} className={btnSecondary}>
+            Cancelar
+          </button>
+
+          <button type="submit" disabled={saving || !email.trim()} className={btnPrimary}>
+            {saving ? "Agregando..." : "Agregar usuario"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

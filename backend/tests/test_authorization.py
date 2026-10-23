@@ -33,6 +33,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services.audit_service import audit_service
     from app.utils import authorization as az
     from app.utils import rate_limit as rl
+    from app.routes.access import require_access_admin
     from app.utils.auth import get_current_user, require_super_admin
     from app.utils.authorization import Permission, authorize_catalog, authorize_organization
     from app.utils.cache import user_cache
@@ -664,7 +665,7 @@ class RouteCoverage(unittest.TestCase):
             calls = [d.call for d in route.dependant.dependencies]
             source = inspect.getsource(route.endpoint)
 
-            if require_super_admin in calls or "authorize_catalog(" in source or "authorize_organization(" in source:
+            if require_super_admin in calls or require_access_admin in calls or "authorize_catalog(" in source or "authorize_organization(" in source:
                 continue
 
             uncovered.append(f"{sorted(methods)} {route.path}")

@@ -6,6 +6,8 @@
     AUTHENTICATED   cualquier usuario valido (el resultado se filtra por sus roles)
     <Permission>    permiso minimo de organizacion/catalogo (matriz de A-17, docs/autorizacion.md)
     SUPER_ADMIN     solo SUPER_ADMIN
+    ACCESS_ADMIN    ADMIN o SUPER_ADMIN (administracion de accesos, /access); su alcance por organizacion y su comportamiento se prueban en
+                    test_access_admin.py y quedan fuera de los bucles genericos de abajo
 
 Una prueba guardia compara el manifiesto con las rutas REALES de la app (por metodo + ruta, no por nombre de
 funcion): una ruta o un metodo nuevo sin clasificar rompe la suite. El resto verifica el comportamiento por ASGI
@@ -42,13 +44,21 @@ from test_authorization import (
 from test_rate_limit import api_routes
 
 ORIGIN = "http://localhost:3000"
-PUBLIC, AUTHENTICATED, SUPER_ADMIN = "PUBLIC", "AUTHENTICATED", "SUPER_ADMIN"
+PUBLIC, AUTHENTICATED, SUPER_ADMIN, ACCESS_ADMIN = "PUBLIC", "AUTHENTICATED", "SUPER_ADMIN", "ACCESS_ADMIN"
 
 # (metodo, plantilla) -> (clase, query de ejemplo, tipo de cuerpo)
 ROUTE_SECURITY = {
     ("GET", "/"): (PUBLIC, "", None),
     ("GET", "/health"): (PUBLIC, "", None),
     ("GET", "/auth/me"): (AUTHENTICATED, "", None),
+    ("GET", "/access/options"): (ACCESS_ADMIN, "", None),
+    ("GET", "/access/users"): (ACCESS_ADMIN, "", None),
+    ("POST", "/access/users"): (ACCESS_ADMIN, "", "json"),
+    ("POST", "/access/organizations"): (ACCESS_ADMIN, "", "json"),
+    ("PUT", "/access/organizations/{usuario_organizacion_id}"): (ACCESS_ADMIN, "", "json"),
+    ("DELETE", "/access/organizations/{usuario_organizacion_id}"): (ACCESS_ADMIN, "", None),
+    ("POST", "/access/organizations/{usuario_organizacion_id}/catalogs"): (ACCESS_ADMIN, "", "json"),
+    ("DELETE", "/access/organizations/{usuario_organizacion_id}/catalogs/{catalogo_id}"): (ACCESS_ADMIN, "", None),
     ("GET", "/organizations"): (AUTHENTICATED, "", None),                      # filtra por los roles del usuario
     ("POST", "/organizations"): (SUPER_ADMIN, "", "json"),
     ("PUT", "/organizations/{organization_id}"): (SUPER_ADMIN, "", "json"),
@@ -144,7 +154,7 @@ def send(method, template, query="", kind=None, headers=(), catalog="c1", organi
 
 
 def protected_routes():
-    return [(m, t, spec) for (m, t), spec in ROUTE_SECURITY.items() if spec[0] != PUBLIC]
+    return [(m, t, spec) for (m, t), spec in ROUTE_SECURITY.items() if spec[0] not in (PUBLIC, ACCESS_ADMIN)]
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +167,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 39)                      # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 47)                      # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -212,13 +222,16 @@ class RouteInventoryGuard(unittest.TestCase):
                 elif klass == SUPER_ADMIN:
                     from app.utils.auth import require_super_admin
                     self.assertIn(require_super_admin, calls)
+                elif klass == ACCESS_ADMIN:
+                    from app.routes.access import require_access_admin
+                    self.assertIn(require_access_admin, calls)
                 elif klass == AUTHENTICATED:
                     self.assertTrue(any(c is get_current_user for c in calls))
                 else:
                     self.assertIn(f"Permission.{klass}", source)
 
     def test_clases_de_permiso_validas(self):
-        valid = {PUBLIC, AUTHENTICATED, SUPER_ADMIN} | set(EXPECTED)
+        valid = {PUBLIC, AUTHENTICATED, SUPER_ADMIN, ACCESS_ADMIN} | set(EXPECTED)
 
         self.assertEqual({spec[0] for spec in ROUTE_SECURITY.values()} - valid, set())
 

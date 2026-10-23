@@ -26,6 +26,8 @@ interface AppUser {
   email: string;
   nombre: string;
   is_super_admin: boolean;
+  // Pista para el menu (ADMIN o SUPER_ADMIN): el backend decide cada peticion a /access.
+  can_manage_access?: boolean;
   roles: { organizacion_id: string; rol: string }[];
 }
 

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.environments import describe
+from app.routes.access import router as access_router
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.health import router as health_router
@@ -133,6 +134,7 @@ app.include_router(images_router, dependencies=RATE_LIMITED)
 app.include_router(catalogs_router, dependencies=RATE_LIMITED)
 app.include_router(users_router, dependencies=RATE_LIMITED)
 app.include_router(admin_router, dependencies=RATE_LIMITED)
+app.include_router(access_router, dependencies=RATE_LIMITED)
 
 
 @app.get("/")

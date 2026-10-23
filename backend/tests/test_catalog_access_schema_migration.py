@@ -229,7 +229,7 @@ class Safety(unittest.TestCase):
 
         for path in backend.rglob("*.py"):
             text = path.read_text(encoding="utf-8")
-            if path.name != "auth_service.py":
+            if path.name not in ("auth_service.py", "access_service.py"):
                 self.assertNotIn("usuario_catalogo", text, path.name)
             self.assertNotIn("organizacion_dominios", text, path.name)
             self.assertNotIn("logo_ruta", text, path.name)
