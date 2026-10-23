@@ -5,14 +5,20 @@
 //   * autorizado en Catalog Manager -> el backend respondio 200 a /auth/me (hay `appUser`).
 // La aplicacion interna (AppShell, barra lateral, organizaciones, catalogos) solo se monta con lo segundo.
 //
-// Solo el 403 con codigo ACCESS_NOT_AUTHORIZED saca al usuario de la plataforma. Un 403 de recurso (otra organizacion, catalogo, rol
-// insuficiente) trae un detalle de texto y NO cierra la sesion.
+// Solo el 403 con codigo ACCESS_NOT_AUTHORIZED saca al usuario de la plataforma. Un 403 de recurso NO cierra la sesion:
+//   * CATALOG_ACCESS_DENIED: la cuenta sigue dentro, pero no tiene ese catalogo -> "Acceso denegado";
+//   * detalle de texto (otra organizacion, rol insuficiente) -> "Acceso denegado".
+// La autorizacion real vive en el backend: aqui solo se clasifica la respuesta; no hay una segunda matriz de permisos.
 
 export const ACCESS_NOT_AUTHORIZED = "ACCESS_NOT_AUTHORIZED";
+export const CATALOG_ACCESS_DENIED = "CATALOG_ACCESS_DENIED";
+export const ACCESS_DENIED_PATH = "/acceso-denegado";
 export const ACCESS_DENIED_MESSAGE = "Tu cuenta no tiene acceso autorizado a Catalog Manager.";
 export const ACCESS_DENIED_EVENT = "catalog-manager:access-denied";
 export const LOGIN_PATH = "/login";
 export const LOGIN_DENIED_PATH = "/login?acceso=denegado";
+
+export type ForbiddenKind = "platform" | "catalog" | "resource" | null;
 
 export type Bootstrap = "checking" | "authorized" | "denied" | "error";
 export type AuthView = "loading" | "login" | "app" | "error";
@@ -35,6 +41,32 @@ export function isAccessNotAuthorized(status: number, body: unknown): boolean {
     detail !== null &&
     (detail as { code?: unknown }).code === ACCESS_NOT_AUTHORIZED
   );
+}
+
+// Clasifica un 403: "platform" = sacar de Catalog Manager; "catalog" / "resource" = mantener la sesion y mostrar acceso denegado.
+export function forbiddenKind(status: number, body: unknown): ForbiddenKind {
+  if (status !== 403) {
+    return null;
+  }
+
+  if (isAccessNotAuthorized(status, body)) {
+    return "platform";
+  }
+
+  const detail =
+    typeof body === "object" && body !== null
+      ? (body as { detail?: unknown }).detail
+      : undefined;
+
+  if (
+    typeof detail === "object" &&
+    detail !== null &&
+    (detail as { code?: unknown }).code === CATALOG_ACCESS_DENIED
+  ) {
+    return "catalog";
+  }
+
+  return "resource";
 }
 
 // Lee el cuerpo de una copia: la respuesta original sigue disponible para quien la llamo.

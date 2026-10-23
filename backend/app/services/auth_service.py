@@ -279,6 +279,44 @@ class AuthService:
 
         return [dict(row.items()) for row in rows]
 
+    def get_user_catalog_grants(self, usuario_id: str) -> list[dict]:
+        """Catalogos EFECTIVAMENTE autorizados a un VIEWER/EDITOR: {organizacion_id, catalogo_id}.
+
+        Una fila de usuario_catalogo solo cuenta si TODO esto se cumple a la vez: la asignacion esta activa; el usuario tiene un vinculo activo
+        VIEWER/EDITOR en ESA organizacion (la tabla nunca concede rol); la organizacion esta activa; y el catalogo esta activo y pertenece
+        realmente a esa organizacion (una fila con una combinacion manipulada no autoriza nada). DISTINCT: los duplicados logicos no amplian
+        permisos. ADMIN y SUPER_ADMIN no pasan por aqui.
+        """
+
+        dataset = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        query = f"""
+        SELECT DISTINCT uc.organizacion_id, uc.catalogo_id
+        FROM `{dataset}.usuario_catalogo` uc
+        JOIN `{dataset}.usuario_organizacion` uo
+          ON uo.usuario_id = uc.usuario_id
+         AND uo.organizacion_id = uc.organizacion_id
+         AND uo.activo = TRUE
+         AND UPPER(uo.rol) IN ('VIEWER', 'EDITOR')
+        JOIN `{dataset}.organizaciones` o
+          ON o.organizacion_id = uc.organizacion_id
+         AND o.activo = TRUE
+        JOIN `{dataset}.catalogos` c
+          ON c.catalogo_id = uc.catalogo_id
+         AND c.organizacion_id = uc.organizacion_id
+         AND c.activo = TRUE
+        WHERE uc.usuario_id = @usuario_id
+          AND uc.activo = TRUE
+        """
+
+        rows = bigquery_service.client.query(
+            query,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[bigquery.ScalarQueryParameter("usuario_id", "STRING", usuario_id)]
+            ),
+        ).result()
+
+        return [dict(row.items()) for row in rows]
+
     def is_token_cached(self, token: str) -> bool:
         """True si este token ya fue validado hace poco (cache de 60 s): validarlo otra vez es barato."""
 
@@ -325,12 +363,17 @@ class AuthService:
 
         roles = self.get_user_roles(user["usuario_id"])
 
+        # Solo VIEWER/EDITOR dependen de catalogos asignados; un ADMIN/SUPER_ADMIN no paga esta consulta.
+        needs_grants = any(str(role.get("rol") or "").upper() in ("VIEWER", "EDITOR") for role in roles)
+        catalog_grants = self.get_user_catalog_grants(user["usuario_id"]) if needs_grants else []
+
         resolved = {
             "usuario_id": user["usuario_id"],
             "email": user["email"],
             "nombre": user["nombre"],
             "is_super_admin": is_super_admin,
             "roles": roles,
+            "catalog_grants": catalog_grants,
         }
 
         # Antes de cachear: un usuario sin acceso efectivo nunca queda en la cache de identidad.

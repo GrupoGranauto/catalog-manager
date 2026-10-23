@@ -100,7 +100,7 @@ class Base(unittest.TestCase):
 
         def get_roles(uid):
             self.db_calls.append("get_roles")
-            return [{"organizacion_id": "orgA", "rol": "VIEWER"}]
+            return [{"organizacion_id": "orgA", "rol": "ADMIN"}]
 
         patchers = [
             mock.patch.object(auth_mod, "revocation_checker", self.checker),

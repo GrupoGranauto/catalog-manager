@@ -1,7 +1,11 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { isAccessNotAuthorizedResponse, LOGIN_DENIED_PATH } from "@/lib/accessGate";
+import {
+  ACCESS_DENIED_PATH,
+  isAccessNotAuthorizedResponse,
+  LOGIN_DENIED_PATH,
+} from "@/lib/accessGate";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -32,6 +36,12 @@ export async function apiGet<T>(endpoint: string): Promise<T> {
   // 403 ACCESS_NOT_AUTHORIZED: la cuenta no está autorizada en Catalog Manager; ninguna página carga datos y el usuario va a /login.
   if (await isAccessNotAuthorizedResponse(response)) {
     redirect(LOGIN_DENIED_PATH);
+  }
+
+  // Cualquier otro 403 (catálogo no asignado, otra organización, rol insuficiente): la sesión sigue válida y se muestra "acceso
+  // denegado"; nunca se sustituye por otro catálogo. La autorización la decide el backend.
+  if (response.status === 403) {
+    redirect(ACCESS_DENIED_PATH);
   }
 
   if (!response.ok) {

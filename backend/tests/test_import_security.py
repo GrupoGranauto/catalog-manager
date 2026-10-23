@@ -132,6 +132,8 @@ def user(role=None, org="orgA", super_admin=False):
     return {
         "usuario_id": "u1", "email": "x@grupogranauto.mx", "is_super_admin": super_admin,
         "roles": [{"organizacion_id": org, "rol": role}] if role else [],
+        # VIEWER/EDITOR solo llegan a catalogos asignados (segundo nivel de A-17): se les asigna el catalogo que estas pruebas usan.
+        "catalog_grants": [{"organizacion_id": org, "catalogo_id": cat} for cat in ("c", "c1")] if role in ("VIEWER", "EDITOR") else [],
     }
 
 

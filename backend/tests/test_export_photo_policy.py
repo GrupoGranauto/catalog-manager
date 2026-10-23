@@ -40,7 +40,8 @@ CAT = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 
 def user(role, org="orgA", superadmin=False):
     return {"usuario_id": "u1", "email": "x@example.test", "is_super_admin": superadmin,
-            "roles": [{"organizacion_id": org, "rol": role}] if role else []}
+            "roles": [{"organizacion_id": org, "rol": role}] if role else [],
+            "catalog_grants": [{"organizacion_id": org, "catalogo_id": CAT}] if role in ("VIEWER", "EDITOR") else []}
 
 
 def field(name, tipo="STRING", orden=1):

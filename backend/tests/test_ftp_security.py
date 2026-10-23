@@ -402,6 +402,7 @@ EDITOR_A = {
     "email": "editor@a.mx",
     "is_super_admin": False,
     "roles": [{"organizacion_id": ORG_A, "rol": "EDITOR"}],
+    "catalog_grants": [{"organizacion_id": ORG_A, "catalogo_id": "c1"}],
 }
 
 

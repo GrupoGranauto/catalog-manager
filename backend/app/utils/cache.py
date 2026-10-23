@@ -73,18 +73,29 @@ user_cache = TTLCache(default_ttl=60)
 metadata_cache = TTLCache(default_ttl=30)
 
 
+def invalidate_user_access(*_identity: str) -> None:
+    """Descarta la identidad resuelta (usuario, roles y catalogos autorizados) para que el siguiente request la recalcule.
+
+    La cache esta indexada por el hash del token, no por usuario, asi que no se puede apuntar a una sola persona: se vacia entera
+    (es barata: una consulta por usuario cada vez). `_identity` (usuario_id o correo) queda para cuando exista una cache selectiva.
+    Es local a la instancia: con varias replicas, las demas conservarian la identidad hasta el TTL (60 s). Railway corre con 1 replica.
+    """
+
+    user_cache.clear()
+
+
 def invalidates_users(func: Callable) -> Callable:
-    """Marca un metodo que cambia usuarios o roles: vacia el cache de
+    """Marca un metodo que cambia usuarios, roles o catalogos autorizados (o el estado de un catalogo): vacia el cache de
     identificacion para que el cambio de permisos se aplique de inmediato."""
 
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
-        user_cache.clear()
+        invalidate_user_access()
 
         try:
             return func(self, *args, **kwargs)
         finally:
-            user_cache.clear()
+            invalidate_user_access()
 
     return wrapper
 

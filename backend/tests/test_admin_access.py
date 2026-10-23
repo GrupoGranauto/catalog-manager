@@ -144,7 +144,7 @@ class ClientCannotChooseItsRole(AuthBase):
     def test_el_resultado_no_incluye_ningun_claim_de_mfa(self):
         user = self.resolve(make_token(**self.SPOOF_CLAIMS))
 
-        self.assertEqual(set(user), {"usuario_id", "email", "nombre", "is_super_admin", "roles"})
+        self.assertEqual(set(user), {"usuario_id", "email", "nombre", "is_super_admin", "roles", "catalog_grants"})
 
     def test_cabeceras_y_query_con_rol_no_dan_acceso_a_rutas_super_admin(self):
         token = make_token()

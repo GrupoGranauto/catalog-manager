@@ -7,6 +7,7 @@ from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.organization_service import organization_service
 from app.utils.auth import get_current_user, require_super_admin
+from app.utils.authorization import visible_organization_ids
 from app.utils.cache import metadata_cache
 
 ORGANIZATIONS_CACHE_KEY = ("organizations", "active")
@@ -51,15 +52,13 @@ def get_organizations(
             ORGANIZATIONS_CACHE_KEY, copy.deepcopy(organizations)
         )
 
-    if not current_user.get("is_super_admin"):
-        allowed_org_ids = {
-            role["organizacion_id"]
-            for role in current_user.get("roles", [])
-        }
+    # ADMIN: sus organizaciones; VIEWER/EDITOR: solo las que tienen al menos un catalogo asignado (nunca una organizacion vacia).
+    visible = visible_organization_ids(current_user)
 
+    if visible is not None:
         organizations = [
             org for org in organizations
-            if org["organizacion_id"] in allowed_org_ids
+            if org["organizacion_id"] in visible
         ]
 
     return {

@@ -21,7 +21,7 @@ from app.services.ftp_service import (
 )
 from app.services.tabular_file_service import read_import_upload
 from app.utils.auth import get_current_user, require_super_admin
-from app.utils.authorization import Permission, authorize_catalog, authorize_organization
+from app.utils.authorization import Permission, authorize_catalog, authorize_organization, catalog_scope
 from app.utils.ops_events import emit_error
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,12 @@ def get_catalogs(
         organization_id,
         activo=activo,
     )
+
+    # VIEWER/EDITOR: el backend excluye los catalogos no asignados; nunca se envian para que el frontend los filtre.
+    scope = catalog_scope(current_user, organization_id)
+
+    if scope is not None:
+        catalogs = [catalog for catalog in catalogs if catalog.get("catalogo_id") in scope]
 
     return {
         "total": len(catalogs),

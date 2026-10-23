@@ -128,9 +128,10 @@ class FakeJob:
 class FakeClient:
     """BigQuery falso: responde a los SELECT y registra TODA consulta."""
 
-    def __init__(self, users=None, roles=None):
+    def __init__(self, users=None, roles=None, grants=None):
         self.users = users if users is not None else []
         self.roles = roles if roles is not None else []
+        self.grants = grants if grants is not None else []     # catalogos efectivamente autorizados (VIEWER/EDITOR)
         self.queries = []   # (tipo, tabla)
         self.writes = []    # (tipo, params)
 
@@ -141,10 +142,14 @@ class FakeClient:
             params = {p.name: p.value for p in job_config.query_parameters}
 
         head = sql.strip().upper().split()[0]
-        table = "roles" if "USUARIO_ORGANIZACION`" in sql.upper() else "usuarios"
+        upper = sql.upper()
+        table = "grants" if "USUARIO_CATALOGO`" in upper else "roles" if "USUARIO_ORGANIZACION`" in upper else "usuarios"
         self.queries.append((head, table))
 
         if head == "SELECT":
+            if table == "grants":
+                return FakeJob(self.grants)
+
             if table == "roles":
                 return FakeJob(self.roles)
 
@@ -510,7 +515,7 @@ class SuperAdmin(AuthBase):
 
     def test_un_usuario_normal_no_es_super_admin(self):
         self.client.users.append(user_row())
-        self.client.roles = [{"organizacion_id": "orgA", "rol": "VIEWER"}]      # sin organizacion no entraria (gate de acceso)
+        self.client.roles = [{"organizacion_id": "orgA", "rol": "ADMIN"}]      # sin organizacion no entraria (gate de acceso)
 
         self.assertFalse(self.resolve()["is_super_admin"])
 

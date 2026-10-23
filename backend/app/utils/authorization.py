@@ -18,6 +18,11 @@ Politica de errores: catalogo inexistente = 404 ("Catalogo no encontrado"); cata
 usuario (otra organizacion o rol insuficiente) = 403 con un mensaje unico y generico. Las rutas que solo puede
 usar SUPER_ADMIN (roles, auditoria, organizaciones, aprobar borrado) siguen usando `require_super_admin`.
 
+Segundo nivel (catalogo): SUPER_ADMIN y ADMIN (de esa organizacion) llegan a todos los catalogos de la organizacion; VIEWER y EDITOR solo a los
+asignados (`user["catalog_grants"]`, ya filtrado por AuthService: vinculo VIEWER/EDITOR activo en esa organizacion, organizacion y catalogo activos
+y coherentes). El catalogo siempre se contrasta con SU organizacion real. Esto NO cambia la matriz de permisos por rol: solo la limita por catalogo.
+Un catalogo no asignado responde 403 con codigo CATALOG_ACCESS_DENIED (distinto de ACCESS_NOT_AUTHORIZED: el usuario sigue dentro de la plataforma).
+
 Los rechazos de usuarios AUTENTICADOS se auditan (A-16) con un evento normalizado, limitado a uno cada 5 minutos
 por usuario/recurso/permiso para que un cliente insistente no genere escrituras ilimitadas en BigQuery.
 """
@@ -33,6 +38,10 @@ from app.utils.ops_events import OpsEvent, Severity, emit
 from app.utils.rate_limit import rate_limiter
 
 MSG_DENIED = "No tienes permiso para esta accion en esta organizacion"
+
+# 403 de un catalogo concreto: la sesion sigue valida (a diferencia de ACCESS_NOT_AUTHORIZED, que saca al usuario de la plataforma).
+CODE_CATALOG_ACCESS_DENIED = "CATALOG_ACCESS_DENIED"
+MSG_CATALOG_DENIED = "No tienes acceso a este catalogo"
 
 # Cada cuanto se audita, como maximo, el mismo rechazo (usuario + recurso + permiso).
 REJECTION_AUDIT_WINDOW_SECONDS = 300
@@ -111,7 +120,47 @@ def can(role: str | None, permission: Permission) -> bool:
     return role is not None and permission in ROLE_PERMISSIONS.get(Role(role), frozenset())
 
 
-def _deny(user: dict, organization_id: str, catalog_id: str | None, permission: Permission) -> HTTPException:
+CATALOG_SCOPED_ROLES = frozenset({Role.VIEWER.value, Role.EDITOR.value})
+
+
+def catalog_scope(user: dict, organization_id: str) -> set[str] | None:
+    """Catalogos de la organizacion que el usuario puede usar: None = todos (SUPER_ADMIN, ADMIN); un conjunto = solo esos (VIEWER, EDITOR;
+    vacio si no tiene ninguno o no tiene rol alli)."""
+
+    role = role_for(user, organization_id)
+
+    if role in (SUPER_ADMIN, Role.ADMIN.value):
+        return None
+
+    if role in CATALOG_SCOPED_ROLES:
+        return {
+            grant["catalogo_id"]
+            for grant in user.get("catalog_grants") or []
+            if grant.get("organizacion_id") == organization_id and grant.get("catalogo_id")
+        }
+
+    return set()
+
+
+def visible_organization_ids(user: dict) -> set[str] | None:
+    """Organizaciones que el usuario ve: None = todas (SUPER_ADMIN). ADMIN: las suyas; VIEWER/EDITOR: solo donde tienen >= 1 catalogo asignado."""
+
+    if user.get("is_super_admin"):
+        return None
+
+    candidates = {a.get("organizacion_id") for a in user.get("roles", []) if a.get("organizacion_id")}
+
+    return {org for org in candidates if catalog_scope(user, org) is None or catalog_scope(user, org)}
+
+
+def _deny(
+    user: dict,
+    organization_id: str,
+    catalog_id: str | None,
+    permission: Permission,
+    *,
+    code: str | None = None,
+) -> HTTPException:
     """403 generico + constancia auditada (acotada) del rechazo de un usuario autenticado."""
 
     key = f"authz:{user.get('usuario_id')}:{organization_id}:{catalog_id or '-'}:{permission.value}"
@@ -130,6 +179,9 @@ def _deny(user: dict, organization_id: str, catalog_id: str | None, permission: 
             metadata={"permission": permission.value},
         )
 
+    if code is not None:
+        return HTTPException(status_code=403, detail={"code": code, "message": MSG_CATALOG_DENIED})
+
     return HTTPException(status_code=403, detail=MSG_DENIED)
 
 
@@ -144,6 +196,10 @@ def authorize_organization(
     role = role_for(user, organization_id)
 
     if not can(role, permission):
+        raise _deny(user, organization_id, catalog_id, permission)
+
+    # VIEWER/EDITOR sin ningun catalogo asignado en la organizacion: para ellos esa organizacion no existe (tampoco aparece en el listado).
+    if role in CATALOG_SCOPED_ROLES and not catalog_scope(user, organization_id):
         raise _deny(user, organization_id, catalog_id, permission)
 
     return AuthorizedContext(organization_id, role, permission, catalog_id, catalog)
@@ -170,4 +226,9 @@ def authorize_catalog(
     if organization_id is not None and organization_id != real_organization:
         raise _deny(user, real_organization, catalog_id, permission)
 
-    return authorize_organization(user, real_organization, permission, catalog_id=catalog_id, catalog=catalog)
+    context = authorize_organization(user, real_organization, permission, catalog_id=catalog_id, catalog=catalog)
+
+    if context.role in CATALOG_SCOPED_ROLES and catalog_id not in catalog_scope(user, real_organization):
+        raise _deny(user, real_organization, catalog_id, permission, code=CODE_CATALOG_ACCESS_DENIED)
+
+    return context

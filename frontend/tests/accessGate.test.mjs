@@ -5,8 +5,11 @@ import { test } from "node:test";
 
 import {
   ACCESS_DENIED_MESSAGE,
+  ACCESS_DENIED_PATH,
   ACCESS_NOT_AUTHORIZED,
   authView,
+  CATALOG_ACCESS_DENIED,
+  forbiddenKind,
   isAccessNotAuthorized,
   isAccessNotAuthorizedResponse,
   LOGIN_DENIED_PATH,
@@ -169,4 +172,75 @@ test("las paginas del servidor redirigen a /login?acceso=denegado antes de carga
   assert.match(code, /isAccessNotAuthorizedResponse\(response\)/);
   assert.match(code, /redirect\(LOGIN_DENIED_PATH\)/);
   assert.ok(code.indexOf("LOGIN_DENIED_PATH)") < code.indexOf("return response.json()"));
+});
+
+// --- autorizacion por catalogo: 403 de catalogo vs 403 de plataforma ---------------------------------------------------
+
+const CATALOG_BODY = { detail: { code: CATALOG_ACCESS_DENIED, message: "No tienes acceso a este catalogo" } };
+
+test("CATALOG_ACCESS_DENIED no es ACCESS_NOT_AUTHORIZED: la sesion se mantiene", () => {
+  assert.equal(CATALOG_ACCESS_DENIED, "CATALOG_ACCESS_DENIED");
+  assert.notEqual(CATALOG_ACCESS_DENIED, ACCESS_NOT_AUTHORIZED);
+  assert.equal(isAccessNotAuthorized(403, CATALOG_BODY), false);
+});
+
+test("forbiddenKind distingue plataforma, catalogo y recurso", () => {
+  assert.equal(forbiddenKind(403, GATE_BODY), "platform");
+  assert.equal(forbiddenKind(403, CATALOG_BODY), "catalog");
+  assert.equal(forbiddenKind(403, { detail: "No tienes permiso para esta accion en esta organizacion" }), "resource");
+  assert.equal(forbiddenKind(403, null), "resource");
+  assert.equal(forbiddenKind(401, GATE_BODY), null);
+  assert.equal(forbiddenKind(200, CATALOG_BODY), null);
+});
+
+test("solo el 403 de plataforma saca de Catalog Manager; el de catalogo y el de recurso mantienen la sesion", async () => {
+  assert.equal(await isAccessNotAuthorizedResponse(new Response(JSON.stringify(GATE_BODY), { status: 403 })), true);
+  assert.equal(await isAccessNotAuthorizedResponse(new Response(JSON.stringify(CATALOG_BODY), { status: 403 })), false);
+  assert.equal(await isAccessNotAuthorizedResponse(new Response(JSON.stringify({ detail: "No tienes permiso" }), { status: 403 })), false);
+});
+
+test("una URL manual a un catalogo no autorizado termina en acceso denegado, sin sustituirlo por otro catalogo", () => {
+  const code = source("services/api.ts");
+
+  assert.equal(ACCESS_DENIED_PATH, "/acceso-denegado");
+  assert.match(code, /response\.status === 403/);
+  assert.match(code, /redirect\(ACCESS_DENIED_PATH\)/);
+  assert.ok(code.indexOf("redirect(LOGIN_DENIED_PATH)") < code.indexOf("redirect(ACCESS_DENIED_PATH)"), "primero el 403 de plataforma");
+  assert.ok(code.indexOf("redirect(ACCESS_DENIED_PATH)") < code.indexOf("return response.json()"));
+  assert.doesNotMatch(code, /redirect\(`?\/organizations/);
+});
+
+test("la pagina de acceso denegado existe, muestra el mensaje y no cierra la sesion", () => {
+  const page = source("app/acceso-denegado/page.tsx");
+
+  assert.match(page, /Acceso denegado/);
+  assert.doesNotMatch(page, /signOut/);
+  assert.match(page, /href="\/"/);
+});
+
+test("el frontend renderiza lo que el backend envia: ningun filtrado de catalogos u organizaciones por rol", () => {
+  const orgPage = source("app/organizations/[organizationId]/page.tsx");
+  const grid = source("components/OrganizationsGrid.tsx");
+
+  assert.match(orgPage, /response\.data\.map\(\(catalog: Catalog\)/);
+  assert.doesNotMatch(orgPage, /allCatalogs|\.roles|appUser|catalog_grants|\.rol\b/);
+  assert.doesNotMatch(grid, /\.roles|appUser|catalog_grants|\.rol\b/);
+
+  for (const file of ["services/catalogs.ts", "services/organizations.ts", "context/AuthContext.tsx"]) {
+    assert.doesNotMatch(source(file), /catalog_grants|allCatalogs/, file);
+  }
+});
+
+test("el frontend no define una segunda matriz de autorizacion", () => {
+  for (const file of ["lib/accessGate.ts", "components/RequireAuth.tsx", "app/login/page.tsx"]) {
+    assert.doesNotMatch(source(file), /VIEWER|EDITOR|ROLE_PERMISSIONS/, file);
+  }
+});
+
+test("authFetch ante un 403 de catalogo no cierra la sesion (solo el de plataforma emite el evento)", () => {
+  const code = source("lib/authFetch.ts");
+
+  assert.doesNotMatch(code, /CATALOG_ACCESS_DENIED/);
+  assert.equal((code.match(/ACCESS_DENIED_EVENT/g) ?? []).length, 2);     // import + un unico dispatch
+  assert.equal((code.match(/signOut\(auth\)/g) ?? []).length, 1);          // solo el 401
 });

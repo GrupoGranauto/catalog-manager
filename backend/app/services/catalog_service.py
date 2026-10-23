@@ -25,7 +25,7 @@ from app.services.bq_policy import (
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.record_filters import build_condition, key_expression, where_clause
 from app.services.record_filters import column as column_sql
-from app.utils.cache import cached_metadata, invalidates_metadata, metadata_cache
+from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
 from app.utils.sql_identifiers import (
     MSG_RESERVED_FIELD,
     canonical,
@@ -1868,6 +1868,7 @@ class CatalogService:
             "campo_id": campo_id,
         }
 
+    @invalidates_users
     @invalidates_metadata
     def deactivate_catalog(self, catalog_id: str):
         query = f"""
@@ -1908,6 +1909,7 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    @invalidates_users
     @invalidates_metadata
     def reactivate_catalog(self, catalog_id: str):
         self._assert_not_deleting(catalog_id)
@@ -2115,6 +2117,7 @@ class CatalogService:
         if job.num_dml_affected_rows == 0:
             raise DeleteInProgressError()
 
+    @invalidates_users
     @invalidates_metadata
     def approve_permanent_deletion(
         self,

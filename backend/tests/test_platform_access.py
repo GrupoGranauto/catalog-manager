@@ -40,11 +40,39 @@ class AccessRule(unittest.TestCase):
     def test_super_admin_entra_sin_organizaciones(self):
         self.assertTrue(has_platform_access({"is_super_admin": True, "roles": []}))
 
-    def test_un_rol_vigente_en_una_organizacion_basta_por_ahora(self):
-        for rol in ("VIEWER", "EDITOR", "ADMIN", "viewer"):
+    def test_admin_entra_sin_catalogos_asignados(self):
+        for rol in ("ADMIN", "admin"):
             with self.subTest(rol=rol):
                 self.assertTrue(has_platform_access({"is_super_admin": False, "roles": [role(rol=rol)]}))
+                self.assertTrue(has_platform_access({"is_super_admin": False, "roles": [role(rol=rol)], "catalog_grants": []}))
 
+    def test_viewer_y_editor_necesitan_al_menos_un_catalogo_en_esa_organizacion(self):
+        grant = {"organizacion_id": "orgA", "catalogo_id": "c1"}
+
+        for rol in ("VIEWER", "EDITOR", "viewer"):
+            with self.subTest(rol=rol):
+                self.assertFalse(has_platform_access({"is_super_admin": False, "roles": [role(rol=rol)]}))
+                self.assertFalse(has_platform_access({"is_super_admin": False, "roles": [role(rol=rol)], "catalog_grants": []}))
+                self.assertTrue(has_platform_access({"is_super_admin": False, "roles": [role(rol=rol)], "catalog_grants": [grant]}))
+
+    def test_un_catalogo_de_otra_organizacion_o_sin_id_no_cuenta(self):
+        for grants in ([{"organizacion_id": "orgB", "catalogo_id": "c1"}], [{"organizacion_id": "orgA", "catalogo_id": ""}],
+                       [{"organizacion_id": "orgA"}], [{}]):
+            with self.subTest(grants=grants):
+                self.assertFalse(has_platform_access({"is_super_admin": False, "roles": [role(rol="VIEWER")], "catalog_grants": grants}))
+
+    def test_un_catalogo_asignado_nunca_sustituye_el_rol_de_organizacion(self):
+        user = {"is_super_admin": False, "roles": [], "catalog_grants": [{"organizacion_id": "orgA", "catalogo_id": "c1"}]}
+
+        self.assertFalse(has_platform_access(user))
+
+    def test_el_acceso_a_una_organizacion_no_se_hereda_a_otra(self):
+        user = {"is_super_admin": False, "roles": [role("orgA", "VIEWER"), role("orgB", "VIEWER")],
+                "catalog_grants": [{"organizacion_id": "orgB", "catalogo_id": "c9"}]}
+
+        self.assertTrue(has_platform_access(user))                       # orgB si tiene catalogo
+        user["roles"] = [role("orgA", "VIEWER")]
+        self.assertFalse(has_platform_access(user))
     def test_sin_roles_no_entra(self):
         for roles in ([], None):
             self.assertFalse(has_platform_access({"is_super_admin": False, "roles": roles}))
@@ -118,12 +146,37 @@ class Gate(AuthBase):
         for rol in ("VIEWER", "EDITOR", "ADMIN"):
             with self.subTest(rol=rol):
                 self.client.roles = [role(rol=rol)]
+                self.client.grants = [{"organizacion_id": "orgA", "catalogo_id": "c1"}] if rol != "ADMIN" else []
 
                 user = self.resolve(sub=f"uid-{rol}")
 
                 self.assertEqual(user["roles"], [role(rol=rol)])
                 self.assertFalse(user["is_super_admin"])
 
+    def test_viewer_y_editor_con_organizacion_pero_sin_catalogos_son_403(self):
+        for rol in ("VIEWER", "EDITOR"):
+            with self.subTest(rol=rol):
+                self.client.roles = [role(rol=rol)]
+                self.client.grants = []
+
+                self.denied(sub=f"uid-{rol}")
+
+    def test_admin_no_consulta_catalogos_asignados(self):
+        self.client.roles = [role(rol="ADMIN")]
+
+        self.resolve()
+
+        self.assertNotIn(("SELECT", "grants"), self.client.queries)
+
+    def test_viewer_si_los_consulta_una_vez_y_se_cachea(self):
+        self.client.roles = [role(rol="VIEWER")]
+        self.client.grants = [{"organizacion_id": "orgA", "catalogo_id": "c1"}]
+        token = make_token()
+
+        self.resolve(token)
+        self.resolve(token)
+
+        self.assertEqual(self.client.queries.count(("SELECT", "grants")), 1)
     def test_admin_activo_entra(self):
         self.client.roles = [role("orgA", "ADMIN"), role("orgB", "ADMIN")]
 

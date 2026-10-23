@@ -46,14 +46,15 @@ CATALOGS = {
 }
 
 
-def user(uid, roles=(), super_admin=False):
+def user(uid, roles=(), super_admin=False, grants=()):
     return {"usuario_id": uid, "email": f"{uid}@grupogranauto.mx", "nombre": uid, "is_super_admin": super_admin,
-            "roles": [{"organizacion_id": o, "rol": r} for o, r in roles]}
+            "roles": [{"organizacion_id": o, "rol": r} for o, r in roles],
+            "catalog_grants": [{"organizacion_id": o, "catalogo_id": c} for o, c in grants]}
 
 
 ACTORS = {
-    "VIEWER": user("u-viewer", [(ORG_A, "VIEWER")]),
-    "EDITOR": user("u-editor", [(ORG_A, "EDITOR")]),
+    "VIEWER": user("u-viewer", [(ORG_A, "VIEWER")], grants=[(ORG_A, "c1")]),
+    "EDITOR": user("u-editor", [(ORG_A, "EDITOR")], grants=[(ORG_A, "c1")]),
     "ADMIN": user("u-admin", [(ORG_A, "ADMIN")]),
     "SUPER_ADMIN": user("u-super", super_admin=True),
     "SIN_ROL": user("u-norole"),

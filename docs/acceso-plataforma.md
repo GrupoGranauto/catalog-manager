@@ -7,7 +7,7 @@ Firebase válido (firma, exp, aud, iss, proveedor google.com, correo verificado)
   + dominio permitido
   + usuario registrado en catalog_manager.usuarios
   + usuario activo
-  + acceso efectivo (SUPER_ADMIN, o rol vigente en al menos una organización ACTIVA)
+  + acceso efectivo (SUPER_ADMIN; ADMIN en una organización activa; o VIEWER/EDITOR en una organización activa con ≥ 1 catálogo asignado)
   = ENTRA
 ```
 
@@ -22,7 +22,9 @@ Si cualquier condición falla, **no entra**. No se crean usuarios automáticamen
 | Usuario inexistente | 403 `ACCESS_NOT_AUTHORIZED` (no se crea) |
 | Usuario inactivo | 403 `ACCESS_NOT_AUTHORIZED` |
 | Usuario activo con 0 organizaciones activas | 403 `ACCESS_NOT_AUTHORIZED` |
-| Usuario activo con VIEWER, EDITOR o ADMIN en ≥ 1 organización activa | entra |
+| Usuario activo con ADMIN en ≥ 1 organización activa | entra |
+| Usuario activo con VIEWER/EDITOR en una organización activa **y** ≥ 1 catálogo activo asignado en ella | entra |
+| Usuario activo con VIEWER/EDITOR pero **0 catálogos** efectivos | 403 `ACCESS_NOT_AUTHORIZED` |
 | SUPER_ADMIN (lista `SUPER_ADMIN_EMAILS`) activo | entra, sin filas en `usuario_organizacion` |
 
 Una organización dada de baja (`organizaciones.activo = FALSE`) **no** cuenta como acceso efectivo, aunque el vínculo del usuario siga activo. Por eso la consulta de roles (`AuthService.get_user_roles`) une `usuario_organizacion` con `organizaciones` y exige ambos `activo = TRUE`.
@@ -31,7 +33,7 @@ Una organización dada de baja (`organizaciones.activo = FALSE`) **no** cuenta c
 
 - Regla: `has_platform_access(user)` en `backend/app/services/platform_access.py`.
 - Aplicación: `AuthService.resolve_current_user` (la dependencia `get_current_user` de **todas** las rutas protegidas) llama a `require_platform_access` **antes de cachear** al usuario. Ninguna ruta repite su propio `if not organizaciones`.
-- `usuario_catalogo` **todavía no se consulta**. Cuando se active, el cambio vive solo en `_role_grants_access`: VIEWER/EDITOR necesitarán además ≥ 1 catálogo autorizado; ADMIN y SUPER_ADMIN no. Esa fase tendrá su propio commit.
+- `usuario_catalogo` ya se consulta (`AuthService.get_user_catalog_grants`): VIEWER/EDITOR necesitan además ≥ 1 catálogo efectivo en la organización; ADMIN y SUPER_ADMIN no. La condición vive solo en `_role_grants_access`. Ver `docs/acceso-catalogos.md`.
 
 ## Respuesta 403
 
@@ -39,7 +41,7 @@ Una organización dada de baja (`organizaciones.activo = FALSE`) **no** cuenta c
 { "detail": { "code": "ACCESS_NOT_AUTHORIZED", "message": "Tu cuenta no tiene acceso autorizado a Catalog Manager." } }
 ```
 
-Es idéntica para dominio no permitido, usuario inexistente, inactivo o sin organizaciones: no revela cuál falló, ni proyecto, dataset, roles, SQL, FTP ni trazas. El `403` de **recurso** (otra organización, catálogo sin permiso, rol insuficiente) conserva su mensaje de texto propio (`No tienes permiso para esta accion…`) y **no** lleva ese código: el frontend solo saca al usuario de la aplicación ante `ACCESS_NOT_AUTHORIZED`.
+Es idéntica para dominio no permitido, usuario inexistente, inactivo, sin organizaciones o VIEWER/EDITOR sin catálogos: no revela cuál falló, ni proyecto, dataset, roles, SQL, FTP ni trazas. Un `403` de **recurso** conserva su propio formato y **no** lleva ese código (un catálogo no asignado responde `CATALOG_ACCESS_DENIED`; otra organización o un rol insuficiente, el texto `No tienes permiso para esta accion…`): el frontend solo saca al usuario de la aplicación ante `ACCESS_NOT_AUTHORIZED`.
 
 ## Frontend
 
@@ -47,7 +49,7 @@ Es idéntica para dominio no permitido, usuario inexistente, inactivo o sin orga
 - `RequireAuth` solo monta `AppShell` (barra lateral, organizaciones, contenido) cuando el usuario está **autorizado**, no solo autenticado por Firebase.
 - Las páginas renderizadas en el servidor (`apiGet`) redirigen a `/login?acceso=denegado` ante ese 403; así una URL directa (`/`, `/organizations/...`, `/roles`, auditoría) no carga datos antes del rechazo.
 - `/login` solo redirige a `/` cuando el usuario está **autorizado**; un usuario autenticado por Firebase pero rechazado no provoca bucle `login → / → 403 → login`.
-- Un 403 de recurso dentro de una sesión válida **no** cierra la sesión.
+- Un 403 de recurso dentro de una sesión válida **no** cierra la sesión: las páginas del servidor redirigen a `/acceso-denegado`.
 
 ## Caché de identidad y revocación
 

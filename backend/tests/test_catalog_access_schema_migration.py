@@ -224,12 +224,15 @@ class Safety(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_no_toca_la_logica_de_autorizacion(self):
+        # usuario_catalogo lo consulta solo la resolucion de identidad (AuthService.get_user_catalog_grants); los dominios y el logo aun no.
         backend = ROOT / "backend" / "app"
 
         for path in backend.rglob("*.py"):
             text = path.read_text(encoding="utf-8")
-            self.assertNotIn("usuario_catalogo", text, path.name)
+            if path.name != "auth_service.py":
+                self.assertNotIn("usuario_catalogo", text, path.name)
             self.assertNotIn("organizacion_dominios", text, path.name)
+            self.assertNotIn("logo_ruta", text, path.name)
 
 
 if __name__ == "__main__":
