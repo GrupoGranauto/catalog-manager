@@ -55,7 +55,9 @@ function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: (
       title={label}
       aria-expanded={!collapsed}
       aria-controls="app-sidebar"
-      className="shrink-0 rounded-md p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white"
+      className={`shrink-0 rounded-md p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white ${
+        collapsed ? "" : "absolute right-2 top-2"
+      }`}
     >
       <Icon className="h-4 w-4" aria-hidden="true" />
     </button>
@@ -227,7 +229,7 @@ export default function Sidebar({
       {/* El botón de contraer es el MISMO elemento en ambos estados (misma posición en el árbol): así el foco del teclado no se pierde al contraer o expandir. */}
       <div
         className={`flex shrink-0 pb-4 pt-5 ${
-          collapsed ? "flex-col items-center gap-3 px-2" : "items-start justify-between gap-2 px-4"
+          collapsed ? "flex-col items-center gap-3 px-2" : "relative justify-center px-4"
         }`}
       >
         {collapsed ? (
@@ -247,11 +249,11 @@ export default function Sidebar({
             href="/"
             onClick={onNavigate}
             aria-label="Catalog Manager, ir al inicio"
-            className="block min-w-0"
+            className="flex min-w-0 flex-col items-center"
           >
             <BrandLogo organizationId={orgId} organizationName={organizationName} />
 
-            <span className="mt-3 block text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
+            <span className="mt-3 block pl-[0.25em] text-center text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
               Catalog Manager
             </span>
           </Link>

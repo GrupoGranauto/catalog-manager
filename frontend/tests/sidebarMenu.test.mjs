@@ -63,7 +63,7 @@ test("contraido: avatar con iniciales (no el logo horizontal), iconos con toolti
   const sidebar = source("components/shell/Sidebar.tsx");
 
   assert.match(sidebar, /initialsOf\(organizationName \?\? "Catalog Manager"\)/);
-  assert.match(sidebar, /collapsed \? "flex-col items-center gap-3 px-2" : "items-start justify-between gap-2 px-4"/);
+  assert.match(sidebar, /collapsed \? "flex-col items-center gap-3 px-2" : "relative justify-center px-4"/);
   assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /title=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
@@ -75,6 +75,14 @@ test("contraido: avatar con iniciales (no el logo horizontal), iconos con toolti
   assert.equal(initialsOf("Granauto"), "GR");
   assert.equal(initialsOf("Del Bravo"), "DB");
   assert.equal(initialsOf("   "), "?");
+});
+
+test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar; el boton de contraer sale del flujo para no desplazarlos", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(sidebar, /className="flex min-w-0 flex-col items-center"/);
+  assert.match(sidebar, /pl-\[0\.25em\] text-center/);                                                  // compensa el espaciado de letras para centrar el texto
+  assert.match(sidebar, /collapsed \? "" : "absolute right-2 top-2"/);
 });
 
 test("la marca queda fija y solo la navegacion se desplaza", () => {
@@ -95,19 +103,37 @@ test("teclado: el boton de contraer es un unico elemento en ambos estados, asi e
 
 // --- logo compacto ------------------------------------------------------------------------------------------------------------------
 
-test("logo del sidebar: superficie compacta (no ocupa todo el ancho), primary-soft, object-contain", () => {
+test("logo del sidebar: compacto (no ocupa todo el ancho), TRANSPARENTE (sin caja, borde ni sombra) y object-contain", () => {
   const surface = source("components/ui/OrganizationLogoSurface.tsx");
-  const sidebarVariant = surface.match(/sidebar: "([^"]+)"/)?.[1] ?? "";
+  const sidebarVariant = surface.match(/VARIANTS[\s\S]*?sidebar: "([^"]+)"/)?.[1] ?? "";
+  const sidebarSurface = surface.match(/SURFACES[\s\S]*?sidebar: ([^,]+),/)?.[1] ?? "";
 
   assert.match(sidebarVariant, /\bh-12\b/);
   assert.match(sidebarVariant, /\bw-fit\b/);
-  assert.match(sidebarVariant, /max-w-\[11rem\]/);
-  assert.match(sidebarVariant, /px-3 py-1\.5/);
-  assert.doesNotMatch(sidebarVariant, /w-full/);
-  assert.match(surface, /bg-primary-soft/);
-  assert.doesNotMatch(surface, /bg-white|shadow/);
+  assert.match(sidebarVariant, /max-w-\[10\.5rem\]/);                                                     // 168 px
+  assert.doesNotMatch(sidebarVariant, /w-full|\bp[xy]?-\d|rounded|border|shadow|ring|bg-/);              // sin relleno, esquinas, borde, sombra ni fondo
+  assert.equal(sidebarSurface, '""');                                                                     // la superficie del sidebar no aporta ninguna clase: queda transparente
   assert.match(surface, /object-contain/);
   assert.match(surface, /variant === "sidebar" \? "w-auto max-w-full" : "w-full"/);
+  assert.doesNotMatch(surface, /bg-white|bg-surface|shadow|canvas|getImageData/);                         // sin fondos claros ni procesar la imagen
+
+  // El sidebar (escritorio y drawer) usa la superficie compartida con la variante transparente.
+  assert.match(source("components/shell/BrandLogo.tsx"), /variant="sidebar"/);
+});
+
+test("header, Identidad y vista previa de Configuracion conservan la superficie primary-soft; solo el sidebar es transparente", () => {
+  const surface = source("components/ui/OrganizationLogoSurface.tsx");
+
+  assert.match(surface, /const PALETTE_SURFACE = "border border-primary\/20 bg-primary-soft";/);
+
+  for (const variant of ["header", "identity", "preview"]) {
+    assert.match(surface, new RegExp(`SURFACES[\\s\\S]*?${variant}: PALETTE_SURFACE,`), variant);
+  }
+
+  assert.match(source("app/organizations/[organizationId]/page.tsx"), /variant="header"/);
+  assert.match(source("app/organizations/[organizationId]/page.tsx"), /variant="identity"/);
+  assert.match(source("components/OrganizationLogoManager.tsx"), /variant="preview"/);
+  assert.doesNotMatch(source("components/OrganizationLogo.tsx") + source("components/OrganizationLogoManager.tsx"), /variant="sidebar"/);
 });
 
 // --- submenu de catalogos -----------------------------------------------------------------------------------------------------------
