@@ -256,7 +256,20 @@ test("un fallo del logo cae al logo general: nunca bloquea la navegacion", () =>
   assert.doesNotMatch(hook, /throw |signOut|router\.|redirect/);
   assert.match(brand, /onError=\{\(\) => setFailedUrl\(brand\.url\)\}/);                      // imagen rota -> logo general
   assert.match(brand, /return <Wordmark tone="light" className="w-40" \/>;/);                // DEFAULT_LOGO
-  assert.match(brand, /object-contain/);                                                    // object-fit: contain
+  assert.match(source("components/ui/OrganizationLogoSurface.tsx"), /object-contain/);      // object-fit: contain (la superficie compartida)
+  assert.match(brand, /<OrganizationLogoSurface[\s\S]*?variant="sidebar"/);
+});
+
+test("el logo se muestra sobre una superficie de la paleta (nunca blanco puro) y sin tocar el archivo", () => {
+  const surface = source("components/ui/OrganizationLogoSurface.tsx");
+  const brand = source("components/shell/BrandLogo.tsx");
+  const manager = source("components/OrganizationLogoManager.tsx");
+
+  assert.match(surface, /bg-primary-soft/);
+  assert.doesNotMatch(surface, /bg-white|bg-surface|#fff/i);
+  assert.doesNotMatch(brand + manager, /bg-white/);
+  assert.match(manager, /<OrganizationLogoSurface[\s\S]*?variant="preview"/);
+  assert.doesNotMatch(surface, /canvas|getImageData|toDataURL|crop/i);                         // sin procesar ni detectar transparencia
 });
 
 test("el Sidebar deriva la organizacion de la URL y no mantiene otro estado", () => {

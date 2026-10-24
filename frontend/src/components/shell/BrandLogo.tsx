@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
 
+import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
 import Wordmark from "@/components/ui/Wordmark";
 import { DEFAULT_LOGO_ALT } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
@@ -20,17 +20,12 @@ export default function BrandLogo({
 
   if (brand.kind === "organization" && failedUrl !== brand.url) {
     return (
-      <span className="flex h-14 w-40 items-center rounded-lg bg-white/95 px-2 py-1">
-        <Image
-          src={brand.url}
-          alt={organizationName ? `Logo de ${organizationName}` : DEFAULT_LOGO_ALT}
-          width={160}
-          height={56}
-          unoptimized
-          onError={() => setFailedUrl(brand.url)}
-          className="h-full w-full object-contain object-left"
-        />
-      </span>
+      <OrganizationLogoSurface
+        src={brand.url}
+        alt={organizationName ? `Logo de ${organizationName}` : DEFAULT_LOGO_ALT}
+        variant="sidebar"
+        onError={() => setFailedUrl(brand.url)}
+      />
     );
   }
 

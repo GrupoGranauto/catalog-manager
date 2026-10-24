@@ -27,8 +27,57 @@ test("la pagina de la organizacion ya no muestra las tarjetas de dominios ni de 
 test("Editar organizacion solo se renderiza con capacidad administrativa (no deshabilitado) y lleva a la ruta de edicion existente", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/edit`\}[^>]*>\s*<Pencil[^>]*\/>\s*Configurar organización/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/edit`\}[^>]*>\s*<Settings[^>]*\/>\s*Configurar organización/);
   assert.doesNotMatch(page, /SuperAdminOnly/);
+  assert.doesNotMatch(page, /Editar organización/);
+});
+
+// --- rediseno de la pagina (solo presentacion) ---------------------------------------------------------------------------------
+
+test("pestanas Catalogos / Datos generales: estado visual del cliente, Catalogos por defecto, sin rutas ni parametros", () => {
+  const tabs = source("components/OrganizationTabs.tsx");
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.match(tabs, /useState<TabId>\("catalogs"\)/);
+  assert.match(tabs, /label: "Catálogos"/);
+  assert.match(tabs, /label: "Datos generales"/);
+  assert.match(tabs, /hidden=\{active !== "catalogs"\}/);                                      // el panel inactivo solo se oculta: no se vuelve a pedir nada
+  assert.doesNotMatch(tabs, /useRouter|usePathname|useSearchParams|router\.|fetch\(|authFetch/);
+  assert.match(page, /<OrganizationTabs catalogs=\{catalogsPanel\} general=\{generalPanel\} \/>/);
+});
+
+test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, sin dominios ni formularios", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.doesNotMatch(page, /OrganizationLogoManager|OrganizationDomains|OrganizationForm|<input|<form|authFetch|method:/);
+  assert.match(page, /<OrganizationLogo\s+organizationId=\{organizationId\}\s+organizationName=\{organization\.nombre\}\s+variant="identity"/);
+});
+
+test("la informacion administrativa conserva su guarda de capacidad y la presencia del campo", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section className="rounded-xl border border-line bg-table-head">/);
+
+  for (const field of ["proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base"]) {
+    assert.match(page, new RegExp(`organization\\.${field} !== undefined && \\(`));
+  }
+});
+
+test("el badge de estado del encabezado y la fila Estado solo se renderizan con VIEW_ADMIN_METADATA (no por existir organization.activo)", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+  const badge = /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*(?:<InfoRow\s+label="Estado"\s+value=\{\s*)?<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/g;
+
+  assert.equal((page.match(badge) ?? []).length, 2);                                        // encabezado y fila Estado, ambos dentro de Can
+  assert.equal((page.match(/<Badge tone=\{organization\.activo/g) ?? []).length, 2);         // ningun Badge de estado fuera de Can
+});
+
+test("el encabezado reutiliza logo, estado y accion existentes sin tarjeta pesada", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.match(page, /variant="header"/);
+  assert.match(page, /fallback=\{<OrgAvatar name=\{organizationName\} size="lg" \/>\}/);        // fallback actual de iniciales
+  assert.match(page, /Administración de la organización y sus catálogos\./);
+  assert.doesNotMatch(page, /<Card>\s*<div className="flex flex-wrap items-start justify-between gap-4">/);
 });
 
 // --- pantalla Editar organizacion ---------------------------------------------------------------------------------------------

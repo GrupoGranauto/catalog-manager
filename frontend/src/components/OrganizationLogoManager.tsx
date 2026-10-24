@@ -1,10 +1,10 @@
 "use client";
 
 import { ImagePlus, Trash2 } from "lucide-react";
-import Image from "next/image";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
 import SectionCard from "@/components/ui/SectionCard";
 import { btnDanger, btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
@@ -140,16 +140,11 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
           <div>
             <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
 
-            <div className="flex h-20 w-48 items-center justify-center rounded-lg border border-line bg-white p-2">
-              <Image
-                src={preview ?? (current.kind === "organization" ? current.url : "")}
-                alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
-                width={176}
-                height={64}
-                unoptimized
-                className="h-full w-full object-contain"
-              />
-            </div>
+            <OrganizationLogoSurface
+              src={preview ?? (current.kind === "organization" ? current.url : "")}
+              alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
+              variant="preview"
+            />
           </div>
         ) : (
           <p className="text-sm text-muted">Actualmente se utiliza el logo predeterminado de Catalog Manager.</p>

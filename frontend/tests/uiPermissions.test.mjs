@@ -175,7 +175,7 @@ test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADM
 test("el codigo de la organizacion y su bloque completo solo se dibujan para ADMIN y SUPER_ADMIN", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<dl className=[^>]*>\s*<MetaItem label="Código" value=\{organization\.codigo \?\? null\} \/>/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<InfoRow label="Código" value=\{organization\.codigo \?\? null\} \/>/);
   assert.equal((page.match(/label="Código"/g) ?? []).length, 1);
 });
 
@@ -275,7 +275,7 @@ test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderi
 
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<div className="mt-3">\s*<Badge tone=\{catalog\.permite_imagenes/);
-  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 4);                // Activa, Editar organizacion, Codigo/datos y Permite imagenes
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 6);                // Activa (encabezado), Configurar, Codigo, Estado, Informacion administrativa y Permite imagenes
   assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
 });
 
