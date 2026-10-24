@@ -3,8 +3,12 @@ import type { InputHTMLAttributes } from "react";
 
 export default function SearchInput({
   className = "",
+  inputClassName = "",
   ...rest
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
+  // Clases extra del <input> (p. ej. una altura común en una barra de filtros).
+  inputClassName?: string;
+}) {
   return (
     <div className={`relative w-full max-w-sm ${className}`}>
       <Search
@@ -14,7 +18,7 @@ export default function SearchInput({
 
       <input
         type="text"
-        className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+        className={`w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 ${inputClassName}`}
         {...rest}
       />
     </div>

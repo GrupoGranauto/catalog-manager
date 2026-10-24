@@ -144,9 +144,9 @@ test("el selector muestra los catalogos que dio el backend para la organizacion 
 
   assert.match(picker, /catalogs\.map/);
   assert.match(picker, /disabled=\{assigned\}/);
-  assert.match(grant, /catalogs=\{organization\?\.catalogs \?\? \[\]\}/);
-  assert.equal((grant.match(/setCatalogIds\(\[\]\)/g) ?? []).length, 2);        // al cambiar organizacion o rol se limpia la seleccion
-  assert.match(grant, /Todos los catálogos de la organización/);                 // ADMIN: sin selector individual
+  assert.match(grant, /catalogs=\{org\.catalogs\}/);                              // los catalogos de CADA organizacion, los que dio el backend
+  assert.equal((grant.match(/clearCatalogs\(previous\)/g) ?? []).length, 1);     // al cambiar de rol se limpia la seleccion (quitar una organizacion limpia solo la suya)
+  assert.match(grant, /Todos los catálogos de cada organización seleccionada/);  // ADMIN: sin selector individual
 });
 
 test("el alta ofrece solo las organizaciones que el backend devolvio, menos donde ya tiene acceso", () => {

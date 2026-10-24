@@ -146,51 +146,57 @@ export default function AccessManager() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
+      {/* Barra compacta: buscador flexible + tres filtros de ancho fijo en una sola línea (en pantallas estrechas se reparte en filas) y la acción principal a la derecha. */}
+      <div role="search" className="flex flex-wrap items-center gap-3">
         <SearchInput
           aria-label="Buscar por nombre o correo"
           placeholder="Buscar por nombre o correo…"
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
+          inputClassName="h-10"
+          className="order-1 max-w-none! sm:min-w-[14rem] sm:flex-1 xl:min-w-[17.5rem] xl:max-w-md!"
         />
 
-        <select
-          aria-label="Filtrar por organización"
-          value={organizationId}
-          onChange={(event) => { setOrganizationId(event.target.value); setPage(1); }}
-          className={`${inputClass} w-auto`}
-        >
-          <option value="">Todas las organizaciones</option>
-          {options?.organizations.map((org) => (
-            <option key={org.organizacion_id} value={org.organizacion_id}>{org.nombre}</option>
-          ))}
-        </select>
+        {/* Los tres filtros van juntos: en pantallas estrechas forman su propia fila; en escritorio (xl) se integran en la barra de una sola línea. */}
+        <div className="order-3 flex w-full flex-wrap gap-3 xl:contents">
+          <select
+            aria-label="Filtrar por organización"
+            value={organizationId}
+            onChange={(event) => { setOrganizationId(event.target.value); setPage(1); }}
+            className={`${inputClass} h-10 min-w-0 flex-1 basis-40 sm:w-52 sm:flex-none xl:order-2`}
+          >
+            <option value="">Todas las organizaciones</option>
+            {options?.organizations.map((org) => (
+              <option key={org.organizacion_id} value={org.organizacion_id}>{org.nombre}</option>
+            ))}
+          </select>
+  
+          <select
+            aria-label="Filtrar por rol"
+            value={rol}
+            onChange={(event) => { setRol(event.target.value); setPage(1); }}
+            className={`${inputClass} h-10 min-w-0 flex-1 basis-32 sm:w-36 sm:flex-none xl:order-2`}
+          >
+            <option value="">Todos los roles</option>
+            {ASSIGNABLE_ROLES.map((role) => (
+              <option key={role} value={role}>{role}</option>
+            ))}
+          </select>
+  
+          <select
+            aria-label="Filtrar por estado"
+            value={estado}
+            onChange={(event) => { setEstado(event.target.value); setPage(1); }}
+            className={`${inputClass} h-10 min-w-0 flex-1 basis-36 sm:w-44 sm:flex-none xl:order-2`}
+          >
+            <option value="">Cualquier estado</option>
+            {ESTADOS.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        </div>
 
-        <select
-          aria-label="Filtrar por rol"
-          value={rol}
-          onChange={(event) => { setRol(event.target.value); setPage(1); }}
-          className={`${inputClass} w-auto`}
-        >
-          <option value="">Todos los roles</option>
-          {ASSIGNABLE_ROLES.map((role) => (
-            <option key={role} value={role}>{role}</option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filtrar por estado"
-          value={estado}
-          onChange={(event) => { setEstado(event.target.value); setPage(1); }}
-          className={`${inputClass} w-auto`}
-        >
-          <option value="">Cualquier estado</option>
-          {ESTADOS.map((item) => (
-            <option key={item.value} value={item.value}>{item.label}</option>
-          ))}
-        </select>
-
-        <button type="button" onClick={() => setAddOpen(true)} disabled={!options} className={`${btnPrimary} ml-auto`}>
+        <button type="button" onClick={() => setAddOpen(true)} disabled={!options} className={`${btnPrimary} order-4 h-10 w-full sm:order-2 sm:ml-auto sm:w-auto xl:order-3`}>
           <UserPlus className="h-4 w-4" aria-hidden="true" />
           Agregar usuario
         </button>
@@ -328,10 +334,12 @@ export default function AccessManager() {
             users.find((u) => u.usuario_id === grantFor.usuario_id)?.assignments.map((a) => a.organizacion_id) ?? []
           }
           onClose={() => setGrantFor(null)}
-          onDone={() => {
+          onDone={(message) => {
             setGrantFor(null);
+            setNotice(message);
             refresh();
           }}
+          onPartial={refresh}
         />
       )}
 

@@ -10,13 +10,15 @@ interface ModalProps {
   description?: ReactNode;
   onClose: () => void;
   children: ReactNode;
+  // "lg": para formularios con varias secciones (p. ej. conceder acceso a varias organizaciones). En móvil ocupa casi todo el ancho en ambos casos.
+  size?: "md" | "lg";
 }
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Dialogo de formulario (a diferencia de ConfirmDialog, que solo confirma): foco atrapado, Escape y clic fuera cierran.
-export default function Modal({ open, title, description, onClose, children }: ModalProps) {
+export default function Modal({ open, title, description, onClose, children, size = "md" }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const titleId = useId();
@@ -87,7 +89,9 @@ export default function Modal({ open, title, description, onClose, children }: M
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-xl"
+        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-xl ${
+          size === "lg" ? "max-w-2xl" : "max-w-xl"
+        }`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
