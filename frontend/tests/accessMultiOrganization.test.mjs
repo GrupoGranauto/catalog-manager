@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buildUsersQuery } from "../src/lib/accessAdmin.ts";
+import { handleCheckboxKeyDown } from "../src/lib/checkboxKeys.ts";
 import { handleOptionKeyDown, handleSearchKeyDown } from "../src/lib/multiSelectKeys.ts";
 import {
   EMPTY_SELECTION,
@@ -354,6 +355,39 @@ test("Tab y Escape sobre una opcion no la alternan (Escape lo gestiona el conten
     handleOptionKeyDown({ key, preventDefault() {} }, () => { toggled += 1; });
     assert.equal(toggled, 0, key);
   }
+});
+
+// --- Enter sobre un checkbox de catalogo no envia el formulario --------------------------------------------------------------------------
+
+test("formulario valido + checkbox de catalogo enfocado + Enter: el formulario NO se envia", () => {
+  const { submit, event } = press("Enter", handleCheckboxKeyDown);
+
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(submit.calls, 0);
+});
+
+test("sin el fix, Enter sobre el checkbox SI enviaria (el modelo detecta la regresion)", () => {
+  assert.equal(press("Enter", () => {}).submit.calls, 1);
+});
+
+test("Espacio, Tab, Escape y flechas sobre el checkbox no se cancelan: Espacio sigue alternandolo de forma nativa", () => {
+  for (const key of [" ", "Tab", "Escape", "ArrowDown", "a"]) {
+    const { submit, event } = press(key, handleCheckboxKeyDown);
+
+    assert.equal(event.defaultPrevented, false, key);
+    assert.equal(submit.calls, 0, key);                                                                 // solo Enter provoca el envio implicito
+  }
+});
+
+test("el arreglo del checkbox vive en CatalogPicker (origen del evento): sin onClick artificial, sin stopPropagation y sin tocar el formulario padre", () => {
+  const picker = source("components/access/CatalogPicker.tsx");
+  const grant = source("components/access/GrantAccessDialog.tsx");
+
+  assert.match(picker, /onKeyDown=\{handleCheckboxKeyDown\}/);
+  assert.match(picker, /onChange=\{\(\) => onChange\(toggleId\(selected, catalog\.catalogo_id\)\)\}/);   // la semantica nativa (change) se conserva
+  assert.doesNotMatch(picker, /stopPropagation|\.click\(\)|onClick/);
+  assert.doesNotMatch(grant, /onKeyDown/);                                                              // sin manejador global sobre el formulario
+  assert.doesNotMatch(source("lib/checkboxKeys.ts"), /fetch\(|authFetch|API_URL/);
 });
 
 test("el arreglo vive en MultiSelect (origen del evento): sin stopPropagation indiscriminado ni cambios en el formulario padre", () => {

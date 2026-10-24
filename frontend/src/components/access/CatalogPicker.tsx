@@ -1,6 +1,7 @@
 "use client";
 
 import { toggleId, type AccessCatalog } from "@/lib/accessAdmin";
+import { handleCheckboxKeyDown } from "@/lib/checkboxKeys";
 
 interface CatalogPickerProps {
   catalogs: AccessCatalog[];
@@ -32,6 +33,7 @@ export default function CatalogPicker({ catalogs, selected, onChange, disabledId
                 checked={assigned || selected.includes(catalog.catalogo_id)}
                 disabled={assigned}
                 onChange={() => onChange(toggleId(selected, catalog.catalogo_id))}
+                onKeyDown={handleCheckboxKeyDown}
                 className="h-4 w-4 rounded border-line accent-primary"
               />
 
