@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buildUsersQuery } from "../src/lib/accessAdmin.ts";
+import { handleOptionKeyDown, handleSearchKeyDown } from "../src/lib/multiSelectKeys.ts";
 import {
   EMPTY_SELECTION,
   MSG_SELECT_ORGANIZATION,
@@ -300,4 +301,69 @@ test("el selector multiple avisa de UN valor a alternar y el dialogo actualiza d
   assert.doesNotMatch(multi, /onChange\(/);
   assert.match(grant, /onToggle=\{\(id\) => \{\s*setTouched\(true\);\s*setSelection\(\(previous\) => toggleOrganization\(previous, id\)\);\s*\}\}/);
   assert.match(multi, /chosen\.length === 1 \? \(noun \?\? "seleccionada"\) : \(nounPlural \?\? "seleccionadas"\)/);
+});
+
+// --- Enter en el buscador del selector no envia el formulario ----------------------------------------------------------------------------
+
+// Modelo del navegador: Enter en un campo de texto dentro de un formulario valido lo envia (envio implicito) A MENOS que el keydown se cancele.
+function press(key, handler) {
+  const submit = { calls: 0 };
+  const event = { key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+
+  handler(event);
+
+  if (key === "Enter" && !event.defaultPrevented) {
+    submit.calls += 1;                                                                                  // envio implicito del formulario
+  }
+
+  return { submit, event };
+}
+
+test("formulario valido + lista abierta + foco en el buscador + Enter: el formulario NO se envia", () => {
+  const { submit, event } = press("Enter", handleSearchKeyDown);
+
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(submit.calls, 0);                                                                        // 0 envios => 0 llamadas a POST /access/organizations
+});
+
+test("sin el fix, Enter en el buscador SI enviaria (el modelo detecta la regresion)", () => {
+  assert.equal(press("Enter", () => {}).submit.calls, 1);
+});
+
+test("otras teclas en el buscador siguen su curso: escribir, Tab y Escape no se cancelan", () => {
+  for (const key of ["a", "Backspace", "Tab", "Escape", "ArrowDown", " "]) {
+    assert.equal(press(key, handleSearchKeyDown).event.defaultPrevented, false, key);
+  }
+});
+
+test("Enter o Espacio sobre una opcion enfocada la alterna una vez y no envia el formulario", () => {
+  for (const key of ["Enter", " "]) {
+    let toggled = 0;
+    const { submit, event } = press(key, (e) => handleOptionKeyDown(e, () => { toggled += 1; }));
+
+    assert.equal(toggled, 1, key);
+    assert.equal(event.defaultPrevented, true, key);
+    assert.equal(submit.calls, 0, key);
+  }
+});
+
+test("Tab y Escape sobre una opcion no la alternan (Escape lo gestiona el contenedor y Tab navega)", () => {
+  for (const key of ["Tab", "Escape", "a"]) {
+    let toggled = 0;
+
+    handleOptionKeyDown({ key, preventDefault() {} }, () => { toggled += 1; });
+    assert.equal(toggled, 0, key);
+  }
+});
+
+test("el arreglo vive en MultiSelect (origen del evento): sin stopPropagation indiscriminado ni cambios en el formulario padre", () => {
+  const multi = source("components/ui/MultiSelect.tsx");
+  const grant = source("components/access/GrantAccessDialog.tsx");
+
+  assert.match(multi, /onKeyDown=\{handleSearchKeyDown\}/);
+  assert.match(multi, /onKeyDown=\{\(event\) => handleOptionKeyDown\(event, \(\) => onToggle\(option\.value\)\)\}/);
+  assert.equal((multi.match(/stopPropagation\(\)/g) ?? []).length, 1);                                  // solo en el Escape del contenedor
+  assert.match(multi, /event\.key === "Escape" && open/);                                               // Escape: primero cierra la lista
+  assert.match(grant, /if \(inFlight\.current \|\| !user \|\| plan\.problem\) \{\s*return;\s*\}/);        // el envio del padre no se toco
+  assert.doesNotMatch(source("lib/multiSelectKeys.ts"), /fetch\(|authFetch|API_URL/);
 });

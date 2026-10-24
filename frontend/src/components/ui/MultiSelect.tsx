@@ -3,6 +3,8 @@
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
+import { handleOptionKeyDown, handleSearchKeyDown } from "@/lib/multiSelectKeys";
+
 export interface MultiSelectOption {
   value: string;
   label: string;
@@ -128,6 +130,7 @@ export default function MultiSelect({
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={handleSearchKeyDown}
                 placeholder="Buscar…"
                 aria-label="Buscar en la lista"
                 autoComplete="off"
@@ -150,12 +153,7 @@ export default function MultiSelect({
                     aria-selected={isSelected}
                     tabIndex={0}
                     onClick={() => onToggle(option.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onToggle(option.value);
-                      }
-                    }}
+                    onKeyDown={(event) => handleOptionKeyDown(event, () => onToggle(option.value))}
                     className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition hover:bg-hover ${
                       isSelected ? "bg-primary-soft font-medium text-primary" : "text-ink"
                     }`}
