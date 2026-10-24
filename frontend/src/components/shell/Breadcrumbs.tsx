@@ -13,7 +13,7 @@ interface Crumb {
 }
 
 const ORG_PAGES: Record<string, string> = {
-  edit: "Editar",
+  edit: "Configuración",
   roles: "Roles y usuarios",
   audit: "Auditoría",
 };

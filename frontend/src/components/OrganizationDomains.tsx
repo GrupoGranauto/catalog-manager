@@ -21,7 +21,7 @@ import {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-// Sección «Dominio de correo» de una organización. Un dominio permitido NUNCA concede acceso: solo hace elegible a un correo.
+// Sección «Dominios de correo» de una organización. Un dominio permitido NUNCA concede acceso: solo hace elegible a un correo.
 // Los controles de edición aparecen únicamente si el backend responde `can_manage`; quien solo puede leer ve la lista en solo lectura.
 export default function OrganizationDomains({ organizationId }: { organizationId: string }) {
   const base = `${API_URL}/organizations/${encodeURIComponent(organizationId)}/domains`;
@@ -134,7 +134,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
 
   return (
     <SectionCard
-      title="Dominio de correo"
+      title="Dominios de correo"
       description="Dominios de correo reconocidos para esta organización. Un dominio solo hace elegible a un correo para iniciar sesión: nunca concede acceso a Catalog Manager."
     >
       {loadError ? (

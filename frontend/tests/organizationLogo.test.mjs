@@ -279,11 +279,12 @@ test("los componentes nunca nombran la ruta fisica ni la referencia interna", ()
   }
 });
 
-test("VIEWER y EDITOR no ven controles: la seccion solo se dibuja si el backend envio la metadata administrativa", () => {
+test("VIEWER y EDITOR no ven controles: el logo se administra en Editar organizacion y solo con la capacidad administrativa", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
+  const settings = source("components/OrganizationSettings.tsx");
 
-  assert.match(page, /organization && hasTechnicalMetadata\(organization\) && \(\s*<OrganizationLogoManager organizationId=\{organizationId\}/);
-  assert.match(page, /import OrganizationLogoManager from "@\/components\/OrganizationLogoManager"/);
+  assert.doesNotMatch(page, /OrganizationLogoManager/);
+  assert.match(settings, /\{sections\.logo && <OrganizationLogoManager organizationId=\{organizationId\}/);
 });
 
 test("ADMIN y SUPER_ADMIN: subir, cambiar y quitar usan las rutas acordadas con authFetch", () => {
@@ -292,8 +293,8 @@ test("ADMIN y SUPER_ADMIN: subir, cambiar y quitar usan las rutas acordadas con 
   assert.match(code, /authFetch\(logoUrl\(API_URL, organizationId\), \{ method: "PUT", body: form \}\)/);
   assert.match(code, /form\.append\("file", file\)/);
   assert.match(code, /authFetch\(logoUrl\(API_URL, organizationId\), \{ method: "DELETE" \}\)/);
-  assert.match(code, /Cambiar logo/);
-  assert.match(code, /Quitar logo/);
+  assert.match(code, /Reemplazar logo/);
+  assert.match(code, /Eliminar logo/);
   assert.match(code, /<ConfirmDialog/);
   assert.match(code, /announceLogoChanged\(organizationId\)/);                               // invalida la cache y refresca
   assert.doesNotMatch(code, /is_super_admin|appUser|SuperAdminOnly|SUPER_ADMIN|VIEWER|EDITOR/);   // el rol no se decide en React

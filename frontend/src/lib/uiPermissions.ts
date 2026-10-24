@@ -93,5 +93,19 @@ export const canViewOrganizationAdminMetadata = (role: Role | null) => can(role,
 export const canViewCatalogAdminMetadata = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");        // "Permite imagenes", carpeta de imagenes, tabla...
 export const canViewFieldConfiguration = (role: Role | null) => can(role, "VIEW_FIELD_CONFIGURATION");     // pantalla Campos
 
+// Pantalla «Configurar organización» (docs: PUT /organizations/{id} es require_super_admin; dominios y logo se leen/escriben segun el backend con MANAGE_CATALOG o super admin).
+// Cada seccion se dibuja solo si el rol puede usarla; el ADMIN conserva exactamente lo que ya podia (logo y dominios en solo lectura/segun can_manage del backend) y no ve la edicion general.
+export const canEditOrganizationGeneral = (role: Role | null) => role === "SUPER_ADMIN";
+export const canViewOrganizationDomains = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");
+export const canManageOrganizationLogo = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");
+
+export function organizationSettingsSections(role: Role | null): { general: boolean; domains: boolean; logo: boolean; any: boolean } {
+  const general = canEditOrganizationGeneral(role);
+  const domains = canViewOrganizationDomains(role);
+  const logo = canManageOrganizationLogo(role);
+
+  return { general, domains, logo, any: general || domains || logo };
+}
+
 // ¿Hay alguna accion sobre registros? Si no, la columna ACCIONES no se dibuja.
 export const hasRecordActions = (role: Role | null) => canEditRecords(role) || canDeleteRecords(role);

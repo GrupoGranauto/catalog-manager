@@ -70,11 +70,12 @@ test("acciones por estado: editar, marcar principal, activar y desactivar", () =
 
 // --- la seccion --------------------------------------------------------------------------------------------------------------
 
-test("la seccion de la organizacion solo se dibuja si el backend envio la metadata administrativa (VIEWER y EDITOR no la ven)", () => {
+test("los dominios se administran en Editar organizacion y solo con la capacidad administrativa (VIEWER y EDITOR no los ven)", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
+  const settings = source("components/OrganizationSettings.tsx");
 
-  assert.match(page, /organization && hasTechnicalMetadata\(organization\) && \(\s*<OrganizationDomains organizationId=\{organizationId\} \/>/);
-  assert.match(page, /import OrganizationDomains from "@\/components\/OrganizationDomains"/);
+  assert.doesNotMatch(page, /OrganizationDomains/);
+  assert.match(settings, /\{sections\.domains && <OrganizationDomains organizationId=\{organizationId\} \/>\}/);
 });
 
 test("el ADMIN ve el dominio en solo lectura: los controles dependen de can_manage del backend, no de un rol escrito en React", () => {

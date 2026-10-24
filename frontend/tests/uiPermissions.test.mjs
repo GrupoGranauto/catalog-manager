@@ -275,7 +275,7 @@ test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderi
 
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<div className="mt-3">\s*<Badge tone=\{catalog\.permite_imagenes/);
-  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 3);                // Activa, Codigo/datos y Permite imagenes
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 4);                // Activa, Editar organizacion, Codigo/datos y Permite imagenes
   assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
 });
 

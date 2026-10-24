@@ -113,14 +113,14 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
       if (!response.ok) {
         const data = await response.json().catch(() => null);
 
-        setError(parseApiError(response.status, data, "No fue posible quitar el logo de la organización.").message);
+        setError(parseApiError(response.status, data, "No fue posible eliminar el logo de la organización.").message);
 
         return;
       }
 
       announceLogoChanged(organizationId);
       reset();
-      setNotice("Logo quitado. Se usa el logo de Catalog Manager.");
+      setNotice("Logo eliminado. Se usa el logo de Catalog Manager.");
     } catch {
       setError("No se pudo conectar con el servidor.");
     } finally {
@@ -133,29 +133,27 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
   return (
     <SectionCard
       title="Logo de la organización"
-      description="Se muestra en la esquina superior izquierda al trabajar dentro de esta organización. Sin logo se usa el de Catalog Manager. PNG, JPG o WEBP, hasta 2 MB."
+      description="Personaliza la identidad visual. Se muestra en la esquina superior izquierda al trabajar dentro de esta organización. PNG, JPG o WEBP, hasta 2 MB."
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-6">
+        {preview || hasLogo ? (
           <div>
             <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
 
             <div className="flex h-20 w-48 items-center justify-center rounded-lg border border-line bg-white p-2">
-              {preview || hasLogo ? (
-                <Image
-                  src={preview ?? (current.kind === "organization" ? current.url : "")}
-                  alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
-                  width={176}
-                  height={64}
-                  unoptimized
-                  className="h-full w-full object-contain"
-                />
-              ) : (
-                <span className="text-center text-xs text-muted">Sin logo propio: se usa el de Catalog Manager</span>
-              )}
+              <Image
+                src={preview ?? (current.kind === "organization" ? current.url : "")}
+                alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
+                width={176}
+                height={64}
+                unoptimized
+                className="h-full w-full object-contain"
+              />
             </div>
           </div>
-        </div>
+        ) : (
+          <p className="text-sm text-muted">Actualmente se utiliza el logo predeterminado de Catalog Manager.</p>
+        )}
 
         <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3">
           <input
@@ -167,21 +165,23 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
             className="max-w-xs text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-primary-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary"
           />
 
-          <button type="submit" disabled={busy || !file} className={btnPrimary}>
-            <ImagePlus className="h-4 w-4" aria-hidden="true" />
-            {hasLogo ? "Cambiar logo" : "Subir logo"}
-          </button>
-
           {file && (
-            <button type="button" onClick={reset} disabled={busy} className={btnSecondary}>
-              Cancelar
-            </button>
+            <>
+              <button type="submit" disabled={busy} className={btnPrimary}>
+                <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                {hasLogo ? "Reemplazar logo" : "Subir logo"}
+              </button>
+
+              <button type="button" onClick={reset} disabled={busy} className={btnSecondary}>
+                Cancelar
+              </button>
+            </>
           )}
 
           {hasLogo && !file && (
-            <button type="button" onClick={() => setRemoving(true)} disabled={busy} className={btnDanger}>
+            <button type="button" onClick={() => setRemoving(true)} disabled={busy} className={`${btnDanger} sm:ml-auto`}>
               <Trash2 className="h-4 w-4" aria-hidden="true" />
-              Quitar logo
+              Eliminar logo
             </button>
           )}
         </form>
@@ -192,9 +192,9 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
 
       <ConfirmDialog
         open={removing}
-        title="Quitar logo"
-        description="¿Quitar el logo de la organización? Se volverá a mostrar el logo de Catalog Manager. Podrás subir otro cuando quieras."
-        confirmLabel="Quitar logo"
+        title="Eliminar logo"
+        description="La organización volverá a utilizar el logo predeterminado de Catalog Manager. Podrás subir otro cuando quieras."
+        confirmLabel="Eliminar logo"
         onConfirm={() => void handleRemove()}
         onCancel={() => setRemoving(false)}
       />

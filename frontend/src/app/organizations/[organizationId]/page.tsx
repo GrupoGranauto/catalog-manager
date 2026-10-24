@@ -11,7 +11,6 @@ import Link from "next/link";
 
 import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
-import SuperAdminOnly from "@/components/SuperAdminOnly";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -19,9 +18,6 @@ import OrgAvatar from "@/components/ui/OrgAvatar";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
-import OrganizationDomains from "@/components/OrganizationDomains";
-import OrganizationLogoManager from "@/components/OrganizationLogoManager";
-import { hasTechnicalMetadata } from "@/lib/infrastructureVisibility";
 import { getCatalogs } from "@/services/catalogs";
 import { getOrganizations } from "@/services/organizations";
 import { isRedirectError } from "@/services/api";
@@ -145,15 +141,15 @@ export default async function OrganizationPage({
           </div>
 
           {organization && (
-            <SuperAdminOnly>
+            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
               <Link
                 href={`/organizations/${organizationId}/edit`}
                 className={btnSecondary}
               >
                 <Pencil className="h-4 w-4" aria-hidden="true" />
-                Editar organización
+                Configurar organización
               </Link>
-            </SuperAdminOnly>
+            </Can>
           )}
         </div>
 
@@ -184,15 +180,7 @@ export default async function OrganizationPage({
         )}
       </Card>
 
-      {/* Dominio de correo: solo para quien recibe la metadata administrativa de la organización (la decide el backend; presencia del dato). */}
-      {organization && hasTechnicalMetadata(organization) && (
-        <OrganizationDomains organizationId={organizationId} />
-      )}
-
-      {/* Logo de la organización: mismo criterio (presencia de la metadata administrativa). VIEWER y EDITOR no ven controles; el backend vuelve a autorizar. */}
-      {organization && hasTechnicalMetadata(organization) && (
-        <OrganizationLogoManager organizationId={organizationId} organizationName={organization.nombre} />
-      )}
+      {/* Dominios de correo y logo se administran en «Configurar organización», no aquí. */}
 
       <PageHeader
         title={`Catálogos (${response.total})`}

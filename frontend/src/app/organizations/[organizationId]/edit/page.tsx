@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 
-import OrganizationForm from "@/components/OrganizationForm";
+import OrganizationSettings from "@/components/OrganizationSettings";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
@@ -30,11 +30,11 @@ export default async function EditOrganizationPage({
     <PageContainer narrow>
       <PageHeader
         leading={<OrgAvatar name={organization.nombre} />}
-        title={`Editar ${organization.nombre}`}
-        description="Solo SUPER_ADMIN puede editar organizaciones."
+        title="Configuración de la organización"
+        description="Administra la configuración disponible para esta organización."
       />
 
-      <OrganizationForm organization={organization} />
+      <OrganizationSettings organization={organization} />
     </PageContainer>
   );
 }
