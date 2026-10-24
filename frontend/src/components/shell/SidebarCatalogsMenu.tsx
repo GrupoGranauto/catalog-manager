@@ -52,8 +52,8 @@ export default function SidebarCatalogsMenu({
         aria-current={active ? "page" : undefined}
         className={`relative flex items-center justify-center rounded-lg py-2 transition ${
           active
-            ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
-            : "text-white/70 hover:bg-white/10 hover:text-white"
+            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
+            : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
         }`}
       >
         <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -66,10 +66,10 @@ export default function SidebarCatalogsMenu({
       <div
         className={`relative flex items-center rounded-lg transition ${
           active
-            ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
+            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
             : sectionActive
-              ? "text-white hover:bg-white/10"
-              : "text-white/70 hover:bg-white/10 hover:text-white"
+              ? "text-sidebar-fg hover:bg-sidebar-hover"
+              : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
         }`}
       >
         <Link
@@ -90,7 +90,7 @@ export default function SidebarCatalogsMenu({
             aria-controls={listId}
             aria-label={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
             title={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
-            className="mr-1.5 rounded-md p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white"
+            className="mr-1.5 rounded-md p-1.5 text-sidebar-muted transition hover:bg-sidebar-hover hover:text-sidebar-fg"
           >
             <ChevronDown
               className={`h-4 w-4 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
@@ -121,8 +121,8 @@ export default function SidebarCatalogsMenu({
                     title={catalog.nombre}
                     className={`block truncate rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
                       current
-                        ? "bg-white/10 font-medium text-white"
-                        : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+                        ? "bg-sidebar-active font-medium text-sidebar-active-fg"
+                        : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
                     }`}
                   >
                     {catalog.nombre}

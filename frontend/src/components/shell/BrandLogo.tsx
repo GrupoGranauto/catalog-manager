@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
-import Wordmark from "@/components/ui/Wordmark";
+import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import { DEFAULT_LOGO_ALT } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
 
@@ -29,5 +29,5 @@ export default function BrandLogo({
     );
   }
 
-  return <Wordmark tone="light" className="w-40" />;
+  return <ThemedWordmark className="w-40" />;
 }

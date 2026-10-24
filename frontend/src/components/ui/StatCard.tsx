@@ -3,7 +3,7 @@ const TONES = {
   primary: "text-primary bg-primary-soft",
   warning: "text-warning bg-warning-soft",
   danger: "text-danger bg-danger-soft",
-  neutral: "text-muted bg-gray-100",
+  neutral: "text-muted bg-hover",
 } as const;
 
 export default function StatCard({

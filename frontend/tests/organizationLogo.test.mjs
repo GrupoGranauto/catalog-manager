@@ -255,7 +255,7 @@ test("un fallo del logo cae al logo general: nunca bloquea la navegacion", () =>
 
   assert.doesNotMatch(hook, /throw |signOut|router\.|redirect/);
   assert.match(brand, /onError=\{\(\) => setFailedUrl\(brand\.url\)\}/);                      // imagen rota -> logo general
-  assert.match(brand, /return <Wordmark tone="light" className="w-40" \/>;/);                // DEFAULT_LOGO
+  assert.match(brand, /return <ThemedWordmark className="w-40" \/>;/);                // DEFAULT_LOGO
   assert.match(source("components/ui/OrganizationLogoSurface.tsx"), /object-contain/);      // object-fit: contain (la superficie compartida)
   assert.match(brand, /<OrganizationLogoSurface[\s\S]*?variant="sidebar"/);
 });

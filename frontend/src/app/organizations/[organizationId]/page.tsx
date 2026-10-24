@@ -21,7 +21,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import { LogoSurface } from "@/components/ui/OrganizationLogoSurface";
 import PageContainer from "@/components/ui/PageContainer";
-import Wordmark from "@/components/ui/Wordmark";
+import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { getCatalogs } from "@/services/catalogs";
 import { getOrganizations } from "@/services/organizations";
@@ -279,7 +279,7 @@ export default async function OrganizationPage({
               variant="identity"
               fallback={
                 <LogoSurface variant="identity">
-                  <Wordmark tone="dark" className="w-40" />
+                  <ThemedWordmark className="w-40" />
                 </LogoSurface>
               }
             />
@@ -334,7 +334,7 @@ export default async function OrganizationPage({
             organizationId={organizationId}
             organizationName={organizationName}
             variant="header"
-            fallback={<OrgAvatar name={organizationName} size="lg" />}
+            fallback={<OrgAvatar organization={organization ?? { nombre: organizationName }} size="lg" />}
           />
 
           <div className="min-w-0">

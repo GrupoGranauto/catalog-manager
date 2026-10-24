@@ -12,7 +12,12 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
-import { toSidebarCatalogs, type SidebarCatalog } from "@/lib/sidebarMenu";
+import type { OrganizationColors } from "@/lib/orgColors";
+import {
+  ORGANIZATIONS_CHANGED_EVENT,
+  toSidebarCatalogs,
+  type SidebarCatalog,
+} from "@/lib/sidebarMenu";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -35,6 +40,8 @@ function sameCatalogs(
 interface ShellContextValue {
   // organizacion_id -> nombre, tomado de GET /organizations (ya existente)
   organizationNames: Record<string, string>;
+  // organizacion_id -> colores del icono (del mismo GET /organizations); el menú contraído los usa para su avatar.
+  organizationColors: Record<string, OrganizationColors>;
   // Nombres que las páginas ya conocen (p. ej. el catálogo) para las migas.
   labels: Record<string, string>;
   setLabel: (key: string, label: string) => void;
@@ -47,6 +54,7 @@ interface ShellContextValue {
 
 const ShellContext = createContext<ShellContextValue>({
   organizationNames: {},
+  organizationColors: {},
   labels: {},
   setLabel: () => {},
   catalogs: {},
@@ -66,8 +74,23 @@ export function ShellProvider({
   const [organizationNames, setOrganizationNames] = useState<
     Record<string, string>
   >({});
+  const [organizationColors, setOrganizationColors] = useState<
+    Record<string, OrganizationColors>
+  >({});
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
+
+  // Una organización se creó o editó (colores, nombre...): se vuelve a leer GET /organizations una vez.
+  useEffect(() => {
+    function handleChanged() {
+      setLoaded(false);
+    }
+
+    window.addEventListener(ORGANIZATIONS_CHANGED_EVENT, handleChanged);
+
+    return () =>
+      window.removeEventListener(ORGANIZATIONS_CHANGED_EVENT, handleChanged);
+  }, []);
 
   // Una sola lectura del endpoint existente GET /organizations, solo cuando
   // se está dentro de una organización, para poder mostrar su nombre real.
@@ -87,13 +110,24 @@ export function ShellProvider({
         }
 
         const body = (await response.json()) as {
-          data: { organizacion_id: string; nombre: string }[];
+          data: ({ organizacion_id: string; nombre: string } & OrganizationColors)[];
         };
 
         if (!cancelled) {
           setOrganizationNames(
             Object.fromEntries(
               body.data.map((o) => [o.organizacion_id, o.nombre])
+            )
+          );
+          setOrganizationColors(
+            Object.fromEntries(
+              body.data.map((o) => [
+                o.organizacion_id,
+                {
+                  color_icono_fondo: o.color_icono_fondo,
+                  color_icono_texto: o.color_icono_texto,
+                },
+              ])
             )
           );
           setLoaded(true);
@@ -155,13 +189,22 @@ export function ShellProvider({
   const value = useMemo(
     () => ({
       organizationNames,
+      organizationColors,
       labels,
       setLabel,
       catalogs,
       setCatalogs,
       refreshCatalogs,
     }),
-    [organizationNames, labels, setLabel, catalogs, setCatalogs, refreshCatalogs]
+    [
+      organizationNames,
+      organizationColors,
+      labels,
+      setLabel,
+      catalogs,
+      setCatalogs,
+      refreshCatalogs,
+    ]
   );
 
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;

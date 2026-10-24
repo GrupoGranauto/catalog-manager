@@ -50,7 +50,7 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
 
   assert.match(shell, /<Sidebar collapsed=\{collapsed\} onToggleCollapsed=\{toggleCollapsed\} \/>/);
   assert.match(shell, /<Sidebar onNavigate=\{\(\) => setDrawerOpen\(false\)\} \/>/);                  // el drawer no recibe collapsed
-  assert.match(shell, /className=\{`sticky top-0 hidden h-screen shrink-0 overflow-hidden lg:block/);   // el aside de escritorio sigue oculto bajo lg
+  assert.match(shell, /className=\{`sticky top-0 z-40 hidden h-screen shrink-0 lg:block/);   // el aside de escritorio sigue oculto bajo lg
   assert.match(sidebar, /PanelLeftClose/);
   assert.match(sidebar, /PanelLeftOpen/);
   assert.match(sidebar, /"Expandir menú" : "Contraer menú"/);
@@ -62,8 +62,8 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
 test("contraido: avatar con iniciales (no el logo horizontal), iconos con tooltip y etiqueta accesible, sin textos", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(sidebar, /initialsOf\(organizationName \?\? "Catalog Manager"\)/);
-  assert.match(sidebar, /collapsed \? "flex-col items-center gap-3 px-2" : "relative justify-center px-4"/);
+  assert.match(sidebar, /<OrgAvatar organization=\{avatarOrganization\} size="sm" \/>/);
+  assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"/);
   assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /title=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
@@ -82,13 +82,13 @@ test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar; el boton
 
   assert.match(sidebar, /className="flex min-w-0 flex-col items-center"/);
   assert.match(sidebar, /pl-\[0\.25em\] text-center/);                                                  // compensa el espaciado de letras para centrar el texto
-  assert.match(sidebar, /collapsed \? "" : "absolute right-2 top-2"/);
+  assert.match(sidebar, /collapsed \? "left-1\/2 top-\[76px\] -translate-x-1\/2" : "-right-\[18px\] top-6"/);
 });
 
 test("la marca queda fija y solo la navegacion se desplaza", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(sidebar, /className=\{`flex shrink-0 pb-4 pt-5 \$\{/);
+  assert.match(sidebar, /className=\{`flex shrink-0 pt-5 \$\{/);
   assert.match(sidebar, /min-h-0 flex-1 space-y-6 overflow-y-auto pb-6/);
 });
 
@@ -191,7 +191,7 @@ test("catalogo activo resaltado y grupo desplegado automaticamente al entrar a l
   assert.match(menu, /const current = catalog\.catalogo_id === activeCatalogId;/);
   assert.match(menu, /aria-current=\{current \? "true" : undefined\}/);
   assert.match(menu, /if \(activeCatalogId !== seenCatalogId\) \{[\s\S]*?shouldAutoExpandCatalogs\(activeCatalogId\)[\s\S]*?setOpen\(true\)/);
-  assert.match(menu, /bg-white\/10 font-medium text-white/);
+  assert.match(menu, /bg-sidebar-active font-medium text-sidebar-active-fg/);
   assert.match(source("components/shell/Sidebar.tsx"), /activeCatalogId=\{catalogId\}/);              // el id sale de la URL (parseShellPath)
 });
 

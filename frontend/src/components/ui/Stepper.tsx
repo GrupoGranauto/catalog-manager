@@ -33,7 +33,7 @@ export default function Stepper({
                     ? "bg-primary text-white"
                     : active
                       ? "bg-primary text-white ring-4 ring-primary/15"
-                      : "bg-gray-100 text-muted"
+                      : "bg-hover text-muted"
                 }`}
               >
                 {done ? (

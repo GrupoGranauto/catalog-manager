@@ -9,7 +9,7 @@ export type BadgeTone =
   | "accent";
 
 const TONES: Record<BadgeTone, string> = {
-  neutral: "bg-gray-100 text-muted",
+  neutral: "bg-hover text-muted",
   primary: "bg-primary-soft text-primary",
   success: "bg-success-soft text-success",
   warning: "bg-warning-soft text-warning",

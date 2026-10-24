@@ -7,6 +7,7 @@ from google.cloud import bigquery
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
 from app.utils.cache import invalidates_metadata
+from app.utils.org_colors import COLOR_FIELDS
 
 
 def validate_codigo(value: str) -> str:
@@ -72,6 +73,7 @@ class OrganizationService:
         dataset_catalogos: str,
         ruta_ftp_base: str | None,
         url_publica_base: str | None,
+        colors: dict[str, str | None] | None = None,
     ) -> dict:
         codigo = validate_codigo(codigo)
 
@@ -79,13 +81,18 @@ class OrganizationService:
 
         organizacion_id = str(uuid.uuid4())
 
+        # Colores del icono: NULL = predeterminados. Los nombres de columna son constantes del servidor; el valor va parametrizado.
+        colors = colors or {}
+
         query = f"""
         INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
         (organizacion_id, nombre, codigo, proyecto_bigquery, dataset_catalogos,
-         activo, fecha_creacion, fecha_actualizacion, ruta_ftp_base, url_publica_base)
+         activo, fecha_creacion, fecha_actualizacion, ruta_ftp_base, url_publica_base,
+         color_icono_fondo, color_icono_texto)
         VALUES
         (@organizacion_id, @nombre, @codigo, @proyecto_bigquery, @dataset_catalogos,
-         TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), @ruta_ftp_base, @url_publica_base)
+         TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), @ruta_ftp_base, @url_publica_base,
+         @color_icono_fondo, @color_icono_texto)
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -106,6 +113,12 @@ class OrganizationService:
                 ),
                 bigquery.ScalarQueryParameter(
                     "url_publica_base", "STRING", url_publica_base
+                ),
+                bigquery.ScalarQueryParameter(
+                    "color_icono_fondo", "STRING", colors.get("color_icono_fondo")
+                ),
+                bigquery.ScalarQueryParameter(
+                    "color_icono_texto", "STRING", colors.get("color_icono_texto")
                 ),
             ]
         )
@@ -130,12 +143,17 @@ class OrganizationService:
         dataset_catalogos: str,
         ruta_ftp_base: str | None,
         url_publica_base: str | None,
+        colors: dict[str, str | None] | None = None,
     ) -> dict:
         codigo = validate_codigo(codigo)
 
         self._check_duplicates(
             nombre, codigo, exclude_organization_id=organizacion_id
         )
+
+        # Solo se actualizan los colores que llegaron (clave ausente = no tocar; None = volver al predeterminado). Las columnas salen de COLOR_FIELDS (constantes), nunca del cliente.
+        colors = colors or {}
+        color_sets = "".join(f",\n            {field} = @{field}" for field in COLOR_FIELDS if field in colors)
 
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
@@ -145,7 +163,7 @@ class OrganizationService:
             proyecto_bigquery = @proyecto_bigquery,
             dataset_catalogos = @dataset_catalogos,
             ruta_ftp_base = @ruta_ftp_base,
-            url_publica_base = @url_publica_base,
+            url_publica_base = @url_publica_base{color_sets},
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE organizacion_id = @organizacion_id
           AND activo = TRUE
@@ -170,6 +188,11 @@ class OrganizationService:
                 bigquery.ScalarQueryParameter(
                     "url_publica_base", "STRING", url_publica_base
                 ),
+                *[
+                    bigquery.ScalarQueryParameter(field, "STRING", colors[field])
+                    for field in COLOR_FIELDS
+                    if field in colors
+                ],
             ]
         )
 

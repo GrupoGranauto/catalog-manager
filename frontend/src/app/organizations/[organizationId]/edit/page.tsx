@@ -29,7 +29,7 @@ export default async function EditOrganizationPage({
   return (
     <PageContainer narrow>
       <PageHeader
-        leading={<OrgAvatar name={organization.nombre} />}
+        leading={<OrgAvatar organization={organization} />}
         title="Configuración de la organización"
         description="Administra la configuración disponible para esta organización."
       />

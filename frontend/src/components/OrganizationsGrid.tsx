@@ -66,7 +66,7 @@ export default function OrganizationsGrid({
                 href={`/organizations/${organization.organizacion_id}`}
                 className="group flex flex-1 items-center gap-4 p-5"
               >
-                <OrgAvatar name={organization.nombre} />
+                <OrgAvatar organization={organization} />
 
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-base font-semibold text-ink">

@@ -118,7 +118,7 @@ export default function ConfirmDialog({
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div
-        className="absolute inset-0 bg-ink/50"
+        className="absolute inset-0 bg-overlay"
         onClick={onCancel}
         aria-hidden="true"
       />

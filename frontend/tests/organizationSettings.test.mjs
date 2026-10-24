@@ -75,7 +75,7 @@ test("el encabezado reutiliza logo, estado y accion existentes sin tarjeta pesad
   const page = source("app/organizations/[organizationId]/page.tsx");
 
   assert.match(page, /variant="header"/);
-  assert.match(page, /fallback=\{<OrgAvatar name=\{organizationName\} size="lg" \/>\}/);        // fallback actual de iniciales
+  assert.match(page, /fallback=\{<OrgAvatar organization=\{organization \?\? \{ nombre: organizationName \}\} size="lg" \/>\}/);        // fallback actual de iniciales
   assert.match(page, /Administración de la organización y sus catálogos\./);
   assert.doesNotMatch(page, /<Card>\s*<div className="flex flex-wrap items-start justify-between gap-4">/);
 });

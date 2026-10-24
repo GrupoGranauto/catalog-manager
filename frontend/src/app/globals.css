@@ -1,7 +1,10 @@
 @import "tailwindcss";
 
 /* Identidad Auto Insights. Los HEX viven solo aquí; el resto de la app usa
-   los colores semánticos (bg-primary, text-muted, border-line, ...). */
+   los colores semánticos (bg-primary, text-muted, border-line, ...).
+
+   Tema: claro por defecto. El oscuro se activa con data-theme="dark" en <html> (preferencia del navegador, ver src/lib/theme.ts) y SOLO redefine estas
+   variables: los componentes no usan `dark:` salvo para alternar imágenes. */
 :root {
   --ai-primary: #493f91; /* Marian Blue */
   --ai-primary-dark: #51368d; /* Tekhelet */
@@ -14,6 +17,8 @@
   --ai-line: #e6e5ee;
   --ai-primary-soft: #eeedf7;
   --ai-table-head: #f7f6fb;
+  --ai-hover: #f3f4f6;
+  --ai-overlay: rgb(28 28 25 / 0.5);
 
   --ai-success: #2f7d4f;
   --ai-success-soft: #e6f4ea;
@@ -21,6 +26,49 @@
   --ai-warning-soft: #fdf0e0;
   --ai-danger: #b3362b;
   --ai-danger-soft: #fbeae8;
+
+  /* Menú lateral (claro por defecto). */
+  --ai-sidebar: #ffffff;
+  --ai-sidebar-fg: #1c1c19;
+  --ai-sidebar-muted: #6f6f6a;
+  --ai-sidebar-line: #e6e5ee;
+  --ai-sidebar-hover: #f5f4fa;
+  --ai-sidebar-active: #eeedf7;
+  --ai-sidebar-active-fg: #493f91;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --ai-primary: #7468d4;
+  --ai-primary-dark: #8a80e0;
+  --ai-black: #ececf1; /* texto principal */
+  --ai-white: #1b1b24; /* superficies (bg-surface) */
+  --ai-gray: #a3a3b2;
+
+  --ai-background: #121218;
+  --ai-line: #2d2d3a;
+  --ai-primary-soft: #272440;
+  --ai-table-head: #20202b;
+  --ai-hover: #2a2a37;
+  --ai-overlay: rgb(0 0 0 / 0.65);
+
+  --ai-success: #5fc58a;
+  --ai-success-soft: #17301f;
+  --ai-warning: #e3a45f;
+  --ai-warning-soft: #3a2812;
+  --ai-danger: #f08a80;
+  --ai-danger-soft: #3d1c1a;
+
+  --ai-sidebar: #16161d;
+  --ai-sidebar-fg: #ececf1;
+  --ai-sidebar-muted: #a3a3b2;
+  --ai-sidebar-line: #2d2d3a;
+  --ai-sidebar-hover: #222230;
+  --ai-sidebar-active: #272440;
+  --ai-sidebar-active-fg: #a9a1f0;
+
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -30,6 +78,8 @@
   --color-primary-hover: var(--ai-primary-dark);
   --color-primary-soft: var(--ai-primary-soft);
   --color-table-head: var(--ai-table-head);
+  --color-hover: var(--ai-hover);
+  --color-overlay: var(--ai-overlay);
   --color-ink: var(--ai-black);
   --color-muted: var(--ai-gray);
   --color-accent: var(--ai-accent);
@@ -42,15 +92,26 @@
   --color-warning-soft: var(--ai-warning-soft);
   --color-danger: var(--ai-danger);
   --color-danger-soft: var(--ai-danger-soft);
+
+  --color-sidebar: var(--ai-sidebar);
+  --color-sidebar-fg: var(--ai-sidebar-fg);
+  --color-sidebar-muted: var(--ai-sidebar-muted);
+  --color-sidebar-line: var(--ai-sidebar-line);
+  --color-sidebar-hover: var(--ai-sidebar-hover);
+  --color-sidebar-active: var(--ai-sidebar-active);
+  --color-sidebar-active-fg: var(--ai-sidebar-active-fg);
 }
 
-/* Degradado oscuro de marca (sidebar y panel del login). */
+/* Variante `dark:` ligada al atributo del tema (solo para alternar imágenes como el logotipo). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Degradado oscuro de marca (panel del login). */
 @utility bg-brand-gradient {
   background-image: linear-gradient(
     165deg,
-    var(--ai-black) 0%,
-    color-mix(in srgb, var(--ai-black) 40%, var(--ai-primary)) 55%,
-    var(--ai-primary-dark) 100%
+    #1c1c19 0%,
+    color-mix(in srgb, #1c1c19 40%, #493f91) 55%,
+    #51368d 100%
   );
 }
 
@@ -60,11 +121,6 @@
   :focus-visible {
     outline: 2px solid var(--ai-primary);
     outline-offset: 2px;
-  }
-
-  /* El sidebar es oscuro: el foco va en Citron para que se vea. */
-  aside :focus-visible {
-    outline-color: var(--ai-accent);
   }
 }
 

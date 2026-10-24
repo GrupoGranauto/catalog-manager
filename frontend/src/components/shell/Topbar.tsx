@@ -13,7 +13,7 @@ export default function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
           type="button"
           onClick={onOpenMenu}
           aria-label="Abrir menú"
-          className="rounded-lg p-2 text-ink hover:bg-gray-100 lg:hidden"
+          className="rounded-lg p-2 text-ink hover:bg-hover lg:hidden"
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>

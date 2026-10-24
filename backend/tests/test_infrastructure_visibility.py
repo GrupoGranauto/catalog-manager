@@ -43,7 +43,7 @@ FORBIDDEN_KEYS = ("proyecto_bigquery", "dataset_catalogos", "dataset_bigquery", 
 
 
 def raw_organization(org=A, name="Huerpel"):
-    return {"organizacion_id": org, "nombre": name, "codigo": name.upper(), "activo": True,
+    return {"organizacion_id": org, "nombre": name, "codigo": name.upper(), "activo": True, "color_icono_fondo": "#EEEDF7", "color_icono_texto": "#4F46A5",
             "proyecto_bigquery": "base-maestra-huerpel", "dataset_catalogos": "raw_catalogos",
             "ruta_ftp_base": "/public_html/Fotos/Huerpel/", "url_publica_base": "https://svgs422.serverneubox.com.mx/Fotos",
             "logo_ruta": "_branding/logo.png", "storage_config": {"host": "ftp.interno"}, "columna_nueva_sin_clasificar": "catalog_manager.interno"}

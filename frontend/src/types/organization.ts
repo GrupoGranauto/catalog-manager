@@ -1,6 +1,9 @@
 export interface Organization {
   organizacion_id: string;
   nombre: string;
+  // Colores del icono (identidad visual: los recibe cualquier usuario que ve la organización). El backend siempre los envía válidos; si faltan, se usan los predeterminados.
+  color_icono_fondo?: string | null;
+  color_icono_texto?: string | null;
   // Metadata administrativa: el backend la envia SOLO a SUPER_ADMIN y al ADMIN de la organizacion (ausente, no null, para VIEWER y EDITOR).
   codigo?: string;
   activo?: boolean;

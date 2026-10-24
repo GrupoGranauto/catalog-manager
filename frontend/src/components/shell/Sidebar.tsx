@@ -7,25 +7,30 @@ import {
   Home,
   KeyRound,
   Library,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   Table2,
   Trash2,
   Upload,
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { signOut } from "firebase/auth";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import BrandLogo from "@/components/shell/BrandLogo";
 import { parseShellPath } from "@/components/shell/routes";
+import SettingsDialog from "@/components/shell/SettingsDialog";
 import { useShell } from "@/components/shell/ShellContext";
 import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
+import OrgAvatar from "@/components/ui/OrgAvatar";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
-import { initialsOf } from "@/lib/sidebarMenu";
+import { auth } from "@/lib/firebase";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
@@ -42,7 +47,8 @@ interface NavSection {
   items: NavItem[];
 }
 
-// Control discreto para contraer/expandir el menú (solo escritorio).
+// Control flotante discreto para contraer/expandir el menú (solo escritorio). Expandido: sobre el borde derecho del menú (mitad dentro, mitad fuera); contraído: dentro del menú,
+// bajo el avatar. Es SIEMPRE el mismo elemento (solo cambian sus clases de posición), con un único <button> nativo: Enter y Espacio funcionan y el foco no se pierde.
 function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const label = collapsed ? "Expandir menú" : "Contraer menú";
@@ -55,11 +61,42 @@ function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: (
       title={label}
       aria-expanded={!collapsed}
       aria-controls="app-sidebar"
-      className={`shrink-0 rounded-md p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white ${
-        collapsed ? "" : "absolute right-2 top-2"
+      className={`absolute z-10 flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-primary shadow-sm transition-colors hover:bg-primary-soft ${
+        collapsed ? "left-1/2 top-[76px] -translate-x-1/2" : "-right-[18px] top-6"
       }`}
     >
       <Icon className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+}
+
+// Acción del pie del menú (Ajustes, Cerrar sesión): como un elemento de navegación; contraído, solo el icono con tooltip y etiqueta accesible.
+function FooterButton({
+  icon: Icon,
+  label,
+  collapsed,
+  haspopup = false,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  collapsed: boolean;
+  haspopup?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
+      aria-haspopup={haspopup ? "dialog" : undefined}
+      className={`flex w-full items-center rounded-lg py-2 text-sm font-medium text-sidebar-muted transition hover:bg-sidebar-hover hover:text-sidebar-fg ${
+        collapsed ? "justify-center" : "gap-3 px-3"
+      }`}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {!collapsed && <span className="truncate">{label}</span>}
     </button>
   );
 }
@@ -76,7 +113,8 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const { appUser } = useAuth();
-  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
+  const { organizationNames, organizationColors, labels, catalogs, refreshCatalogs } = useShell();
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
 
@@ -223,46 +261,48 @@ export default function Sidebar({
 
   const organizationName = orgId ? organizationNames[orgId] : undefined;
 
+  // Avatar del menú contraído: iniciales y colores de la organización actual (sin organización: Catalog Manager con los colores predeterminados).
+  const avatarOrganization = {
+    nombre: organizationName ?? "Catalog Manager",
+    ...(orgId ? organizationColors[orgId] : undefined),
+  };
+
   return (
-    <div className="flex h-full flex-col bg-brand-gradient text-white">
-      {/* Marca: fija arriba (no se desplaza con la navegación). */}
-      {/* El botón de contraer es el MISMO elemento en ambos estados (misma posición en el árbol): así el foco del teclado no se pierde al contraer o expandir. */}
-      <div
-        className={`flex shrink-0 pb-4 pt-5 ${
-          collapsed ? "flex-col items-center gap-3 px-2" : "relative justify-center px-4"
-        }`}
-      >
-        {collapsed ? (
-          <Link
-            key="avatar"
-            href="/"
-            onClick={onNavigate}
-            aria-label="Catalog Manager, ir al inicio"
-            title={organizationName ?? "Catalog Manager"}
-            className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-soft text-sm font-bold text-primary"
-          >
-            <span aria-hidden="true">{initialsOf(organizationName ?? "Catalog Manager")}</span>
-          </Link>
-        ) : (
-          <Link
-            key="brand"
-            href="/"
-            onClick={onNavigate}
-            aria-label="Catalog Manager, ir al inicio"
-            className="flex min-w-0 flex-col items-center"
-          >
-            <BrandLogo organizationId={orgId} organizationName={organizationName} />
+    <div className="relative h-full">
+      <div className="flex h-full flex-col overflow-hidden border-r border-sidebar-line bg-sidebar text-sidebar-fg">
+        {/* Tres zonas: marca (fija), navegación (con scroll) y pie (fijo). */}
+        <div
+          className={`flex shrink-0 pt-5 ${
+            collapsed ? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"
+          }`}
+        >
+          {collapsed ? (
+            <Link
+              key="avatar"
+              href="/"
+              onClick={onNavigate}
+              aria-label="Catalog Manager, ir al inicio"
+              title={organizationName ?? "Catalog Manager"}
+              className="rounded-lg"
+            >
+              <OrgAvatar organization={avatarOrganization} size="sm" />
+            </Link>
+          ) : (
+            <Link
+              key="brand"
+              href="/"
+              onClick={onNavigate}
+              aria-label="Catalog Manager, ir al inicio"
+              className="flex min-w-0 flex-col items-center"
+            >
+              <BrandLogo organizationId={orgId} organizationName={organizationName} />
 
-            <span className="mt-3 block pl-[0.25em] text-center text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
-              Catalog Manager
-            </span>
-          </Link>
-        )}
-
-        {onToggleCollapsed && (
-          <ToggleButton collapsed={collapsed} onToggle={onToggleCollapsed} />
-        )}
-      </div>
+              <span className="mt-3 block pl-[0.25em] text-center text-[11px] font-semibold uppercase tracking-[0.25em] text-sidebar-muted">
+                Catalog Manager
+              </span>
+            </Link>
+          )}
+        </div>
 
       <nav
         aria-label="Navegación principal"
@@ -272,10 +312,10 @@ export default function Sidebar({
           <div key={index}>
             {section.title &&
               (collapsed ? (
-                <div className="mx-2 mb-2 border-t border-white/10" aria-hidden="true" />
+                <div className="mx-2 mb-2 border-t border-sidebar-line" aria-hidden="true" />
               ) : (
                 <p
-                  className="mb-2 truncate px-3 text-[11px] font-semibold uppercase tracking-wider text-white/65"
+                  className="mb-2 truncate px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted"
                   title={section.title}
                 >
                   {section.title}
@@ -314,8 +354,8 @@ export default function Sidebar({
                         collapsed ? "justify-center" : "gap-3 px-3"
                       } ${
                         item.active
-                          ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
-                          : "text-white/70 hover:bg-white/10 hover:text-white"
+                          ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
+                          : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
                       }`}
                     >
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -328,6 +368,21 @@ export default function Sidebar({
           </div>
         ))}
       </nav>
+
+        {/* Pie fijo: no lo empuja la lista de catálogos. Disponible para cualquier usuario autenticado (Ajustes solo cambia la apariencia). */}
+        <div className={`shrink-0 space-y-1 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
+          <FooterButton icon={Settings} label="Ajustes" collapsed={collapsed} haspopup onClick={() => setSettingsOpen(true)} />
+
+          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => void signOut(auth)} />
+        </div>
+      </div>
+
+      {/* Mismo elemento en ambos estados: solo cambian sus clases (posición), así el foco del teclado no se pierde al contraer o expandir. */}
+      {onToggleCollapsed && (
+        <ToggleButton collapsed={collapsed} onToggle={onToggleCollapsed} />
+      )}
+
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

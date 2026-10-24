@@ -6,6 +6,9 @@
 export const SIDEBAR_COLLAPSED_KEY = "catalog-manager-sidebar-collapsed";
 export const SIDEBAR_COLLAPSED_EVENT = "catalog-manager-sidebar-changed";
 
+// Una organización se creó o editó (p. ej. sus colores): el menú lateral vuelve a leer GET /organizations.
+export const ORGANIZATIONS_CHANGED_EVENT = "catalog-manager-organizations-changed";
+
 export const SIDEBAR_EXPANDED_WIDTH = "w-64";
 export const SIDEBAR_COLLAPSED_WIDTH = "w-[68px]";
 

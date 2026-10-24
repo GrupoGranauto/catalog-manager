@@ -1,36 +1,51 @@
-// Placeholder de logo: iniciales de la organización (aún no hay logos reales).
-function initialsOf(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+"use client";
 
-  if (words.length === 0) {
-    return "?";
-  }
+import { useLayoutEffect, useRef } from "react";
 
-  if (words.length === 1) {
-    return words[0].slice(0, 2).toUpperCase();
-  }
+import { initialsOf } from "@/lib/sidebarMenu";
+import { resolveIconColors, type OrganizationColors } from "@/lib/orgColors";
 
-  return (words[0][0] + words[1][0]).toUpperCase();
-}
+type AvatarSize = "sm" | "md" | "lg";
 
+const SIZES: Record<AvatarSize, string> = {
+  sm: "h-10 w-10 rounded-lg text-sm",
+  md: "h-12 w-12 rounded-xl text-base",
+  lg: "h-16 w-16 rounded-xl text-xl",
+};
+
+// Avatar de organización: iniciales sobre los colores que la organización configuró (fondo y letras, independientes; se respetan igual en tema claro y oscuro).
+// ÚNICO componente de avatar: tarjetas de Organizaciones, menú lateral contraído y vista previa de Apariencia lo usan.
+//
+// Los colores se aplican con CSSOM (ref), no con un atributo style=: la CSP de producción bloquea los style= del HTML del servidor. Mientras tanto se dibuja con los colores
+// predeterminados de la paleta (clases), así que no hay un instante sin fondo.
 export default function OrgAvatar({
-  name,
+  organization,
   size = "md",
 }: {
-  name: string;
-  size?: "md" | "lg";
+  organization: { nombre: string } & OrganizationColors;
+  size?: AvatarSize;
 }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const colors = resolveIconColors(organization);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+
+    if (element) {
+      element.style.backgroundColor = colors.background;
+      element.style.color = colors.text;
+    }
+  }, [colors.background, colors.text]);
+
   return (
     <span
+      ref={ref}
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-xl bg-primary-soft font-bold text-primary ${
-        size === "lg" ? "h-16 w-16 text-xl" : "h-12 w-12 text-base"
-      }`}
+      data-icon-background={colors.background}
+      data-icon-text={colors.text}
+      className={`flex shrink-0 items-center justify-center bg-primary-soft font-bold text-primary ${SIZES[size]}`}
     >
-      {initialsOf(name)}
+      {initialsOf(organization.nombre)}
     </span>
   );
 }

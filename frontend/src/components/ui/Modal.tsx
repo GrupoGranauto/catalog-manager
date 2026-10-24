@@ -80,7 +80,7 @@ export default function Modal({ open, title, description, onClose, children }: M
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-ink/50" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-overlay" onClick={onClose} aria-hidden="true" />
 
       <div
         ref={dialogRef}

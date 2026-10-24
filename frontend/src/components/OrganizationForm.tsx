@@ -3,10 +3,13 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
+import OrganizationAppearanceFields, { MSG_INVALID_COLOR } from "@/components/OrganizationAppearanceFields";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
+import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
 import type { Organization } from "@/types/organization";
 
 interface OrganizationFormProps {
@@ -25,8 +28,22 @@ export default function OrganizationForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Colores del icono: solo estado del formulario hasta pulsar Guardar (restablecer tampoco guarda).
+  const initialColors = resolveIconColors(organization);
+  const [name, setName] = useState(organization?.nombre ?? "");
+  const [iconBackground, setIconBackground] = useState(initialColors.background);
+  const [iconText, setIconText] = useState(initialColors.text);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    const background = normalizeHex(iconBackground);
+    const text = normalizeHex(iconText);
+
+    if (!background || !text) {
+      setError(`Color del icono no válido. ${MSG_INVALID_COLOR}`);
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -42,6 +59,8 @@ export default function OrganizationForm({
         dataset_catalogos: String(formData.get("dataset_catalogos") || ""),
         ruta_ftp_base: String(formData.get("ruta_ftp_base") || "") || null,
         url_publica_base: String(formData.get("url_publica_base") || "") || null,
+        color_icono_fondo: background,
+        color_icono_texto: text,
       };
 
       const url = isEdit
@@ -63,6 +82,9 @@ export default function OrganizationForm({
               : "No se pudo crear la organización")
         );
       }
+
+      // El menú lateral vuelve a leer las organizaciones para mostrar al instante los nuevos colores.
+      window.dispatchEvent(new Event(ORGANIZATIONS_CHANGED_EVENT));
 
       router.push("/");
       router.refresh();
@@ -87,6 +109,7 @@ export default function OrganizationForm({
               type="text"
               required
               defaultValue={organization?.nombre}
+              onChange={(event) => setName(event.target.value)}
               className={inputClass}
             />
           </FormField>
@@ -162,6 +185,14 @@ export default function OrganizationForm({
           </FormField>
         </div>
       </SectionCard>
+
+      <OrganizationAppearanceFields
+        name={name}
+        background={iconBackground}
+        text={iconText}
+        onBackgroundChange={setIconBackground}
+        onTextChange={setIconText}
+      />
 
       {error && (
         <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">

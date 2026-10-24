@@ -17,6 +17,7 @@ from app.services.visibility import serialize_organizations
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_organization, visible_organization_ids
 from app.utils.cache import metadata_cache
+from app.utils.org_colors import parse_color_payload, with_resolved_colors
 
 ORGANIZATIONS_CACHE_KEY = ("organizations", "active")
 
@@ -42,7 +43,9 @@ def get_organizations(
         dataset_catalogos,
         activo,
         ruta_ftp_base,
-        url_publica_base
+        url_publica_base,
+        color_icono_fondo,
+        color_icono_texto
     FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
     WHERE activo = TRUE
     ORDER BY nombre
@@ -59,6 +62,9 @@ def get_organizations(
         metadata_cache.set(
             ORGANIZATIONS_CACHE_KEY, copy.deepcopy(organizations)
         )
+
+    # Colores del icono: siempre presentes y validos (NULL, vacio o invalido -> predeterminados; las organizaciones antiguas no se rompen).
+    organizations = [with_resolved_colors(org) for org in organizations]
 
     # ADMIN: sus organizaciones; VIEWER/EDITOR: solo las que tienen al menos un catalogo asignado (nunca una organizacion vacia).
     visible = visible_organization_ids(current_user)
@@ -93,6 +99,7 @@ def create_organization(
         dataset_catalogos=data["dataset_catalogos"],
         ruta_ftp_base=data.get("ruta_ftp_base") or None,
         url_publica_base=data.get("url_publica_base") or None,
+        colors=parse_color_payload(data),
     )
 
     audit_service.event(
@@ -122,6 +129,7 @@ def update_organization(
         dataset_catalogos=data["dataset_catalogos"],
         ruta_ftp_base=data.get("ruta_ftp_base") or None,
         url_publica_base=data.get("url_publica_base") or None,
+        colors=parse_color_payload(data),
     )
 
     audit_service.event(

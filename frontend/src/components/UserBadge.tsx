@@ -42,7 +42,7 @@ export default function UserBadge() {
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 text-sm hover:bg-gray-100"
+        className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 text-sm hover:bg-hover"
       >
         <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
           {initial}
@@ -72,7 +72,7 @@ export default function UserBadge() {
               type="button"
               role="menuitem"
               onClick={() => signOut(auth)}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-ink hover:bg-gray-100"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-ink hover:bg-hover"
             >
               <LogOut className="h-4 w-4 text-muted" aria-hidden="true" />
               Cerrar sesión

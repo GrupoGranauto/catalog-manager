@@ -78,7 +78,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-h-screen">
         <aside
           id="app-sidebar"
-          className={`sticky top-0 hidden h-screen shrink-0 overflow-hidden lg:block ${
+          className={`sticky top-0 z-40 hidden h-screen shrink-0 lg:block ${
             collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
           } ${animate ? "transition-[width] duration-200 ease-in-out" : ""}`}
         >
@@ -88,7 +88,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         {drawerOpen && (
           <div className="fixed inset-0 z-50 lg:hidden">
             <div
-              className="absolute inset-0 bg-ink/50"
+              className="absolute inset-0 bg-overlay"
               onClick={() => setDrawerOpen(false)}
             />
 
@@ -99,7 +99,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Cerrar menú"
-                className="absolute right-3 top-4 rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+                className="absolute right-3 top-4 rounded-lg p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>

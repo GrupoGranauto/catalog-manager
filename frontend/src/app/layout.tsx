@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { Maven_Pro } from "next/font/google";
+import { headers } from "next/headers";
 import "./globals.css";
 
 import { AuthProvider } from "@/context/AuthContext";
 import RequireAuth from "@/components/RequireAuth";
+import { THEME_BOOTSTRAP_SCRIPT } from "@/lib/theme";
 
 const mavenPro = Maven_Pro({
   variable: "--font-maven",
@@ -21,9 +23,25 @@ export const metadata: Metadata = {
     "Gestión centralizada de catálogos · Auto Insights by Grupo Gran Auto",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // El script de arranque del tema es inline: necesita el nonce de la CSP de esta petición (src/proxy.ts).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
-    <html lang="es" className={`${mavenPro.variable} h-full antialiased`}>
+    // suppressHydrationWarning: el script de arranque fija data-theme en <html> antes de hidratar (tema guardado en este navegador; claro por defecto).
+    <html
+      lang="es"
+      data-theme="light"
+      suppressHydrationWarning
+      className={`${mavenPro.variable} h-full antialiased`}
+    >
+      <head>
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP_SCRIPT }}
+        />
+      </head>
+
       <body className="min-h-full flex flex-col">
         <AuthProvider>
           <RequireAuth>{children}</RequireAuth>

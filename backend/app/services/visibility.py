@@ -17,7 +17,8 @@ Clases de campo:
 from app.utils.authorization import Role, role_for
 
 # VIEWER y EDITOR reciben una vista funcional: ni el codigo de la organizacion ni su estado (activa/inactiva) son suyos; es metadata administrativa.
-ORGANIZATION_FUNCTIONAL = ("organizacion_id", "nombre")
+# Los colores del icono son identidad visual (los ve cualquiera que vea la organizacion: tarjetas, menu lateral), no infraestructura.
+ORGANIZATION_FUNCTIONAL = ("organizacion_id", "nombre", "color_icono_fondo", "color_icono_texto")
 ORGANIZATION_ADMIN_TECHNICAL = ("codigo", "activo", "proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base", "url_publica_base")
 ORGANIZATION_INTERNAL_ONLY = ("logo_ruta",)          # referencia interna al logo en el FTPS: nunca sale; el frontend recibira una URL logica
 

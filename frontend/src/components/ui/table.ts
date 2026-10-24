@@ -4,7 +4,7 @@
 // tarjeta que contiene la tabla.
 
 const cell =
-  "border-b border-r border-zinc-200 px-4 py-2.5 last:border-r-0";
+  "border-b border-r border-line px-4 py-2.5 last:border-r-0";
 
 export const tableClass =
   "min-w-full border-separate border-spacing-0 text-sm";
@@ -13,7 +13,7 @@ export const tableClass =
 export const theadClass = "";
 
 export const thClass =
-  "whitespace-nowrap border-b border-r border-zinc-200 bg-table-head px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-ink/70 last:border-r-0";
+  "whitespace-nowrap border-b border-r border-line bg-table-head px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-ink/70 last:border-r-0";
 
 // Cabecera fija al hacer scroll dentro de un contenedor con altura máxima.
 export const thStickyClass = `${thClass} sticky top-0 z-10`;
