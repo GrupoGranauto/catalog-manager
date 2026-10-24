@@ -1,0 +1,274 @@
+// Menu lateral: colapso, logo compacto y submenu de catalogos (`npm test`). Todo es presentacion: los permisos y los datos siguen siendo los del backend.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import {
+  SIDEBAR_COLLAPSED_KEY,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_EXPANDED_WIDTH,
+  catalogHref,
+  initialsOf,
+  parseCollapsed,
+  serializeCollapsed,
+  shouldAutoExpandCatalogs,
+  toSidebarCatalogs,
+} from "../src/lib/sidebarMenu.ts";
+
+const read = (url) => readFileSync(url, "utf8").replace(/\r\n/g, "\n");
+const source = (path) => read(new URL(`../src/${path}`, import.meta.url));
+
+// --- preferencia de colapso -----------------------------------------------------------------------------------------------------
+
+test("la preferencia de colapso es solo un valor de localStorage ('1' contraido, cualquier otra cosa expandido)", () => {
+  assert.equal(SIDEBAR_COLLAPSED_KEY, "catalog-manager-sidebar-collapsed");
+  assert.equal(parseCollapsed("1"), true);
+
+  for (const value of ["0", "", null, undefined, "true", "x"]) {
+    assert.equal(parseCollapsed(value), false);
+  }
+
+  assert.equal(parseCollapsed(serializeCollapsed(true)), true);
+  assert.equal(parseCollapsed(serializeCollapsed(false)), false);
+});
+
+test("anchos: expandido 256 px y contraido 68 px, con transicion de ancho solo tras pulsar el control", () => {
+  assert.equal(SIDEBAR_EXPANDED_WIDTH, "w-64");
+  assert.equal(SIDEBAR_COLLAPSED_WIDTH, "w-[68px]");
+
+  const shell = source("components/shell/AppShell.tsx");
+
+  assert.match(shell, /transition-\[width\] duration-200 ease-in-out/);
+  assert.match(shell, /useSyncExternalStore\(subscribeCollapsed, readCollapsed, \(\) => false\)/);   // el servidor siempre dibuja expandido
+  assert.match(shell, /window\.localStorage\.setItem\(SIDEBAR_COLLAPSED_KEY/);
+  assert.doesNotMatch(shell, /fetch\(|authFetch|\/api\//);                                           // nada de backend para la preferencia
+});
+
+test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca se contrae", () => {
+  const shell = source("components/shell/AppShell.tsx");
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(shell, /<Sidebar collapsed=\{collapsed\} onToggleCollapsed=\{toggleCollapsed\} \/>/);
+  assert.match(shell, /<Sidebar onNavigate=\{\(\) => setDrawerOpen\(false\)\} \/>/);                  // el drawer no recibe collapsed
+  assert.match(shell, /className=\{`sticky top-0 hidden h-screen shrink-0 overflow-hidden lg:block/);   // el aside de escritorio sigue oculto bajo lg
+  assert.match(sidebar, /PanelLeftClose/);
+  assert.match(sidebar, /PanelLeftOpen/);
+  assert.match(sidebar, /"Expandir menú" : "Contraer menú"/);
+  assert.match(sidebar, /aria-expanded=\{!collapsed\}/);
+  assert.match(sidebar, /aria-controls="app-sidebar"/);
+  assert.doesNotMatch(sidebar, /localStorage|sessionStorage/);                                        // la preferencia vive en AppShell
+});
+
+test("contraido: avatar con iniciales (no el logo horizontal), iconos con tooltip y etiqueta accesible, sin textos", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(sidebar, /initialsOf\(organizationName \?\? "Catalog Manager"\)/);
+  assert.match(sidebar, /collapsed \? "flex-col items-center gap-3 px-2" : "items-start justify-between gap-2 px-4"/);
+  assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
+  assert.match(sidebar, /title=\{collapsed \? item\.label : undefined\}/);
+  assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
+
+  // El BrandLogo (logo horizontal) solo esta en la rama expandida.
+  const collapsedBranch = sidebar.slice(sidebar.indexOf("{collapsed ? ("), sidebar.indexOf(") : ("));
+
+  assert.doesNotMatch(collapsedBranch, /BrandLogo/);
+  assert.equal(initialsOf("Granauto"), "GR");
+  assert.equal(initialsOf("Del Bravo"), "DB");
+  assert.equal(initialsOf("   "), "?");
+});
+
+test("la marca queda fija y solo la navegacion se desplaza", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(sidebar, /className=\{`flex shrink-0 pb-4 pt-5 \$\{/);
+  assert.match(sidebar, /min-h-0 flex-1 space-y-6 overflow-y-auto pb-6/);
+});
+
+test("teclado: el boton de contraer es un unico elemento en ambos estados, asi el foco no se pierde al contraer o expandir", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.equal((sidebar.match(/<ToggleButton\b/g) ?? []).length, 1);                                  // una sola instancia, fuera de la rama colapsada/expandida
+  assert.match(sidebar, /<ToggleButton collapsed=\{collapsed\} onToggle=\{onToggleCollapsed\} \/>/);
+  assert.match(sidebar, /<button\s+type="button"\s+onClick=\{onToggle\}/);                            // un <button> nativo: Enter y Espacio funcionan
+  assert.match(source("components/shell/SidebarCatalogsMenu.tsx"), /<button\s+type="button"\s+onClick=\{\(\) => setOpen/);
+});
+
+// --- logo compacto ------------------------------------------------------------------------------------------------------------------
+
+test("logo del sidebar: superficie compacta (no ocupa todo el ancho), primary-soft, object-contain", () => {
+  const surface = source("components/ui/OrganizationLogoSurface.tsx");
+  const sidebarVariant = surface.match(/sidebar: "([^"]+)"/)?.[1] ?? "";
+
+  assert.match(sidebarVariant, /\bh-12\b/);
+  assert.match(sidebarVariant, /\bw-fit\b/);
+  assert.match(sidebarVariant, /max-w-\[11rem\]/);
+  assert.match(sidebarVariant, /px-3 py-1\.5/);
+  assert.doesNotMatch(sidebarVariant, /w-full/);
+  assert.match(surface, /bg-primary-soft/);
+  assert.doesNotMatch(surface, /bg-white|shadow/);
+  assert.match(surface, /object-contain/);
+  assert.match(surface, /variant === "sidebar" \? "w-auto max-w-full" : "w-full"/);
+});
+
+// --- submenu de catalogos -----------------------------------------------------------------------------------------------------------
+
+test("los catalogos del submenu conservan solo id y nombre, en el mismo orden", () => {
+  const list = [
+    { catalogo_id: "b", nombre: "Zeta", tabla_bigquery: "x", permite_imagenes: true },
+    { catalogo_id: "a", nombre: "Alfa", descripcion: "d" },
+  ];
+
+  assert.deepEqual(toSidebarCatalogs(list), [
+    { catalogo_id: "b", nombre: "Zeta" },
+    { catalogo_id: "a", nombre: "Alfa" },
+  ]);
+  assert.deepEqual(toSidebarCatalogs([]), []);
+});
+
+test("cada catalogo enlaza a la misma ruta que su tarjeta", () => {
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.equal(catalogHref("org1", "cat9"), "/organizations/org1/catalogs/cat9");
+  assert.match(page, /href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalog\.catalogo_id\}`\}/);
+  assert.match(source("components/shell/SidebarCatalogsMenu.tsx"), /href=\{catalogHref\(organizationId, catalog\.catalogo_id\)\}/);
+});
+
+test("la fila Catalogos conserva su ruta; el chevron solo despliega (con aria-expanded, aria-controls y aria-label)", () => {
+  const menu = source("components/shell/SidebarCatalogsMenu.tsx");
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.match(sidebar, /label: "Catálogos",\s*href: orgBase,/);                                       // la ruta de siempre
+  assert.match(menu, /<Link\s+href=\{href\}[\s\S]*?<span className="truncate">Catálogos<\/span>/);
+  assert.match(menu, /aria-expanded=\{expanded\}/);
+  assert.match(menu, /aria-controls=\{listId\}/);
+  assert.match(menu, /"Ocultar catálogos" : "Mostrar catálogos"/);
+  assert.match(menu, /<button\s+type="button"\s+onClick=\{\(\) => setOpen\(\(value\) => !value\)\}/);
+  assert.match(menu, /rotate-180/);
+  assert.match(menu, /transition-\[grid-template-rows,opacity\] duration-200/);
+  assert.match(menu, /inert=\{!expanded\}/);                                                           // cerrado: sus enlaces no reciben foco
+});
+
+test("sin catalogos o con error de carga no hay submenu vacio ni chevron: solo la fila Catalogos", () => {
+  const menu = source("components/shell/SidebarCatalogsMenu.tsx");
+
+  assert.match(menu, /const hasChildren = catalogs\.length > 0;/);
+  assert.match(menu, /\{hasChildren && \(\s*<button/);
+  assert.match(menu, /\{hasChildren && \(\s*<div\s+id=\{listId\}/);
+  assert.match(source("components/shell/Sidebar.tsx"), /catalogs=\{orgCatalogs \?\? \[\]\}/);
+});
+
+test("catalogo activo resaltado y grupo desplegado automaticamente al entrar a la ruta de un catalogo", () => {
+  const menu = source("components/shell/SidebarCatalogsMenu.tsx");
+
+  assert.equal(shouldAutoExpandCatalogs("cat1"), true);
+  assert.equal(shouldAutoExpandCatalogs(null), false);
+  assert.match(menu, /const current = catalog\.catalogo_id === activeCatalogId;/);
+  assert.match(menu, /aria-current=\{current \? "true" : undefined\}/);
+  assert.match(menu, /if \(activeCatalogId !== seenCatalogId\) \{[\s\S]*?shouldAutoExpandCatalogs\(activeCatalogId\)[\s\S]*?setOpen\(true\)/);
+  assert.match(menu, /bg-white\/10 font-medium text-white/);
+  assert.match(source("components/shell/Sidebar.tsx"), /activeCatalogId=\{catalogId\}/);              // el id sale de la URL (parseShellPath)
+});
+
+test("colapsado, Catalogos es solo el icono con tooltip y navega normalmente (sin hijos ni popovers)", () => {
+  const menu = source("components/shell/SidebarCatalogsMenu.tsx");
+  const collapsedBranch = menu.slice(menu.indexOf("if (collapsed) {"), menu.indexOf("return (\n    <div>"));
+
+  assert.match(collapsedBranch, /aria-label="Catálogos"/);
+  assert.match(collapsedBranch, /title="Catálogos"/);
+  assert.match(collapsedBranch, /<Link\s+href=\{href\}/);
+  assert.doesNotMatch(collapsedBranch, /catalogs\.map|<button/);
+});
+
+// --- datos y permisos ------------------------------------------------------------------------------------------------------------
+
+test("los catalogos salen de los datos ya disponibles; el unico respaldo es el MISMO endpoint existente, una vez y sin romper el menu", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+  const services = source("services/catalogs.ts");
+  const page = source("app/organizations/[organizationId]/page.tsx");
+
+  assert.match(page, /<SidebarCatalogsSync\s+organizationId=\{organizationId\}\s+catalogs=\{response\.data\.map\(/);   // la pagina publica lo que ya cargo
+  const shell = source("components/shell/ShellContext.tsx");
+
+  assert.match(sidebar, /const publishedByPage = orgId !== null && afterOrg\.length === 0;/);              // en la pagina de la organizacion no hay llamada extra
+  assert.match(sidebar, /void refreshCatalogs\(orgId\);/);                                                   // el respaldo reutiliza la misma funcion del contexto
+  assert.match(shell, /`\$\{API_URL\}\/catalogs\?organization_id=\$\{encodeURIComponent\(organizationId\)\}&activo=true`/);
+  assert.match(services, /`\/catalogs\?organization_id=\$\{encodeURIComponent\(organizationId\)\}&activo=\$\{activo\}`/);   // misma ruta y parametros
+  assert.match(shell, /\} catch \{\s*\/\/ Sin lectura el submenú conserva su lista/);                      // un fallo no rompe el menu
+  assert.doesNotMatch(sidebar + shell, /activo=false/);                                                      // los inactivos no se mezclan
+});
+
+test("el submenu no decide permisos: usa los datos que el backend ya filtra y conserva las guardas de siempre", () => {
+  const menu = source("components/shell/SidebarCatalogsMenu.tsx");
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.doesNotMatch(menu, /uiPermissions|useRole|<Can|canManage|isAdmin|is_super_admin|appUser|role/);
+  assert.match(sidebar, /if \(canManageCatalog\(role\)\) \{\s*items\.push\(\{\s*label: "Catálogos inactivos"/);   // los inactivos siguen con su guarda
+  assert.match(sidebar, /canViewFieldConfiguration\(effectiveRole\(appUser, orgId\)\)/);
+  assert.match(sidebar, /canImportRecords\(effectiveRole\(appUser, orgId\)\)/);
+  assert.match(sidebar, /canSeeAccessMenu\(appUser\)/);
+  assert.match(sidebar, /if \(appUser\?\.is_super_admin\) \{/);
+});
+
+test("no se inventan endpoints ni se guarda nada en el servidor", () => {
+  for (const path of ["components/shell/Sidebar.tsx", "components/shell/SidebarCatalogsMenu.tsx", "components/shell/AppShell.tsx", "lib/sidebarMenu.ts"]) {
+    const code = source(path);
+
+    assert.doesNotMatch(code, /method:\s*"(POST|PUT|PATCH|DELETE)"/, path);
+  }
+});
+
+// --- reactivar un catalogo sincroniza el submenu ---------------------------------------------------------------------------------------
+
+import { MSG_REACTIVATE_FAILED, reactivateCatalog } from "../src/lib/catalogReactivation.ts";
+
+const okResponse = { ok: true, json: async () => ({}) };
+
+test("reactivacion exitosa: una peticion de mutacion y un solo refresco del submenu, despues de la confirmacion", async () => {
+  const events = [];
+
+  await reactivateCatalog(
+    async () => {
+      events.push("send");
+
+      return okResponse;
+    },
+    () => {
+      events.push("refresh");
+    }
+  );
+
+  assert.deepEqual(events, ["send", "refresh"]);                                                              // 1 + 1, en ese orden; sin bucles ni reintentos
+});
+
+test("reactivacion fallida: el submenu NO se refresca y el error del backend se conserva", async () => {
+  let refreshed = 0;
+
+  await assert.rejects(
+    reactivateCatalog(async () => ({ ok: false, json: async () => ({ detail: "Catálogo no encontrado" }) }), () => { refreshed += 1; }),
+    /Catálogo no encontrado/
+  );
+  await assert.rejects(
+    reactivateCatalog(async () => ({ ok: false, json: async () => ({}) }), () => { refreshed += 1; }),
+    new RegExp(MSG_REACTIVATE_FAILED)
+  );
+  await assert.rejects(reactivateCatalog(async () => { throw new Error("red caida"); }, () => { refreshed += 1; }), /red caida/);
+
+  assert.equal(refreshed, 0);
+});
+
+test("si el refresco falla, la reactivacion sigue siendo correcta (sin lanzar ni revertir)", async () => {
+  await assert.doesNotReject(reactivateCatalog(async () => okResponse, async () => { throw new Error("refresco fallido"); }));
+  await assert.doesNotReject(reactivateCatalog(async () => okResponse, () => { throw new Error("refresco fallido"); }));
+});
+
+test("el boton Reactivar usa la misma ruta de siempre y el refresco existente del contexto (sin optimistic update ni endpoint nuevo)", () => {
+  const button = source("components/ReactivateCatalogButton.tsx");
+  const shell = source("components/shell/ShellContext.tsx");
+
+  assert.match(button, /authFetch\(`\$\{API_URL\}\/catalogs\/\$\{catalogId\}\/reactivate`, \{\s*method: "POST",\s*\}\)/);
+  assert.match(button, /await reactivateCatalog\(/);
+  assert.match(button, /refreshCatalogs\(organizationId\)/);
+  assert.match(button, /router\.refresh\(\);/);
+  assert.doesNotMatch(button, /setCatalogs/);                                                                // el backend es la fuente de verdad: nada se inserta a mano
+  assert.match(shell, /refreshCatalogs: \(organizationId: string\) => Promise<void>/);
+});

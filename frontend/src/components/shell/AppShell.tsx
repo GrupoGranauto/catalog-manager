@@ -2,15 +2,60 @@
 
 import { X } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import Sidebar from "@/components/shell/Sidebar";
 import { ShellProvider } from "@/components/shell/ShellContext";
 import Topbar from "@/components/shell/Topbar";
+import {
+  SIDEBAR_COLLAPSED_EVENT,
+  SIDEBAR_COLLAPSED_KEY,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_EXPANDED_WIDTH,
+  parseCollapsed,
+  serializeCollapsed,
+} from "@/lib/sidebarMenu";
+
+// Preferencia visual del menú (solo en este navegador; nada de backend). El snapshot del servidor es «expandido».
+function subscribeCollapsed(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(SIDEBAR_COLLAPSED_EVENT, onChange);
+
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(SIDEBAR_COLLAPSED_EVENT, onChange);
+  };
+}
+
+// Solo si el navegador bloquea el almacenamiento: el estado vive en memoria durante la sesión.
+let memoryCollapsed = false;
+
+function readCollapsed(): boolean {
+  try {
+    return parseCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY));
+  } catch {
+    return memoryCollapsed;
+  }
+}
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+  // La transición solo corre cuando la persona pulsa el control (no al cargar con el menú ya contraído).
+  const [animate, setAnimate] = useState(false);
+
+  function toggleCollapsed() {
+    setAnimate(true);
+
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, serializeCollapsed(!collapsed));
+    } catch {
+      memoryCollapsed = !collapsed;
+    }
+
+    window.dispatchEvent(new Event(SIDEBAR_COLLAPSED_EVENT));
+  }
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -31,8 +76,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <ShellProvider needsOrganizations={pathname.startsWith("/organizations/")}>
       <div className="flex min-h-screen">
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 lg:block">
-          <Sidebar />
+        <aside
+          id="app-sidebar"
+          className={`sticky top-0 hidden h-screen shrink-0 overflow-hidden lg:block ${
+            collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
+          } ${animate ? "transition-[width] duration-200 ease-in-out" : ""}`}
+        >
+          <Sidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
         </aside>
 
         {drawerOpen && (

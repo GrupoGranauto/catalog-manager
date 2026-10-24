@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 export type LogoSurfaceVariant = "sidebar" | "header" | "identity" | "preview";
 
 const VARIANTS: Record<LogoSurfaceVariant, string> = {
-  sidebar: "h-16 w-full rounded-lg px-3 py-2",
+  // Compacto: se ajusta al logo (no ocupa todo el ancho del menú).
+  sidebar: "h-12 w-fit max-w-[11rem] rounded-lg px-3 py-1.5",
   header: "h-16 w-28 shrink-0 rounded-xl p-2 sm:w-32",
   identity: "h-32 w-full rounded-xl p-6",
   preview: "h-20 w-48 rounded-lg p-2",
@@ -38,7 +39,7 @@ export default function OrganizationLogoSurface({
         height={56}
         unoptimized
         onError={onError}
-        className="h-full w-full object-contain"
+        className={`h-full object-contain ${variant === "sidebar" ? "w-auto max-w-full" : "w-full"}`}
       />
     </LogoSurface>
   );

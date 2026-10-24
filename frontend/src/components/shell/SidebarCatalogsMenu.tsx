@@ -1,0 +1,138 @@
+"use client";
+
+import { ChevronDown, Library } from "lucide-react";
+import Link from "next/link";
+import { useId, useState } from "react";
+
+import { catalogHref, shouldAutoExpandCatalogs, type SidebarCatalog } from "@/lib/sidebarMenu";
+
+// Grupo «Catálogos» del menú lateral: la fila principal conserva su ruta de siempre y el chevron solo despliega la lista de catálogos (los mismos que muestra la página de la organización).
+// Presentación únicamente: no decide permisos ni pide datos.
+export default function SidebarCatalogsMenu({
+  organizationId,
+  href,
+  active,
+  catalogs,
+  activeCatalogId,
+  collapsed,
+  onNavigate,
+}: {
+  organizationId: string;
+  href: string;
+  active: boolean;
+  catalogs: SidebarCatalog[];
+  activeCatalogId: string | null;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [seenCatalogId, setSeenCatalogId] = useState<string | null>(null);
+
+  // Entrar a la ruta de un catálogo despliega el grupo (solo navegación; sin llamadas).
+  if (activeCatalogId !== seenCatalogId) {
+    setSeenCatalogId(activeCatalogId);
+
+    if (shouldAutoExpandCatalogs(activeCatalogId)) {
+      setOpen(true);
+    }
+  }
+
+  const hasChildren = catalogs.length > 0;
+  const expanded = open && hasChildren && !collapsed;
+  const sectionActive = active || activeCatalogId !== null;
+
+  if (collapsed) {
+    return (
+      <Link
+        href={href}
+        onClick={onNavigate}
+        aria-label="Catálogos"
+        title="Catálogos"
+        aria-current={active ? "page" : undefined}
+        className={`relative flex items-center justify-center rounded-lg py-2 transition ${
+          active
+            ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
+            : "text-white/70 hover:bg-white/10 hover:text-white"
+        }`}
+      >
+        <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </Link>
+    );
+  }
+
+  return (
+    <div>
+      <div
+        className={`relative flex items-center rounded-lg transition ${
+          active
+            ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
+            : sectionActive
+              ? "text-white hover:bg-white/10"
+              : "text-white/70 hover:bg-white/10 hover:text-white"
+        }`}
+      >
+        <Link
+          href={href}
+          onClick={onNavigate}
+          aria-current={active ? "page" : undefined}
+          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-sm font-medium"
+        >
+          <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">Catálogos</span>
+        </Link>
+
+        {hasChildren && (
+          <button
+            type="button"
+            onClick={() => setOpen((value) => !value)}
+            aria-expanded={expanded}
+            aria-controls={listId}
+            aria-label={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
+            title={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
+            className="mr-1.5 rounded-md p-1.5 text-white/70 transition hover:bg-white/10 hover:text-white"
+          >
+            <ChevronDown
+              className={`h-4 w-4 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+      </div>
+
+      {hasChildren && (
+        <div
+          id={listId}
+          inert={!expanded}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-in-out ${
+            expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+          }`}
+        >
+          <ul className="min-h-0 space-y-0.5 overflow-hidden">
+            {catalogs.map((catalog) => {
+              const current = catalog.catalogo_id === activeCatalogId;
+
+              return (
+                <li key={catalog.catalogo_id} className="first:mt-1">
+                  <Link
+                    href={catalogHref(organizationId, catalog.catalogo_id)}
+                    onClick={onNavigate}
+                    aria-current={current ? "true" : undefined}
+                    title={catalog.nombre}
+                    className={`block truncate rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
+                      current
+                        ? "bg-white/10 font-medium text-white"
+                        : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+                    }`}
+                  >
+                    {catalog.nombre}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

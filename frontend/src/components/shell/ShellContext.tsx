@@ -12,9 +12,25 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
+import { toSidebarCatalogs, type SidebarCatalog } from "@/lib/sidebarMenu";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+function sameCatalogs(
+  a: SidebarCatalog[] | undefined,
+  b: SidebarCatalog[]
+): boolean {
+  return (
+    a !== undefined &&
+    a.length === b.length &&
+    a.every(
+      (item, index) =>
+        item.catalogo_id === b[index].catalogo_id &&
+        item.nombre === b[index].nombre
+    )
+  );
+}
 
 interface ShellContextValue {
   // organizacion_id -> nombre, tomado de GET /organizations (ya existente)
@@ -22,12 +38,20 @@ interface ShellContextValue {
   // Nombres que las páginas ya conocen (p. ej. el catálogo) para las migas.
   labels: Record<string, string>;
   setLabel: (key: string, label: string) => void;
+  // Catálogos activos por organización para el submenú del Sidebar (los publica la página de la organización o, si no, una lectura del mismo endpoint existente).
+  catalogs: Record<string, SidebarCatalog[]>;
+  setCatalogs: (organizationId: string, list: SidebarCatalog[]) => void;
+  // Vuelve a leer los catálogos activos del MISMO endpoint existente y actualiza el submenú. Nunca lanza: un fallo deja la lista como estaba.
+  refreshCatalogs: (organizationId: string) => Promise<void>;
 }
 
 const ShellContext = createContext<ShellContextValue>({
   organizationNames: {},
   labels: {},
   setLabel: () => {},
+  catalogs: {},
+  setCatalogs: () => {},
+  refreshCatalogs: async () => {},
 });
 
 export function ShellProvider({
@@ -90,9 +114,54 @@ export function ShellProvider({
     );
   }, []);
 
+  const [catalogs, setCatalogsState] = useState<Record<string, SidebarCatalog[]>>({});
+
+  const setCatalogs = useCallback(
+    (organizationId: string, list: SidebarCatalog[]) => {
+      setCatalogsState((current) =>
+        sameCatalogs(current[organizationId], list)
+          ? current
+          : { ...current, [organizationId]: list }
+      );
+    },
+    []
+  );
+
+  const refreshCatalogs = useCallback(
+    async (organizationId: string) => {
+      try {
+        const response = await authFetch(
+          `${API_URL}/catalogs?organization_id=${encodeURIComponent(organizationId)}&activo=true`
+        );
+
+        if (!response.ok) {
+          return;
+        }
+
+        const body = (await response.json()) as {
+          data?: { catalogo_id: string; nombre: string }[];
+        };
+
+        if (Array.isArray(body.data)) {
+          setCatalogs(organizationId, toSidebarCatalogs(body.data));
+        }
+      } catch {
+        // Sin lectura el submenú conserva su lista; se recupera en la siguiente carga normal.
+      }
+    },
+    [setCatalogs]
+  );
+
   const value = useMemo(
-    () => ({ organizationNames, labels, setLabel }),
-    [organizationNames, labels, setLabel]
+    () => ({
+      organizationNames,
+      labels,
+      setLabel,
+      catalogs,
+      setCatalogs,
+      refreshCatalogs,
+    }),
+    [organizationNames, labels, setLabel, catalogs, setCatalogs, refreshCatalogs]
   );
 
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
@@ -100,6 +169,23 @@ export function ShellProvider({
 
 export function useShell() {
   return useContext(ShellContext);
+}
+
+// La página de la organización ya tiene los catálogos activos (los que el backend devuelve a este rol): los publica para el submenú del Sidebar sin pedirlos otra vez.
+export function SidebarCatalogsSync({
+  organizationId,
+  catalogs,
+}: {
+  organizationId: string;
+  catalogs: SidebarCatalog[];
+}) {
+  const { setCatalogs } = useShell();
+
+  useEffect(() => {
+    setCatalogs(organizationId, catalogs);
+  }, [organizationId, catalogs, setCatalogs]);
+
+  return null;
 }
 
 // Las páginas que ya conocen un nombre (p. ej. el catálogo) lo registran aquí

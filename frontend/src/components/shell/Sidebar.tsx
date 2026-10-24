@@ -7,6 +7,8 @@ import {
   Home,
   KeyRound,
   Library,
+  PanelLeftClose,
+  PanelLeftOpen,
   Table2,
   Trash2,
   Upload,
@@ -15,12 +17,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 
 import BrandLogo from "@/components/shell/BrandLogo";
 import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
+import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
+import { initialsOf } from "@/lib/sidebarMenu";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
@@ -28,6 +33,8 @@ interface NavItem {
   href: string;
   icon: LucideIcon;
   active: boolean;
+  // El grupo «Catálogos» se dibuja como submenú (misma ruta y misma visibilidad que antes).
+  isCatalogs?: boolean;
 }
 
 interface NavSection {
@@ -35,12 +42,54 @@ interface NavSection {
   items: NavItem[];
 }
 
-export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+// Control discreto para contraer/expandir el menú (solo escritorio).
+function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const label = collapsed ? "Expandir menú" : "Contraer menú";
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={label}
+      title={label}
+      aria-expanded={!collapsed}
+      aria-controls="app-sidebar"
+      className="shrink-0 rounded-md p-1.5 text-white/60 transition hover:bg-white/10 hover:text-white"
+    >
+      <Icon className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+}
+
+export default function Sidebar({
+  onNavigate,
+  collapsed = false,
+  onToggleCollapsed,
+}: {
+  onNavigate?: () => void;
+  // Solo escritorio: el menú del móvil nunca se contrae.
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+}) {
   const pathname = usePathname();
   const { appUser } = useAuth();
-  const { organizationNames, labels } = useShell();
+  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
+
+  // Catálogos del submenú: los publica la página de la organización (sin llamada nueva). Si se entra directo a otra ruta de la organización, una sola lectura del MISMO endpoint existente
+  // (el backend ya filtra por rol). Un fallo no rompe el menú: «Catálogos» queda sin hijos.
+  const orgCatalogs = orgId ? catalogs[orgId] : undefined;
+  const publishedByPage = orgId !== null && afterOrg.length === 0;
+
+  useEffect(() => {
+    if (!orgId || orgCatalogs !== undefined || publishedByPage) {
+      return;
+    }
+
+    void refreshCatalogs(orgId);
+  }, [orgId, orgCatalogs, publishedByPage, refreshCatalogs]);
 
   const sections: NavSection[] = [
     {
@@ -85,6 +134,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         label: "Catálogos",
         href: orgBase,
         icon: Library,
+        isCatalogs: true,
         active:
           !catalogId &&
           !inInactive &&
@@ -169,41 +219,86 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     });
   }
 
+  const organizationName = orgId ? organizationNames[orgId] : undefined;
+
   return (
     <div className="flex h-full flex-col bg-brand-gradient text-white">
-      <div className="px-5 pb-6 pt-6">
-        <Link
-          href="/"
-          onClick={onNavigate}
-          aria-label="Catalog Manager, ir al inicio"
-          className="block"
-        >
-          <BrandLogo organizationId={orgId} organizationName={orgId ? organizationNames[orgId] : undefined} />
+      {/* Marca: fija arriba (no se desplaza con la navegación). */}
+      {/* El botón de contraer es el MISMO elemento en ambos estados (misma posición en el árbol): así el foco del teclado no se pierde al contraer o expandir. */}
+      <div
+        className={`flex shrink-0 pb-4 pt-5 ${
+          collapsed ? "flex-col items-center gap-3 px-2" : "items-start justify-between gap-2 px-4"
+        }`}
+      >
+        {collapsed ? (
+          <Link
+            key="avatar"
+            href="/"
+            onClick={onNavigate}
+            aria-label="Catalog Manager, ir al inicio"
+            title={organizationName ?? "Catalog Manager"}
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-soft text-sm font-bold text-primary"
+          >
+            <span aria-hidden="true">{initialsOf(organizationName ?? "Catalog Manager")}</span>
+          </Link>
+        ) : (
+          <Link
+            key="brand"
+            href="/"
+            onClick={onNavigate}
+            aria-label="Catalog Manager, ir al inicio"
+            className="block min-w-0"
+          >
+            <BrandLogo organizationId={orgId} organizationName={organizationName} />
 
-          <span className="mt-3 block text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
-            Catalog Manager
-          </span>
-        </Link>
+            <span className="mt-3 block text-[11px] font-semibold uppercase tracking-[0.25em] text-white/70">
+              Catalog Manager
+            </span>
+          </Link>
+        )}
+
+        {onToggleCollapsed && (
+          <ToggleButton collapsed={collapsed} onToggle={onToggleCollapsed} />
+        )}
       </div>
 
       <nav
         aria-label="Navegación principal"
-        className="flex-1 space-y-6 overflow-y-auto px-3 pb-6"
+        className={`min-h-0 flex-1 space-y-6 overflow-y-auto pb-6 ${collapsed ? "px-2" : "px-3"}`}
       >
         {sections.map((section, index) => (
           <div key={index}>
-            {section.title && (
-              <p
-                className="mb-2 truncate px-3 text-[11px] font-semibold uppercase tracking-wider text-white/65"
-                title={section.title}
-              >
-                {section.title}
-              </p>
-            )}
+            {section.title &&
+              (collapsed ? (
+                <div className="mx-2 mb-2 border-t border-white/10" aria-hidden="true" />
+              ) : (
+                <p
+                  className="mb-2 truncate px-3 text-[11px] font-semibold uppercase tracking-wider text-white/65"
+                  title={section.title}
+                >
+                  {section.title}
+                </p>
+              ))}
 
             <ul className="space-y-1">
               {section.items.map((item) => {
                 const Icon = item.icon;
+
+                if (item.isCatalogs && orgId) {
+                  return (
+                    <li key={item.href}>
+                      <SidebarCatalogsMenu
+                        organizationId={orgId}
+                        href={item.href}
+                        active={item.active}
+                        catalogs={orgCatalogs ?? []}
+                        activeCatalogId={catalogId}
+                        collapsed={collapsed}
+                        onNavigate={onNavigate}
+                      />
+                    </li>
+                  );
+                }
 
                 return (
                   <li key={item.href}>
@@ -211,14 +306,18 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={item.active ? "page" : undefined}
-                      className={`relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      aria-label={collapsed ? item.label : undefined}
+                      title={collapsed ? item.label : undefined}
+                      className={`relative flex items-center rounded-lg py-2 text-sm font-medium transition ${
+                        collapsed ? "justify-center" : "gap-3 px-3"
+                      } ${
                         item.active
                           ? "bg-white/15 text-white before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
                           : "text-white/70 hover:bg-white/10 hover:text-white"
                       }`}
                     >
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
+                      {!collapsed && <span className="truncate">{item.label}</span>}
                     </Link>
                   </li>
                 );

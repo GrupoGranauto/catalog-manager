@@ -1,10 +1,13 @@
 "use client";
 
 import { RotateCcw } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { parseShellPath } from "@/components/shell/routes";
+import { useShell } from "@/components/shell/ShellContext";
 import { authFetch } from "@/lib/authFetch";
+import { reactivateCatalog } from "@/lib/catalogReactivation";
 
 interface ReactivateCatalogButtonProps {
   catalogId: string;
@@ -17,6 +20,8 @@ export default function ReactivateCatalogButton({
   catalogId,
 }: ReactivateCatalogButtonProps) {
   const router = useRouter();
+  const { orgId: organizationId } = parseShellPath(usePathname());
+  const { refreshCatalogs } = useShell();
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,20 +31,14 @@ export default function ReactivateCatalogButton({
     setError(null);
 
     try {
-      const response = await authFetch(
-        `${API_URL}/catalogs/${catalogId}/reactivate`,
-        {
-          method: "POST",
-        }
+      // Tras la confirmación del backend se refresca el submenú lateral (una sola lectura); si falla la reactivación, el menú no se toca.
+      await reactivateCatalog(
+        () =>
+          authFetch(`${API_URL}/catalogs/${catalogId}/reactivate`, {
+            method: "POST",
+          }),
+        () => (organizationId ? refreshCatalogs(organizationId) : undefined)
       );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-
-        throw new Error(
-          errorData.detail || "No se pudo reactivar el catálogo"
-        );
-      }
 
       router.refresh();
 

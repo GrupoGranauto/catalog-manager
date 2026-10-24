@@ -14,6 +14,7 @@ import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
 import OrganizationTabs from "@/components/OrganizationTabs";
+import { SidebarCatalogsSync } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -321,6 +322,12 @@ export default async function OrganizationPage({
 
   return (
     <PageContainer>
+      {/* Publica para el submenú del menú lateral los mismos catálogos activos que se muestran abajo (id y nombre, mismo orden). */}
+      <SidebarCatalogsSync
+        organizationId={organizationId}
+        catalogs={response.data.map(({ catalogo_id, nombre }) => ({ catalogo_id, nombre }))}
+      />
+
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 items-center gap-4">
           <OrganizationLogo
