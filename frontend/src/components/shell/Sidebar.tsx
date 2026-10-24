@@ -27,7 +27,7 @@ import { parseShellPath } from "@/components/shell/routes";
 import SettingsDialog from "@/components/shell/SettingsDialog";
 import { useShell } from "@/components/shell/ShellContext";
 import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
-import OrgAvatar from "@/components/ui/OrgAvatar";
+import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
 import { auth } from "@/lib/firebase";
@@ -113,7 +113,7 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const { appUser } = useAuth();
-  const { organizationNames, organizationColors, labels, catalogs, refreshCatalogs } = useShell();
+  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
@@ -261,12 +261,6 @@ export default function Sidebar({
 
   const organizationName = orgId ? organizationNames[orgId] : undefined;
 
-  // Avatar del menú contraído: iniciales y colores de la organización actual (sin organización: Catalog Manager con los colores predeterminados).
-  const avatarOrganization = {
-    nombre: organizationName ?? "Catalog Manager",
-    ...(orgId ? organizationColors[orgId] : undefined),
-  };
-
   return (
     <div className="relative h-full">
       <div className="flex h-full flex-col overflow-hidden border-r border-sidebar-line bg-sidebar text-sidebar-fg">
@@ -277,15 +271,8 @@ export default function Sidebar({
           }`}
         >
           {collapsed ? (
-            <Link
-              key="avatar"
-              href="/"
-              onClick={onNavigate}
-              aria-label="Catalog Manager, ir al inicio"
-              title={organizationName ?? "Catalog Manager"}
-              className="rounded-lg"
-            >
-              <OrgAvatar organization={avatarOrganization} size="sm" />
+            <Link key="mark" href="/" onClick={onNavigate} aria-label="Catalog Manager, ir al inicio" className="flex rounded-lg">
+              <ThemedBrandMark className="w-9" />
             </Link>
           ) : (
             <Link

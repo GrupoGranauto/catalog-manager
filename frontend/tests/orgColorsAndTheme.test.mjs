@@ -59,10 +59,9 @@ test("el avatar es UN componente compartido que aplica los colores sin atributo 
   assert.equal((source("components/shell/Sidebar.tsx") + source("lib/sidebarMenu.ts")).match(/function initialsOf/g)?.length, 1);
 });
 
-test("OrganizationsGrid, menu contraido y vista previa usan el mismo avatar con los colores de la organizacion", () => {
+test("OrganizationsGrid y vista previa usan el mismo avatar con los colores de la organizacion (la marca del menu contraido ya es el isotipo oficial)", () => {
   assert.match(source("components/OrganizationsGrid.tsx"), /<OrgAvatar organization=\{organization\} \/>/);
-  assert.match(source("components/shell/Sidebar.tsx"), /<OrgAvatar organization=\{avatarOrganization\} size="sm" \/>/);
-  assert.match(source("components/shell/Sidebar.tsx"), /\.\.\.\(orgId \? organizationColors\[orgId\] : undefined\)/);
+  assert.doesNotMatch(source("components/shell/Sidebar.tsx"), /OrgAvatar/);
   assert.match(source("components/OrganizationAppearanceFields.tsx"), /<OrgAvatar organization=\{\{ nombre: name \|\| "Organización", color_icono_fondo: preview\.background, color_icono_texto: preview\.text \}\} size="lg" \/>/);
 });
 

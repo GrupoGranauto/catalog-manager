@@ -59,10 +59,11 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
   assert.doesNotMatch(sidebar, /localStorage|sessionStorage/);                                        // la preferencia vive en AppShell
 });
 
-test("contraido: avatar con iniciales (no el logo horizontal), iconos con tooltip y etiqueta accesible, sin textos", () => {
+test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo horizontal), iconos con tooltip y etiqueta accesible, sin textos", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(sidebar, /<OrgAvatar organization=\{avatarOrganization\} size="sm" \/>/);
+  assert.match(sidebar, /<ThemedBrandMark className="w-9" \/>/);
+  assert.doesNotMatch(sidebar, /OrgAvatar|avatarOrganization/);                                         // sin avatar de iniciales en la marca
   assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"/);
   assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /title=\{collapsed \? item\.label : undefined\}/);
@@ -75,6 +76,23 @@ test("contraido: avatar con iniciales (no el logo horizontal), iconos con toolti
   assert.equal(initialsOf("Granauto"), "GR");
   assert.equal(initialsOf("Del Bravo"), "DB");
   assert.equal(initialsOf("   "), "?");
+});
+
+test("el isotipo contraido usa los archivos oficiales claro/oscuro sin filtros, sin caja ni tooltip, y no toca el branding expandido", () => {
+  const sidebar = source("components/shell/Sidebar.tsx");
+  const mark = source("components/ui/ThemedBrandMark.tsx").replace(/^\/\/.*$/gm, "");                   // sin comentarios
+  const collapsedBranch = sidebar.slice(sidebar.indexOf("{collapsed ? ("), sidebar.indexOf(") : ("));
+
+  assert.match(mark, /\/brand\/auto-insights-icon-purple\.png/);                                       // fondos claros
+  assert.match(mark, /\/brand\/auto-insights-icon-white\.png/);                                        // fondos oscuros
+  assert.match(mark, /dark:hidden/);
+  assert.match(mark, /hidden h-auto \$\{className\} dark:block/);
+  assert.doesNotMatch(mark, /\b(filter|invert|brightness|hue-rotate|shadow|rounded|border|ring)\b|\bbg-/);     // asset oficial tal cual, sin caja
+  assert.match(mark, /alt="Auto Insights"/);
+  assert.doesNotMatch(collapsedBranch, /title=|CM\b|Catalog Manager<\//);                              // sin tooltip ni texto visible
+  assert.match(collapsedBranch, /aria-label="Catalog Manager, ir al inicio"/);                         // el enlace conserva su nombre accesible
+  assert.match(sidebar, /<BrandLogo organizationId=\{orgId\} organizationName=\{organizationName\} \/>/);   // expandido intacto
+  assert.match(sidebar, /text-sidebar-muted">\s*Catalog Manager\s*<\/span>/);
 });
 
 test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar; el boton de contraer sale del flujo para no desplazarlos", () => {
