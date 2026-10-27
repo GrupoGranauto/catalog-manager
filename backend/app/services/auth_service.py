@@ -196,7 +196,15 @@ class AuthService:
         allowlist que aun no existe en `usuarios` (arranque del sistema; el
         resto de usuarios los registra un administrador)."""
 
-        email = normalize_email(email) or email
+        user, _created = self._get_or_create_user(email, nombre)
+
+        return user
+
+    def _get_or_create_user(self, email: str, nombre: str) -> tuple[dict, bool]:
+        """Alta atomica por correo, compartida por el SUPER_ADMIN y por el usuario pendiente que registra un administrador. Devuelve (fila canonica, creada):
+        `creada` es True solo si ESTA llamada inserto la fila; si ya existia (o la creo una peticion concurrente) es False y no se escribe nada."""
+
+        email = normalize_email(email) or email.strip().lower()
         usuario_id = str(uuid.uuid4())
 
         try:
@@ -207,15 +215,15 @@ class AuthService:
             if not is_transaction_conflict(sys.exc_info()[1]):
                 raise
 
-            return self._await_canonical_user(email)
+            return self._await_canonical_user(email), False
 
         # Siempre se devuelve la fila canonica releida (la nuestra o la de otra peticion), nunca el id recien generado: todas las peticiones convergen en el mismo usuario.
         user = self.find_user_by_email(email)
 
         if user is None:
-            raise RuntimeError("El usuario SUPER_ADMIN no quedo registrado.")
+            raise RuntimeError("El usuario no quedo registrado.")
 
-        return user
+        return user, user["usuario_id"] == usuario_id
 
     def _create_user_script(self) -> str:
         # BigQuery no tiene UNIQUE, y ni un INSERT ni un MERGE que solo inserta filas conflictuan con otro igual en paralelo: dos creadores que ven "no existe" insertarian
@@ -264,7 +272,7 @@ class AuthService:
             if user is not None:
                 return user
 
-        logger.warning("usuarios: conflicto al crear un SUPER_ADMIN y la fila no aparecio tras %d relecturas.", len(CONFLICT_REREAD_DELAYS))
+        logger.warning("usuarios: conflicto al crear un usuario y la fila no aparecio tras %d relecturas.", len(CONFLICT_REREAD_DELAYS))
 
         raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
 
@@ -288,35 +296,15 @@ class AuthService:
     def create_pending_user(self, email: str) -> dict:
         """Registra a una persona que aun no ha iniciado sesion, para poder
         asignarle rol antes. Cuando entre con Google se reconoce por su correo
-        (get_registered_user) y se completa su nombre."""
+        (get_registered_user) y se completa su nombre.
 
-        email = email.strip().lower()
-        usuario_id = str(uuid.uuid4())
+        Misma alta atomica que el SUPER_ADMIN: dos administradores que agregan el mismo correo a la vez no crean dos filas. `created` indica si esta llamada
+        creo la fila; si el correo ya existia (activo o no) se devuelve esa fila sin escribir ni reactivar nada."""
 
-        bigquery_service.client.query(
-            f"""
-            INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
-            (usuario_id, email, nombre, activo, fecha_creacion, fecha_actualizacion)
-            VALUES
-            (@usuario_id, @email, @nombre, TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())
-            """,
-            job_config=bigquery.QueryJobConfig(
-                query_parameters=[
-                    bigquery.ScalarQueryParameter(
-                        "usuario_id", "STRING", usuario_id
-                    ),
-                    bigquery.ScalarQueryParameter("email", "STRING", email),
-                    bigquery.ScalarQueryParameter("nombre", "STRING", email),
-                ]
-            ),
-        ).result()
+        email = normalize_email(email) or email.strip().lower()
+        user, created = self._get_or_create_user(email, email)
 
-        return {
-            "usuario_id": usuario_id,
-            "email": email,
-            "nombre": email,
-            "activo": True,
-        }
+        return {**user, "created": created}
 
     def get_user_roles(self, usuario_id: str) -> list[dict]:
         # Solo vinculos activos hacia organizaciones ACTIVAS: una organizacion dada de baja no cuenta como acceso efectivo.

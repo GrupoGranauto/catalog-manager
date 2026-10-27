@@ -464,6 +464,11 @@ class AccessService:
             return {"usuario_id": existing["usuario_id"], "email": existing["email"], "created": False, "domain_allowed": domain_allowed}
 
         user = auth_service.create_pending_user(email)
+
+        # Otra peticion pudo registrar el mismo correo entre la consulta y el alta: es la misma respuesta que «ya existia», sin segunda fila ni evento de creacion.
+        if not user.get("created", True):
+            return {"usuario_id": user["usuario_id"], "email": user["email"], "created": False, "domain_allowed": domain_allowed}
+
         self._audit(actor, AuditAction.USER_CREATED, field=mask_email(email), resource_type="usuario", resource_id=user["usuario_id"],
                     metadata={"dominio_permitido": domain_allowed})
 
@@ -490,8 +495,11 @@ class AccessService:
 
         if pending:
             user = auth_service.create_pending_user(email)
-            self._audit(actor, AuditAction.USER_CREATED, field=mask_email(email), resource_type="usuario", resource_id=user["usuario_id"],
-                        metadata={"dominio_permitido": is_email_domain_allowed(email)})
+
+            # Solo quien inserta la fila deja el evento de creacion; si otra peticion la creo antes, se sigue con esa misma fila.
+            if user.get("created", True):
+                self._audit(actor, AuditAction.USER_CREATED, field=mask_email(email), resource_type="usuario", resource_id=user["usuario_id"],
+                            metadata={"dominio_permitido": is_email_domain_allowed(email)})
 
         existing = self.repo.find_active_assignment(user["usuario_id"], organization_id)
 

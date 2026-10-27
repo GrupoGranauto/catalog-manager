@@ -32,8 +32,8 @@ CONFLICT = "Transaction is aborted due to concurrent update against table base-m
 REAL_SLEEP = time.sleep
 
 
-def row(usuario_id, email=EMAIL, activo=True, minutes=0):
-    return {"usuario_id": usuario_id, "email": email, "nombre": "Root", "activo": activo, "fecha_creacion": BASE + timedelta(minutes=minutes)}
+def row(usuario_id, email=EMAIL, activo=True, minutes=0, nombre="Root"):
+    return {"usuario_id": usuario_id, "email": email, "nombre": nombre, "activo": activo, "fecha_creacion": BASE + timedelta(minutes=minutes)}
 
 
 class Row(dict):
@@ -122,7 +122,7 @@ class UsuariosClient:
 
             with self.state_lock:
                 if not exists and not any(u["email"].strip().lower() == params["email"] for u in self.users):
-                    self.users.append(row(params["usuario_id"], params["email"], minutes=len(self.users) + 1))
+                    self.users.append(row(params["usuario_id"], params["email"], minutes=len(self.users) + 1, nombre=params["nombre"]))
 
                 self.outcomes.append("committed")
         except BaseException:
