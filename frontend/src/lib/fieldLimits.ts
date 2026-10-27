@@ -46,11 +46,11 @@ export function digitCount(text: string): number | null {
 }
 
 // Que limite excede el texto de un campo de ese tipo (null si cumple o el tipo no tiene limite).
-export function limitExceeded(fieldType: string, text: string): LimitKind | null {
+export function limitExceeded(fieldType: string, text: string, maxLength: number = STRING_MAX_LENGTH): LimitKind | null {
   const type = fieldType.toUpperCase();
 
   if (type === "STRING") {
-    return stringLength(text) > STRING_MAX_LENGTH ? "length" : null;
+    return stringLength(text) > maxLength ? "length" : null;
   }
 
   if (type === "INT64" || type === "NUMERIC") {
@@ -62,14 +62,52 @@ export function limitExceeded(fieldType: string, text: string): LimitKind | null
   return null;
 }
 
-export function limitMessage(label: string, kind: LimitKind): string {
+export function limitMessage(label: string, kind: LimitKind, maxLength: number = STRING_MAX_LENGTH): string {
   return kind === "length"
-    ? `El campo "${label}" permite un máximo de ${STRING_MAX_LENGTH} caracteres.`
+    ? `El campo "${label}" permite un máximo de ${maxLength} caracteres.`
     : `El campo "${label}" permite un máximo de ${NUMERIC_MAX_DIGITS} dígitos.`;
 }
 
-export function stringCounter(text: string): string {
-  return `${stringLength(text)} / ${STRING_MAX_LENGTH}`;
+export function stringCounter(text: string, maxLength: number = STRING_MAX_LENGTH): string {
+  return `${stringLength(text)} / ${maxLength}`;
+}
+
+// Aviso local cuando la captura se recorto al maximo (no es un error: el valor ya es valido).
+export function maxLengthNotice(maxLength: number = STRING_MAX_LENGTH): string {
+  return `Máximo ${maxLength} caracteres.`;
+}
+
+export interface ClampResult {
+  value: string;
+  // Posicion del cursor (unidades UTF-16, la que usa setSelectionRange) tras el recorte.
+  caret: number;
+  clamped: boolean;
+}
+
+// Impide que escribir, pegar o autocompletar deje en el estado mas caracteres que el maximo. Se mide en puntos de codigo (igual que el backend), por eso no se usa el atributo nativo
+// maxLength: cuenta unidades UTF-16 y rechazaria un texto valido con emoji. Lo que sobra se quita del TEXTO INSERTADO (el que termina en el cursor), nunca del final del valor previo:
+// escribir en medio de un valor de 60 no borra su ultimo caracter, y pegar 100 en un campo vacio deja 60.
+// Un dato anterior al limite (previous mas largo que el maximo) no se trunca ni se bloquea al reducirlo: solo se impide que CREZCA.
+export function clampInput(next: string, previous: string, caret: number | null, maxLength: number = STRING_MAX_LENGTH): ClampResult {
+  const chars = Array.from(next);
+  const unchanged: ClampResult = { value: next, caret: caret ?? next.length, clamped: false };
+
+  if (chars.length <= maxLength || chars.length <= stringLength(previous)) {
+    return unchanged;
+  }
+
+  const excess = chars.length - Math.max(maxLength, stringLength(previous));
+  const caretChars = caret === null ? chars.length : Array.from(next.slice(0, caret)).length;
+  const removeFrom = Math.max(0, caretChars - excess);
+  const removed = caretChars - removeFrom;
+
+  chars.splice(removeFrom, removed);
+
+  if (removed < excess) {
+    chars.length -= excess - removed;
+  }
+
+  return { value: chars.join(""), caret: chars.slice(0, removeFrom).join("").length, clamped: true };
 }
 
 export type NumericParse = { ok: true; value: number } | { ok: false; message: string };
@@ -86,7 +124,7 @@ export function parseNumericInput(fieldType: string, text: string): NumericParse
 }
 
 // Mensaje de error de un campo con el texto actual (null si es valido o esta vacio: la obligatoriedad es otra validacion).
-export function fieldInputError(label: string, fieldType: string, text: string): string | null {
+export function fieldInputError(label: string, fieldType: string, text: string, maxLength: number = STRING_MAX_LENGTH): string | null {
   const type = fieldType.toUpperCase();
 
   if (text.trim() === "") {
@@ -101,9 +139,9 @@ export function fieldInputError(label: string, fieldType: string, text: string):
     }
   }
 
-  const exceeded = limitExceeded(type, text);
+  const exceeded = limitExceeded(type, text, maxLength);
 
-  return exceeded ? limitMessage(label, exceeded) : null;
+  return exceeded ? limitMessage(label, exceeded, maxLength) : null;
 }
 
 // En una edicion solo se valida lo que el usuario cambio: un valor existente (anterior al limite) que sigue igual no obliga a corregirlo.

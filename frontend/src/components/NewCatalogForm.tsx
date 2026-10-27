@@ -10,7 +10,8 @@ import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
-import { folderNameError, folderNameLiveError } from "@/lib/catalogFolder";
+import { FOLDER_MAX_LENGTH, folderNameError, folderNameLiveError } from "@/lib/catalogFolder";
+import { clampInput } from "@/lib/fieldLimits";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -468,7 +469,11 @@ export default function NewCatalogForm({
                     name="carpeta_imagenes"
                     type="text"
                     value={carpetaImagenes}
-                    onChange={(event) => setCarpetaImagenes(event.target.value)}
+                    // El nombre solo admite ASCII: unidades UTF-16 y caracteres coinciden, así que el atributo nativo es exacto; el estado también queda acotado.
+                    maxLength={FOLDER_MAX_LENGTH}
+                    onChange={(event) =>
+                      setCarpetaImagenes(clampInput(event.target.value, carpetaImagenes, event.target.selectionStart, FOLDER_MAX_LENGTH).value)
+                    }
                     placeholder="Gerentes generales"
                     aria-invalid={folderNameLiveError(carpetaImagenes) !== null}
                     className={inputClass}

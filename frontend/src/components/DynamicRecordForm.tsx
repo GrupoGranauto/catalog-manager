@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useLayoutEffect, useRef, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
@@ -9,7 +9,9 @@ import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import {
+  clampInput,
   fieldInputError,
+  maxLengthNotice,
   needsValidation,
   parseNumericInput,
   stringCounter,
@@ -70,6 +72,26 @@ export default function DynamicRecordForm({
         ])
     )
   );
+
+  // Campos de texto cuya ultima captura se recorto al maximo (aviso discreto, no un error) y cursor pendiente de restaurar tras recortar.
+  const [clampedFields, setClampedFields] = useState<Record<string, boolean>>({});
+  const caretRef = useRef<{ name: string; position: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = caretRef.current;
+
+    if (!pending) {
+      return;
+    }
+
+    caretRef.current = null;
+
+    const element = document.getElementById(pending.name);
+
+    if (element instanceof HTMLInputElement) {
+      element.setSelectionRange(pending.position, pending.position);
+    }
+  }, [values]);
 
   // Error de cada campo con su texto ACTUAL (derivado: funciona igual al escribir, pegar o autocompletar). En una edicion, un valor sin cambios
   // (p. ej. un dato anterior al limite) no se valida.
@@ -352,7 +374,9 @@ export default function DynamicRecordForm({
                   error={fieldError}
                   hint={
                     fieldType === "STRING" && text.length > 0
-                      ? stringCounter(text)
+                      ? clampedFields[fieldName]
+                        ? `${stringCounter(text)} · ${maxLengthNotice()}`
+                        : stringCounter(text)
                       : undefined
                   }
                 >
@@ -384,8 +408,9 @@ export default function DynamicRecordForm({
                     </select>
 
                   ) : limited ? (
-                    // Controlado: el límite se evalúa sobre el VALOR (escribir, pegar, autocompletar), nunca sobre teclas. Sin el atributo nativo de longitud
-                    // máxima: el navegador truncaría en silencio un texto pegado; aquí se muestra el error y no se envía.
+                    // Controlado: el límite se aplica sobre el VALOR (escribir, pegar, autocompletar), nunca sobre teclas. Sin el atributo nativo maxLength: cuenta unidades
+                    // UTF-16 y rechazaría un texto válido con emoji; clampInput mide en caracteres Unicode como el backend. Un STRING no puede quedar con más del máximo; si
+                    // el valor llegara más largo por otra vía, errorOf lo muestra y el formulario no se envía.
                     <input
                       id={fieldName}
                       name={fieldName}
@@ -395,11 +420,25 @@ export default function DynamicRecordForm({
                       required={field.obligatorio}
                       value={text}
                       onChange={(event) => {
-                        const next = event.target.value;
+                        const typed = event.target.value;
+
+                        const result =
+                          fieldType === "STRING"
+                            ? clampInput(typed, text, event.target.selectionStart)
+                            : { value: typed, caret: 0, clamped: false };
+
+                        if (result.clamped) {
+                          caretRef.current = { name: fieldName, position: result.caret };
+                        }
 
                         setValues((current) => ({
                           ...current,
-                          [fieldName]: next,
+                          [fieldName]: result.value,
+                        }));
+
+                        setClampedFields((current) => ({
+                          ...current,
+                          [fieldName]: result.clamped,
                         }));
                       }}
                       step={

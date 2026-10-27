@@ -62,9 +62,11 @@ Aplica a la importación a un catálogo existente (modos «omitir» y «actualiz
 
 ## Frontend
 
-- **Texto:** contador `n / 60` y mensaje; el formulario no se envía mientras haya un campo fuera de límite. No se usa `maxLength` porque el navegador **truncaría en silencio** un texto pegado; la validación se hace sobre el valor del campo (escribir, **pegar** y autocompletar) y de nuevo al enviar.
+- **Texto:** no se puede capturar más del máximo. `clampInput` (`lib/fieldLimits.ts`) se aplica al **valor** del campo en cada cambio (escribir, **pegar** y autocompletar), de modo que el estado del formulario nunca supera 60 caracteres: escribir el 61 no tiene efecto y pegar 100 deja 60. Lo que sobra se quita del texto **insertado** (el que termina en el cursor), no del final del valor: escribir en medio de un valor lleno no borra su último carácter. Se mide en caracteres Unicode, igual que el backend, por eso **no se usa el atributo nativo `maxLength`** (cuenta unidades UTF-16 y rechazaría 60 emoji válidos). Al recortar se avisa con `n / 60 · Máximo 60 caracteres.`; el contador no se pone en rojo en `60 / 60`. Si un valor más largo llegara al estado por otra vía, se muestra el error y el formulario no se envía, y se valida otra vez al enviar. En una edición, un dato anterior al límite no se trunca: solo se impide que crezca. Las funciones aceptan un límite explícito (`maxLength`), por si algún campo llega a tener uno distinto; hoy el límite es global.
+- **Carpeta de imágenes (alta de catálogo):** `maxLength` nativo (el nombre es solo ASCII, así que unidades UTF-16 y caracteres coinciden) y el estado también se acota con `clampInput`; el backend sigue siendo la validación definitiva.
 - **Número:** `maxLength` no funciona en `<input type="number">`; se cuentan los dígitos con la misma definición, sin bloquear `-` ni `.`, y no se convierte en silencio (no se acepta notación científica; el entero se envía como número exacto).
 - Los mensajes son los del backend en forma y texto.
+- **Constantes paralelas, no una única fuente:** hoy el límite existe dos veces, `STRING_MAX_LENGTH = 60` en `backend/app/services/field_limits.py` y `STRING_MAX_LENGTH = 60` en `frontend/src/lib/fieldLimits.ts` (y `FOLDER_MAX_LENGTH = 60` en `catalog_folders.py` y `lib/catalogFolder.ts`). No hay metadata ni endpoint que exponga los límites al frontend. **Si se cambia el límite global, hay que actualizar ambos lados** (y sus tests); el backend sigue siendo la validación definitiva y el frontend solo previene el error.
 
 ## Pendiente (fuera de esta fase)
 
