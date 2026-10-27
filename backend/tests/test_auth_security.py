@@ -159,12 +159,13 @@ class FakeClient:
                 return FakeJob(self.roles)
 
             return FakeJob(
-                [dict(u) for u in self.users if u["email"].lower() == params.get("email")]
+                [dict(u) for u in self.users if u["email"].strip().lower() == params.get("email")]
             )
 
         self.writes.append((head, params))
 
-        if head == "INSERT" and table == "usuarios":
+        # La auto-creacion del SUPER_ADMIN es un script transaccional (BEGIN ... DELETE WHERE FALSE ... MERGE WHEN NOT MATCHED ... COMMIT): solo inserta si el correo no existe.
+        if head == "BEGIN" and table == "usuarios" and not any(u["email"].strip().lower() == params["email"] for u in self.users):
             self.users.append(
                 {
                     "usuario_id": params["usuario_id"],
@@ -560,7 +561,7 @@ class SuperAdmin(AuthBase):
         user = self.resolve(email=self.ADMIN)
 
         self.assertTrue(user["is_super_admin"])
-        self.assertEqual(self.client.writes[0][0], "INSERT")
+        self.assertEqual(self.client.writes[0][0], "BEGIN")
         self.assertEqual(len(self.client.users), 1)
         self.assertEqual(self.client.users[0]["email"], self.ADMIN)
 

@@ -201,7 +201,7 @@ class Gate(AuthBase):
         user = self.resolve(email=ADMIN_EMAIL)
 
         self.assertTrue(user["is_super_admin"])
-        self.assertEqual([w[0] for w in self.client.writes], ["INSERT"])
+        self.assertEqual([w[0] for w in self.client.writes], ["BEGIN"])
 
     def test_super_admin_inactivo_sigue_bloqueado(self):
         self.set_setting("super_admin_emails", ADMIN_EMAIL)

@@ -102,7 +102,7 @@ class AccessRepository:
 
     def find_user_by_email(self, email: str) -> dict | None:
         rows = self._rows(
-            f"SELECT usuario_id, email, nombre, activo FROM {self._t('usuarios')} WHERE LOWER(email) = @email LIMIT 1",
+            f"SELECT usuario_id, email, nombre, activo FROM {self._t('usuarios')} WHERE LOWER(TRIM(email)) = @email ORDER BY fecha_creacion ASC NULLS LAST, usuario_id ASC LIMIT 1",
             [self._s("email", email)],
         )
 

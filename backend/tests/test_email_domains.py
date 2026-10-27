@@ -758,7 +758,7 @@ class LoginGate(AuthBase):
         user = self.resolve(email=self.email)
 
         self.assertTrue(user["is_super_admin"])
-        self.assertEqual([w[0] for w in self.client.writes], ["INSERT"])
+        self.assertEqual([w[0] for w in self.client.writes], ["BEGIN"])
 
     def test_super_admin_tambien_necesita_un_dominio_elegible(self):
         self.client.domains = []

@@ -1,6 +1,8 @@
 import copy
 import hashlib
+import logging
 import re
+import sys
 import time
 import uuid
 
@@ -23,6 +25,21 @@ from app.services.token_revocation import (
 )
 from app.utils.cache import user_cache
 from google.cloud import bigquery
+
+
+logger = logging.getLogger(__name__)
+
+# Mensaje de BigQuery cuando una transaccion pierde frente a otra que escribe la misma tabla.
+TRANSACTION_CONFLICT_MESSAGE = "concurrent update against table"
+
+# Esperas (segundos) entre relecturas del perdedor de una carrera: acotado a ~3.5 s en total, sin bucles abiertos.
+CONFLICT_REREAD_DELAYS = (0.25, 0.5, 1.0, 1.75)
+
+
+def is_transaction_conflict(error: BaseException) -> bool:
+    """True solo para el conflicto de transaccion concurrente de BigQuery; el resto de errores no es recuperable."""
+
+    return TRANSACTION_CONFLICT_MESSAGE in str(error).lower()
 
 
 ASSIGNABLE_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
@@ -179,16 +196,56 @@ class AuthService:
         allowlist que aun no existe en `usuarios` (arranque del sistema; el
         resto de usuarios los registra un administrador)."""
 
+        email = normalize_email(email) or email
         usuario_id = str(uuid.uuid4())
 
-        insert_query = f"""
-        INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
-        (usuario_id, email, nombre, activo, fecha_creacion, fecha_actualizacion)
-        VALUES
-        (@usuario_id, @email, @nombre, TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())
+        try:
+            bigquery_service.client.query(self._create_user_script(), job_config=self._create_user_config(usuario_id, email, nombre)).result()
+        except Exception:
+            # Solo el conflicto de transaccion es recuperable (otra peticion tiene el lock o ya creo al usuario). Cualquier otro error de BigQuery se propaga tal cual:
+            # permisos, esquema, sintaxis o cuota nunca se interpretan como "otro proceso creo al usuario".
+            if not is_transaction_conflict(sys.exc_info()[1]):
+                raise
+
+            return self._await_canonical_user(email)
+
+        # Siempre se devuelve la fila canonica releida (la nuestra o la de otra peticion), nunca el id recien generado: todas las peticiones convergen en el mismo usuario.
+        user = self.find_user_by_email(email)
+
+        if user is None:
+            raise RuntimeError("El usuario SUPER_ADMIN no quedo registrado.")
+
+        return user
+
+    def _create_user_script(self) -> str:
+        # BigQuery no tiene UNIQUE, y ni un INSERT ni un MERGE que solo inserta filas conflictuan con otro igual en paralelo: dos creadores que ven "no existe" insertarian
+        # los dos. Por eso `DELETE ... WHERE FALSE` NO es accidental: no borra nada ni cambia datos, pero dentro de una transaccion convierte lo que seria solo
+        # una insercion en una escritura que toma el bloqueo de la tabla. El segundo creador concurrente aborta ("concurrent update against table") en vez de insertar,
+        # y el MERGE (idempotente por correo) solo corre con el bloqueo tomado. No sustituir por SELECT, INSERT o MERGE solo-insercion: no dan exclusion.
+        table = f"`{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`"
+
+        return f"""
+        BEGIN
+          BEGIN TRANSACTION;
+
+          DELETE FROM {table} WHERE FALSE;
+
+          MERGE {table} AS target
+          USING (SELECT @usuario_id AS usuario_id, @email AS email, @nombre AS nombre) AS source
+          ON LOWER(TRIM(target.email)) = source.email
+          WHEN NOT MATCHED THEN
+            INSERT (usuario_id, email, nombre, activo, fecha_creacion, fecha_actualizacion)
+            VALUES (source.usuario_id, source.email, source.nombre, TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP());
+
+          COMMIT TRANSACTION;
+        EXCEPTION WHEN ERROR THEN
+          ROLLBACK TRANSACTION;
+          RAISE;
+        END
         """
 
-        insert_config = bigquery.QueryJobConfig(
+    def _create_user_config(self, usuario_id: str, email: str, nombre: str):
+        return bigquery.QueryJobConfig(
             query_parameters=[
                 bigquery.ScalarQueryParameter("usuario_id", "STRING", usuario_id),
                 bigquery.ScalarQueryParameter("email", "STRING", email),
@@ -196,16 +253,20 @@ class AuthService:
             ]
         )
 
-        bigquery_service.client.query(
-            insert_query, job_config=insert_config
-        ).result()
+    def _await_canonical_user(self, email: str) -> dict:
+        """Perdedor de la carrera: la transaccion ganadora puede no haber terminado aun. Se relee con espera acotada y NUNCA se vuelve a insertar. Si el ganador fallo y no
+        hay fila tras el limite, 503 controlado (transitorio, reintentable): ni 403, ni 500, ni un usuario duplicado."""
 
-        return {
-            "usuario_id": usuario_id,
-            "email": email,
-            "nombre": nombre,
-            "activo": True,
-        }
+        for delay in CONFLICT_REREAD_DELAYS:
+            time.sleep(delay)
+            user = self.find_user_by_email(email)
+
+            if user is not None:
+                return user
+
+        logger.warning("usuarios: conflicto al crear un SUPER_ADMIN y la fila no aparecio tras %d relecturas.", len(CONFLICT_REREAD_DELAYS))
+
+        raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
 
     def _update_user_name(self, usuario_id: str, nombre: str) -> None:
         bigquery_service.client.query(
@@ -358,6 +419,10 @@ class AuthService:
                 raise forbidden()
 
             user = self.create_super_admin_user(email=email, nombre=nombre)
+
+            # La fila canonica pudo crearla otra peticion (o ya estar desactivada): se aplica la misma regla que a un usuario existente.
+            if user.get("activo") is not True:
+                raise forbidden()
         elif user.get("activo") is not True:
             raise forbidden()
         else:
@@ -393,13 +458,18 @@ class AuthService:
         return resolved
 
     def find_user_by_email(self, email: str) -> dict | None:
-        email = email.lower()
+        """Fila del correo (misma normalizacion que normalize_email: TRIM + LOWER). Si por datos historicos hay varias, prevalece SIEMPRE la mas antigua
+        (fecha_creacion, luego usuario_id): es la identidad original, la que acumula roles y auditoria, y no depende de `activo` para que una cuenta desactivada
+        no pueda sustituirse por una fila hermana activa. Se registra la anomalia (sin el correo) y NO se borra nada: la limpieza es administrativa."""
+
+        email = email.strip().lower()
 
         query = f"""
         SELECT usuario_id, email, nombre, activo
         FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios`
-        WHERE LOWER(email) = @email
-        LIMIT 1
+        WHERE LOWER(TRIM(email)) = @email
+        ORDER BY fecha_creacion ASC NULLS LAST, usuario_id ASC
+        LIMIT 2
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -413,6 +483,9 @@ class AuthService:
                 query, job_config=job_config
             ).result()
         )
+
+        if len(rows) > 1:
+            logger.warning("usuarios: hay mas de una fila para el mismo correo; se usa la mas antigua (usuario_id=%s).", rows[0]["usuario_id"])
 
         return dict(rows[0].items()) if rows else None
 
