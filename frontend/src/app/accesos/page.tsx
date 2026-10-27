@@ -9,7 +9,7 @@ export default function AccessPage() {
     <PageContainer>
       <PageHeader
         title="Accesos"
-        description="Administra quién entra a Catalog Manager: roles por organización y catálogos asignados. Un VIEWER o EDITOR solo tiene acceso con al menos un catálogo."
+        description="Administra los usuarios que pueden entrar a Catalog Manager y configura sus organizaciones, roles y catálogos."
       />
 
       <AccessManager />

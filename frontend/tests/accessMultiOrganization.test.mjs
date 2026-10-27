@@ -204,15 +204,15 @@ test("proteccion de doble envio, carga y modal que no se cierra a medias", () =>
 
 test("exito cierra y refresca; error parcial deja abierto lo que fallo y refresca la tabla; error total conserva todo", () => {
   const grant = source("components/access/GrantAccessDialog.tsx");
-  const manager = source("components/access/AccessManager.tsx");
+  const userDialog = source("components/access/UserOrganizationAccessList.tsx");
 
   assert.match(grant, /if \(summary\.kind === "success"\) \{\s*onDone\(summary\.message\);\s*return;\s*\}/);
   assert.match(grant, /summary\.succeededIds\.reduce\(\(state, id\) => removeOrganization\(state, id\), previous\)/);   // lo ya concedido no se repite al reintentar
   assert.match(grant, /onPartial\?\.\(\);/);
   assert.match(grant, /role="alert"[\s\S]*?outcome\.failed\.map/);
   assert.doesNotMatch(grant.slice(grant.indexOf("setOutcome(summary)"), grant.indexOf("return (\n    <Modal")), /setSelection\(EMPTY_SELECTION\)|setRol\(|clearCatalogs/);   // total: no se borra nada
-  assert.match(manager, /onDone=\{\(message\) => \{\s*setGrantFor\(null\);\s*setNotice\(message\);\s*refresh\(\);/);
-  assert.match(manager, /onPartial=\{refresh\}/);
+  assert.match(userDialog, /onDone=\{\(message\) => \{\s*setGrantOpen\(false\);\s*setNotice\(message\);\s*onChanged\(\);/);
+  assert.match(userDialog, /onPartial=\{onChanged\}/);
 });
 
 test("el servicio conserva el endpoint y el payload de siempre (sin batch ni endpoint nuevo)", () => {
@@ -252,37 +252,30 @@ test("el modal crece moderadamente, el cuerpo hace scroll y los botones quedan f
 
 // --- barra de filtros -------------------------------------------------------------------------------------------------------------------
 
-test("barra compacta: buscador flexible + 3 filtros de ancho fijo con la misma altura y el boton a la derecha", () => {
+test("barra simple: buscador flexible, estado del usuario y el boton Agregar usuario a la derecha", () => {
   const manager = source("components/access/AccessManager.tsx");
 
   assert.match(manager, /<div role="search" className="flex flex-wrap items-center gap-3">/);
   assert.match(manager, /inputClassName="h-10"/);
-  assert.match(manager, /order-1 max-w-none! sm:min-w-\[14rem\] sm:flex-1 xl:min-w-\[17\.5rem\] xl:max-w-md!/);   // buscador: flexible, minimo 280 px en escritorio
-  assert.match(manager, /h-10 min-w-0 flex-1 basis-40 sm:w-52 sm:flex-none xl:order-2/);                                                          // organizacion: 208 px
-  assert.match(manager, /basis-32 sm:w-36 sm:flex-none/);                                                          // rol: 144 px
-  assert.match(manager, /basis-36 sm:w-44 sm:flex-none/);                                                          // estado: 176 px
-  assert.equal((manager.match(/\$\{inputClass\} h-10/g) ?? []).length, 3);                                 // misma altura en los tres selects
-  assert.match(manager, /order-3 flex w-full flex-wrap gap-3 xl:contents/);                                   // los 3 filtros forman un grupo\n  assert.match(manager, /order-4 h-10 w-full sm:order-2 sm:ml-auto sm:w-auto xl:order-3/);                            // Agregar usuario al extremo derecho (junto al buscador en tablet, a todo el ancho en movil)
+  assert.equal((manager.match(/\$\{inputClass\} [^`]*h-10/g) ?? []).length, 1);                              // un solo select (estado), a la misma altura que el buscador
+  assert.match(manager, /sm:ml-auto/);                                                                      // Agregar usuario al extremo derecho
+  assert.doesNotMatch(manager, /organizationId|setRol|rol,/);                                                // sin filtros por organizacion ni rol
 });
 
-test("los filtros conservan sus etiquetas y su logica (organizacion, rol, estado, busqueda y pagina)", () => {
+test("la busqueda y el estado reinician la pagina y la lista se pide por usuario (sin organizacion ni rol)", () => {
   const manager = source("components/access/AccessManager.tsx");
 
-  for (const label of ["Todas las organizaciones", "Todos los roles", "Cualquier estado"]) {
+  for (const label of ["Cualquier estado"]) {
     assert.ok(manager.includes(label), label);
   }
 
-  for (const aria of ["Filtrar por organización", "Filtrar por rol", "Filtrar por estado", "Buscar por nombre o correo"]) {
-    assert.ok(manager.includes(`aria-label="${aria}"`), aria);
-  }
+  assert.match(manager, /getAccessUsers\(\{ search, estado, page \}, controller\.signal\)/);
+  assert.equal((manager.match(/setPage\(1\)/g) ?? []).length, 3);                                         // la busqueda (si el texto cambia), el estado y el alta de un usuario reinician la pagina
 
-  assert.match(manager, /getAccessUsers\(\{ search, organizationId, rol, estado, page \}, controller\.signal\)/);
-  assert.equal((manager.match(/setPage\(1\)/g) ?? []).length, 4);                                         // cada filtro y la busqueda reinician la pagina
-
+  // El cliente de la API conserva todos sus parametros (el backend sigue aceptandolos): la pantalla solo envia busqueda, estado y pagina.
   assert.equal(buildUsersQuery({}), "page_size=25");
+  assert.equal(buildUsersQuery({ search: " Miguel ", estado: "activo" }), "search=Miguel&estado=activo&page_size=25");
   assert.equal(buildUsersQuery({ search: " Miguel ", organizationId: "granauto", rol: "ADMIN", estado: "activo" }), "search=Miguel&organization_id=granauto&rol=ADMIN&estado=activo&page_size=25");
-  assert.equal(buildUsersQuery({ rol: "VIEWER", estado: "inactivo" }), "rol=VIEWER&estado=inactivo&page_size=25");
-  assert.equal(buildUsersQuery({ organizationId: "gasme", rol: "EDITOR" }), "organization_id=gasme&rol=EDITOR&page_size=25");
 });
 
 test("los permisos no cambian: misma guarda de acceso y el dialogo no decide roles", () => {

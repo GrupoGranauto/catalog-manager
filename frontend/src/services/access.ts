@@ -1,9 +1,12 @@
 "use client";
 
 import {
+  DETAIL_PAGE_SIZE,
+  MAX_DETAIL_PAGES,
   buildUsersQuery,
   parseApiError,
   type AccessOptions,
+  type AccessUser,
   type AccessUsersResponse,
   type UsersQuery,
 } from "@/lib/accessAdmin";
@@ -58,7 +61,26 @@ export const getAccessOptions = () => request<AccessOptions>("/options", undefin
 export const getAccessUsers = (query: UsersQuery, signal?: AbortSignal) =>
   request<AccessUsersResponse>(`/users?${buildUsersQuery(query)}`, { signal }, "No se pudo cargar la lista de usuarios.");
 
-export const createAccessUser = (email: string) =>
+// Un usuario por id, sin endpoint nuevo: se recorre /access/users hasta encontrarlo. Devuelve null si no existe o si el backend no se lo muestra al administrador actual (ADMIN: solo ve
+// lo que administra), asi que no se distingue entre ambos casos ni se muestra nada guardado antes.
+export async function getAccessUser(userId: string, signal?: AbortSignal): Promise<AccessUser | null> {
+  for (let page = 1; page <= MAX_DETAIL_PAGES; page += 1) {
+    const result = await getAccessUsers({ page, pageSize: DETAIL_PAGE_SIZE }, signal);
+    const found = result.data.find((user) => user.usuario_id === userId);
+
+    if (found) {
+      return found;
+    }
+
+    if (page >= result.total_pages) {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+export const createAccessUser =(email: string) =>
   request<{ usuario_id: string; email: string; created: boolean; domain_allowed: boolean }>(
     "/users",
     json("POST", { email }),

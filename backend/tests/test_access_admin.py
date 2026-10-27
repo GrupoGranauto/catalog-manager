@@ -705,6 +705,60 @@ class Listing(AccessCase):
         self.assertEqual(self.service.list_users(SUPER, page=99)["data"], [])
         self.assertEqual(self.service.list_users(SUPER, page_size=100000)["page_size"], 100)
 
+    def _con_organizaciones(self, uid, how_many):
+        """Da a `uid` un ADMIN en `how_many` organizaciones activas (las del fixture mas las que haga falta)."""
+
+        ids = []
+
+        for n in range(how_many):
+            org = f"org-extra-{n}"
+            self.repo.orgs[org] = {"organizacion_id": org, "nombre": f"Extra {n:02d}", "codigo": f"X{n:02d}", "activo": True}
+            self.repo.link(uid, org, "ADMIN")
+            ids.append(org)
+
+        return ids
+
+    def test_un_usuario_con_muchas_organizaciones_es_una_sola_entrada(self):
+        ids = self._con_organizaciones("u-nobody", 11)
+
+        result = self.service.list_users(SUPER)
+        entries = [u for u in result["data"] if u["usuario_id"] == "u-nobody"]
+
+        self.assertEqual(len(entries), 1, "una entrada por usuario, sin importar cuantas organizaciones tenga")
+        self.assertEqual({a["organizacion_id"] for a in entries[0]["assignments"]}, set(ids))
+        self.assertEqual(len(entries[0]["assignments"]), 11)
+        self.assertFalse(entries[0]["sin_organizacion"])
+        self.assertEqual(result["total"], 9, "el total cuenta usuarios, no asignaciones")
+
+    def test_la_paginacion_es_por_usuario_aunque_uno_tenga_muchas_organizaciones(self):
+        self._con_organizaciones("u-admin-b", 10)
+
+        first = self.service.list_users(SUPER, page=1, page_size=2)
+        pages = [self.service.list_users(SUPER, page=n, page_size=2) for n in range(1, 6)]
+        seen = [uid for page in pages for uid in self.names(page)]
+
+        self.assertEqual((first["total"], first["total_pages"], len(first["data"])), (9, 5, 2), "2 usuarios por pagina: las 11 asignaciones de uno no ocupan la pagina")
+        self.assertEqual(len(seen), 9)
+        self.assertEqual(len(set(seen)), 9, "ningun usuario se repite entre paginas")
+
+    def test_la_busqueda_devuelve_usuarios_unicos(self):
+        self._con_organizaciones("u-both", 5)
+
+        result = self.service.list_users(SUPER, search="both")
+
+        self.assertEqual(self.names(result), ["u-both"])
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(len(result["data"][0]["assignments"]), 7)             # Huerpel + Mena + 5 extra
+
+    def test_los_vinculos_revocados_o_de_organizaciones_inactivas_no_aparecen_ni_cuentan(self):
+        self.service.revoke_organization(SUPER, self.uo_id("u-both", B))
+        self.repo.orgs[A]["activo"] = False
+
+        both = [u for u in self.service.list_users(SUPER)["data"] if u["usuario_id"] == "u-both"][0]
+
+        self.assertEqual(both["assignments"], [], "Mena revocada y Huerpel inactiva: 0 organizaciones")
+        self.assertTrue([u for u in self.service.list_users(SUPER)["data"] if u["usuario_id"] == "u-both"], "el usuario sigue en la lista")
+
     def test_no_expone_infraestructura(self):
         text = json.dumps(self.service.list_users(SUPER)).lower()
 

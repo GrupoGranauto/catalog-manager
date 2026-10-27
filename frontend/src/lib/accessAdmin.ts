@@ -17,6 +17,45 @@ export const ESTADOS = [
 export const DEBOUNCE_MS = 300;
 export const PAGE_SIZE = 25;
 
+// Pagina de un usuario (/accesos/[userId]): la pagina carga al usuario desde /access/users (no hay un endpoint por id), en paginas del maximo permitido por el backend. El backend recorre como
+// mucho 1000 usuarios, asi que 10 paginas de 100 bastan para encontrarlo y el tope evita un bucle.
+export const DETAIL_PAGE_SIZE = 100;
+export const MAX_DETAIL_PAGES = 10;
+
+// Se identifica por `usuario_id` (estable), nunca por correo.
+export function userDetailHref(userId: string): string {
+  return `/accesos/${encodeURIComponent(userId)}`;
+}
+
+// Busqueda, estado y pagina de la lista: se recuerdan (sessionStorage) para conservarlos al volver desde la pagina de un usuario.
+export const ACCESS_LIST_STATE_KEY = "catalog-manager-access-list";
+
+export interface AccessListState {
+  search: string;
+  estado: string;
+  page: number;
+}
+
+export const EMPTY_LIST_STATE: AccessListState = { search: "", estado: "", page: 1 };
+
+// Lo guardado nunca se confia: cualquier valor fuera de lo esperado vuelve al estado por defecto.
+export function parseListState(raw: string | null | undefined): AccessListState {
+  if (!raw) {
+    return EMPTY_LIST_STATE;
+  }
+
+  try {
+    const value = JSON.parse(raw) as Partial<AccessListState> | null;
+    const search = typeof value?.search === "string" ? value.search.slice(0, 100) : "";
+    const estado = typeof value?.estado === "string" && ESTADOS.some((item) => item.value === value.estado) ? value.estado : "";
+    const page = typeof value?.page === "number" && Number.isInteger(value.page) && value.page >= 1 && value.page <= 10_000 ? value.page : 1;
+
+    return { search, estado, page };
+  } catch {
+    return EMPTY_LIST_STATE;
+  }
+}
+
 export const MSG_LAST_ADMIN = "La organización debe conservar al menos un administrador.";
 export const MSG_NO_CATALOGS = "Sin catálogos asignados";
 
@@ -136,6 +175,40 @@ export function validateRoleChange(input: { from: string; to: string; catalogIds
 // El selector de catalogos solo aparece en el unico cambio que lo necesita.
 export function roleChangeNeedsCatalogs(from: string, to: string): boolean {
   return from === "ADMIN" && needsCatalogs(to);
+}
+
+// Organizaciones ACTIVAS distintas del usuario. El backend solo devuelve vinculos activos hacia organizaciones activas (y a un ADMIN solo las que administra); aqui ademas no se cuenta dos veces
+// la misma organizacion. SUPER_ADMIN no es una asignacion (es la lista SUPER_ADMIN_EMAILS): no se inventan filas para el.
+export function organizationCount(user: Pick<AccessUser, "assignments">): number {
+  return new Set(user.assignments.map((assignment) => assignment.organizacion_id)).size;
+}
+
+export function organizationCountLabel(count: number): string {
+  return count === 1 ? "1 organización" : `${count} organizaciones`;
+}
+
+// «1–25 de 87 usuarios»: la unidad es el USUARIO (una fila por usuario), no la asignacion.
+export function usersRangeLabel(input: { page: number; pageSize: number; total: number; shown: number }): string {
+  const { page, pageSize, total, shown } = input;
+
+  if (total === 0 || shown === 0) {
+    return total === 1 ? "1 usuario" : `${total} usuarios`;
+  }
+
+  if (total === 1) {
+    return "1 usuario";
+  }
+
+  const start = (page - 1) * pageSize + 1;
+
+  return `${start}–${start + shown - 1} de ${total} usuarios`;
+}
+
+// Cabecera de «Configurar usuario»: el nombre solo si existe uno distinto del correo (un usuario Pendiente tiene el correo como nombre).
+export function userHeadline(user: Pick<AccessUser, "nombre" | "email">): { name: string | null; email: string } {
+  const name = (user.nombre || "").trim();
+
+  return { name: name && name.toLowerCase() !== user.email.trim().toLowerCase() ? name : null, email: user.email };
 }
 
 export function catalogSummary(assignment: Pick<AccessAssignment, "all_catalogs" | "catalogs" | "catalog_count">): string {

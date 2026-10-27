@@ -1,114 +1,141 @@
 "use client";
 
-import { ShieldAlert, UserPlus, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { UserPlus, Users } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import AccessDenied from "@/components/access/AccessDenied";
 import AddUserDialog from "@/components/access/AddUserDialog";
-import EditAccessDialog from "@/components/access/EditAccessDialog";
-import GrantAccessDialog from "@/components/access/GrantAccessDialog";
-import Badge, { type BadgeTone } from "@/components/ui/Badge";
+import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import { inputClass } from "@/components/ui/FormField";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
 import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
-import { tableClass, tbodyClass, tdClass, tdMutedClass, theadClass, thClass, trClass } from "@/components/ui/table";
+import { tableClass, tbodyClass, tdClass, tdWrapClass, theadClass, thClass, trClass } from "@/components/ui/table";
 import { useAuth } from "@/context/AuthContext";
 import {
-  ASSIGNABLE_ROLES,
+  ACCESS_LIST_STATE_KEY,
   DEBOUNCE_MS,
   ESTADOS,
-  MSG_NO_CATALOGS,
-  catalogSummary,
   canSeeAccessMenu,
   initials,
-  type AccessOptions,
+  organizationCount,
+  organizationCountLabel,
+  parseListState,
+  userDetailHref,
+  userHeadline,
+  usersRangeLabel,
+  type AccessListState,
   type AccessUser,
   type AccessUsersResponse,
 } from "@/lib/accessAdmin";
-import { AccessApiError, getAccessOptions, getAccessUsers } from "@/services/access";
-
-const ROLE_TONES: Record<string, BadgeTone> = { ADMIN: "success", EDITOR: "primary", VIEWER: "neutral" };
-
-function Denied() {
-  return (
-    <Card padded={false}>
-      <EmptyState
-        icon={ShieldAlert}
-        title="Acceso denegado"
-        description="No tienes permiso para administrar accesos."
-      />
-    </Card>
-  );
-}
+import { AccessApiError, getAccessUsers } from "@/services/access";
 
 interface Loaded {
   key: string;
   data?: AccessUsersResponse;
   error?: string;
-  denied?: boolean;
 }
 
+// Avatar + nombre (cuando existe) + correo + estado. Un usuario «Pendiente» tiene el correo como nombre: se muestra una sola vez.
+function UserIdentity({ user }: { user: AccessUser }) {
+  const { name, email } = userHeadline(user);
+
+  return (
+    <div className="flex items-start gap-3">
+      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
+        {initials(user)}
+      </span>
+
+      <div className="min-w-0">
+        <p className="truncate font-medium text-ink">{name ?? email}</p>
+        {name && <p className="truncate text-xs text-muted">{email}</p>}
+
+        {(user.pendiente || !user.activo) && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {user.pendiente && <Badge tone="neutral">Pendiente</Badge>}
+            {!user.activo && <Badge tone="danger">Inactivo</Badge>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// «Configurar» lleva a la pagina del usuario (navegacion normal, sin recargar): la configuracion ya no es una ventana emergente.
+function ConfigureLink({ user, className }: { user: AccessUser; className: string }) {
+  return (
+    <Link href={userDetailHref(user.usuario_id)} aria-label={`Configurar a ${user.nombre || user.email}`} className={className}>
+      Configurar
+    </Link>
+  );
+}
+
+// Lo ultimo que se vio (busqueda, estado y pagina), para conservarlo al volver desde la pagina de un usuario. Nunca se confia en su contenido.
+function readSavedState(): AccessListState {
+  try {
+    return parseListState(window.sessionStorage.getItem(ACCESS_LIST_STATE_KEY));
+  } catch {
+    return parseListState(null);                       // sin almacenamiento (modo privado o bloqueado): se arranca de cero
+  }
+}
+
+const subscribeNothing = () => () => undefined;
+
+// La lista solo se dibuja en el navegador: asi el estado recordado se lee antes de la primera consulta y sin diferencias con el HTML del servidor.
 export default function AccessManager() {
+  const hydrated = useSyncExternalStore(subscribeNothing, () => true, () => false);
+
+  return hydrated ? <AccessList /> : null;
+}
+
+function AccessList() {
   const { appUser } = useAuth();
   const allowed = canSeeAccessMenu(appUser);
 
-  const [options, setOptions] = useState<AccessOptions | null>(null);
-  const [optionsError, setOptionsError] = useState<string | null>(null);
-
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
-  const [organizationId, setOrganizationId] = useState("");
-  const [rol, setRol] = useState("");
-  const [estado, setEstado] = useState("");
-  const [page, setPage] = useState(1);
+  const [initial] = useState(readSavedState);
+  const [searchInput, setSearchInput] = useState(initial.search);
+  const [search, setSearch] = useState(initial.search);
+  const [estado, setEstado] = useState(initial.estado);
+  const [page, setPage] = useState(initial.page);
   const [tick, setTick] = useState(0);
+  const committedSearch = useRef(initial.search);
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [denied, setDenied] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [grantFor, setGrantFor] = useState<Pick<AccessUser, "usuario_id" | "email"> | null>(null);
-  const [editing, setEditing] = useState<{ usuarioId: string; assignmentId: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const key = JSON.stringify([search, organizationId, rol, estado, page, tick]);
+  const key = JSON.stringify([search, estado, page, tick]);
   const loading = allowed && !denied && loaded?.key !== key;
 
-  // Opciones (organizaciones administrables y sus catalogos): las decide el backend segun quien pregunta.
   useEffect(() => {
-    if (!allowed) {
-      return;
+    try {
+      window.sessionStorage.setItem(ACCESS_LIST_STATE_KEY, JSON.stringify({ search, estado, page }));
+    } catch {
+      // sin almacenamiento: solo se pierde recordar la vista
     }
+  }, [search, estado, page]);
 
-    let cancelled = false;
-
-    getAccessOptions()
-      .then((result) => {
-        if (!cancelled) setOptions(result);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (err instanceof AccessApiError && err.status === 403) setDenied(true);
-        else setOptionsError(err instanceof AccessApiError ? err.message : "No se pudieron cargar las opciones.");
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [allowed]);
-
-  // Debounce: no se consulta por cada tecla.
+  // Debounce: no se consulta por cada tecla; la pagina solo se reinicia cuando el texto realmente cambia.
   useEffect(() => {
     const timer = setTimeout(() => {
-      setSearch((current) => (current === searchInput.trim() ? current : searchInput.trim()));
-      setPage(1);
+      const next = searchInput.trim();
+
+      if (next !== committedSearch.current) {
+        committedSearch.current = next;
+        setSearch(next);
+        setPage(1);
+      }
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  // La lista es de USUARIOS (una fila por usuario, paginada por usuario en el servidor): cada entrada trae su numero de organizaciones.
   useEffect(() => {
     if (!allowed || denied) {
       return;
@@ -116,7 +143,7 @@ export default function AccessManager() {
 
     const controller = new AbortController();
 
-    getAccessUsers({ search, organizationId, rol, estado, page }, controller.signal)
+    getAccessUsers({ search, estado, page }, controller.signal)
       .then((data) => setLoaded({ key, data }))
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -130,23 +157,19 @@ export default function AccessManager() {
       });
 
     return () => controller.abort();
-  }, [allowed, denied, key, search, organizationId, rol, estado, page]);
+  }, [allowed, denied, key, search, estado, page]);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
   const users = useMemo(() => loaded?.data?.data ?? [], [loaded]);
-  const editingUser = editing ? users.find((user) => user.usuario_id === editing.usuarioId) : undefined;
-  const editingAssignment = editingUser?.assignments.find((a) => a.usuario_organizacion_id === editing?.assignmentId);
-  const organizationCatalogs =
-    options?.organizations.find((org) => org.organizacion_id === editingAssignment?.organizacion_id)?.catalogs ?? [];
 
   if (!allowed || denied) {
-    return <Denied />;
+    return <AccessDenied />;
   }
 
   return (
     <div className="space-y-4">
-      {/* Barra compacta: buscador flexible + tres filtros de ancho fijo en una sola línea (en pantallas estrechas se reparte en filas) y la acción principal a la derecha. */}
+      {/* Barra simple: buscador, filtro de estado (estado real del USUARIO) y la accion principal. Ya no hay filtros por organizacion ni rol: la lista es de usuarios. */}
       <div role="search" className="flex flex-wrap items-center gap-3">
         <SearchInput
           aria-label="Buscar por nombre o correo"
@@ -154,56 +177,28 @@ export default function AccessManager() {
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
           inputClassName="h-10"
-          className="order-1 max-w-none! sm:min-w-[14rem] sm:flex-1 xl:min-w-[17.5rem] xl:max-w-md!"
+          className="order-1 max-w-none! min-w-0 flex-1 basis-56 xl:max-w-md!"
         />
 
-        {/* Los tres filtros van juntos: en pantallas estrechas forman su propia fila; en escritorio (xl) se integran en la barra de una sola línea. */}
-        <div className="order-3 flex w-full flex-wrap gap-3 xl:contents">
-          <select
-            aria-label="Filtrar por organización"
-            value={organizationId}
-            onChange={(event) => { setOrganizationId(event.target.value); setPage(1); }}
-            className={`${inputClass} h-10 min-w-0 flex-1 basis-40 sm:w-52 sm:flex-none xl:order-2`}
-          >
-            <option value="">Todas las organizaciones</option>
-            {options?.organizations.map((org) => (
-              <option key={org.organizacion_id} value={org.organizacion_id}>{org.nombre}</option>
-            ))}
-          </select>
-  
-          <select
-            aria-label="Filtrar por rol"
-            value={rol}
-            onChange={(event) => { setRol(event.target.value); setPage(1); }}
-            className={`${inputClass} h-10 min-w-0 flex-1 basis-32 sm:w-36 sm:flex-none xl:order-2`}
-          >
-            <option value="">Todos los roles</option>
-            {ASSIGNABLE_ROLES.map((role) => (
-              <option key={role} value={role}>{role}</option>
-            ))}
-          </select>
-  
-          <select
-            aria-label="Filtrar por estado"
-            value={estado}
-            onChange={(event) => { setEstado(event.target.value); setPage(1); }}
-            className={`${inputClass} h-10 min-w-0 flex-1 basis-36 sm:w-44 sm:flex-none xl:order-2`}
-          >
-            <option value="">Cualquier estado</option>
-            {ESTADOS.map((item) => (
-              <option key={item.value} value={item.value}>{item.label}</option>
-            ))}
-          </select>
-        </div>
+        <select
+          aria-label="Filtrar por estado"
+          value={estado}
+          onChange={(event) => { setEstado(event.target.value); setPage(1); }}
+          className={`${inputClass} order-3 h-10 min-w-0 flex-1 basis-36 sm:order-2 sm:w-44 sm:flex-none`}
+        >
+          <option value="">Cualquier estado</option>
+          {ESTADOS.map((item) => (
+            <option key={item.value} value={item.value}>{item.label}</option>
+          ))}
+        </select>
 
-        <button type="button" onClick={() => setAddOpen(true)} disabled={!options} className={`${btnPrimary} order-4 h-10 w-full sm:order-2 sm:ml-auto sm:w-auto xl:order-3`}>
+        <button type="button" onClick={() => setAddOpen(true)} className={`${btnPrimary} order-2 h-10 sm:order-3 sm:ml-auto`}>
           <UserPlus className="h-4 w-4" aria-hidden="true" />
           Agregar usuario
         </button>
       </div>
 
       {notice && <p role="status" className="rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
-      {optionsError && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{optionsError}</p>}
 
       <Card padded={false}>
         {loaded?.error ? (
@@ -216,95 +211,57 @@ export default function AccessManager() {
         ) : users.length === 0 ? (
           <EmptyState icon={Users} title="No hay usuarios que coincidan con la búsqueda." />
         ) : (
-          <div className={`overflow-x-auto ${loading ? "opacity-60" : ""}`}>
-            <table className={tableClass}>
-              <thead className={theadClass}>
-                <tr>
-                  <th className={thClass}>Usuario</th>
-                  <th className={thClass}>Organización</th>
-                  <th className={thClass}>Rol</th>
-                  <th className={thClass}>Catálogos</th>
-                  <th className={thClass}>Acción</th>
-                </tr>
-              </thead>
+          <div className={loading ? "opacity-60" : ""}>
+            {/* Tablet y escritorio: una fila por usuario con tres columnas; la altura no crece con el numero de organizaciones. */}
+            <div className="hidden overflow-x-auto sm:block">
+              <table className={tableClass}>
+                <thead className={theadClass}>
+                  <tr>
+                    <th className={thClass}>Usuario</th>
+                    <th className={thClass}>Organizaciones</th>
+                    <th className={thClass}>Acción</th>
+                  </tr>
+                </thead>
 
-              <tbody className={tbodyClass}>
-                {users.flatMap((user) => {
-                  const rows = user.assignments.length > 0 ? user.assignments : [null];
-
-                  return rows.map((assignment, index) => (
-                    <tr key={`${user.usuario_id}-${assignment?.usuario_organizacion_id ?? "none"}`} className={trClass}>
-                      <td className={`${tdClass} align-top`}>
-                        {index === 0 && (
-                          <div className="flex items-start gap-3">
-                            <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
-                              {initials(user)}
-                            </span>
-
-                            <div className="min-w-0">
-                              <p className="truncate font-medium text-ink">{user.nombre}</p>
-                              {user.nombre !== user.email && <p className="truncate text-xs text-muted">{user.email}</p>}
-
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {user.pendiente && <Badge tone="neutral">Pendiente</Badge>}
-                                {!user.activo && <Badge tone="danger">Inactivo</Badge>}
-                                {user.sin_organizacion && <Badge tone="warning">Sin organización</Badge>}
-                              </div>
-
-                              <button
-                                type="button"
-                                disabled={!options || !user.activo}
-                                onClick={() => setGrantFor({ usuario_id: user.usuario_id, email: user.email })}
-                                className="mt-1.5 text-xs font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                Conceder acceso
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                <tbody className={tbodyClass}>
+                  {users.map((user) => (
+                    <tr key={user.usuario_id} className={trClass}>
+                      <td className={`${tdWrapClass} w-full`}>
+                        <UserIdentity user={user} />
                       </td>
 
-                      <td className={`${tdClass} align-top`}>{assignment?.organizacion_nombre ?? <span className="text-muted">—</span>}</td>
+                      <td className={`${tdClass} align-middle`}>{organizationCountLabel(organizationCount(user))}</td>
 
-                      <td className={`${tdClass} align-top`}>
-                        {assignment ? <Badge tone={ROLE_TONES[assignment.rol] ?? "neutral"}>{assignment.rol}</Badge> : <span className="text-muted">—</span>}
-                      </td>
-
-                      <td className={`${tdMutedClass} align-top`}>
-                        {assignment ? (
-                          assignment.effective ? (
-                            catalogSummary(assignment)
-                          ) : (
-                            <Badge tone="warning">{MSG_NO_CATALOGS}</Badge>
-                          )
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-
-                      <td className={`${tdClass} align-top`}>
-                        {assignment && (
-                          <button
-                            type="button"
-                            onClick={() => setEditing({ usuarioId: user.usuario_id, assignmentId: assignment.usuario_organizacion_id })}
-                            className={`${btnSecondary} ${btnSmall}`}
-                          >
-                            Editar
-                          </button>
-                        )}
+                      <td className={`${tdClass} align-middle`}>
+                        <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall}`} />
                       </td>
                     </tr>
-                  ));
-                })}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Movil: tarjetas, sin scroll horizontal. */}
+            <ul className="divide-y divide-line sm:hidden">
+              {users.map((user) => (
+                <li key={user.usuario_id} className="space-y-3 p-4">
+                  <UserIdentity user={user} />
+
+                  <p className="text-sm text-muted">{organizationCountLabel(organizationCount(user))}</p>
+
+                  <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall} w-full`} />
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </Card>
 
       {loaded?.data && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted">{loaded.data.total} {loaded.data.total === 1 ? "usuario" : "usuarios"}</p>
+          <p className="text-sm text-muted">
+            {usersRangeLabel({ page: loaded.data.page, pageSize: loaded.data.page_size, total: loaded.data.total, shown: users.length })}
+          </p>
 
           <Pagination page={loaded.data.page} totalPages={loaded.data.total_pages} onPageChange={setPage} />
         </div>
@@ -315,44 +272,19 @@ export default function AccessManager() {
         onClose={() => setAddOpen(false)}
         onCreated={(user) => {
           setAddOpen(false);
+          // Agregar solo registra a la persona (0 organizaciones): se deja a la vista en la lista y se configura desde «Configurar».
+          committedSearch.current = user.email;
+          setSearchInput(user.email);
+          setSearch(user.email);
+          setPage(1);
           setNotice(
             user.domain_allowed
-              ? null
-              : "Aviso: el dominio de ese correo no está permitido para iniciar sesión; la persona no podrá entrar aunque le concedas acceso."
+              ? "Usuario agregado. Usa «Configurar» para asignarle organizaciones."
+              : "Usuario agregado. Aviso: el dominio de ese correo no está permitido para iniciar sesión; la persona no podrá entrar aunque le concedas acceso."
           );
-          setGrantFor(user);
           refresh();
         }}
       />
-
-      {grantFor && options && (
-        <GrantAccessDialog
-          key={grantFor.usuario_id}
-          user={grantFor}
-          options={options}
-          excludeOrganizationIds={
-            users.find((u) => u.usuario_id === grantFor.usuario_id)?.assignments.map((a) => a.organizacion_id) ?? []
-          }
-          onClose={() => setGrantFor(null)}
-          onDone={(message) => {
-            setGrantFor(null);
-            setNotice(message);
-            refresh();
-          }}
-          onPartial={refresh}
-        />
-      )}
-
-      {editingUser && editingAssignment && (
-        <EditAccessDialog
-          key={editingAssignment.usuario_organizacion_id}
-          user={editingUser}
-          assignment={editingAssignment}
-          organizationCatalogs={organizationCatalogs}
-          onClose={() => setEditing(null)}
-          onChanged={refresh}
-        />
-      )}
     </div>
   );
 }

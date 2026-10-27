@@ -1,0 +1,174 @@
+"use client";
+
+import { SearchX } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+
+import AccessDenied from "@/components/access/AccessDenied";
+import UserOrganizationAccessList from "@/components/access/UserOrganizationAccessList";
+import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import Badge from "@/components/ui/Badge";
+import Card from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
+import { btnSecondary } from "@/components/ui/buttons";
+import { useAuth } from "@/context/AuthContext";
+import {
+  canSeeAccessMenu,
+  initials,
+  organizationCount,
+  organizationCountLabel,
+  userHeadline,
+  type AccessOptions,
+  type AccessUser,
+} from "@/lib/accessAdmin";
+import { AccessApiError, getAccessOptions, getAccessUser } from "@/services/access";
+
+interface Loaded {
+  tick: number;
+  user: AccessUser | null;
+  error?: string;
+}
+
+// Pagina de UN usuario (/accesos/[userId]). El usuario se vuelve a pedir al backend en cada carga, tambien al recargar el navegador o abrir la URL directamente: no depende de lo que la lista tuviera
+// seleccionado. Si el backend no lo devuelve (no existe, o un ADMIN no lo administra) se muestra «Usuario no encontrado» y nada guardado antes.
+export default function UserAccessDetail({ userId }: { userId: string }) {
+  const { appUser } = useAuth();
+  const allowed = canSeeAccessMenu(appUser);
+
+  const [options, setOptions] = useState<AccessOptions | null>(null);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [optionsTick, setOptionsTick] = useState(0);
+
+  // Organizaciones administrables y sus catalogos (las decide el backend): se piden una vez; solo «Reintentar» las vuelve a pedir.
+  useEffect(() => {
+    if (!allowed) {
+      return;
+    }
+
+    let cancelled = false;
+
+    getAccessOptions()
+      .then((result) => {
+        if (cancelled) return;
+
+        setOptions(result);
+        setOptionsError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+
+        if (err instanceof AccessApiError && err.status === 403) setDenied(true);
+        else setOptionsError(err instanceof AccessApiError ? err.message : "No se pudieron cargar las organizaciones.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [allowed, optionsTick]);
+
+  useEffect(() => {
+    if (!allowed || denied) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    getAccessUser(userId, controller.signal)
+      .then((user) => setLoaded({ tick, user }))
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+
+        if (err instanceof AccessApiError && err.status === 403) {
+          setDenied(true);
+          return;
+        }
+
+        setLoaded({ tick, user: null, error: err instanceof AccessApiError ? err.message : "No se pudo cargar al usuario." });
+      });
+
+    return () => controller.abort();
+  }, [allowed, denied, userId, tick]);
+
+  const refresh = useCallback(() => setTick((value) => value + 1), []);
+
+  if (!allowed || denied) {
+    return <AccessDenied />;
+  }
+
+  if (loaded === null) {
+    return <p className="py-10 text-center text-sm text-muted">Cargando…</p>;
+  }
+
+  // Sin usuario (no existe, perdio visibilidad o fallo la carga) tampoco queda en las migas de pan el nombre visto antes.
+  if (loaded.error || loaded.user === null) {
+    return (
+      <>
+        <BreadcrumbLabel labelKey={`user:${userId}`} label="" />
+
+        {loaded.error ? (
+          <Card>
+            <p role="alert" className="text-center text-sm text-danger">{loaded.error}</p>
+
+            <div className="mt-3 flex justify-center">
+              <button type="button" onClick={refresh} className={btnSecondary}>Reintentar</button>
+            </div>
+          </Card>
+        ) : (
+          <Card padded={false}>
+            <EmptyState
+              icon={SearchX}
+              title="Usuario no encontrado"
+              description="El usuario no existe o no tienes permiso para administrarlo."
+              action={<Link href="/accesos" className={btnSecondary}>Volver a Accesos</Link>}
+            />
+          </Card>
+        )}
+      </>
+    );
+  }
+
+  const { user } = loaded;
+  const headline = userHeadline(user);
+
+  return (
+    <div className="space-y-6">
+      <BreadcrumbLabel labelKey={`user:${user.usuario_id}`} label={headline.name ?? headline.email} />
+
+      <Card>
+        <div className="flex flex-wrap items-center gap-4">
+          <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-soft text-lg font-bold text-primary">
+            {initials(user)}
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-lg font-semibold text-ink">{headline.name ?? headline.email}</p>
+            {headline.name && <p className="truncate text-sm text-muted">{headline.email}</p>}
+
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge tone={user.activo ? "success" : "danger"}>{user.activo ? "Activo" : "Inactivo"}</Badge>
+              {user.pendiente && <Badge tone="neutral">Pendiente</Badge>}
+              <span className="text-sm text-muted">{organizationCountLabel(organizationCount(user))}</span>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {options ? (
+        <UserOrganizationAccessList user={user} options={options} onChanged={refresh} />
+      ) : optionsError ? (
+        <Card>
+          <p role="alert" className="text-center text-sm text-danger">{optionsError}</p>
+
+          <div className="mt-3 flex justify-center">
+            <button type="button" onClick={() => setOptionsTick((value) => value + 1)} className={btnSecondary}>Reintentar</button>
+          </div>
+        </Card>
+      ) : (
+        <p className="py-6 text-center text-sm text-muted">Cargando organizaciones…</p>
+      )}
+    </div>
+  );
+}

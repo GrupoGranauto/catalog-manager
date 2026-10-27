@@ -4,6 +4,8 @@ import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { isTopDialog, popDialog, pushDialog } from "@/lib/dialogStack";
+
 interface ModalProps {
   open: boolean;
   title: string;
@@ -35,10 +37,17 @@ export default function Modal({ open, title, description, onClose, children, siz
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
 
+    const token = pushDialog();
+
     document.body.style.overflow = "hidden";
     dialogRef.current?.querySelector<HTMLElement>("[data-autofocus], input, select, button")?.focus();
 
     function handleKey(event: KeyboardEvent) {
+      // Con dialogos apilados solo reacciona el de arriba.
+      if (!isTopDialog(token)) {
+        return;
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
         onCloseRef.current();
@@ -71,6 +80,7 @@ export default function Modal({ open, title, description, onClose, children, siz
 
     return () => {
       document.removeEventListener("keydown", handleKey);
+      popDialog(token);
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };

@@ -33,6 +33,21 @@ export default function Breadcrumbs() {
       { label: "Inicio", href: "/" },
       { label: "Solicitudes de borrado" }
     );
+  } else if (pathname === "/accesos") {
+    crumbs.push({ label: "Accesos" });
+  } else if (pathname.startsWith("/accesos/")) {
+    let userId = pathname.split("/")[2] ?? "";
+
+    try {
+      userId = decodeURIComponent(userId);
+    } catch {
+      // una URL con un % mal formado: se usa tal cual (solo es la clave de una etiqueta)
+    }
+
+    crumbs.push(
+      { label: "Accesos", href: "/accesos" },
+      { label: labels[`user:${userId}`] || "Configurar usuario" }
+    );
   } else if (pathname === "/organizations/new") {
     crumbs.push(
       { label: "Organizaciones", href: "/" },

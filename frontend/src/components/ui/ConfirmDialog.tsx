@@ -9,6 +9,7 @@ import {
   btnPrimary,
   btnSecondary,
 } from "@/components/ui/buttons";
+import { isTopDialog, popDialog, pushDialog } from "@/lib/dialogStack";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -61,6 +62,8 @@ export default function ConfirmDialog({
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
 
+    const token = pushDialog();
+
     document.body.style.overflow = "hidden";
 
     const preferred =
@@ -70,6 +73,11 @@ export default function ConfirmDialog({
     preferred?.focus();
 
     function handleKey(event: KeyboardEvent) {
+      // Con dialogos apilados solo reacciona el de arriba.
+      if (!isTopDialog(token)) {
+        return;
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
         onCancelRef.current();
@@ -104,6 +112,7 @@ export default function ConfirmDialog({
 
     return () => {
       document.removeEventListener("keydown", handleKey);
+      popDialog(token);
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };

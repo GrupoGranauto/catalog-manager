@@ -24,11 +24,15 @@ const ACCESS_FILES = [
   "lib/accessAdmin.ts",
   "services/access.ts",
   "app/accesos/page.tsx",
+  "app/accesos/[userId]/page.tsx",
+  "components/access/AccessDenied.tsx",
   "components/access/AccessManager.tsx",
   "components/access/AddUserDialog.tsx",
   "components/access/CatalogPicker.tsx",
   "components/access/EditAccessDialog.tsx",
   "components/access/GrantAccessDialog.tsx",
+  "components/access/UserAccessDetail.tsx",
+  "components/access/UserOrganizationAccessList.tsx",
 ];
 
 // --- menu: quien ve "Accesos" ----------------------------------------------------------------------------------------------
@@ -56,14 +60,18 @@ test("el sidebar decide con canSeeAccessMenu y no con roles escritos en el front
 });
 
 test("por URL manual un VIEWER/EDITOR ve acceso denegado sin llamar al backend", () => {
-  const code = source("components/access/AccessManager.tsx");
+  // La lista y la pagina de cada usuario comparten la misma guarda.
+  for (const file of ["components/access/AccessManager.tsx", "components/access/UserAccessDetail.tsx"]) {
+    const code = source(file);
 
-  assert.match(code, /const allowed = canSeeAccessMenu\(appUser\)/);
-  assert.match(code, /if \(!allowed \|\| denied\) \{\s*return <Denied \/>;/);
-  assert.match(code, /if \(!allowed\) \{\s*return;/);                          // sin permiso no se piden las opciones
-  assert.match(code, /if \(!allowed \|\| denied\) \{\s*return;/);              // ni la lista de usuarios
-  assert.match(code, /err\.status === 403/);                                   // y un 403 del backend tambien lo muestra
-  assert.doesNotMatch(code, /signOut/);                                        // un 403 de /access no cierra la sesion
+    assert.match(code, /const allowed = canSeeAccessMenu\(appUser\)/, file);
+    assert.match(code, /if \(!allowed \|\| denied\) \{\s*return <AccessDenied \/>;/, file);
+    assert.match(code, /if \(!allowed \|\| denied\) \{\s*return;/, file);              // sin permiso no se piden ni la lista ni el usuario
+    assert.match(code, /err\.status === 403/, file);                                   // y un 403 del backend tambien lo muestra
+    assert.doesNotMatch(code, /signOut/, file);                                        // un 403 de /access no cierra la sesion
+  }
+
+  assert.match(source("components/access/UserAccessDetail.tsx"), /if \(!allowed\) \{\s*return;/);   // tampoco se piden las opciones
 });
 
 test("AuthContext conoce can_manage_access como dato del backend", () => {
@@ -82,7 +90,7 @@ test("los selectores solo ofrecen VIEWER, EDITOR y ADMIN: SUPER_ADMIN nunca", ()
 
   assert.match(source("components/access/GrantAccessDialog.tsx"), /ASSIGNABLE_ROLES\.map/);
   assert.match(source("components/access/EditAccessDialog.tsx"), /ASSIGNABLE_ROLES\.map/);
-  assert.match(source("components/access/AccessManager.tsx"), /ASSIGNABLE_ROLES\.map/);
+  assert.doesNotMatch(source("components/access/AccessManager.tsx"), /ASSIGNABLE_ROLES/);      // la lista ya no filtra por rol
 });
 
 test("validateGrant: VIEWER/EDITOR exigen al menos un catalogo; ADMIN ninguno", () => {
@@ -156,11 +164,14 @@ test("el alta ofrece solo las organizaciones que el backend devolvio, menos dond
   assert.doesNotMatch(grant, /roles|is_super_admin|appUser/);
 });
 
-test("un ADMIN solo ve las organizaciones administrables: el filtro usa /access/options, sin lista propia", () => {
-  const code = source("components/access/AccessManager.tsx");
+test("un ADMIN solo ve las organizaciones administrables: la pagina del usuario usa /access/options, sin lista propia", () => {
+  const detail = source("components/access/UserAccessDetail.tsx");
+  const list = source("components/access/UserOrganizationAccessList.tsx");
 
-  assert.match(code, /options\?\.organizations\.map/);
-  assert.doesNotMatch(code, /appUser\??\.roles|getOrganizations/);
+  assert.match(detail, /getAccessOptions\(\)/);
+  assert.match(detail, /options=\{options\}/);
+  assert.match(list, /options\.organizations\.filter/);
+  assert.doesNotMatch(detail + list + source("components/access/AccessManager.tsx"), /appUser\??\.roles|getOrganizations/);
 });
 
 // --- busqueda y filtros ------------------------------------------------------------------------------------------------------
@@ -187,7 +198,7 @@ test("la busqueda usa debounce: la lista se pide con el texto ya estable, no con
   assert.match(code, /setTimeout\(/);
   assert.match(code, /DEBOUNCE_MS/);
   assert.match(code, /clearTimeout\(timer\)/);
-  assert.match(code, /getAccessUsers\(\{ search, organizationId, rol, estado, page \}/);      // `search`, no `searchInput`
+  assert.match(code, /getAccessUsers\(\{ search, estado, page \}/);                          // `search`, no `searchInput`
   assert.doesNotMatch(code, /getAccessUsers\(\{ search: searchInput/);
 });
 
@@ -199,20 +210,26 @@ test("la lista se pagina en el servidor y se cancela la peticion anterior", () =
   assert.match(code, /controller\.abort\(\)/);
 });
 
-test("los filtros ofrecen organizacion, rol y estado", () => {
+test("la barra solo ofrece busqueda y el estado del USUARIO: ya no hay filtros por organizacion ni rol", () => {
   const code = source("components/access/AccessManager.tsx");
 
-  for (const label of ["Filtrar por organización", "Filtrar por rol", "Filtrar por estado", "Buscar por nombre o correo"]) {
+  for (const label of ["Filtrar por estado", "Buscar por nombre o correo"]) {
     assert.ok(code.includes(label), label);
+  }
+
+  for (const gone of ["Filtrar por organización", "Filtrar por rol", "Todas las organizaciones", "Todos los roles"]) {
+    assert.ok(!code.includes(gone), gone);
   }
 });
 
-test("los usuarios sin organizacion se ven y se les puede conceder acceso", () => {
-  const code = source("components/access/AccessManager.tsx");
+test("los usuarios sin organizacion se ven con 0 organizaciones y se configuran como cualquier otro", () => {
+  const manager = source("components/access/AccessManager.tsx");
+  const list = source("components/access/UserOrganizationAccessList.tsx");
 
-  assert.match(code, /user\.sin_organizacion/);
-  assert.match(code, /Conceder acceso/);
-  assert.match(code, /user\.assignments\.length > 0 \? user\.assignments : \[null\]/);
+  assert.doesNotMatch(manager, /Conceder acceso|sin_organizacion|\[null\]/);                 // la tabla ya no tiene un flujo distinto de conceder acceso
+  assert.match(manager, /organizationCountLabel\(organizationCount\(user\)\)/);              // 0 organizaciones, 1 organización, n organizaciones
+  assert.match(list, /Este usuario todavía no tiene organizaciones asignadas\./);
+  assert.match(list, /Agregar organización/);
 });
 
 // --- resumen de catalogos ----------------------------------------------------------------------------------------------------
@@ -229,9 +246,9 @@ test("catalogSummary: Todos, Sin catalogos, nombres o conteo", () => {
 });
 
 test("quien no tiene catalogos se muestra como sin acceso efectivo, no como si tuviera acceso", () => {
-  const code = source("components/access/AccessManager.tsx");
+  const code = source("components/access/UserOrganizationAccessList.tsx");
 
-  assert.match(code, /assignment\.effective \?/);
+  assert.match(code, /assignment\.effective/);
   assert.match(code, /MSG_NO_CATALOGS/);
 });
 
@@ -303,17 +320,21 @@ test("un ADMIN normal que choca con la proteccion del ultimo administrador solo 
 });
 
 test("tras cada cambio se recarga la lista y se cierra el dialogo si el acceso ya no existe", () => {
-  const manager = source("components/access/AccessManager.tsx");
+  const detail = source("components/access/UserAccessDetail.tsx");
+  const list = source("components/access/UserOrganizationAccessList.tsx");
 
-  assert.match(manager, /onChanged=\{refresh\}/);
-  assert.match(manager, /editingUser && editingAssignment &&/);
+  assert.match(detail, /onChanged=\{refresh\}/);                                 // la pagina vuelve a pedir al usuario al backend
+  assert.match(list, /onChanged=\{onChanged\}/);
+  assert.match(list, /editing && editingAssignment &&/);                         // si la asignacion desaparece (revocada) el dialogo de edicion se cierra
 });
 
-test("agregar un usuario no concede entrada: abre la concesion de acceso", () => {
+test("agregar un usuario no concede entrada: lo deja en la lista con 0 organizaciones para configurarlo", () => {
   const manager = source("components/access/AccessManager.tsx");
   const dialog = source("components/access/AddUserDialog.tsx");
 
-  assert.match(manager, /setGrantFor\(user\)/);
+  assert.doesNotMatch(manager, /GrantAccessDialog|setGrantFor/);                // el alta ya no abre «Conceder acceso»
+  assert.match(manager, /setSearchInput\(user\.email\)/);                        // el usuario nuevo queda a la vista
+  assert.match(manager, /Usa «Configurar» para asignarle organizaciones/);
   assert.match(dialog, /No tendrá acceso hasta que le concedas/);
   assert.match(manager, /dominio de ese correo no está permitido/);
 });
@@ -329,7 +350,7 @@ test("revocar el ultimo catalogo conserva el vinculo y lo dice (sin acceso efect
 
 test("la administracion de accesos no muestra ni pide proyecto, dataset ni rutas FTP", () => {
   for (const file of ACCESS_FILES) {
-    assert.doesNotMatch(source(file), /proyecto_bigquery|dataset|ruta_ftp|FTP|bigquery|storage/i, file);
+    assert.doesNotMatch(source(file), /proyecto_bigquery|dataset|ruta_ftp|FTP|bigquery|(?<!session)storage/i, file);
   }
 });
 

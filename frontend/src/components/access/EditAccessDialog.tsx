@@ -29,11 +29,13 @@ interface EditAccessDialogProps {
   organizationCatalogs: AccessCatalog[];
   onClose: () => void;
   onChanged: () => void;
+  // "revoke": se abre directamente la confirmacion de revocar la organizacion (desde «Revocar» en Configurar usuario); si la revocacion falla se muestra el dialogo completo con el error.
+  mode?: "edit" | "revoke";
 }
 
 type Pending = { kind: "revokeCatalog"; catalog: AccessCatalog } | { kind: "revokeOrganization" } | null;
 
-export default function EditAccessDialog({ user, assignment, organizationCatalogs, onClose, onChanged }: EditAccessDialogProps) {
+export default function EditAccessDialog({ user, assignment, organizationCatalogs, onClose, onChanged, mode = "edit" }: EditAccessDialogProps) {
   const scoped = needsCatalogs(assignment.rol);
   const assignedIds = assignment.catalogs.map((catalog) => catalog.catalogo_id);
 
@@ -42,7 +44,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   const [addIds, setAddIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<Pending>(null);
+  const [revokeOnly, setRevokeOnly] = useState(mode === "revoke");
+  const [pending, setPending] = useState<Pending>(mode === "revoke" ? { kind: "revokeOrganization" } : null);
   // SUPER_ADMIN dejando una organizacion sin administradores: segunda confirmacion explicita.
   const [lastAdminRetry, setLastAdminRetry] = useState<((confirm: boolean) => Promise<unknown>) | null>(null);
 
@@ -59,6 +62,10 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
       setRoleCatalogIds([]);
       setAddIds([]);
       onChanged();
+
+      if (revokeOnly) {
+        onClose();
+      }
     } catch (err) {
       setPending(null);
 
@@ -66,6 +73,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
         setLastAdminRetry(() => action);
       } else {
         setError(err instanceof AccessApiError ? err.message : "Ocurrió un error inesperado.");
+        setRevokeOnly(false);                                      // el error se muestra en el dialogo completo
       }
     } finally {
       setBusy(false);
@@ -86,7 +94,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   return (
     <>
       <Modal
-        open
+        open={!revokeOnly}
         title={`Accesos de ${user.nombre || user.email}`}
         description={
           <span className="flex flex-wrap items-center gap-2">
@@ -234,7 +242,13 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
         description={`¿Revocar el acceso de ${user.email} a ${assignment.organizacion_nombre}? Perderá su rol y todos sus catálogos en esta organización.`}
         confirmLabel="Revocar"
         onConfirm={() => void run(doRevokeOrganization)}
-        onCancel={() => setPending(null)}
+        onCancel={() => {
+          setPending(null);
+
+          if (revokeOnly) {
+            onClose();
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -247,7 +261,13 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             void run(lastAdminRetry, true);
           }
         }}
-        onCancel={() => setLastAdminRetry(null)}
+        onCancel={() => {
+          setLastAdminRetry(null);
+
+          if (revokeOnly) {
+            onClose();
+          }
+        }}
       />
     </>
   );
