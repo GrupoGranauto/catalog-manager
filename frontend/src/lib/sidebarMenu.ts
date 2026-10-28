@@ -9,7 +9,7 @@ export const SIDEBAR_COLLAPSED_EVENT = "catalog-manager-sidebar-changed";
 // Una organización se creó o editó (p. ej. sus colores): el menú lateral vuelve a leer GET /organizations.
 export const ORGANIZATIONS_CHANGED_EVENT = "catalog-manager-organizations-changed";
 
-export const SIDEBAR_EXPANDED_WIDTH = "w-64";
+export const SIDEBAR_EXPANDED_WIDTH = "w-60"; // 240 px (AI DS: ai-sidebar-expanded)
 export const SIDEBAR_COLLAPSED_WIDTH = "w-[68px]";
 
 export interface SidebarCatalog {
@@ -19,6 +19,17 @@ export interface SidebarCatalog {
 
 export function parseCollapsed(value: string | null | undefined): boolean {
   return value === "1";
+}
+
+// AI DS (Sidebar): de 1024 a 1279 px el menú arranca colapsado (68 px) y desde 1280 px expandido. Solo cuenta si la persona nunca eligió: una preferencia guardada manda siempre.
+export const SIDEBAR_AUTO_COLLAPSE_BELOW = 1280;
+
+export function resolveCollapsed(stored: string | null | undefined, viewportWidth: number): boolean {
+  if (stored === "1" || stored === "0") {
+    return stored === "1";
+  }
+
+  return viewportWidth < SIDEBAR_AUTO_COLLAPSE_BELOW;
 }
 
 export function serializeCollapsed(collapsed: boolean): string {

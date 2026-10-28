@@ -249,7 +249,7 @@ test("la seccion Organizaciones crece con la pagina: una tarjeta por organizacio
 
   assert.match(list, /user\.assignments\.map\(\(assignment\) => \(\s*<li\s+key=\{assignment\.usuario_organizacion_id\}/);   // cada organizacion UNA vez
   assert.doesNotMatch(list, /max-h-|overflow-y-auto|overflow-auto|<Modal/);                                // scroll normal de la pagina; el contenedor no es un modal
-  assert.match(list, /flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 md:grid/);          // movil: tarjeta vertical; ancho: filas en rejilla
+  assert.match(list, /flex flex-col gap-3 rounded-lg border border-line bg-surface p-4 md:grid/);          // movil: tarjeta vertical; ancho: filas en rejilla
   assert.match(list, /flex flex-col gap-2 sm:flex-row md:justify-end/);                                      // movil: Editar y Revocar apilados
   assert.match(list, /assignment\.organizacion_nombre/);
   assert.match(list, /Rol:/);

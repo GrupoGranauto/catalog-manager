@@ -157,7 +157,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
             accept={LOGO_ACCEPT}
             onChange={handleSelect}
             aria-label="Archivo del logo"
-            className="max-w-xs text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-primary-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary"
+            className="max-w-xs text-sm text-ink file:mr-3 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary"
           />
 
           {file && (
@@ -181,7 +181,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
           )}
         </form>
 
-        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
       </div>
 

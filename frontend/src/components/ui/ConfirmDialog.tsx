@@ -138,7 +138,7 @@ export default function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className="relative w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl"
+        className="relative w-full max-w-100 rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2"
       >
         <div className="flex items-start gap-4">
           <span
@@ -152,14 +152,14 @@ export default function ConfirmDialog({
           </span>
 
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
+            <h2 id={titleId} className="text-xl font-semibold text-ink">
               {title}
             </h2>
 
             {description && (
               <div
                 id={descriptionId}
-                className="mt-2 text-sm leading-relaxed text-muted"
+                className="mt-2 text-sm leading-relaxed text-secondary"
               >
                 {description}
               </div>

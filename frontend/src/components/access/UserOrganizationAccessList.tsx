@@ -1,11 +1,13 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
 import { useState } from "react";
 
 import EditAccessDialog from "@/components/access/EditAccessDialog";
 import GrantAccessDialog from "@/components/access/GrantAccessDialog";
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
+import Card from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
 import { btnDanger, btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import {
   MSG_NO_CATALOGS,
@@ -76,23 +78,27 @@ export default function UserOrganizationAccessList({ user, options, onChanged }:
           title={!user.activo ? "El usuario está inactivo" : available === 0 ? "Ya tiene todas las organizaciones que puedes administrar" : undefined}
           className={btnPrimary}
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <Plus className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
           Agregar organización
         </button>
       </div>
 
-      {notice && <p role="status" className="mt-4 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
+      {notice && <p role="status" className="mt-4 rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
 
       {user.assignments.length === 0 ? (
-        <p className="mt-4 rounded-xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted">
-          Este usuario todavía no tiene organizaciones asignadas.
-        </p>
+        <Card padded={false} className="mt-4">
+          <EmptyState
+            icon={Building2}
+            title="Este usuario todavía no tiene organizaciones asignadas."
+            description="Agrega una organización para que pueda entrar a Catalog Manager."
+          />
+        </Card>
       ) : (
         <ul className="mt-4 space-y-3">
           {user.assignments.map((assignment) => (
             <li
               key={assignment.usuario_organizacion_id}
-              className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 md:grid md:grid-cols-[minmax(0,13rem)_5.5rem_minmax(0,1fr)_auto] md:items-start md:gap-4"
+              className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4 md:grid md:grid-cols-[minmax(0,13rem)_5.5rem_minmax(0,1fr)_auto] md:items-start md:gap-4"
             >
               <p className="font-semibold text-ink md:truncate">{assignment.organizacion_nombre}</p>
 

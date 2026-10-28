@@ -63,7 +63,7 @@ export default function RevokeRoleButton({
         type="button"
         onClick={() => setConfirmOpen(true)}
         disabled={removing}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-danger transition hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-danger transition-colors duration-100 hover:border-danger-border hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
       >
         <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
         {removing ? "Revocando..." : "Revocar"}

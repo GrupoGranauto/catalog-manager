@@ -1,8 +1,9 @@
+import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 // Clases compartidas para inputs/selects con el nuevo diseño.
 export const inputClass =
-  "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-hover";
+  "min-h-10 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted outline-none transition-colors duration-100 hover:border-muted focus:border-primary focus:ring-1 focus:ring-primary aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus:ring-danger disabled:cursor-not-allowed disabled:bg-hover disabled:text-muted";
 
 interface FormFieldProps {
   label: string;
@@ -27,7 +28,7 @@ export default function FormField({
     <div className={className}>
       <label
         htmlFor={htmlFor}
-        className="mb-1.5 block text-sm font-medium text-ink"
+        className="mb-2 block text-[13px] font-medium text-secondary"
       >
         {label}
         {required && <span className="ml-0.5 text-danger">*</span>}
@@ -35,8 +36,13 @@ export default function FormField({
 
       {children}
 
-      {hint && !error && <p className="mt-1 text-xs text-muted">{hint}</p>}
-      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+      {hint && !error && <p className="mt-2 text-xs text-muted">{hint}</p>}
+      {error && (
+        <p className="mt-2 flex items-start gap-1.5 text-xs text-danger">
+          <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          {error}
+        </p>
+      )}
     </div>
   );
 }

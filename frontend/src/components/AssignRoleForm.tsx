@@ -133,14 +133,14 @@ export default function AssignRoleForm({
       {notice && (
         <p
           role="status"
-          className="mt-4 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary"
+          className="mt-4 rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary"
         >
           {notice}
         </p>
       )}
 
       {error && (
-        <p className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+        <p className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
           {error}
         </p>
       )}

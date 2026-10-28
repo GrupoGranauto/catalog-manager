@@ -28,7 +28,7 @@ function pageItems(page: number, totalPages: number): (number | "gap")[] {
 }
 
 const buttonBase =
-  "inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm font-medium tabular-nums transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-40";
 
 export default function Pagination({
   page,
@@ -64,8 +64,8 @@ export default function Pagination({
             aria-current={item === page ? "page" : undefined}
             className={`${buttonBase} ${
               item === page
-                ? "bg-primary text-white"
-                : "text-ink hover:bg-primary-soft hover:text-primary"
+                ? "bg-primary text-on-primary"
+                : "text-ink hover:bg-hover"
             }`}
           >
             {item}

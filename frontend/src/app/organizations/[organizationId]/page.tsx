@@ -174,7 +174,7 @@ export default async function OrganizationPage({
           {response.data.map((catalog: Catalog) => (
             <div
               key={catalog.catalogo_id}
-              className="flex flex-col rounded-xl border border-line bg-surface transition hover:border-primary/30 hover:shadow-sm"
+              className="flex flex-col rounded-lg border border-line bg-surface transition hover:border-primary-soft-border hover:shadow-ai-1"
             >
               <Link
                 href={`/organizations/${organizationId}/catalogs/${catalog.catalogo_id}`}
@@ -237,7 +237,7 @@ export default async function OrganizationPage({
   const generalPanel = organization ? (
     <>
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_16rem] lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section className="rounded-xl border border-line bg-surface">
+        <section className="rounded-lg border border-line bg-surface">
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-lg font-semibold text-ink">Información general</h2>
           </div>
@@ -263,7 +263,7 @@ export default async function OrganizationPage({
           </dl>
         </section>
 
-        <section className="rounded-xl border border-line bg-surface">
+        <section className="rounded-lg border border-line bg-surface">
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-lg font-semibold text-ink">Identidad</h2>
 
@@ -289,7 +289,7 @@ export default async function OrganizationPage({
 
       {/* Información administrativa: solo ADMIN y SUPER_ADMIN, y solo lo que el backend envió (presencia del campo). */}
       <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-        <section className="rounded-xl border border-line bg-table-head">
+        <section className="rounded-lg border border-line bg-table-head">
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-lg font-semibold text-ink">Información administrativa</h2>
           </div>
@@ -363,7 +363,7 @@ export default async function OrganizationPage({
           <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
             <Link
               href={`/organizations/${organizationId}/edit`}
-              className="inline-flex shrink-0 items-center justify-center gap-2 self-start whitespace-nowrap rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium text-primary transition hover:border-primary/40 hover:bg-primary-soft"
+              className="inline-flex shrink-0 items-center justify-center gap-2 self-start whitespace-nowrap min-h-10 rounded-md border border-primary-soft-border bg-surface px-4 text-sm font-medium text-primary transition-colors duration-100 hover:bg-primary-soft"
             >
               <Settings className="h-4 w-4" aria-hidden="true" />
               Configurar organización

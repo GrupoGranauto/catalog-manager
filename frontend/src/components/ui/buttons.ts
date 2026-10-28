@@ -1,19 +1,22 @@
-// Clases de botón compartidas para el nuevo diseño (se aplican a <button> o <Link>).
+// Clases de botón compartidas (AI DS: Button). Altura de control 40 px, radio 6 px, texto 14 px Medium, sin sombra (se aplican a <button> o <Link>).
 const base =
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50";
 
-export const btnPrimary = `${base} bg-primary text-white shadow-sm hover:bg-primary-hover`;
+// Primary: la acción principal de la zona (uno por zona de acciones).
+export const btnPrimary = `${base} bg-primary text-on-primary hover:bg-primary-hover active:bg-primary-active disabled:bg-hover disabled:text-muted disabled:opacity-100`;
 
-export const btnSecondary = `${base} border border-line bg-surface text-ink hover:border-primary/40 hover:bg-primary-soft`;
+// Tertiary: acciones neutrales (Cancelar, Exportar): borde gris.
+export const btnSecondary = `${base} border border-line-strong bg-surface text-ink hover:bg-hover`;
 
-// Acciones destructivas: rojo discreto (borde + texto), sin relleno.
-export const btnDanger = `${base} border border-line bg-surface text-danger hover:border-danger/40 hover:bg-danger-soft`;
+// Danger outline: disparador de una acción destructiva (borde + texto rojo, sin relleno).
+export const btnDanger = `${base} border border-line-strong bg-surface text-danger hover:border-danger-border hover:bg-danger-soft`;
 
-// Confirmación de una acción destructiva (relleno rojo).
-export const btnDangerSolid = `${base} bg-danger text-white hover:opacity-90`;
+// Danger: confirmación de una acción destructiva (relleno rojo).
+export const btnDangerSolid = `${base} bg-danger-solid text-white hover:bg-danger-solid-hover disabled:bg-hover disabled:text-muted disabled:opacity-100`;
 
-export const btnSmall = "px-3 py-1.5 text-xs";
+// Small: 32 px, texto 13 px.
+export const btnSmall = "min-h-8 px-3 text-[13px]";
 
-// Botón cuadrado solo con icono (acciones por fila, etc.).
+// Botón cuadrado solo con icono (acciones por fila, etc.). Siempre con aria-label.
 export const btnIconDanger =
-  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-danger transition hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-danger transition-colors duration-100 hover:border-danger-border hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50";

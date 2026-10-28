@@ -248,7 +248,7 @@ export default function DeletionRequestControls({
         <div className="space-y-4">
           {tableExists === false ? (
             // La tabla no existe: no hay nada fisico que borrar, asi que no se ofrece la casilla; solo se elimina la metadata.
-            <div role="status" className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+            <div role="status" className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 <strong>{TABLE_MISSING_WARNING_TITLE}</strong>{" "}
@@ -292,7 +292,7 @@ export default function DeletionRequestControls({
               data-autofocus
               autoComplete="off"
               placeholder={catalogName}
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted/60 focus:border-danger focus:ring-2 focus:ring-danger/20"
+              className="min-h-10 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-danger focus:ring-2 focus:ring-danger/20"
             />
           </div>
         </div>

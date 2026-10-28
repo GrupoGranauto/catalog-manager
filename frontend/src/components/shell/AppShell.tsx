@@ -12,7 +12,7 @@ import {
   SIDEBAR_COLLAPSED_KEY,
   SIDEBAR_COLLAPSED_WIDTH,
   SIDEBAR_EXPANDED_WIDTH,
-  parseCollapsed,
+  resolveCollapsed,
   serializeCollapsed,
 } from "@/lib/sidebarMenu";
 
@@ -20,21 +20,23 @@ import {
 function subscribeCollapsed(onChange: () => void) {
   window.addEventListener("storage", onChange);
   window.addEventListener(SIDEBAR_COLLAPSED_EVENT, onChange);
+  window.addEventListener("resize", onChange);                                  // sin preferencia guardada, el ancho decide (AI DS: colapsado de 1024 a 1279 px)
 
   return () => {
     window.removeEventListener("storage", onChange);
     window.removeEventListener(SIDEBAR_COLLAPSED_EVENT, onChange);
+    window.removeEventListener("resize", onChange);
   };
 }
 
-// Solo si el navegador bloquea el almacenamiento: el estado vive en memoria durante la sesión.
-let memoryCollapsed = false;
+// Solo si el navegador bloquea el almacenamiento: el estado vive en memoria durante la sesión (null = sin elección: decide el ancho).
+let memoryCollapsed: boolean | null = null;
 
 function readCollapsed(): boolean {
   try {
-    return parseCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY));
+    return resolveCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY), window.innerWidth);
   } catch {
-    return memoryCollapsed;
+    return memoryCollapsed ?? resolveCollapsed(null, window.innerWidth);
   }
 }
 
@@ -92,14 +94,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
               onClick={() => setDrawerOpen(false)}
             />
 
-            <aside className="absolute inset-y-0 left-0 w-64 max-w-[85vw] shadow-xl">
+            <aside className="absolute inset-y-0 left-0 w-70 max-w-[85vw] shadow-ai-2">
               <Sidebar onNavigate={() => setDrawerOpen(false)} />
 
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Cerrar menú"
-                className="absolute right-3 top-4 rounded-lg p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
+                className="absolute right-3 top-4 rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>

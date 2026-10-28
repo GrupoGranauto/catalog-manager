@@ -152,11 +152,11 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             <h3 id="edit-catalogs" className="text-sm font-semibold text-ink">Catálogos</h3>
 
             {!scoped ? (
-              <p className="mt-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">Todos los catálogos de la organización</p>
+              <p className="mt-2 rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">Todos los catálogos de la organización</p>
             ) : (
               <div className="mt-2 space-y-3">
                 {assignment.catalog_count === 0 ? (
-                  <p role="status" className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
+                  <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
                     {MSG_NO_CATALOGS}. Sin al menos un catálogo no tiene acceso efectivo.
                   </p>
                 ) : (
@@ -201,7 +201,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             )}
           </section>
 
-          {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+          {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
           <div className="flex flex-wrap justify-between gap-3 border-t border-line pt-4">
             <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>

@@ -63,7 +63,7 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
           />
         </FormField>
 
-        {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={close} className={btnSecondary}>

@@ -60,7 +60,7 @@ export default function OrganizationsGrid({
             <Card
               key={organization.organizacion_id}
               padded={false}
-              className="flex flex-col transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md"
+              className="flex flex-col transition hover:border-primary-soft-border hover:shadow-ai-1"
             >
               <Link
                 href={`/organizations/${organization.organizacion_id}`}

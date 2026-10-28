@@ -198,7 +198,7 @@ function AccessList() {
         </button>
       </div>
 
-      {notice && <p role="status" className="rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
+      {notice && <p role="status" className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
 
       <Card padded={false}>
         {loaded?.error ? (

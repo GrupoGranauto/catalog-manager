@@ -44,7 +44,7 @@ export default function UserBadge() {
         aria-expanded={open}
         className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 text-sm hover:bg-hover"
       >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-on-primary">
           {initial}
         </span>
 
@@ -64,7 +64,7 @@ export default function UserBadge() {
 
           <div
             role="menu"
-            className="absolute right-0 z-50 mt-2 w-60 rounded-xl border border-line bg-surface p-1.5 shadow-lg"
+            className="absolute right-0 z-50 mt-2 w-60 rounded-lg border border-line bg-surface p-1.5 shadow-ai-2"
           >
             <p className="truncate px-3 py-2 text-xs text-muted">{email}</p>
 
@@ -72,7 +72,7 @@ export default function UserBadge() {
               type="button"
               role="menuitem"
               onClick={() => signOut(auth)}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-ink hover:bg-hover"
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-ink hover:bg-hover"
             >
               <LogOut className="h-4 w-4 text-muted" aria-hidden="true" />
               Cerrar sesión

@@ -161,7 +161,7 @@ export default function ExportButton({
       {open && (
         <div
           style={{ left: layout.left, width: layout.width }}
-          className="absolute z-40 mt-2 max-h-[80vh] overflow-y-auto rounded-xl border border-line bg-surface p-4 text-left shadow-lg"
+          className="absolute z-40 mt-2 max-h-[80vh] overflow-y-auto rounded-lg border border-line bg-surface p-4 text-left shadow-ai-2"
         >
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-ink">
@@ -213,7 +213,7 @@ export default function ExportButton({
                 vuelve aquí: se exporta lo que ves en pantalla.
               </p>
             ) : (
-              <div className="mt-2 space-y-1 rounded-lg bg-primary-soft px-3 py-2 text-xs text-ink">
+              <div className="mt-2 space-y-1 rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-xs text-ink">
                 <p className="text-muted">
                   Se exportan todos los registros que cumplen la búsqueda y los
                   filtros (no solo la página visible):
@@ -280,7 +280,7 @@ export default function ExportButton({
           )}
 
           {error && (
-            <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+            <p className="mt-3 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger">
               {error}
             </p>
           )}

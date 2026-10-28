@@ -30,9 +30,9 @@ export default function Stepper({
               <span
                 className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
                   done
-                    ? "bg-primary text-white"
+                    ? "bg-primary text-on-primary"
                     : active
-                      ? "bg-primary text-white ring-4 ring-primary/15"
+                      ? "bg-primary text-on-primary ring-4 ring-primary/15"
                       : "bg-hover text-muted"
                 }`}
               >

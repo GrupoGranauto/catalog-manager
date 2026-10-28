@@ -99,30 +99,30 @@ export default function Modal({ open, title, description, onClose, children, siz
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-xl ${
-          size === "lg" ? "max-w-2xl" : "max-w-xl"
+        className={`relative max-h-[calc(100vh-4rem)] w-full overflow-y-auto rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2 ${
+          size === "lg" ? "max-w-200" : "max-w-140"
         }`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
+            <h2 id={titleId} className="text-xl font-semibold text-ink">
               {title}
             </h2>
 
-            {description && <div className="mt-1 text-sm text-muted">{description}</div>}
+            {description && <div className="mt-1 text-sm text-secondary">{description}</div>}
           </div>
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="rounded-lg p-1.5 text-muted transition hover:bg-primary-soft hover:text-primary"
+            className="rounded-md p-1.5 text-muted transition-colors duration-100 hover:bg-hover hover:text-ink"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="mt-5">{children}</div>
+        <div className="mt-4">{children}</div>
       </div>
     </div>,
     document.body

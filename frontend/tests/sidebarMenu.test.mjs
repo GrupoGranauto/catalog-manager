@@ -10,6 +10,7 @@ import {
   catalogHref,
   initialsOf,
   parseCollapsed,
+  resolveCollapsed,
   serializeCollapsed,
   shouldAutoExpandCatalogs,
   toSidebarCatalogs,
@@ -32,8 +33,24 @@ test("la preferencia de colapso es solo un valor de localStorage ('1' contraido,
   assert.equal(parseCollapsed(serializeCollapsed(false)), false);
 });
 
-test("anchos: expandido 256 px y contraido 68 px, con transicion de ancho solo tras pulsar el control", () => {
-  assert.equal(SIDEBAR_EXPANDED_WIDTH, "w-64");
+test("AI DS: sin preferencia guardada, de 1024 a 1279 px el menu arranca colapsado y desde 1280 expandido; una preferencia guardada manda siempre", () => {
+  assert.equal(resolveCollapsed(null, 1279), true);
+  assert.equal(resolveCollapsed(null, 1024), true);
+  assert.equal(resolveCollapsed(undefined, 1100), true);
+  assert.equal(resolveCollapsed(null, 1280), false);
+  assert.equal(resolveCollapsed(null, 1440), false);
+
+  assert.equal(resolveCollapsed("0", 1100), false);                                                    // eligio expandido
+  assert.equal(resolveCollapsed("1", 1920), true);                                                     // eligio colapsado
+  assert.equal(resolveCollapsed("basura", 1500), false);                                               // valor desconocido: decide el ancho
+
+  const shell = source("components/shell/AppShell.tsx");
+
+  assert.match(shell, /window\.addEventListener\("resize", onChange\)/);
+  assert.match(shell, /resolveCollapsed\(window\.localStorage\.getItem\(SIDEBAR_COLLAPSED_KEY\), window\.innerWidth\)/);
+});
+test("anchos: expandido 240 px y contraido 68 px, con transicion de ancho solo tras pulsar el control", () => {
+  assert.equal(SIDEBAR_EXPANDED_WIDTH, "w-60");                                                        // 240 px (AI DS)
   assert.equal(SIDEBAR_COLLAPSED_WIDTH, "w-[68px]");
 
   const shell = source("components/shell/AppShell.tsx");
@@ -62,7 +79,7 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
 test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo horizontal), iconos con tooltip y etiqueta accesible, sin textos", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(sidebar, /<ThemedBrandMark className="w-9" \/>/);
+  assert.match(sidebar, /<ThemedBrandMark className="w-9" onDark \/>/);                                // el menu es negro en ambos temas: isotipo blanco
   assert.doesNotMatch(sidebar, /OrgAvatar|avatarOrganization/);                                         // sin avatar de iniciales en la marca
   assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"/);
   assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
@@ -92,7 +109,7 @@ test("el isotipo contraido usa los archivos oficiales claro/oscuro sin filtros, 
   assert.doesNotMatch(collapsedBranch, /title=|CM\b|Catalog Manager<\//);                              // sin tooltip ni texto visible
   assert.match(collapsedBranch, /aria-label="Catalog Manager, ir al inicio"/);                         // el enlace conserva su nombre accesible
   assert.match(sidebar, /<BrandLogo organizationId=\{orgId\} organizationName=\{organizationName\} \/>/);   // expandido intacto
-  assert.match(sidebar, /text-sidebar-muted">\s*Catalog Manager\s*<\/span>/);
+  assert.match(sidebar, /text-sidebar-title">\s*Catalog Manager\s*<\/span>/);
 });
 
 test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar; el boton de contraer sale del flujo para no desplazarlos", () => {

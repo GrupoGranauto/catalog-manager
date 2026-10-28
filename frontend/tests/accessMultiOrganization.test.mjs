@@ -241,7 +241,7 @@ test("el modal crece moderadamente, el cuerpo hace scroll y los botones quedan f
   const modal = source("components/ui/Modal.tsx");
   const grant = source("components/access/GrantAccessDialog.tsx");
 
-  assert.match(modal, /size === "lg" \? "max-w-2xl" : "max-w-xl"/);
+  assert.match(modal, /size === "lg" \? "max-w-200" : "max-w-140"/);
   assert.match(grant, /size="lg"/);
 
   const scrollArea = grant.slice(grant.indexOf("max-h-[55vh]"), grant.indexOf("Cancelar"));

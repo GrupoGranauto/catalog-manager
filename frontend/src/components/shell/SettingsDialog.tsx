@@ -37,13 +37,13 @@ export default function SettingsDialog({ open, onClose }: { open: boolean; onClo
                 aria-checked={selected}
                 data-autofocus={selected ? "" : undefined}
                 onClick={() => setTheme(option)}
-                className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition ${
+                className={`flex items-center justify-center gap-2 min-h-10 rounded-md border px-3 text-sm font-medium transition-colors duration-100 ${
                   selected
                     ? "border-primary bg-primary-soft text-primary"
-                    : "border-line bg-surface text-ink hover:bg-hover"
+                    : "border-line-strong bg-surface text-ink hover:bg-hover"
                 }`}
               >
-                <Icon className="h-4 w-4" aria-hidden="true" />
+                <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                 {label}
               </button>
             );

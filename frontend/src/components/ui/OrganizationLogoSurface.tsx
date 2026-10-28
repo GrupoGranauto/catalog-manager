@@ -10,8 +10,8 @@ export type LogoSurfaceVariant = "sidebar" | "header" | "identity" | "preview";
 const VARIANTS: Record<LogoSurfaceVariant, string> = {
   // Compacto: se ajusta al logo (no ocupa todo el ancho del menú) y no añade relleno.
   sidebar: "h-12 w-fit max-w-[10.5rem]",
-  header: "h-16 w-28 shrink-0 rounded-xl p-2 sm:w-32",
-  identity: "h-32 w-full rounded-xl p-6",
+  header: "h-16 w-28 shrink-0 rounded-lg p-2 sm:w-32",
+  identity: "h-32 w-full rounded-lg p-6",
   preview: "h-20 w-48 rounded-lg p-2",
 };
 

@@ -128,7 +128,7 @@ export default function VendorStatusToggle({
             updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })
           }
           disabled={saving}
-          className="rounded-lg bg-danger px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-8 rounded-md bg-danger-solid px-3 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {saving ? "Guardando..." : "Confirmar"}
         </button>
@@ -137,7 +137,7 @@ export default function VendorStatusToggle({
           type="button"
           onClick={() => setShowForm(false)}
           disabled={saving}
-          className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           Cancelar
         </button>

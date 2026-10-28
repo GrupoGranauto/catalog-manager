@@ -16,13 +16,13 @@ export default function StatCard({
   tone?: keyof typeof TONES;
 }) {
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted">
+    <div className="rounded-lg border border-line bg-surface p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-secondary">
         {label}
       </p>
 
       <p
-        className={`mt-2 inline-block rounded-lg px-2.5 py-0.5 text-2xl font-bold ${TONES[tone]}`}
+        className={`mt-2 inline-block rounded-md px-2.5 py-0.5 text-2xl font-semibold tabular-nums ${TONES[tone]}`}
       >
         {value.toLocaleString("es-MX")}
       </p>

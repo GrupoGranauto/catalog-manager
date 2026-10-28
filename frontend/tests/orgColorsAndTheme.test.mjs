@@ -101,22 +101,29 @@ test("la edicion de los colores sigue siendo solo de quien edita la informacion 
 
 // --- sidebar claro, boton y pie ----------------------------------------------------------------------------------------------------------
 
-test("sidebar claro por defecto con tokens (no hex repetidos en componentes)", () => {
+test("AI DS: sidebar negro (ai-bg-sidebar) en ambos temas, con tokens (no hex repetidos en componentes) e indicador Citron", () => {
   const css = source("app/globals.css");
   const sidebar = source("components/shell/Sidebar.tsx");
+  const catalogs = source("components/shell/SidebarCatalogsMenu.tsx");
 
-  assert.match(css, /--ai-sidebar: #ffffff;/);
-  assert.match(css, /--ai-sidebar-active: #eeedf7;/);                                                  // activo: primary-soft
+  assert.match(css, /--ai-sidebar: #1c1c19;/);                                                         // Eerie Black, tambien en el tema claro
+  assert.match(css, /--ai-sidebar-active: #34304f;/);
+  assert.match(css, /--ai-sidebar-hover: #2a2a26;/);
   assert.match(sidebar, /bg-sidebar text-sidebar-fg/);
   assert.doesNotMatch(sidebar, /bg-brand-gradient|text-white|bg-white|#[0-9a-fA-F]{3,6}\b/);
-  assert.doesNotMatch(source("components/shell/SidebarCatalogsMenu.tsx"), /text-white|bg-white|bg-accent/);
+  assert.doesNotMatch(catalogs, /text-white|bg-white|#[0-9a-fA-F]{3,6}\b/);
+
+  // El item activo lleva la barra Citron de 3 px (nunca otro color) en la navegacion y en el submenu de catalogos.
+  assert.match(sidebar, /before:w-\[3px\] before:rounded-full before:bg-accent/);
+  assert.match(catalogs, /before:w-\[3px\] before:rounded-full before:bg-accent/);
+  assert.doesNotMatch(sidebar + catalogs, /before:bg-primary/);
 });
 
 test("boton de contraer: expandido sobre el borde exterior, contraido dentro, y SIEMPRE el mismo elemento", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
   assert.match(sidebar, /collapsed \? "left-1\/2 top-\[76px\] -translate-x-1\/2" : "-right-\[18px\] top-6"/);
-  assert.match(sidebar, /absolute z-10 flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-primary shadow-sm/);
+  assert.match(sidebar, /absolute z-10 flex h-9 w-9 items-center justify-center rounded-md border border-line bg-surface text-primary shadow-ai-1/);
   assert.equal((sidebar.match(/<ToggleButton\b/g) ?? []).length, 1);                                  // una sola instancia: el foco se conserva
   assert.match(sidebar, /"Expandir menú" : "Contraer menú"/);
   assert.match(sidebar, /aria-expanded=\{!collapsed\}/);
@@ -246,7 +253,7 @@ test("el tema oscuro redefine tokens (no un dark: caotico) y no deja colores fij
   assert.match(css, /:root\[data-theme="dark"\] \{/);
   assert.match(css, /@custom-variant dark/);
 
-  for (const token of ["--ai-background", "--ai-white", "--ai-black", "--ai-line", "--ai-primary-soft", "--ai-sidebar", "--ai-sidebar-fg", "--ai-overlay", "--ai-hover"]) {
+  for (const token of ["--ai-background", "--ai-white", "--ai-black", "--ai-line", "--ai-primary-soft", "--ai-sidebar", "--ai-sidebar-hover", "--ai-overlay", "--ai-hover"]) {
     assert.ok(css.split(':root[data-theme="dark"]')[1].includes(`${token}:`), `dark ${token}`);
   }
 

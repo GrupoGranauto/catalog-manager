@@ -61,7 +61,7 @@ function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: (
       title={label}
       aria-expanded={!collapsed}
       aria-controls="app-sidebar"
-      className={`absolute z-10 flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-primary shadow-sm transition-colors hover:bg-primary-soft ${
+      className={`absolute z-10 flex h-9 w-9 items-center justify-center rounded-md border border-line bg-surface text-primary shadow-ai-1 transition-colors duration-100 hover:bg-primary-soft ${
         collapsed ? "left-1/2 top-[76px] -translate-x-1/2" : "-right-[18px] top-6"
       }`}
     >
@@ -91,11 +91,11 @@ function FooterButton({
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
       aria-haspopup={haspopup ? "dialog" : undefined}
-      className={`flex w-full items-center rounded-lg py-2 text-sm font-medium text-sidebar-muted transition hover:bg-sidebar-hover hover:text-sidebar-fg ${
+      className={`flex w-full items-center rounded-md py-2.5 text-sm font-medium text-sidebar-muted transition-colors duration-100 hover:bg-sidebar-hover hover:text-sidebar-fg ${
         collapsed ? "justify-center" : "gap-3 px-3"
       }`}
     >
-      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
       {!collapsed && <span className="truncate">{label}</span>}
     </button>
   );
@@ -263,7 +263,7 @@ export default function Sidebar({
 
   return (
     <div className="relative h-full">
-      <div className="flex h-full flex-col overflow-hidden border-r border-sidebar-line bg-sidebar text-sidebar-fg">
+      <div data-sidebar-surface className="flex h-full flex-col overflow-hidden border-r border-sidebar-line bg-sidebar text-sidebar-fg">
         {/* Tres zonas: marca (fija), navegación (con scroll) y pie (fijo). */}
         <div
           className={`flex shrink-0 pt-5 ${
@@ -271,8 +271,8 @@ export default function Sidebar({
           }`}
         >
           {collapsed ? (
-            <Link key="mark" href="/" onClick={onNavigate} aria-label="Catalog Manager, ir al inicio" className="flex rounded-lg">
-              <ThemedBrandMark className="w-9" />
+            <Link key="mark" href="/" onClick={onNavigate} aria-label="Catalog Manager, ir al inicio" className="flex rounded-md">
+              <ThemedBrandMark className="w-9" onDark />
             </Link>
           ) : (
             <Link
@@ -284,7 +284,7 @@ export default function Sidebar({
             >
               <BrandLogo organizationId={orgId} organizationName={organizationName} />
 
-              <span className="mt-3 block pl-[0.25em] text-center text-[11px] font-semibold uppercase tracking-[0.25em] text-sidebar-muted">
+              <span className="mt-3 block pl-[0.25em] text-center text-xs font-semibold uppercase tracking-[0.25em] text-sidebar-title">
                 Catalog Manager
               </span>
             </Link>
@@ -302,7 +302,7 @@ export default function Sidebar({
                 <div className="mx-2 mb-2 border-t border-sidebar-line" aria-hidden="true" />
               ) : (
                 <p
-                  className="mb-2 truncate px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted"
+                  className="mb-2 truncate px-3 text-xs font-semibold uppercase tracking-wider text-sidebar-title"
                   title={section.title}
                 >
                   {section.title}
@@ -337,15 +337,15 @@ export default function Sidebar({
                       aria-current={item.active ? "page" : undefined}
                       aria-label={collapsed ? item.label : undefined}
                       title={collapsed ? item.label : undefined}
-                      className={`relative flex items-center rounded-lg py-2 text-sm font-medium transition ${
+                      className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
                         collapsed ? "justify-center" : "gap-3 px-3"
                       } ${
                         item.active
-                          ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
+                          ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
                           : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
                       }`}
                     >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                     </Link>
                   </li>

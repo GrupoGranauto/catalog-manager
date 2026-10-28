@@ -50,13 +50,13 @@ export default function SidebarCatalogsMenu({
         aria-label="Catálogos"
         title="Catálogos"
         aria-current={active ? "page" : undefined}
-        className={`relative flex items-center justify-center rounded-lg py-2 transition ${
+        className={`relative flex items-center justify-center rounded-md py-2.5 transition-colors duration-100 ${
           active
-            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
+            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
             : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
         }`}
       >
-        <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <Library className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
       </Link>
     );
   }
@@ -64,9 +64,9 @@ export default function SidebarCatalogsMenu({
   return (
     <div>
       <div
-        className={`relative flex items-center rounded-lg transition ${
+        className={`relative flex items-center rounded-md transition-colors duration-100 ${
           active
-            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-primary"
+            ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
             : sectionActive
               ? "text-sidebar-fg hover:bg-sidebar-hover"
               : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
@@ -76,9 +76,9 @@ export default function SidebarCatalogsMenu({
           href={href}
           onClick={onNavigate}
           aria-current={active ? "page" : undefined}
-          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-sm font-medium"
+          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-sm font-medium"
         >
-          <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Library className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">Catálogos</span>
         </Link>
 

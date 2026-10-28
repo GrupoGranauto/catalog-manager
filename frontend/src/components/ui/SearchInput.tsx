@@ -18,7 +18,7 @@ export default function SearchInput({
 
       <input
         type="text"
-        className={`w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 ${inputClassName}`}
+        className={`min-h-10 w-full rounded-md border border-line-strong bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted outline-none transition-colors duration-100 hover:border-muted focus:border-primary focus:ring-1 focus:ring-primary ${inputClassName}`}
         {...rest}
       />
     </div>

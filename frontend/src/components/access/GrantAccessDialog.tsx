@@ -176,13 +176,13 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
                 )}
               </FormField>
             ) : (
-              <p className="rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">Todos los catálogos de cada organización seleccionada</p>
+              <p className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">Todos los catálogos de cada organización seleccionada</p>
             )}
 
             {plan.problem && !noOrganization && <p className="text-xs text-muted">{plan.problem}</p>}
 
             {outcome && (
-              <div role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+              <div role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
                 <p className="font-medium">{outcome.message}</p>
 
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">

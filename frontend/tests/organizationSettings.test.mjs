@@ -56,7 +56,7 @@ test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, s
 test("la informacion administrativa conserva su guarda de capacidad y la presencia del campo", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section className="rounded-xl border border-line bg-table-head">/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section className="rounded-lg border border-line bg-table-head">/);
 
   for (const field of ["proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base"]) {
     assert.match(page, new RegExp(`organization\\.${field} !== undefined && \\(`));

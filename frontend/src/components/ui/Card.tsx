@@ -12,8 +12,8 @@ export default function Card({
 }: CardProps) {
   return (
     <div
-      className={`rounded-xl border border-line bg-surface shadow-sm ${
-        padded ? "p-5" : ""
+      className={`rounded-lg border border-line bg-surface ${
+        padded ? "p-6" : ""
       } ${className}`}
       {...rest}
     >

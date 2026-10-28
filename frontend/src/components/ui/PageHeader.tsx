@@ -20,12 +20,12 @@ export default function PageHeader({
         {leading}
 
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-ink">
+          <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-ai-h1">
             {title}
           </h1>
 
           {description && (
-            <p className="mt-1 text-sm text-muted">{description}</p>
+            <p className="mt-1 text-base text-secondary">{description}</p>
           )}
         </div>
       </div>

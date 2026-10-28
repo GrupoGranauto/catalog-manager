@@ -29,5 +29,6 @@ export default function BrandLogo({
     );
   }
 
-  return <ThemedWordmark className="w-40" />;
+  // El menú lateral es negro en ambos temas: siempre la versión blanca del logotipo.
+  return <ThemedWordmark className="w-40" onDark />;
 }

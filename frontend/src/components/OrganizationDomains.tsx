@@ -244,7 +244,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
             </form>
           )}
 
-          {error && <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+          {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         </div>
       )}
 

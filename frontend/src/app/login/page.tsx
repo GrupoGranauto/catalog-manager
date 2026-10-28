@@ -164,7 +164,7 @@ export default function LoginPage() {
             type="button"
             onClick={handleLogin}
             disabled={signingIn || checking}
-            className="mt-8 flex w-full items-center justify-center gap-3 rounded-xl border border-line bg-surface px-5 py-3 text-sm font-semibold text-ink shadow-sm transition hover:border-primary/40 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-8 flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             <GoogleMark />
             {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
@@ -173,14 +173,14 @@ export default function LoginPage() {
           {denied && !error && (
             <p
               role="alert"
-              className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger"
+              className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger"
             >
               {ACCESS_DENIED_MESSAGE}
             </p>
           )}
 
           {error && (
-            <p className="mt-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+            <p className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
               {error}
             </p>
           )}

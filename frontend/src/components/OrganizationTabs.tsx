@@ -29,7 +29,7 @@ export default function OrganizationTabs({ catalogs, general }: { catalogs: Reac
 
   return (
     <div className="space-y-6">
-      <div role="tablist" aria-label="Secciones de la organización" className="-mx-4 flex gap-6 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0">
+      <div role="tablist" aria-label="Secciones de la organización" className="-mx-4 flex gap-6 overflow-x-auto overflow-y-hidden border-b border-line px-4 sm:mx-0 sm:px-0">
         {TABS.map((tab, index) => {
           const selected = active === tab.id;
 
@@ -44,7 +44,7 @@ export default function OrganizationTabs({ catalogs, general }: { catalogs: Reac
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(tab.id)}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`-mb-px whitespace-nowrap border-b-2 px-0.5 py-3 text-[15px] font-medium transition-colors duration-150 ${
+              className={`-mb-px whitespace-nowrap border-b-2 px-0.5 py-3 text-sm font-medium transition-colors duration-100 ${
                 selected ? "border-primary text-primary" : "border-transparent text-muted hover:text-ink"
               }`}
             >

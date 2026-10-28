@@ -247,7 +247,8 @@ export default function RecordsTable({
   const pageRecords = view.records;
 
   const firstShown = view.total === 0 ? 0 : start + 1;
-  const lastShown = start + pageRecords.length;
+  // Nunca por encima del total: mientras llega la página nueva siguen las filas anteriores y el rango se leería «51–100 de 60».
+  const lastShown = Math.min(start + pageRecords.length, view.total);
 
   function goToPage(page: number) {
     setPageState({ page, key: viewKey });
@@ -343,12 +344,12 @@ export default function RecordsTable({
 
               return (
                 <tr key={registroId || index} className={trClass}>
-                  {fields.map((field) => {
+                  {fields.map((field, fieldIndex) => {
                     const value = record[field.nombre_campo];
                     const fieldType = field.tipo.toUpperCase();
 
                     return (
-                      <td key={field.campo_id} className={tdClass}>
+                      <td key={field.campo_id} className={fieldIndex === 0 ? `${tdClass} font-medium` : tdClass}>
                         {fieldType === "IMAGEN" ? (
                           <ImageStatus
                             catalogId={catalogId}

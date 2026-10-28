@@ -76,7 +76,7 @@ export default function ColumnHeaderFilter({
         aria-label={`Filtrar ${column.etiqueta}`}
         className={`ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded align-middle transition ${
           active
-            ? "bg-primary text-white"
+            ? "bg-primary text-on-primary"
             : "text-muted/60 hover:bg-primary/10 hover:text-primary"
         }`}
       >
@@ -365,7 +365,7 @@ function FilterPopover({
           width: POPOVER_WIDTH,
           maxHeight: `calc(100vh - ${position.top}px - 8px)`,
         }}
-        className="fixed z-50 overflow-y-auto rounded-xl border border-line bg-surface p-3 text-left text-ink shadow-lg"
+        className="fixed z-50 overflow-y-auto rounded-lg border border-line bg-surface p-3 text-left text-ink shadow-ai-2"
       >
         <p className="text-xs font-semibold text-ink">{column.etiqueta}</p>
 
@@ -524,7 +524,7 @@ function FilterPopover({
               type="button"
               onClick={handleApply}
               disabled={!canApply}
-              className="rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               Aplicar
             </button>

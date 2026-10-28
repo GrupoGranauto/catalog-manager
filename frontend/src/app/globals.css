@@ -1,72 +1,108 @@
 @import "tailwindcss";
 
-/* Identidad Auto Insights. Los HEX viven solo aquí; el resto de la app usa
-   los colores semánticos (bg-primary, text-muted, border-line, ...).
+/* Identidad Auto Insights (AI DS v1.0). Los HEX viven solo aquí; el resto de la app usa
+   los colores semánticos (bg-primary, text-muted, border-line, ...). Los valores salen
+   de tokens.json del sistema de diseño: no se inventan colores en los componentes.
 
    Tema: claro por defecto. El oscuro se activa con data-theme="dark" en <html> (preferencia del navegador, ver src/lib/theme.ts) y SOLO redefine estas
    variables: los componentes no usan `dark:` salvo para alternar imágenes. */
 :root {
   --ai-primary: #493f91; /* Marian Blue */
-  --ai-primary-dark: #51368d; /* Tekhelet */
-  --ai-black: #1c1c19; /* Eerie Black */
-  --ai-white: #ffffff;
-  --ai-gray: #6f6f6a; /* Dim Gray */
-  --ai-accent: #bfc761; /* Citron */
+  --ai-primary-dark: #3f3680; /* hover del primario (ai-primary-hover) */
+  --ai-primary-active: #352d6c;
+  --ai-on-primary: #ffffff;
+  --ai-black: #1c1c19; /* Eerie Black: texto principal */
+  --ai-white: #ffffff; /* superficies (bg-surface) */
+  --ai-gray: #6f6f6a; /* Dim Gray: texto auxiliar */
+  --ai-text-secondary: #52524e;
+  --ai-accent: #bfc761; /* Citron: acento puntual */
+  --ai-accent-soft: #f8f9ea;
 
-  --ai-background: #f5f5f9;
-  --ai-line: #e6e5ee;
-  --ai-primary-soft: #eeedf7;
-  --ai-table-head: #f7f6fb;
-  --ai-hover: #f3f4f6;
-  --ai-overlay: rgb(28 28 25 / 0.5);
+  --ai-background: #f5f5f2;
+  --ai-surface-alt: #fafaf8;
+  --ai-line: #e2e2dd;
+  --ai-line-strong: #cacac4;
+  --ai-primary-soft: #f4f2fa;
+  --ai-primary-soft-border: #cfc9ea;
+  --ai-table-head: #fafaf8;
+  --ai-hover: #edede9;
+  --ai-overlay: rgb(28 28 25 / 0.56);
 
-  --ai-success: #2f7d4f;
-  --ai-success-soft: #e6f4ea;
-  --ai-warning: #9a5000;
-  --ai-warning-soft: #fdf0e0;
-  --ai-danger: #b3362b;
-  --ai-danger-soft: #fbeae8;
+  --ai-success: #1e7044;
+  --ai-success-soft: #e8f4ec;
+  --ai-success-border: #b6dcc3;
+  --ai-warning: #8a5300;
+  --ai-warning-soft: #fdf3e1;
+  --ai-warning-border: #f0d29a;
+  --ai-danger: #b42318;
+  --ai-danger-soft: #fdecea;
+  --ai-danger-border: #f4bdb7;
+  --ai-danger-solid: #b42318;
+  --ai-danger-solid-hover: #97180f;
+  --ai-info: #1d5fa8;
+  --ai-info-soft: #e9f1fb;
+  --ai-info-border: #b9d3f0;
 
-  /* Menú lateral (claro por defecto). */
-  --ai-sidebar: #ffffff;
-  --ai-sidebar-fg: #1c1c19;
-  --ai-sidebar-muted: #6f6f6a;
-  --ai-sidebar-line: #e6e5ee;
-  --ai-sidebar-hover: #f5f4fa;
-  --ai-sidebar-active: #eeedf7;
-  --ai-sidebar-active-fg: #493f91;
+  /* Sombras: solo flotantes (ai-elevation-1/2). */
+  --ai-elevation-1: 0 1px 2px rgb(28 28 25 / 0.06), 0 1px 3px rgb(28 28 25 / 0.04);
+  --ai-elevation-2: 0 8px 24px rgb(28 28 25 / 0.12), 0 2px 6px rgb(28 28 25 / 0.06);
+
+  /* Menú lateral: negro en TODOS los productos (ai-bg-sidebar), también en el tema claro. */
+  --ai-sidebar: #1c1c19;
+  --ai-sidebar-fg: #ffffff; /* texto del ítem activo */
+  --ai-sidebar-muted: #cacac4; /* texto de ítems */
+  --ai-sidebar-title: #a3a39d; /* títulos de grupo */
+  --ai-sidebar-line: #33332f;
+  --ai-sidebar-hover: #2a2a26;
+  --ai-sidebar-active: #34304f;
+  --ai-sidebar-active-fg: #ffffff;
 
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --ai-primary: #7468d4;
-  --ai-primary-dark: #8a80e0;
-  --ai-black: #ececf1; /* texto principal */
-  --ai-white: #1b1b24; /* superficies (bg-surface) */
-  --ai-gray: #a3a3b2;
+  --ai-primary: #ada4d8;
+  --ai-primary-dark: #bdb5e0;
+  --ai-primary-active: #cfc9ea;
+  --ai-on-primary: #1c1c19;
+  --ai-black: #f2f2ee; /* texto principal */
+  --ai-white: #1c1c19; /* superficies (bg-surface) */
+  --ai-gray: #a3a39d;
+  --ai-text-secondary: #cacac4;
+  --ai-accent-soft: #2c2e17;
 
-  --ai-background: #121218;
-  --ai-line: #2d2d3a;
-  --ai-primary-soft: #272440;
-  --ai-table-head: #20202b;
-  --ai-hover: #2a2a37;
-  --ai-overlay: rgb(0 0 0 / 0.65);
+  --ai-background: #121210;
+  --ai-surface-alt: #22221f;
+  --ai-line: #33332f;
+  --ai-line-strong: #4a4a45;
+  --ai-primary-soft: #26223f;
+  --ai-primary-soft-border: #3f3870;
+  --ai-table-head: #22221f;
+  --ai-hover: #2a2a27;
+  --ai-overlay: rgb(0 0 0 / 0.64);
 
-  --ai-success: #5fc58a;
-  --ai-success-soft: #17301f;
-  --ai-warning: #e3a45f;
-  --ai-warning-soft: #3a2812;
-  --ai-danger: #f08a80;
-  --ai-danger-soft: #3d1c1a;
+  --ai-success: #6ccb94;
+  --ai-success-soft: #14281c;
+  --ai-success-border: #245236;
+  --ai-warning: #f0b95a;
+  --ai-warning-soft: #2e2310;
+  --ai-warning-border: #5a4317;
+  --ai-danger: #f28b82;
+  --ai-danger-soft: #33150f;
+  --ai-danger-border: #6a2a22;
+  --ai-danger-solid: #c93a30;
+  --ai-danger-solid-hover: #b8372d;
+  --ai-info: #7db3f0;
+  --ai-info-soft: #12223a;
+  --ai-info-border: #25446e;
 
-  --ai-sidebar: #16161d;
-  --ai-sidebar-fg: #ececf1;
-  --ai-sidebar-muted: #a3a3b2;
-  --ai-sidebar-line: #2d2d3a;
-  --ai-sidebar-hover: #222230;
-  --ai-sidebar-active: #272440;
-  --ai-sidebar-active-fg: #a9a1f0;
+  --ai-elevation-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --ai-elevation-2: 0 8px 24px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+
+  --ai-sidebar: #0b0b0a;
+  --ai-sidebar-hover: #1b1b19;
+  --ai-sidebar-active: #2a2547;
+  --ai-sidebar-line: #262623;
 
   color-scheme: dark;
 }
@@ -76,30 +112,57 @@
 
   --color-primary: var(--ai-primary);
   --color-primary-hover: var(--ai-primary-dark);
+  --color-primary-active: var(--ai-primary-active);
+  --color-on-primary: var(--ai-on-primary);
   --color-primary-soft: var(--ai-primary-soft);
+  --color-primary-soft-border: var(--ai-primary-soft-border);
   --color-table-head: var(--ai-table-head);
   --color-hover: var(--ai-hover);
   --color-overlay: var(--ai-overlay);
   --color-ink: var(--ai-black);
+  --color-secondary: var(--ai-text-secondary);
   --color-muted: var(--ai-gray);
   --color-accent: var(--ai-accent);
+  --color-accent-soft: var(--ai-accent-soft);
   --color-background: var(--ai-background);
   --color-surface: var(--ai-white);
+  --color-surface-alt: var(--ai-surface-alt);
   --color-line: var(--ai-line);
+  --color-line-strong: var(--ai-line-strong);
   --color-success: var(--ai-success);
   --color-success-soft: var(--ai-success-soft);
+  --color-success-border: var(--ai-success-border);
   --color-warning: var(--ai-warning);
   --color-warning-soft: var(--ai-warning-soft);
+  --color-warning-border: var(--ai-warning-border);
   --color-danger: var(--ai-danger);
   --color-danger-soft: var(--ai-danger-soft);
+  --color-danger-border: var(--ai-danger-border);
+  --color-danger-solid: var(--ai-danger-solid);
+  --color-danger-solid-hover: var(--ai-danger-solid-hover);
+  --color-info: var(--ai-info);
+  --color-info-soft: var(--ai-info-soft);
+  --color-info-border: var(--ai-info-border);
 
   --color-sidebar: var(--ai-sidebar);
   --color-sidebar-fg: var(--ai-sidebar-fg);
   --color-sidebar-muted: var(--ai-sidebar-muted);
+  --color-sidebar-title: var(--ai-sidebar-title);
   --color-sidebar-line: var(--ai-sidebar-line);
   --color-sidebar-hover: var(--ai-sidebar-hover);
   --color-sidebar-active: var(--ai-sidebar-active);
   --color-sidebar-active-fg: var(--ai-sidebar-active-fg);
+
+  /* Radios del sistema: 6 controles (rounded-md), 8 cards (rounded-lg), 10 modales (rounded-ai-lg), 999 badges. */
+  --radius-ai-lg: 10px;
+
+  /* Sombras del sistema: solo flotantes. */
+  --shadow-ai-1: var(--ai-elevation-1);
+  --shadow-ai-2: var(--ai-elevation-2);
+
+  /* Escala tipográfica del sistema que Tailwind no trae: título de página (28/36) y KPI. */
+  --text-ai-h1: 1.75rem;
+  --text-ai-h1--line-height: 2.25rem;
 }
 
 /* Variante `dark:` ligada al atributo del tema (solo para alternar imágenes como el logotipo). */
@@ -115,12 +178,17 @@
   );
 }
 
-/* Foco visible y coherente. En "base" para que las utilidades (p. ej. los
-   inputs con outline-none + ring) puedan sobrescribirlo. */
+/* Foco visible y coherente (ai-focus-ring: 2 px, offset 2 px). En "base" para que las
+   utilidades (p. ej. los inputs con outline-none + ring) puedan sobrescribirlo. */
 @layer base {
   :focus-visible {
     outline: 2px solid var(--ai-primary);
     outline-offset: 2px;
+  }
+
+  /* El menú lateral es negro en ambos temas: el anillo de foco claro (Marian Blue no alcanza contraste sobre negro). */
+  [data-sidebar-surface] :focus-visible {
+    outline-color: var(--ai-sidebar-fg);
   }
 }
 
@@ -128,4 +196,14 @@ body {
   background: var(--ai-background);
   color: var(--ai-black);
   font-family: var(--font-maven), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Con prefers-reduced-motion los estados cambian de inmediato. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
