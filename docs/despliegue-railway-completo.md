@@ -79,12 +79,12 @@ Nada de BigQuery, FTP ni llaves en el frontend. **No hardcodear URLs calculadas:
 
 ## Backend
 
-`backend/railway.json`: `builder: DOCKERFILE`, `healthcheckPath: /health`, un réplica, reinicio `ON_FAILURE` (Railway declara *Config as Code* obsoleto y deja de leer estos archivos el **2026-12-01**: ver `docs/runbook-despliegue.md`, "Builder y configuración versionada"). El `Dockerfile` copia solo `requirements.txt` y `app/`, corre sin root y arranca `uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers` (un solo proceso). `.dockerignore` excluye `.env`, `.venv` y `tests`.
+Se construye con `backend/Dockerfile` (Railway lo autodetecta en `/backend`), sin healthcheck ni política de reinicio configurados y con un réplica; la configuración base está en `.railway/railway.ts` (ver `docs/runbook-despliegue.md`, "Configuración de build y despliegue (IaC)"). El `Dockerfile` copia solo `requirements.txt` y `app/`, corre sin root y arranca `uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers` (un solo proceso). `.dockerignore` excluye `.env`, `.venv` y `tests`.
 `GET /health` no depende de BigQuery, FTP, Firebase ni GCS.
 
 ## Frontend
 
-`frontend/railway.json`: `builder: DOCKERFILE`, `healthcheckPath: /login` (página pública), un réplica. Next.js en modo `standalone`, `PORT` de Railway y `HOSTNAME=0.0.0.0`. La CSP (A-14) toma el origen del backend de `NEXT_PUBLIC_API_URL`.
+Se construye con `frontend/Dockerfile` (autodetectado en `/frontend`), sin healthcheck ni política de reinicio configurados y con un réplica. Next.js en modo `standalone`, `PORT` de Railway y `HOSTNAME=0.0.0.0`. La CSP (A-14) toma el origen del backend de `NEXT_PUBLIC_API_URL`.
 
 ## Firebase, CORS y sesión
 

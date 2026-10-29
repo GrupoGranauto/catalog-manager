@@ -1,7 +1,7 @@
 """Hosting en Railway: la credencial de GCP (cuenta de servicio compartida y aprobada) llega como variable secreta, en memoria, y falla cerrada.
 
 Cubre `app/services/gcp_credentials.py`, su uso por BigQuery y A-31, que la llave no sale por logs, auditoria, HTTP ni frontend, y la
-configuracion de Railway (`railway.json`, Dockerfiles). La llave de prueba se GENERA en cada ejecucion (no hay llaves en el repositorio).
+configuracion de Railway (`.railway/railway.ts`, Dockerfiles). La llave de prueba se GENERA en cada ejecucion (no hay llaves en el repositorio).
 
     python -m unittest discover -s tests -v
 """
@@ -266,19 +266,16 @@ class NeverLeaks(unittest.TestCase):
 
 
 class RailwayConfig(unittest.TestCase):
-    def config(self, service):
-        return json.loads((ROOT / service / "railway.json").read_text(encoding="utf-8"))
+    IAC = ROOT / ".railway" / "railway.ts"
 
-    def test_cada_servicio_construye_desde_su_dockerfile(self):
+    def test_cada_servicio_tiene_su_dockerfile_y_un_solo_replica(self):
+        # Railway autodetecta el Dockerfile de la raiz de cada servicio; la linea base IaC fija 1 replica (contadores A-15 y cache A-17 por instancia).
         for service in ("backend", "frontend"):
-            data = self.config(service)
-
-            self.assertEqual(data["build"], {"builder": "DOCKERFILE", "dockerfilePath": "Dockerfile"})
             self.assertTrue((ROOT / service / "Dockerfile").is_file())
-            self.assertEqual(data["deploy"]["numReplicas"], 1)               # contadores A-15 y cache A-17 por instancia
 
-    def test_el_backend_usa_health_sin_dependencias_externas(self):
-        self.assertEqual(self.config("backend")["deploy"]["healthcheckPath"], "/health")
+        self.assertEqual(self.IAC.read_text(encoding="utf-8").count('replicas: { "us-east4-eqdc4a": 1 }'), 2)
+
+    def test_el_endpoint_health_no_depende_de_servicios_externos(self):
         health = (BACKEND / "app" / "routes" / "health.py").read_text(encoding="utf-8").lower()
         for dependency in ("bigquery", "ftp", "firebase", "storage", "logging"):
             self.assertNotIn(dependency, health)
@@ -308,10 +305,17 @@ class RailwayConfig(unittest.TestCase):
             self.assertNotIn(forbidden, dockerfile)
 
     def test_railway_no_depende_de_cloud_build_ni_de_cloud_run(self):
-        for service in ("backend", "frontend"):
-            text = (ROOT / service / "railway.json").read_text(encoding="utf-8").lower()
-            for word in ("artifact", "cloudbuild", "cloud run", "catalog-manager-prod", "catalog-manager-build", "deploy_cloud_run"):
-                self.assertNotIn(word, text)
+        text = self.IAC.read_text(encoding="utf-8").lower()
+
+        for word in ("artifact", "cloudbuild", "cloud run", "catalog-manager-prod", "catalog-manager-build", "deploy_cloud_run"):
+            self.assertNotIn(word, text)
+
+    def test_la_iac_no_gestiona_variables_ni_contiene_secretos(self):
+        text = self.IAC.read_text(encoding="utf-8")
+
+        self.assertIn("managed: false", text)
+        for forbidden in ("GOOGLE_SERVICE_ACCOUNT_JSON", "FTP_", "password", "private_key", "env:"):
+            self.assertNotIn(forbidden, text)
 
     def test_la_documentacion_existe_y_cubre_lo_comprometido(self):
         text = (ROOT / "docs" / "despliegue-railway-completo.md").read_text(encoding="utf-8")

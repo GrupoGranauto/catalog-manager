@@ -21,30 +21,42 @@ Documento operativo **canónico** para liberar Catalog Manager a producción. De
 | Dominios | `catalog-manager-web-prod-production.up.railway.app` (frontend) y `catalog-manager-api-prod-production.up.railway.app` (backend); sin dominio propio |
 | Réplicas | 1 por servicio (los contadores de A-15 y la caché de A-17 son por proceso: **no escalar** sin revisarlo) |
 | Región | `us-east4-eqdc4a` |
-| Build | Los deployments observados se construyen con el `Dockerfile` de cada servicio (los build logs muestran `load build definition from backend/Dockerfile` y `frontend/Dockerfile`), según el `railway.json` versionado. El panel/API de Railway muestra `RAILPACK` como builder del servicio: ver "Builder y configuración versionada" |
-| Healthcheck | backend `GET /health` (60 s) · frontend `GET /login` (120 s) · reinicio `ON_FAILURE`, 5 reintentos |
+| Build | Cada servicio se construye con su `Dockerfile` (`backend/Dockerfile`, `frontend/Dockerfile`): Railway lo **autodetecta** en la raíz del directorio fuente (los build logs muestran `load build definition from backend/Dockerfile` y `frontend/Dockerfile`). El panel/API muestra `RAILPACK` como builder por defecto del servicio: ver "Configuración de build y despliegue (IaC)" |
+| Healthcheck y reinicio | **Ninguno configurado** en Railway hoy (endurecimiento pendiente, apartado "Configuración de build y despliegue") |
 | Cuenta | usar solo la cuenta de trabajo del workspace del proyecto; nunca credenciales personales ni tokens en el repositorio |
 
-### Builder y configuración versionada
+### Configuración de build y despliegue (IaC)
 
-| Fuente | Qué dice (verificado en solo lectura el 2026-10-29) |
+| Fuente | Qué dice (auditoría de solo lectura del 2026-10-29) |
 |---|---|
-| Panel / API de Railway (configuración del servicio) | builder `RAILPACK`, ambos servicios |
-| `backend/railway.json` y `frontend/railway.json` | builder `DOCKERFILE`, healthcheck (`/health` 60 s, `/login` 120 s), reinicio `ON_FAILURE` con 5 reintentos |
-| Build logs de los deployments actuales (`9ce83caf…` backend, `e9f82904…` frontend, commit `ca72a23`) | construcción con BuildKit a partir de `backend/Dockerfile` y `frontend/Dockerfile` |
-| Documentación de Railway | un `railway.json` del repositorio **sobrescribe** los valores del panel para ese servicio |
+| Panel / API de Railway (configuración del servicio) | builder `RAILPACK` (valor por defecto), **sin** healthcheck, **sin** política de reinicio, 1 réplica por servicio |
+| Railway Config File de cada servicio | **no configurado**. `railway config migrate status`: "No services in production read Config as Code" |
+| Build logs de los deployments actuales (`9ce83caf…` backend, `e9f82904…` frontend, commit `ca72a23`) | BuildKit con `backend/Dockerfile` y `frontend/Dockerfile` (autodetección del `Dockerfile` del directorio fuente) |
+| `.railway/railway.ts` | línea base IaC versionada; `railway config plan` contra producción: 0 add / 0 change / 0 destroy |
 
-La interfaz de Railway puede mostrar `RAILPACK` como builder del servicio, pero los deployments actuales de Catalog Manager se
-construyen mediante los `Dockerfile` indicados por la configuración versionada del repositorio. Esto es coherente con lo que
-documenta Railway, aunque la API no expone el "origen de cada ajuste" que muestra el panel de detalle del deployment. **Para
-verificar un release concreto, los build logs de ese deployment son la evidencia operacional definitiva.**
+**Los `backend/railway.json` y `frontend/railway.json` que existieron en el repositorio no eran la configuración efectiva.** Declaraban builder
+`DOCKERFILE`, healthchecks (`/health`, `/login`) y reinicio `ON_FAILURE`, pero Railway no tenía configurado un *Railway Config File* para
+ninguno de los dos servicios (esa ruta **no** sigue al Root Directory: hay que indicar la ruta absoluta, p. ej. `/backend/railway.json`) y el
+estado de migración reporta 0 servicios leyendo Config as Code. Evidencia adicional: el deployment del backend pasó a `SUCCESS` 2 s después
+de arrancar el contenedor, sin ningún sondeo `/health` en los logs. Se retiraron del repositorio.
 
-> **Riesgo con fecha.** Railway marca *Config as Code* (`railway.json` / `railway.toml`) como **obsoleto**: documenta que los
-> archivos existentes **dejan de leerse el 2026-12-01** (sin prórroga). Hoy ese archivo es lo que fija el builder `DOCKERFILE`, los
-> healthchecks y la política de reinicio. Pasada esa fecha **no debe asumirse** qué builder ni qué healthcheck usará Railway: el
-> panel muestra `RAILPACK` y no muestra healthchecks. Antes del 2026-12-01 hay que decidir y aplicar la migración (ajustes del
-> servicio o Infrastructure as Code de Railway) como **tarea de configuración aparte**, y verificar el siguiente deployment con
-> sus build logs y el smoke. Esta tarea no cambia nada en Railway.
+Railway descontinúa *Config as Code* el 2026-12-01; Catalog Manager no se ve afectado porque ya no depende de esos archivos.
+
+**Endurecimiento pendiente (NO activo):** builder `DOCKERFILE` explícito, healthchecks (`/health` en el backend, `/login` en el frontend) y política de
+reinicio. Cambian el comportamiento de los deployments y se harán como una tarea separada, con su plan y su smoke.
+
+**Cambios de infraestructura de Railway:** se revisan por IaC, no por archivos `railway.json`:
+
+```text
+.railway/railway.ts  →  railway config plan  →  revisión  →  railway config apply (con autorización)
+```
+
+- Versión del SDK fijada en `.railway/package.json` (`railway` 3.16.0) y `.railway/package-lock.json`. Para planear desde un clon limpio: `npm install --ignore-scripts`
+  dentro de `.railway/` y, desde la raíz del repo, `railway config plan --file .railway/railway.ts` con la CLI ligada al proyecto y environment de producción.
+- En Windows el SDK ejecuta `railway` sin shell y puede fallar con el shim de npm: definir en la sesión la variable `_` con la ruta del `railway.exe` nativo (no guardarla en el repo).
+- Las **variables no las gestiona la IaC** (`variables.managed: false`): viven en Railway (apartado 7).
+- Nunca usar `--show-values` ni `--decrypt-variables`. `apply` es una mutación de producción: solo con autorización explícita y desde un plan fijado (`--out` / `--plan`).
+- El baseline IaC fue validado y aplicado sin cambios de recursos; `.railway/railway.ts` es el archivo de configuración IaC versionado del proyecto.
 
 Cuatro cosas distintas que no se deben confundir:
 
@@ -135,7 +147,7 @@ salida `standalone`. Runtime esperado: Next.js arranca y queda `Ready` escuchand
 | Petición | Esperado |
 |---|---|
 | `GET /` del frontend | `200`. El código no hace redirección de servidor en `/` (`app/page.tsx` ni `proxy.ts`); confirmar en el primer smoke |
-| `GET /login` del frontend | `200` (es el healthcheck de `frontend/railway.json`) |
+| `GET /login` del frontend | `200` (página pública; no hay healthcheck configurado en Railway) |
 | `GET /health` del backend | `200` |
 | `GET /auth/me` del backend **sin token** | `401` (**es lo esperado**: la API exige JWT) |
 | `GET /docs` del backend | `404`: en producción `docs_url`, `redoc_url` y `openapi_url` están en `None` (`backend/app/main.py`). Comprobación de configuración, no un gate de release |
@@ -211,7 +223,7 @@ rollback de deployment **no** es un rollback garantizado de variables.
 ### Caso A: regresión de código
 
 Situación: el deployment nuevo llegó a `SUCCESS` pero la funcionalidad está rota. Un deployment que falla **antes** de
-activarse (`FAILED`, healthcheck sin pasar) no requiere rollback: Railway sigue sirviendo el último deployment sano; se
+activarse (`FAILED` en el build o en el arranque) no requiere rollback: Railway sigue sirviendo el último deployment sano; se
 diagnostica con los logs y se corrige con un commit nuevo.
 
 1. Identificar el **deployment sano anterior** y **verificar su commit** (`commitHash`).
@@ -229,8 +241,8 @@ diagnostica con los logs y se corrige con un commit nuevo.
 **No asumir** que el rollback del deployment las restauró. Después del rollback, **verificar explícitamente** el estado de las
 variables (nombres y cambios pendientes; los valores solo en el panel, nunca copiados a un documento) contra el registro de
 cambios del apartado 7. Si hay que revertir variables, es una **acción independiente y deliberada** (stage → revisar → aplicar
-→ `SUCCESS` → smoke), con el valor anterior guardado de forma protegida. Un cambio de configuración de servicio (builder,
-healthcheck, etc.) se revierte igual: por separado y con verificación.
+→ `SUCCESS` → smoke), con el valor anterior guardado de forma protegida. Un cambio de configuración de servicio (declarado en
+`.railway/railway.ts`) se revierte igual: por separado, con su plan revisado y con verificación.
 
 > **`redeploy` ≠ rollback y `restart` ≠ rollback.** Un `redeploy` vuelve a construir/publicar con el **mismo** código y la
 > misma configuración; un `restart` solo reinicia el contenedor actual. Ninguno devuelve a una versión anterior. No usarlos
