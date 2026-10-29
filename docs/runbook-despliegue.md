@@ -22,17 +22,18 @@ Documento operativo **canónico** para liberar Catalog Manager a producción. De
 | Réplicas | 1 por servicio (los contadores de A-15 y la caché de A-17 son por proceso: **no escalar** sin revisarlo) |
 | Región | `us-east4-eqdc4a` |
 | Build | Cada servicio se construye con su `Dockerfile` (`backend/Dockerfile`, `frontend/Dockerfile`): Railway lo **autodetecta** en la raíz del directorio fuente (los build logs muestran `load build definition from backend/Dockerfile` y `frontend/Dockerfile`). El panel/API muestra `RAILPACK` como builder por defecto del servicio: ver "Configuración de build y despliegue (IaC)" |
-| Healthcheck y reinicio | **Ninguno configurado** en Railway hoy (endurecimiento pendiente, apartado "Configuración de build y despliegue") |
+| Healthcheck | Backend `GET /health` y frontend `GET /login`, timeout 60 s en ambos, declarados en `.railway/railway.ts` y validados por Railway en deployments reales (ver "Configuración de build y despliegue (IaC)") |
+| Política de reinicio | **No declarada** en la IaC: aplica el valor por defecto de Railway (`ON_FAILURE` con 10 reintentos), que no es configuración versionada propia |
 | Cuenta | usar solo la cuenta de trabajo del workspace del proyecto; nunca credenciales personales ni tokens en el repositorio |
 
 ### Configuración de build y despliegue (IaC)
 
-| Fuente | Qué dice (auditoría de solo lectura del 2026-10-29) |
+| Fuente | Qué dice (estado verificado el 2026-10-29, commit `6a2d7cf`) |
 |---|---|
-| Panel / API de Railway (configuración del servicio) | builder `RAILPACK` (valor por defecto), **sin** healthcheck, **sin** política de reinicio, 1 réplica por servicio |
+| Panel / API de Railway (configuración del servicio) | builder efectivo `RAILPACK`/por defecto (no se declara `DOCKERFILE`); backend healthcheck `/health` y frontend `/login`, 60 s; política de reinicio no declarada (default de Railway); 1 réplica por servicio |
 | Railway Config File de cada servicio | **no configurado**. `railway config migrate status`: "No services in production read Config as Code" |
-| Build logs de los deployments actuales (`9ce83caf…` backend, `e9f82904…` frontend, commit `ca72a23`) | BuildKit con `backend/Dockerfile` y `frontend/Dockerfile` (autodetección del `Dockerfile` del directorio fuente) |
-| `.railway/railway.ts` | línea base IaC versionada; `railway config plan` contra producción: 0 add / 0 change / 0 destroy |
+| Build logs | BuildKit con `backend/Dockerfile` (backend) y `frontend/Dockerfile` (frontend): Railway autodetecta el `Dockerfile` dentro de cada `rootDirectory` (`/backend`, `/frontend`). Verificado en builds de la migración IaC; en el deployment `7952eab6…` (backend, `6a2d7cf`) se vio `load build definition from backend/Dockerfile` |
+| `.railway/railway.ts` | fuente de verdad versionada; `railway config plan` contra producción: 0 add / 0 change / 0 destroy (IaC y configuración remota convergen, sin drift conocido) |
 
 **Los `backend/railway.json` y `frontend/railway.json` que existieron en el repositorio no eran la configuración efectiva.** Declaraban builder
 `DOCKERFILE`, healthchecks (`/health`, `/login`) y reinicio `ON_FAILURE`, pero Railway no tenía configurado un *Railway Config File* para
@@ -42,13 +43,23 @@ de arrancar el contenedor, sin ningún sondeo `/health` en los logs. Se retiraro
 
 Railway descontinúa *Config as Code* el 2026-12-01; Catalog Manager no se ve afectado porque ya no depende de esos archivos.
 
-**Endurecimiento pendiente (NO activo):** builder `DOCKERFILE` explícito, healthchecks (`/health` en el backend, `/login` en el frontend) y política de
-reinicio. Cambian el comportamiento de los deployments y se harán como una tarea separada, con su plan y su smoke.
+**Healthchecks (activos).** Railway ejecuta el healthcheck **durante el deployment**, antes de hacer live la nueva versión: consulta la ruta
+hasta recibir un 2xx dentro de la ventana de 60 s; si no la recibe, el deployment falla y el anterior sigue sirviendo. No es monitoreo continuo
+de la aplicación en ejecución. Evidencia en los deployments `7952eab6…` (backend) y `7cc77473…` (frontend), commit `6a2d7cf`:
+`Starting Healthcheck`, `Path: /health` y `Path: /login`, `Retry window: 1m0s`, `Healthcheck succeeded!`. `/health` devuelve un JSON estático sin
+dependencias externas y `/login` es una página cliente que no llama al backend ni a Firebase.
 
-**Cambios de infraestructura de Railway:** se revisan por IaC, no por archivos `railway.json`:
+**Builder y reconciliación de la IaC.** Se intentó declarar `build.builder = "DOCKERFILE"` mediante Railway IaC. Railway aceptó el `apply`, pero el campo
+no persistió: la configuración remota siguió en `RAILPACK`/por defecto y `railway config plan` seguía proponiendo el cambio. Se retiró la declaración
+explícita y la IaC quedó alineada con la configuración persistida (normalización), manteniendo la autodetección del `Dockerfile`. No volver a declarar
+`builder` en `.railway/railway.ts` sin comprobar antes que persiste.
+
+**Política de reinicio.** No se declara en la IaC. El valor por defecto de Railway (`ON_FAILURE`, 10 reintentos) no es configuración versionada propia.
+
+**Cambios de infraestructura de Railway:** se hacen por IaC (`.railway/railway.ts`), nunca por archivos `railway.json` (ya retirados):
 
 ```text
-.railway/railway.ts  →  railway config plan  →  revisión  →  railway config apply (con autorización)
+editar .railway/railway.ts  →  railway config plan  →  revisar el diff  →  railway config apply (con autorización)  →  verificar deployments  →  smoke  →  plan final 0/0/0
 ```
 
 - Versión del SDK fijada en `.railway/package.json` (`railway` 3.16.0) y `.railway/package-lock.json`. Para planear desde un clon limpio: `npm install --ignore-scripts`
@@ -147,7 +158,7 @@ salida `standalone`. Runtime esperado: Next.js arranca y queda `Ready` escuchand
 | Petición | Esperado |
 |---|---|
 | `GET /` del frontend | `200`. El código no hace redirección de servidor en `/` (`app/page.tsx` ni `proxy.ts`); confirmar en el primer smoke |
-| `GET /login` del frontend | `200` (página pública; no hay healthcheck configurado en Railway) |
+| `GET /login` del frontend | `200` (página pública; es también la ruta de healthcheck del deployment) |
 | `GET /health` del backend | `200` |
 | `GET /auth/me` del backend **sin token** | `401` (**es lo esperado**: la API exige JWT) |
 | `GET /docs` del backend | `404`: en producción `docs_url`, `redoc_url` y `openapi_url` están en `None` (`backend/app/main.py`). Comprobación de configuración, no un gate de release |
