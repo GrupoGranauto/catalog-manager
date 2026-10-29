@@ -47,7 +47,7 @@ Salvedades de las corregidas: A-13 y A-14 necesitan la **URL de producción** (r
 | **A-25** Presupuesto | `bdccenter` sin permiso de facturación, API deshabilitada, monto/moneda/canal pendientes | — | Owner de facturación | presupuesto 50/90/100 % creado |
 | **A-26** Cloud Run | **LEGADO**: producción corre en Railway (`docs/runbook-despliegue.md`); el plan de Cloud Run nunca se ejecutó | — | — | no aplica; los controles equivalentes se revisan sobre Railway |
 | **A-30** Exportación/fotos | **dos decisiones de Negocio**: ¿VIEWER puede exportar masivamente? (hoy sí) y ¿las fotos activas pueden ser públicas?; validación HTTP del hosting | A-34, A-35 | Negocio / Seguridad + Host | decisiones escritas; prueba con archivo sintético en el hosting |
-| **A-31** Revocación | `TOKEN_REVOCATION_CHECK` apagado; la runtime no tiene `roles/firebaseauth.viewer` | A-26, A-12 | Owner (IAM) + Dev | rol concedido, `enforce` activo, QA en runtime real |
+| **A-31** Revocación | implementación y tests preparados; **activación bloqueada** hasta confirmar acceso efectivo a `firebaseauth.users.get` de la identidad runtime (`roles/viewer` ya lo incluye; falta evidencia efectiva) | A-26, A-12 | Owner (IAM) + Dev | confirmación IAM efectiva, `enforce` activo, QA en runtime real |
 | **A-32** Auditoría append-only | no existen el bucket de Logging ni el sink; retención sin aprobar; `bdccenter` sin `logging.buckets.create`/`logging.sinks.create` | A-26, A-12 | Owner / admin de Logging | bucket + sink creados, enrutamiento verificado, retención aprobada (y bloqueo, decisión irreversible) |
 | **A-33** Identidad por organización | la arquitectura no está aprobada; recomendación: endurecer la SA única primero | A-26, A-12, A-21, A-22 | Owner + Dev | decisión de arquitectura; IAM aplicado |
 | **A-34** Fotos privadas (GCS) | sin bucket, ubicación ni IAM; decisión A-30; migración de metadatos y de fotos legacy sin hacer | A-30, A-12, A-05 | Negocio + Owner + Dev | bucket PAP/UBLA, IAM mínimo, migración copiada y verificada |
@@ -66,7 +66,7 @@ Separados del resto; estado real del repositorio y de GCP:
 | 5 | A-22: WIF, cuenta de despliegue, CI verde en GitHub; A-23: protecciones de `main` | pendiente | Dev + Owner + admin de GitHub |
 | 6 | Configuración PROD (`ENVIRONMENT=production`, `FTP_HOST=svgs422…`, `FTP_SECURITY=tls`, `RATE_LIMIT_TRUSTED_PROXY_HOPS`, dominios) | documentada en `docs/despliegue.md` y `docs/runbook-despliegue.md`; sin aplicar | Dev |
 | 7 | URL de producción: `CORS_ORIGINS`, dominio autorizado y referrer de la API key de Firebase (A-13), HSTS (A-14), `NEXT_PUBLIC_API_URL` | pendiente de la URL | Dev + Owner |
-| 8 | A-31: `roles/firebaseauth.viewer` a la runtime + `TOKEN_REVOCATION_CHECK=enforce` (sin el permiso, `enforce` rechaza todo con 503) | no concedido / apagado | Owner (rol) + Dev |
+| 8 | A-31: demostrar `firebaseauth.users.get` con la identidad de runtime + `TOKEN_REVOCATION_CHECK=enforce` (sin el permiso, `enforce` rechaza todo con 503; no conceder `roles/firebaseauth.viewer` si `roles/viewer` ya lo cubre) | no demostrado / apagado | Owner (IAM) + Dev |
 | 9 | A-32: bucket de Logging y sink con retención aprobada | no existen | Owner / admin de Logging |
 | 10 | A-24 / A-25: alertas y presupuesto (requieren el servicio y un canal aprobado) | no creados | Dev + Owner |
 | 11 | A-35: TLS obligatorio en el hosting (A-05, la cuenta FTPS exclusiva, está **cancelada**) | pendiente | Host |
@@ -87,7 +87,7 @@ A-21 (DEV real) ─► A-22 · A-33
 
 | Quién | Decide / aplica |
 |---|---|
-| **Owner** | el backlog IAM (`docs/iam-remediation-backlog.md`); `firebaseauth.viewer` para la runtime; bucket/sink de Logging, retención y bloqueo; WIF; invoker público; presupuesto y canal; proyecto DEV; arquitectura de A-33 |
+| **Owner** | el backlog IAM (`docs/iam-remediation-backlog.md`); demostrar `firebaseauth.users.get` para la runtime (A-31); bucket/sink de Logging, retención y bloqueo; WIF; invoker público; presupuesto y canal; proyecto DEV; arquitectura de A-33 |
 | **Negocio / Seguridad** | A-30: exportación masiva por VIEWER y fotos públicas; retención de auditoría y de fotos; ubicación del bucket de A-34 |
 | **Host (cPanel/Neubox)** | TLS obligatorio y FTP plano deshabilitado; certificado para el alias; renovación del certificado (vence 2026-12-11); respaldos del hosting |
 | **Administrador de Workspace / GitHub** | 2SV (A-11); protecciones del repositorio (A-23) |

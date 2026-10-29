@@ -30,7 +30,7 @@ Fuera de Google Cloud no hay identidad de plataforma, así que el backend recibe
 - Variable: `GOOGLE_SERVICE_ACCOUNT_JSON` (el JSON completo; único nombre, sin alias). Se carga **solo en `catalog-manager-api-prod`**, nunca en el frontend. Se parsea **en memoria** con `service_account.Credentials.from_service_account_info`; no se escribe a disco, no entra en la imagen, ni en `.env`, ni en logs, auditoría, respuestas HTTP ni en el frontend (pruebas).
 - Cliente: `bigquery.Client(project="base-maestra-gn", credentials=…)`. El proyecto de jobs sigue siendo `GOOGLE_CLOUD_PROJECT` (`base-maestra-gn`) y es independiente del `project_id` de la llave, que se valida contra el proyecto propietario de la cuenta. No cambia ninguna consulta, dataset, tabla ni la autorización A-17.
 - **Falla cerrada**: con `ENVIRONMENT=production`, sin llave, con JSON mal formado, de otro tipo, sin llave privada, de una cuenta fuera de la lista, con `project_id` distinto del esperado o con otro `token_uri`, el **arranque se rechaza** (evento `STARTUP_REJECTED`, A-24). No hay respaldo a ADC ni a otra identidad. En desarrollo sin llave se sigue usando ADC del desarrollador; la suite de pruebas usa dobles.
-- A-31 (revocación de sesiones, hoy apagada) usaría esta misma credencial si se activa (necesitaría `roles/firebaseauth.viewer`, no concedido).
+- A-31 (revocación de sesiones, hoy apagada) usaría esta misma credencial si se activa (necesita `firebaseauth.users.get`: la cuenta ya tiene `roles/viewer`, que lo incluye, pero el permiso efectivo no está demostrado con su identidad real; ver `docs/revocacion-tokens.md`).
 
 **Riesgo de credencial compartida (aceptado explícitamente):**
 
@@ -62,7 +62,7 @@ Mitigaciones: la llave solo se pega a mano en la variable del servicio backend (
 | `SUPER_ADMIN_EMAILS` | `gduran@grupogranauto.mx` | |
 | `CORS_ORIGINS` | URL real del frontend en Railway (sin `*`) | https obligatorio en producción |
 | `IMAGE_STORAGE_BACKEND` | `ftps` | GCS no está conectado (A-34) |
-| `TOKEN_REVOCATION_CHECK` | `off` | A-31: activar solo con `roles/firebaseauth.viewer` para la cuenta de Railway |
+| `TOKEN_REVOCATION_CHECK` | `off` | A-31: el valor que activa es `enforce`; activar solo tras demostrar `firebaseauth.users.get` con la identidad real (`docs/revocacion-tokens.md`) |
 | `RATE_LIMIT_TRUSTED_PROXY_HOPS` | `1` (**PROVISIONAL**) | producción exige ≥ 1; **validar en Railway** que la IP del cliente llega bien en `X-Forwarded-For` (A-15) antes de abrir a usuarios |
 | `PORT` | lo define Railway | la imagen escucha en `0.0.0.0:${PORT}` |
 

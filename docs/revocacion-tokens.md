@@ -1,9 +1,9 @@
 # Revocación de tokens (A-31)
 
-Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **PARCIAL**: el código está listo,
-probado y apagado por defecto; falta activarlo (permiso IAM para la cuenta de runtime + `TOKEN_REVOCATION_CHECK=enforce`).
+Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **BLOQUEADO — IAM efectivo del runtime no demostrado**. La implementación y las pruebas están listas
+y apagadas por defecto; la activación (`TOKEN_REVOCATION_CHECK=enforce`) espera confirmar el acceso efectivo a `firebaseauth.users.get` de la identidad de runtime.
 
-> **Producción (Railway) hoy: `TOKEN_REVOCATION_CHECK=off`.** El backend lo advierte al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (la cuenta de runtime de Railway no tiene `roles/firebaseauth.viewer`). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
+> **Producción (Railway) hoy: `TOKEN_REVOCATION_CHECK=off`.** El backend lo advierte al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (el permiso `firebaseauth.users.get` de la cuenta de runtime no está demostrado con su identidad real; ver «Evidencia IAM»). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
 
 ## Flujo real
 
@@ -46,16 +46,17 @@ Reproduce `verify_id_token(check_revoked=True)` del Admin SDK de Firebase (semá
 2. Sin usuario (cuenta eliminada) → rechazo. `disabled` → rechazo.
 3. `iat` del token < `validSince` (`tokensValidAfterTime`, que fija `revokeRefreshTokens`) → rechazo. Un token emitido **después** (nueva autenticación) pasa: no hay lista negra por uid.
 
-No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con ADC. **Sin llaves JSON**: ni `GOOGLE_APPLICATION_CREDENTIALS` a un archivo, ni `credenciales-json`
-(A-04/A-26/A-27). El módulo es `app/services/token_revocation.py`.
+No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con la **misma credencial que BigQuery** (`load_credentials`): en producción (Railway), la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`;
+en desarrollo, ADC. El módulo no lee ni parsea llaves por sí mismo, no usa `GOOGLE_APPLICATION_CREDENTIALS` a un archivo ni `credenciales-json` de Secret Manager. El módulo es `app/services/token_revocation.py`.
 
 ### Activación
 
 - Variables: `TOKEN_REVOCATION_CHECK` = `off` (por defecto) | `enforce` (otro valor impide arrancar) y `TOKEN_REVOCATION_TIMEOUT_SECONDS` (3 por defecto, máximo 10).
-- Permiso: la identidad ADC necesita `firebaseauth.users.get` → rol predefinido **`roles/firebaseauth.viewer`** (solo lectura de usuarios de Firebase Auth). **No se concedió** en A-31 (cero cambios IAM). Hacerlo con
-  `bdccenter@grupogranauto.mx`, sobre el proyecto, a la **cuenta de servicio de runtime de Catalog Manager** (A-26) y nunca a Editor/Owner/Firebase Admin.
-  En desarrollo local usa las credenciales de usuario ADC (`gcloud auth application-default login` con una cuenta que tenga el permiso).
-- Orden recomendado al desplegar: conceder el rol → probar con `enforce` en DEV → activar en producción. Sin el permiso, `enforce` rechaza **todo** acceso protegido con 503 (falla cerrada); `off` mantiene el comportamiento anterior.
+  **El valor que activa es `enforce`**: `on`, `true`, `1`, `0`, `ENFORCE` o vacío **no existen** y hacen que el backend no arranque (probado), nunca quedan como "apagado" en silencio.
+- Permiso: la identidad que consulta necesita `firebaseauth.users.get`. En producción es la cuenta de servicio de la llave de `GOOGLE_SERVICE_ACCOUNT_JSON` (`autoinsights@base-maestra-gn.iam.gserviceaccount.com`), que **ya tiene un allow a nivel
+  proyecto mediante el rol básico `roles/viewer`, el cual incluye `firebaseauth.users.get`** (sin condición IAM; ver «Evidencia IAM»). **No se debe conceder `roles/firebaseauth.viewer` automáticamente** mientras el permiso ya esté cubierto por `roles/viewer`;
+  nunca Editor/Owner/Firebase Admin. En desarrollo local se usan las credenciales de usuario ADC (`gcloud auth application-default login` con una cuenta que tenga el permiso).
+- Orden recomendado al desplegar: demostrar el permiso con la identidad real → probar con `enforce` en DEV → activar en producción. Sin el permiso, `enforce` rechaza **todo** acceso protegido con 503 (falla cerrada); `off` mantiene el comportamiento anterior.
 - Con `off` en producción el arranque deja una advertencia en el log.
 
 ### Comportamiento ante fallos (falla cerrada)
@@ -71,6 +72,54 @@ cachea (el siguiente intento vuelve a consultar). `/health` y `/` no usan este c
   Un token válido genera como máximo una consulta por minuto y por instancia (puede haber varias en paralelo si llegan peticiones simultáneas con un token sin caché).
 - **Retraso máximo de revocación: 60 s** (TTL del caché de identidad) en cada instancia; tras una baja, una instancia sin ese token en caché la ve de inmediato, y una que lo tenga la ve a más tardar 60 s después. No requiere invalidación
   entre instancias (probado con dos cachés). El cliente de Firebase además deja de poder renovar el token al revocar.
+
+## Validación local (2026-10-29) y plan de activación (NO ejecutado)
+
+**Estado: A-31 BLOQUEADO (no fallido): la implementación funciona localmente; falta evidencia IAM efectiva. Producción sigue en `off`.**
+
+| `TOKEN_REVOCATION_CHECK` | Valor |
+|---|---|
+| Tipo | `Literal["off", "enforce"]` |
+| Por defecto | `off` |
+| Producción hoy | `off` |
+| Valor que activa | `enforce` |
+
+- **Semántica contrastada** con el código del Admin SDK (`firebase-admin-python`, `_check_jwt_revoked_or_disabled`): consulta el usuario; `disabled` → `UserDisabledError`; `iat * 1000 < tokens_valid_after_timestamp` →
+  `RevokedIdTokenError`. `token_revocation.py` aplica lo mismo (más: cuenta inexistente → rechazo). Expirado, firma inválida y malformado ya se rechazan **offline** con `off` y con `enforce` (401); el fallo al traer los certificados
+  de Google es 503; un fallo del proveedor de revocación es 503 (falla cerrada, sin ruta de "reintentar sin revisar").
+- **Cobertura** (`tests/test_token_revocation.py`): la matriz de 10 casos con `off` y `enforce` a nivel servicio y a nivel `GET /auth/me` por ASGI (200, 401 uniforme, 503 genérico, nunca 500, sin detalles de Firebase),
+  el parseo de `TOKEN_REVOCATION_CHECK` desde el entorno y que el aviso de producción aparece con `off` y desaparece con `enforce`.
+- **Latencia y costo**: con `enforce`, una consulta a Identity Toolkit (timeout 3 s) por token y por 60 s y por instancia; no hay caché nueva. Retraso máximo de revocación: 60 s.
+
+### Evidencia IAM (2026-10-29, solo lectura, con `bdccenter@grupogranauto.mx`)
+
+| Comprobación | Resultado |
+|---|---|
+| Service account del runtime | `autoinsights@base-maestra-gn.iam.gserviceaccount.com` (única cuenta aceptada por `gcp_credentials.ALLOWED_SERVICE_ACCOUNTS`) |
+| Bindings a nivel proyecto de esa cuenta | 12 roles, **ninguno con condición IAM**; entre ellos `roles/viewer` |
+| `roles/viewer` incluye `firebaseauth.users.get` | **SÍ** (`gcloud iam roles describe`); los otros 11 roles no incluyen ningún permiso `firebaseauth.*` |
+| Deny policies visibles (proyecto y organización) | ninguna |
+| Policy Troubleshooter | **no se ejecutó**: `policytroubleshooter.googleapis.com` está deshabilitado en `base-maestra-gn` y no se habilitó (decisión: no cambiar el proyecto compartido) |
+| Política IAM de la organización (`754725890456`) | **no visible** para `bdccenter` (herencia, grupos y Principal Access Boundary sin analizar) |
+| Impersonación de la cuenta desde `bdccenter` | `PERMISSION_DENIED` (no se concedió ningún permiso para forzarlo) |
+| Sonda `accounts:lookup` dentro del contenedor de producción | **No ejecutada**: Railway SSH exige confiar en la huella de `ssh.railway.com` y Railway no publica una huella verificable por un canal oficial |
+
+Estado del permiso efectivo: **UNKNOWN** — el allow a nivel proyecto está **observado**, pero el acceso **efectivo** de la identidad de runtime **no está demostrado**. Ninguna consulta llegó a Identity Toolkit.
+
+**Evidencia externa pendiente (única):** un administrador con visibilidad suficiente de IAM debe confirmar que `autoinsights@base-maestra-gn.iam.gserviceaccount.com` tiene acceso **efectivo** a `firebaseauth.users.get` en `base-maestra-gn`. Basta una de estas:
+(1) Policy Troubleshooter efectivo, (2) revisión completa de allow + deny + herencia de la organización, o (3) un `accounts:lookup` de solo lectura ejecutado directamente con esa identidad por un administrador autorizado. No se pide conceder permisos: primero se confirma el acceso efectivo.
+Mientras tanto **no activar `enforce`**.
+
+**Requisitos antes de activar (pendientes, no se hicieron):**
+
+1. **Permiso IAM efectivo, aún NO demostrado**: `firebaseauth.users.get` para la cuenta de servicio de la llave de Railway. Hay evidencia de un allow (ver «Evidencia IAM»), pero la evaluación efectiva con la identidad real sigue
+   **INCONCLUSA**. Sin el permiso efectivo, `enforce` deja a **todos** los usuarios con 503. Esa cuenta es compartida con otro proyecto de Railway: cualquier concesión la afecta también y se decide por separado.
+2. **Valor correcto**: `TOKEN_REVOCATION_CHECK=enforce` (no `on`).
+3. **QA controlado** con una cuenta de pruebas explícita (nunca `bdccenter`, `gduran` ni un SUPER_ADMIN): revocar sus sesiones y comprobar 401 en ≤ 60 s. Fase aparte.
+4. **Activación** por el flujo del runbook (`docs/runbook-despliegue.md`): cambio de variable staged → revisar → aplicar → un deployment → esperar `SUCCESS` → smoke autenticado.
+
+**Rollback de la activación:** volver `TOKEN_REVOCATION_CHECK` a `off` (cambio de variable independiente, un deployment nuevo, `SUCCESS` y smoke). No depender del rollback de deployment para esta variable
+(ver `docs/runbook-despliegue.md`, apartado 8, caso B). Señal de que hay que revertir: 503 `Servicio de autenticacion no disponible` generalizados tras activar (permiso o credencial) o latencia anómala en `/auth/me`.
 
 ## Casos
 
@@ -111,7 +160,7 @@ No incluir credenciales ni tokens en tickets o chats.
 
 ## Límites
 
-- `TOKEN_REVOCATION_CHECK=enforce` y el rol `roles/firebaseauth.viewer` no están aplicados: sin ellos solo hay validación offline + baja local (≤ 60 s). **Por eso A-31 queda PARCIAL.**
+- `TOKEN_REVOCATION_CHECK=enforce` no está aplicado y el permiso `firebaseauth.users.get` no está demostrado con la identidad real: sin `enforce` solo hay validación offline + baja local (≤ 60 s). **Por eso A-31 queda PARCIAL (bloqueado hasta demostrar el permiso).**
 - No se probó contra cuentas reales (no se revocó ni deshabilitó ninguna): las pruebas usan dobles del proveedor y siguen la semántica del Admin SDK.
 - La consulta no es instantánea: hasta 60 s por instancia (decisión de costo y disponibilidad; una consulta por petición añadiría latencia y una dependencia externa en cada endpoint).
 - El ID token también viaja en la cookie `session` (httpOnly, 1 h) para las páginas de servidor; revocar el token invalida también esa cookie.

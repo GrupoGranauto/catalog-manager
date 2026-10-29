@@ -8,6 +8,9 @@ cuentas reales); el bearer de prueba se arma por concatenacion para no activar e
     python -m unittest discover -s tests -v
 """
 
+import asyncio
+import json
+import logging
 import os
 import time
 import unittest
@@ -29,7 +32,10 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services import token_revocation as rev
     from app.services.auth_service import MSG_AUTH_UNAVAILABLE, MSG_UNAUTHENTICATED, auth_service
     from app.utils import cache
+    from app.utils import rate_limit as rl
     from app.utils.auth import get_current_user
+
+from test_authorization import arequest
 
 PROJECT = "base-maestra-gn"
 ISSUER = f"https://securetoken.google.com/{PROJECT}"
@@ -360,6 +366,183 @@ class NoTokenLeaks(Base):
             get_current_user(request, authorization="Bearer " + FAKE_TOKEN)
         self.assertEqual(ctx.exception.status_code, 401)
         self.assertEqual(self.db_calls, [])
+
+
+class OffMatrix(Base):
+    """Filas de la matriz A-31 con la revocacion APAGADA (estado actual de produccion): comportamiento documentado, sin consulta al proveedor."""
+
+    def setUp(self):
+        super().setUp()
+        self.off = make_checker(self.session, "off")
+        patcher = mock.patch.object(auth_mod, "revocation_checker", self.off)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_token_revocado_o_de_cuenta_deshabilitada_se_acepta_con_off_y_no_hay_consulta(self):
+        self.session.record.update({"disabled": True, "validSince": str(int(time.time()) + 100)})
+        self.assertEqual(self.resolve()["usuario_id"], "u1")
+        self.assertEqual(self.session.calls, [], "con off no se consulta al proveedor: por eso A-31 sigue abierto")
+
+    def test_expirado_malformado_y_de_firma_invalida_se_rechazan_aunque_este_off(self):
+        for error in (ValueError("Token expired, 1 < 2"), ValueError("Could not verify token signature."), google_exceptions.GoogleAuthError("x")):
+            with self.subTest(error=type(error).__name__ + str(error)):
+                cache.user_cache.clear()
+                with mock.patch.object(id_token_module, "verify_firebase_token", side_effect=error):
+                    self.assertStatus(401)
+
+        self.assertEqual(self.session.calls, [])
+
+    def test_fallo_de_certificados_es_503_aunque_este_off(self):
+        with mock.patch.object(id_token_module, "verify_firebase_token", side_effect=google_exceptions.TransportError("certs")):
+            self.assertEqual(self.assertStatus(503).detail, MSG_AUTH_UNAVAILABLE)
+
+
+class EnvironmentParsing(unittest.TestCase):
+    """TOKEN_REVOCATION_CHECK se lee del entorno con el parser actual (Literal): solo `off` y `enforce`; cualquier otro valor impide arrancar."""
+
+    def build(self, value):
+        env = {} if value is None else {"TOKEN_REVOCATION_CHECK": value}
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            if value is None:
+                os.environ.pop("TOKEN_REVOCATION_CHECK", None)
+
+            return rev.RevocationSettings(_env_file=None)
+
+    def test_sin_variable_es_off(self):
+        self.assertFalse(self.build(None).enforced)
+
+    def test_off_y_enforce(self):
+        self.assertFalse(self.build("off").enforced)
+        self.assertTrue(self.build("enforce").enforced)
+
+    def test_on_true_1_0_y_vacio_no_arrancan_nunca_quedan_como_desactivado_en_silencio(self):
+        for value in ("on", "true", "1", "0", "false", "ENFORCE", " enforce", ""):
+            with self.subTest(value=value), self.assertRaises(Exception):
+                self.build(value)
+
+
+class ProductionWarning(unittest.TestCase):
+    """El aviso de produccion con la revocacion apagada se conserva y desaparece solo cuando se activa (se ejecuta el modulo aparte, sin tocar el real)."""
+
+    def load(self, *, production, value):
+        import importlib.util
+
+        fake_settings = mock.Mock(is_production=production)
+        spec = importlib.util.spec_from_file_location("token_revocation_warning_probe", rev.__file__)
+        module = importlib.util.module_from_spec(spec)
+
+        with mock.patch.dict(os.environ, {"TOKEN_REVOCATION_CHECK": value}), mock.patch("app.config.settings", fake_settings):
+            with self.assertLogs("token_revocation_warning_probe", level="DEBUG") as logs:
+                logging.getLogger("token_revocation_warning_probe").debug("probe")      # garantiza que assertLogs no falle cuando no hay warning
+                spec.loader.exec_module(module)
+
+        return [r for r in logs.records if r.levelname == "WARNING"]
+
+    def test_produccion_y_off_avisa_a31(self):
+        warnings = self.load(production=True, value="off")
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("A-31", warnings[0].getMessage())
+        self.assertIn("TOKEN_REVOCATION_CHECK=off", warnings[0].getMessage())
+
+    def test_produccion_y_enforce_no_avisa(self):
+        self.assertEqual(self.load(production=True, value="enforce"), [])
+
+    def test_fuera_de_produccion_y_off_no_avisa(self):
+        self.assertEqual(self.load(production=False, value="off"), [])
+
+
+class AuthMeEndpoint(Base):
+    """GET /auth/me por ASGI (la ruta real, con get_current_user): contrato HTTP con TOKEN_REVOCATION_CHECK=enforce y con off."""
+
+    def setUp(self):
+        super().setUp()
+        rl.rate_limiter.reset()
+        self.addCleanup(rl.rate_limiter.reset)
+
+    def me(self, token=FAKE_TOKEN, header="auto"):
+        headers = [] if header is None else [("Authorization", f"Bearer {token}" if header == "auto" else header)]
+        status, response_headers, body = asyncio.run(arequest("GET", "/auth/me", headers=headers))
+
+        return status, response_headers, json.loads(body or b"{}")
+
+    def assertUniform401(self, result):
+        status, headers, body = result
+        self.assertEqual(status, 401)
+        self.assertEqual(body, {"detail": MSG_UNAUTHENTICATED})
+        self.assertEqual(headers.get("www-authenticate"), "Bearer")
+
+    def test_token_valido_es_200_y_consulta_una_vez(self):
+        status, _, body = self.me()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["email"], f"ana@{DOMAIN}")
+        self.assertNotIn("catalog_grants", body)
+        self.assertEqual(len(self.session.calls), 1)
+
+    def test_sin_token_es_401_sin_consultar_al_proveedor(self):
+        self.assertUniform401(self.me(header=None))
+        self.assertUniform401(self.me(header="Basic abc"))
+        self.assertEqual(self.session.calls, [])
+
+    def test_token_revocado_con_enforce_es_401_uniforme(self):
+        self.session.record["validSince"] = str(int(time.time()) - 5)
+        self.assertUniform401(self.me())
+
+    def test_cuenta_deshabilitada_y_cuenta_eliminada_dan_la_misma_respuesta_que_un_token_revocado(self):
+        self.session.record["disabled"] = True
+        disabled = self.me()
+        cache.user_cache.clear()
+        self.session.record["disabled"] = False
+        self.session.users_override = []
+        deleted = self.me()
+        self.assertUniform401(disabled)
+        self.assertUniform401(deleted)                      # misma respuesta publica (no se distingue el motivo); x-request-id sí difiere
+
+    def test_expirado_firma_invalida_y_malformado_son_401(self):
+        for error in (ValueError("Token expired"), ValueError("Could not verify token signature."), google_exceptions.GoogleAuthError("x")):
+            with self.subTest(error=str(error)):
+                cache.user_cache.clear()
+                with mock.patch.object(id_token_module, "verify_firebase_token", side_effect=error):
+                    self.assertUniform401(self.me())
+
+        self.assertUniform401(self.me(token="no-es-un-jwt"))
+        self.assertEqual(self.session.calls, [])
+
+    def test_proveedor_caido_es_503_generico_nunca_500_ni_acceso(self):
+        for error in (requests.Timeout("secret-host.internal"), google_exceptions.RefreshError("invalid_grant secret")):
+            with self.subTest(error=type(error).__name__):
+                cache.user_cache.clear()
+                self.session.error = error
+                status, _, body = self.me()
+                self.assertEqual((status, body), (503, {"detail": MSG_AUTH_UNAVAILABLE}))
+
+    def test_fallo_de_certificados_de_google_es_503(self):
+        with mock.patch.object(id_token_module, "verify_firebase_token", side_effect=google_exceptions.TransportError("certs")):
+            self.assertEqual(self.me()[:3:2], (503, {"detail": MSG_AUTH_UNAVAILABLE}))
+
+    def test_ninguna_respuesta_filtra_detalles_de_firebase(self):
+        leaks = ("uid-1", "validsince", "tokensvalidafter", "disabled", "revoked", "identitytoolkit", "traceback", "secret", "firebase")
+        scenarios = [lambda: self.session.record.update(validSince=str(int(time.time()) - 5)),
+                     lambda: self.session.record.update(disabled=True),
+                     lambda: setattr(self.session, "error", requests.Timeout("secret"))]
+
+        for prepare in scenarios:
+            cache.user_cache.clear()
+            self.session.record = {"localId": "uid-1"}
+            self.session.error = None
+            prepare()
+            status, headers, body = self.me()
+            self.assertIn(status, (401, 503))
+            text = (json.dumps(body) + json.dumps(headers)).lower()
+            for word in leaks:
+                self.assertNotIn(word, text, word)
+
+    def test_con_off_un_token_revocado_pasa_y_no_hay_consulta(self):
+        with mock.patch.object(auth_mod, "revocation_checker", make_checker(self.session, "off")):
+            self.session.record.update({"disabled": True, "validSince": str(int(time.time()) + 100)})
+            self.assertEqual(self.me()[0], 200)
+
+        self.assertEqual(self.session.calls, [])
 
 
 if __name__ == "__main__":
