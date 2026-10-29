@@ -46,3 +46,4 @@ npm run build
 - Nunca subas `.env` ni `.env.local`: contienen credenciales.
 - `SUPER_ADMIN_EMAILS` (backend) define quién es SUPER_ADMIN; no se asigna desde la base de datos.
 - Plan de trabajo pendiente: `docs/roadmap.md`.
+- Despliegue: producción corre en **Railway** (frontend y backend; BigQuery, Firebase y el FTPS siguen fuera). Procedimiento de cada release (push, aprobación, `SUCCESS`, smoke, rollback): `docs/runbook-despliegue.md`; arquitectura y variables: `docs/despliegue-railway-completo.md`. Cloud Run es **legado** y nunca se usó.

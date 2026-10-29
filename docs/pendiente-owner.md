@@ -1,5 +1,7 @@
 # Permisos que solo un Owner de `base-maestra-gn` puede otorgar
 
+> **LEGADO / NOTA DE DESPLIEGUE:** Nota: los permisos de este documento (`secretAccessor` condicional sobre `ftp-*`, etc.) corresponden al plan de **Cloud Run**. Producción corre en **Railway** y las credenciales FTP son variables de Railway, no secretos de Secret Manager.
+
 > **Actualización 2026-10-19 (verificado con `bdccenter`, solo lectura):** los 3
 > permisos de abajo **ya están aplicados**. `catalog-manager-api` tiene
 > `roles/bigquery.jobUser` y un `roles/secretmanager.secretAccessor` **condicional**

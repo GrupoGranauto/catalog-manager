@@ -88,7 +88,7 @@ genera además el evento operativo de A-24 (`UNHANDLED_ERROR`/`BIGQUERY_FAILURE`
 ## Qué NO hace
 
 - **No borra imágenes ni carpetas del FTPS** (la estructura `Organización/APV/` puede ser compartida; sin borrado recursivo). Los
-  archivos asociados son un ciclo de vida separado (A-05 sigue PARCIAL).
+  archivos asociados son un ciclo de vida separado (A-05 cancelada).
 - **No borra snapshots ni respaldos** (A-20): la retención es independiente y permite recuperar durante su ventana. No hay
   restauración automática.
 - No relaja permisos, no cambia el frontend ni borra registros sueltos (`DELETE …/records/{id}` es otra operación).

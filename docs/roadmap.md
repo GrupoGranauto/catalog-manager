@@ -44,6 +44,9 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 **Paso 3 cerrado (2026-10-17).**
 
 ## Paso 4 · Despliegue
+
+> **Actualización:** el despliegue de producción se hizo en **Railway** (no en Cloud Run); procedimiento vigente en `docs/runbook-despliegue.md`. El texto de este paso es el plan original.
+
 Preparado en el repositorio (sin ejecutar nada en Google Cloud): `backend/Dockerfile`, `frontend/Dockerfile` + `cloudbuild.yaml` (salida `standalone` solo cuando `NEXT_OUTPUT=standalone`; verificado que el build normal y el standalone funcionan), `scripts/grant_bigquery_access.py` (simulación probada: 8 datasets) y `docs/runbook-despliegue.md` con cada comando y recurso. Región elegida: `us-central1` (todos los datasets están en `US`). Falta: aprobación del usuario para ejecutar, `gcloud auth login` (la sesión de gcloud expiró), FTPS/IP del FTP y dominio.
 - Backend (FastAPI) en Cloud Run: Dockerfile, cuenta de servicio, variables, health check.
 - Salida FTP: confirmar si el servidor FTP restringe por IP; de ser así, IP de salida fija (VPC connector + Cloud NAT).

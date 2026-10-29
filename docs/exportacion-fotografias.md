@@ -79,7 +79,7 @@ Configuración que debe aplicar el responsable del hosting (Owner), probada prim
 
 - Apache (cPanel suele usar Apache/LiteSpeed con `.htaccess`; confirmarlo): en `Fotos/` `Options -Indexes` (sin listado), y en `Fotos/<Org>/_papelera/` (o con un patrón para todas las organizaciones) `Require all denied`
   (o `Deny from all` en versiones antiguas). El FTPS no se ve afectado porque no pasa por el servidor web.
-- Compatible con `FTP_CHROOT=/public_html/Fotos` (A-05): la papelera sigue dentro de la jaula; no hay que moverla.
+- Compatible con una eventual jaula del hosting (A-05 cancelada; no existe `FTP_CHROOT` en el código).
 - Comprobar con un archivo sintético: URL activa (200 o 403 según la política), URL de papelera (403/404), `…/Fotos/` y `…/_papelera/` sin listado.
 - Caché: si el hosting o un CDN cachean la foto, una imagen movida a la papelera puede seguir sirviéndose hasta que expire; es un residual del hosting.
 

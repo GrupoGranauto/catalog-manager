@@ -3,6 +3,11 @@
 Fecha: 2026-10-19 · Estado: borrador para revisión · Alcance: backend FastAPI, frontend Next.js,
 Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 
+> **HISTÓRICO en lo que respecta al despliegue.** Este plan se escribió contra un diseño de Cloud Run y Secret Manager.
+> Producción corre en **Railway**: las fases y comandos de Cloud Run / Secret Manager de este documento son LEGADO. El
+> procedimiento operativo vigente es `docs/runbook-despliegue.md`. La tabla de acciones (A-xx) sigue siendo el registro de
+> estado de cada control (A-05 cancelada, A-31 abierta).
+
 **Cómo leer este documento**
 - Todo lo marcado **[CÓDIGO]** se verificó leyendo el repositorio (commit `448802e` y posteriores).
 - Lo marcado **[CONSOLA]** depende de la configuración real en Google Cloud/Firebase/Workspace y **no se pudo
@@ -704,7 +709,7 @@ Estados: Pendiente · En curso · Hecho · Por verificar.
 | A-02 | Validar `email_verified`, proveedor `google.com`, dominio, `activo`; no auto-crear usuarios; `iss`; caché de certificados (R-02) | Escalamiento a SUPER_ADMIN / usuarios espurios | **CRÍTICA** | Medio | Dev | Decisión de dominios permitidos | Corregido |
 | A-03 | Dejar solo Google en Firebase Auth; revisar dominios autorizados (1.1) | Cuentas falsificadas | **CRÍTICA** | Bajo | GCP/Dev | — | Corregido (2026-10-19; ver `docs/firebase-auth.md`) |
 | A-04 | Conceder `secretAccessor` a `ftp-*` (binding condicional) | Backend no arranca / acceso a secretos | **CRÍTICA** (bloqueante) | Bajo | GCP | — | Corregido (verificado; ver `docs/pendiente-owner.md`) |
-| A-05 | Rotar la contraseña FTP y crear usuario FTP enjaulado a `Fotos/` (R-03/R-18) | Robo de credencial / acceso al hosting | **CRÍTICA** | Bajo | Host + Dev | A-04 | Parcial: falta crear la cuenta FTP enjaulada en cPanel y rotar credenciales |
+| A-05 | Rotar la contraseña FTP y crear usuario FTP enjaulado a `Fotos/` (R-03/R-18) | Robo de credencial / acceso al hosting | **CRÍTICA** | Bajo | Host + Dev | A-04 | **Cancelada**: no hay autorización para crear otra cuenta FTP/FTPS en el hosting. Producción sigue con la credencial actual (`FTP_USER` / `FTP_PASSWORD` en Railway); riesgo residual abierto |
 | A-06 | Protección contra adopción de tablas: etiqueta `managed_by`, rechazo si existe sin etiqueta, verificación antes de DML/ALTER/DROP (R-04) | Alteración/lectura de tablas de BI | **ALTA** | Medio | Dev | — | Corregido (2026-10-20): 4 tablas migradas, 0 tablas ajenas modificadas; `nis_fandi` aún sin crear (nacerá etiquetada). Ver `docs/tablas-administradas.md` |
 | A-07 | Endurecer subidas: tope por `Content-Length` y lectura en trozos, firmas MIME, recodificación, política de sobrescritura (R-08) | Memoria/archivos maliciosos/pérdida de fotos | **ALTA** | Medio | Dev | Decidir Pillow como dependencia | Corregido (2026-10-21; Pillow 13.0.0; ver `docs/imagenes-seguridad.md`) |
 | A-08 | Rol mínimo y límites (tamaño/filas) en `preview-file` e importaciones (R-08) | Abuso de recursos | **ALTA** | Bajo | Dev | — | Corregido (2026-10-21; ver `docs/importaciones-seguridad.md`) |

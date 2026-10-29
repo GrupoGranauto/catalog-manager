@@ -25,7 +25,7 @@ Hechos adicionales:
   El exceso de lectura de secretos es el de la cuenta Compute por defecto (`secretAccessor` sin condición), que es de plataforma compartida (A-12/A-26).
 - La política de IAM de la propia SA está vacía, pero en el proyecto `roles/iam.serviceAccountTokenCreator` lo tienen `firebase-adminsdk-fbsvc`, `openclaw-chat` y el agente de Pub/Sub: a nivel proyecto equivale a poder emitir tokens de **cualquier** SA, incluida la de runtime. También hay `Editor` en
   usuarios y SAs por defecto. Ya forma parte del alcance de A-12.
-- FTPS es **global** (un host y las credenciales `ftp-user`/`ftp-password`, A-05 PARCIAL): no se duplican por organización.
+- FTPS es **global** (un host y las credenciales `ftp-user`/`ftp-password`, A-05 cancelada): no se duplican por organización.
 - `bdccenter` puede crear service accounts y actuar como la runtime SA, pero **no** puede `setIamPolicy` (ni de proyecto, ni de SA, ni de datasets): cualquier binding nuevo exige un Owner.
 
 ## Blast radius

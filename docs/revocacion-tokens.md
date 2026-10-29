@@ -1,7 +1,9 @@
 # Revocación de tokens (A-31)
 
 Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **PARCIAL**: el código está listo,
-probado y apagado por defecto; falta activarlo (permiso IAM para la cuenta de runtime + `TOKEN_REVOCATION_CHECK=enforce`), lo que se hace al desplegar.
+probado y apagado por defecto; falta activarlo (permiso IAM para la cuenta de runtime + `TOKEN_REVOCATION_CHECK=enforce`).
+
+> **Producción (Railway) hoy: `TOKEN_REVOCATION_CHECK=off`.** El backend lo advierte al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (la cuenta de runtime de Railway no tiene `roles/firebaseauth.viewer`). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
 
 ## Flujo real
 

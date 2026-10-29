@@ -7,7 +7,7 @@ Fila del plan: *"Certificado FTP para `ftp.bi-grupogranauto.mx` y FTP plano desa
 | **El cliente** (Catalog Manager) solo usa FTPS, valida certificado y nombre y nunca degrada | Dev | **Aplicado y probado** |
 | **El servidor** exige TLS / tiene el FTP plano deshabilitado, y tiene certificado válido para `ftp.bi-grupogranauto.mx` | Host | **No cumplido / no verificable por la app** |
 
-Estado: **PARCIAL** (el cliente está endurecido; el cierre real depende del hosting y de A-05).
+Estado: **PARCIAL** (el cliente está endurecido; el cierre real depende del hosting; A-05, la cuenta exclusiva, está **cancelada**).
 
 ## Protocolo real
 
@@ -20,7 +20,6 @@ Es el mismo flujo que implementa `ftplib.FTP_TLS`; las credenciales no se envía
 |---|---|---|---|---|
 | `ftp_service.connect()` | FTPS explícito (`FTP_TLS`) | `auth()` antes de `login()` | `tls_context()`: CERT_REQUIRED, `check_hostname`, TLS ≥ 1.2 (explícito) | `prot_p()` después del login |
 | `ftp_service.connect()` con `FTP_SECURITY=plain` | `FTP` | ninguno | — | claro | 
-| `scripts/ftp_account_qa.py` (A-05, sin commit) | `FTP_TLS` | `auth()` + `login()` | `ssl.create_default_context()` | usa `ftp_service.connect()` para el resto |
 | `scripts/check_ftps_tls.py` (A-35) | `FTP_TLS` | `auth()`; **sin login** | mismo contrato que `tls_context()` | no transfiere nada |
 | `ftp_trash.py`, rutas de imágenes | reutilizan `ftp_service.connect()` | — | — | — |
 
@@ -54,9 +53,9 @@ Consecuencias: `FTP_HOST` debe seguir siendo `svgs422.serverneubox.com.mx`; usar
 - Estado: **FTP plano deshabilitado = NO (indicio) / no verificable sin acceso administrativo al hosting.** «Exigir TLS para autenticación y datos» (Pure-FTPd) debe confirmarlo y activarlo el administrador del hosting.
 - No se cambió ninguna configuración del hosting.
 
-## Dependencia con A-05
+## Dependencia con A-05 (cancelada)
 
-La cuenta FTP actual es la del hosting y la usan otros sitios/sistemas (A-05). Exigir TLS en todo el servidor podría romper consumidores desconocidos. Lo ideal es **cuenta FTPS exclusiva enjaulada (A-05) + TLS obligatorio (A-35)**: con esa cuenta se puede exigir TLS
+A-05 está **cancelada** (no hay autorización para crear otra cuenta); se conserva el análisis original. La cuenta FTP actual es la del hosting y la usan otros sitios/sistemas (A-05). Exigir TLS en todo el servidor podría romper consumidores desconocidos. Lo ideal es **cuenta FTPS exclusiva enjaulada (A-05) + TLS obligatorio (A-35)**: con esa cuenta se puede exigir TLS
 solo para ella o validar a los demás consumidores antes del cambio global. Mientras tanto la credencial amplia podría usarse por FTP plano desde otro cliente aunque Catalog Manager no lo haga.
 
 ## Runbook de fallos
@@ -79,4 +78,4 @@ y el script de comprobación (sin login ni contraseña). La suite no usa red rea
 ## Límites
 
 - A-35 queda **PARCIAL**: el servidor sigue aceptando el inicio de autenticación sin TLS (indicio), el certificado del alias `ftp.bi-grupogranauto.mx` no es válido y el cambio depende del hosting y de A-05.
-- Cambios en GCP: ninguno. Fuera de alcance: A-05 (sin commit), A-34, A-36.
+- Cambios en GCP: ninguno. Fuera de alcance: A-05 (cancelada), A-34, A-36.

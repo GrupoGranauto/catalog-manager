@@ -1,5 +1,7 @@
 # Monitoreo y alertas (A-24)
 
+> **LEGADO / NOTA DE DESPLIEGUE:** Las políticas de alertas de este documento se diseñaron para **Cloud Run** y Cloud Monitoring. Producción corre en **Railway**: las métricas y los logs del servicio están en Railway y **no se han adaptado** estas alertas (seguimiento pendiente). El registro de eventos `app.ops` sigue vigente.
+
 Objetivo: detectar fallos operativos y eventos de seguridad importantes **sin** alertar por cada 401/403/429, sin
 guardar datos personales y sin vigilar recursos de otros sistemas del proyecto compartido (`base-maestra-gn`).
 
@@ -85,7 +87,7 @@ acepta `catalog-manager-api` o `catalog-manager-api-prod`; no se inventó el nom
 | 5xx sostenidos | ERROR | 5 min | > 5 respuestas | evita una petición suelta; sin ratio (no hay tráfico base) |
 | Errores no controlados | ERROR | 10 min | > 4 eventos | 500 genéricos repetidos |
 | BigQuery | ERROR | 10 min | > 2 eventos | descarta un fallo transitorio aislado |
-| FTPS | ERROR | 10 min | > 2 eventos | idem; el FTPS de producción depende de A-05 |
+| FTPS | ERROR | 10 min | > 2 eventos | idem; el FTPS de producción depende del hosting (A-05 cancelada) |
 | `ACCESS_REJECTED` | WARNING | 10 min | > 20 eventos | cada evento ya está acotado a 1 por usuario/recurso/5 min: 20 son muchos usuarios o recursos |
 | `RATE_LIMITED` | WARNING | 10 min | > 30 eventos | cada evento es un cubo nuevo agotado |
 | Servicio caído | CRITICAL | 5 min sin pasar `/health` | uptime fallido | solo con servicio real y URL |

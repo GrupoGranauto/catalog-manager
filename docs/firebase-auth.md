@@ -10,7 +10,7 @@ Regla final:
 | | Firebase "Authorized domains" | `ALLOWED_EMAIL_DOMAINS` (backend) |
 |---|---|---|
 | Qué es | Dominios **web** desde los que puede ejecutarse el login | Dominios de **correo** que pueden usar la app |
-| Dónde se configura | Consola de Firebase → Authentication → Settings | Variable de entorno del backend (Cloud Run / `.env`) |
+| Dónde se configura | Consola de Firebase → Authentication → Settings | Variable de entorno del backend (Railway / `.env`) |
 | Ejemplos | `localhost`, `catalog-manager-web-xxxx.run.app`, `catalogos.<dominio>` | `grupogranauto.mx`, `huerpel.com`, `mena.com.mx` |
 | Autoridad sobre quién entra | No | **Sí** (final) |
 
@@ -37,7 +37,7 @@ usuario registrado → activo → SUPER_ADMIN solo si el correo ya validado est�
   en otros entornos significa que no entra nadie. Nunca "todos".
 - Agregar dominios: cambiar la variable, sin tocar código. Ejemplo:
   `ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com,mena.com.mx`
-  (en Cloud Run con `--update-env-vars "^@^ALLOWED_EMAIL_DOMAINS=a.com,b.com"`; el
+  (**en producción se edita la variable `ALLOWED_EMAIL_DOMAINS` del backend en Railway**, ver `docs/runbook-despliegue.md`; el comando de Cloud Run es LEGADO: en Cloud Run con `--update-env-vars "^@^ALLOWED_EMAIL_DOMAINS=a.com,b.com"`; el
   prefijo `^@^` evita que gcloud parta la lista por las comas).
 - Valor por defecto del código (si la variable no existe): `grupogranauto.mx`.
 
@@ -77,7 +77,7 @@ No hizo falta modificar nada: Firebase ya estaba en el estado objetivo.
 | `localhost` | Presente | Mantener (desarrollo local) |
 | `base-maestra-gn.firebaseapp.com` | Presente | Mantener: es el `authDomain` que usa el frontend (`NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`) |
 | `base-maestra-gn.web.app` | Presente (por defecto) | Mantener: dominio de hosting del proyecto; no se puede confirmar que ninguna versión dependa de él |
-| URL del frontend de producción (Cloud Run o dominio propio) | **No existe aún** | **PENDIENTE DE AGREGAR DURANTE DESPLIEGUE** (no se inventa ninguna) |
+| URL del frontend de producción (Railway: `catalog-manager-web-prod-production.up.railway.app`) | Debe estar autorizada | verificar en la consola de Firebase (esta auditoría no consultó Firebase) |
 
 No se eliminó ni agregó ninguno.
 
@@ -143,7 +143,7 @@ Para sumar otra empresa (`huerpel.com`, `mena.com.mx`, …) primero hay que tene
 la **decisión de negocio** de que ese dominio puede entrar; no se autoriza por
 anticipado ni por existir un usuario. Después:
 1. Agregar el dominio a `ALLOWED_EMAIL_DOMAINS` (lista completa, separada por coma):
-   `gcloud run services update catalog-manager-api --region us-central1 --account=bdccenter@grupogranauto.mx --update-env-vars "^@^ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com"`
+   (LEGADO, Cloud Run; en producción se edita la variable en Railway) `gcloud run services update catalog-manager-api --region us-central1 --account=bdccenter@grupogranauto.mx --update-env-vars "^@^ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com"`
    (en local, la misma variable en `backend/.env`).
 2. Registrar a sus usuarios y roles desde la app (un usuario no registrado recibe 403).
 3. Si algún SUPER_ADMIN usa ese dominio, también debe estar en la lista (sin excepciones).

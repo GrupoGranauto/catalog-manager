@@ -11,7 +11,7 @@ verificados; las **imágenes del FTPS no tienen recuperación verificable** (ver
 | Código | Git | clonar el repositorio |
 | Secretos | Secret Manager | versiones propias del secreto (no se respaldan en A-20) |
 | Datos (BigQuery) | `catalog_manager` + tablas de catálogo | **este documento** |
-| Imágenes | FTPS `/public_html/Fotos/{Organizacion}/APV/` | **pendiente** (A-05 / hosting) |
+| Imágenes | FTPS `/public_html/Fotos/{Organizacion}/APV/` | **pendiente** (hosting; A-05 cancelada) |
 
 A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni claves de API.
 
@@ -145,8 +145,8 @@ Las imágenes están en `/public_html/Fotos/{Organizacion}/APV/` del hosting. **
 
 - No se pudo comprobar desde aquí si el hosting (Neubox/cPanel) hace copias, con qué frecuencia ni si se pueden restaurar.
 - **No se creó un respaldo por FTPS**: la cuenta actual ve todo el hosting (`.env`, `.cpanel`, `public_html`, otros
-  sitios; A-05 sigue PARCIAL) y automatizar una copia con ella ampliaría el riesgo; además copiaría contenido ajeno.
-- Camino cuando A-05 cierre: con la cuenta FTP exclusiva enjaulada en `Fotos/`, copiar solo `Fotos/<Org>/APV/` a un
+  sitios; A-05 está cancelada) y automatizar una copia con ella ampliaría el riesgo; además copiaría contenido ajeno.
+- Camino si el hosting autoriza algún día una cuenta exclusiva (A-05 está cancelada): con una cuenta FTP enjaulada en `Fotos/`, copiar solo `Fotos/<Org>/APV/` a un
   bucket nuevo (prefijo `catalog-manager-backups/images/`) y probar la restauración de un archivo. Mientras tanto,
   pedir al responsable del hosting la política de backups de cPanel y una prueba de restauración de `Fotos/`.
 
@@ -167,7 +167,7 @@ Modificar IAM sigue siendo A-12 (Owner).
 
 ## Automatización (documentada, no desplegada)
 
-Catalog Manager aún no está en Cloud Run. Al desplegar (A-22/A-26): un **Cloud Run job** con la cuenta de respaldos que
+Producción corre en **Railway**, no en Cloud Run: el respaldo programado sigue **sin automatizar** y el diseño siguiente (Cloud Run job + Cloud Scheduler) es **LEGADO**, a rediseñar. Plan original (A-22/A-26): un **Cloud Run job** con la cuenta de respaldos que
 ejecute `backup --apply --tier auto`, disparado por **Cloud Scheduler** una vez al día (p. ej. 02:00 UTC), con alerta si
 falla (A-24). Mientras tanto el backup es manual.
 

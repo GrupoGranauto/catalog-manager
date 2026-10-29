@@ -88,7 +88,7 @@ No se usa `data:`, `workers`, `wasm-unsafe-eval`, `'unsafe-inline'` en scripts n
 ## Por qué nonce (y no `'unsafe-inline'`)
 
 El nonce obliga a renderizar por petición. Aquí el costo es bajo: casi toda la app ya era dinámica
-(depende de la sesión; `next build` marcaba `ƒ`), el frontend corre como servidor Node en Cloud Run (sin
+(depende de la sesión; `next build` marcaba `ƒ`), el frontend corre como servidor Node en Railway (sin
 CDN que cachee páginas) y solo tres rutas pasaron de estáticas a dinámicas (login, 404, alta de
 organización). A cambio, `script-src` no necesita `'unsafe-inline'`.
 

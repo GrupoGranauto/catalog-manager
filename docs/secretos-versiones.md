@@ -1,5 +1,7 @@
 # Versiones fijas de secretos (A-27)
 
+> **LEGADO / NOTA DE DESPLIEGUE:** Describe las versiones fijas de **Secret Manager** para las revisiones de **Cloud Run** (plan que **nunca se ejecutó**). En producción las credenciales FTP son **variables de Railway** (`FTP_USER`, `FTP_PASSWORD`) y **Secret Manager no es la fuente de runtime del FTP** (`docs/runbook-despliegue.md`, apartado 10).
+
 Objetivo: que producción nunca dependa del alias mutable `latest` de Secret Manager. Cada revisión de Cloud Run queda atada a
 **secreto + versión numérica**; crear una versión nueva no cambia ninguna revisión ya desplegada.
 

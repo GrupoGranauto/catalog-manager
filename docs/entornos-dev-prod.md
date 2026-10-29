@@ -30,11 +30,11 @@ adivinar por el nombre: un dataset que termine en `_dev` pero no esté en la lis
 | Auditoría | doble | `catalog_manager_dev.auditoria` | `catalog_manager.auditoria` |
 | Backups (A-20) | script con doble | no aplica | `catalog_manager_backups` (solo `--environment production`) |
 | Firebase Auth | doble | `base-maestra-gn` (**compartido con PROD**) | `base-maestra-gn` |
-| FTPS / imágenes | `ftp.test.invalid` (bloqueado) | FTP **local o falso** (`localhost`, `127.0.0.1`, `*.invalid`, `*.test`) | `svgs422.serverneubox.com.mx` (A-05 pendiente) |
-| Secretos | valores falsos | variables locales (nunca los de PROD) | Secret Manager: `ftp-user`, `ftp-password`, `credenciales-json` |
-| Cuenta de servicio | n/a | credenciales del desarrollador (ADC `bdccenter`) | `catalog-manager-api@base-maestra-gn…` |
-| Backend | ASGI en memoria | `http://127.0.0.1:8000` | PENDIENTE (Cloud Run, aún no desplegado) |
-| Frontend | n/a | `http://localhost:3000` | PENDIENTE |
+| FTPS / imágenes | `ftp.test.invalid` (bloqueado) | FTP **local o falso** (`localhost`, `127.0.0.1`, `*.invalid`, `*.test`) | `svgs422.serverneubox.com.mx` (A-05 cancelada) |
+| Secretos | valores falsos | variables locales (nunca los de PROD) | **Variables de Railway** del backend (`FTP_USER`, `FTP_PASSWORD`, `GOOGLE_SERVICE_ACCOUNT_JSON`). Secret Manager (`ftp-user`, `ftp-password`, `credenciales-json`) es LEGADO del plan de Cloud Run |
+| Cuenta de servicio | n/a | credenciales del desarrollador (ADC `bdccenter`) | cuenta aprobada en `GOOGLE_SERVICE_ACCOUNT_JSON` (`docs/despliegue-railway-completo.md`); `catalog-manager-api@…` es LEGADO |
+| Backend | ASGI en memoria | `http://127.0.0.1:8000` | Railway: `catalog-manager-api-prod` |
+| Frontend | n/a | `http://localhost:3000` | Railway: `catalog-manager-web-prod` |
 | CORS | n/a | `localhost:3000` | solo `https`, sin `localhost` |
 | `/docs`, `/openapi.json` | n/a | disponibles | ocultos |
 
@@ -96,7 +96,9 @@ Firebase compartido), por lo que `catalog_manager_dev.usuarios` guarda correos d
 3. Arrancar y comprobar en el log la línea `Catalog Manager starting environment=development …`.
 4. Pruebas: `python -m unittest discover -s tests` desde `backend/` (entorno `test`, sin red).
 
-## Procedimiento futuro (Cloud Run, A-22 / A-26)
+## Procedimiento futuro (Cloud Run, A-22 / A-26) — LEGADO
+
+> Producción corre en Railway (`docs/runbook-despliegue.md`); esta sección describe el plan de Cloud Run que no se ejecutó. Un entorno DEV desplegado, si se crea, tendría que definirse sobre Railway.
 
 - Servicio `-prod`: `ENVIRONMENT=production`, `CATALOG_MANAGER_DATASET=catalog_manager`, FTP real y secretos desde
   Secret Manager, `CORS_ORIGINS` con la URL https del frontend. Frontend: `_APP_ENV=production` en `cloudbuild.yaml`.
@@ -112,8 +114,8 @@ Firebase compartido), por lo que `catalog_manager_dev.usuarios` guarda correos d
 | Proyecto de GCP DEV dedicado | DEV y PROD comparten `base-maestra-gn`; la separación es por dataset + guardias de software. Quien tenga ADC de `bdccenter` puede escribir en ambos datasets: **IAM no impide el cruce**, solo el código |
 | Firebase DEV | un solo Firebase Auth para DEV y PROD (mismos usuarios y misma API key, A-13) |
 | Cuenta de servicio DEV y secretos `dev-*` | no existen; DEV usa credenciales del desarrollador |
-| FTP DEV | no hay servidor falso preparado; el FTP real queda bloqueado en DEV (A-05 sigue PARCIAL) |
-| Cloud Run DEV/PROD | no desplegado (A-22/A-26) |
+| FTP DEV | no hay servidor falso preparado; el FTP real queda bloqueado en DEV (A-05 cancelada) |
+| Cloud Run DEV/PROD | LEGADO: PROD corre en Railway; no hay despliegue DEV |
 
 La creación de un proyecto, la facturación, Firebase DEV, IAM y secretos DEV queda fuera de A-21 (A-12 sigue PARCIAL).
 Las guardias de nombres por sí solas **no** son una separación completa: este documento declara el nivel alcanzado.

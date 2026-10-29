@@ -1,5 +1,7 @@
 # Cloud Run seguro para Catalog Manager (A-26)
 
+> **LEGADO / NOTA DE DESPLIEGUE:** Este documento describe el plan de **Cloud Run**, que **nunca se ejecutó**. Producción corre en **Railway** (`docs/runbook-despliegue.md`, `docs/despliegue-railway-completo.md`). No usar sus comandos `gcloud run` para producción.
+
 Objetivo: que el backend, cuando se despliegue, tenga una configuración explícita y mínima: identidad de runtime,
 entorno, ingress, imagen inmutable, límites de instancias y secretos. Estado: **PARCIAL — Catalog Manager NO DESPLEGADO**.
 Quedan listos la política, el script `scripts/deploy_cloud_run.py` (dry-run por defecto) y las pruebas; falta una imagen

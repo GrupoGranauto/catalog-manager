@@ -32,7 +32,7 @@ definitiva y un fallo del FTPS se tragaba en silencio (`missing_images`).
 ## Papelera (no hay borrado definitivo)
 
 Ubicación: `/public_html/Fotos/<Organización>/_papelera/<cleanup_id><extensión>`, dentro del árbol permitido y compatible con la
-jaula futura `FTP_CHROOT=/public_html/Fotos` (A-05; las rutas pasan por `remote_path`). Se usa `rename` en el mismo sistema de
+una eventual jaula del hosting (A-05, **cancelada**: no existe `FTP_CHROOT` ni `remote_path` en el código). Se usa `rename` en el mismo sistema de
 archivos (nunca descargar-borrar-subir). El nombre es un UUID (sin datos del cliente), así que dos archivos con el mismo nombre no
 se sobrescriben; si el destino ya existe, se falla en vez de pisarlo. La papelera es siempre de la **misma organización** que la
 imagen.
@@ -91,7 +91,7 @@ falla sin sobrescribir. Cuando el FTPS falla, la respuesta del DELETE no induce 
   `--environment production`). Es **independiente** de `scripts/migrate_catalog_delete_state.py` (`borrado_estado`, catálogos). Requisito
   pre-deploy: dry-run → revisión → aplicar ambas migraciones → recién después desplegar la versión que las usa. Sin la tabla, borrar un
   registro con imagen falla de forma segura (500) antes de borrar nada.
-- **A-05** sigue PARCIAL: la cuenta FTPS actual es amplia; la papelera es compatible con la futura cuenta enjaulada.
+- **A-05** está **cancelada**: la cuenta FTPS actual sigue siendo amplia (riesgo residual abierto).
 - Fuera de alcance: vaciar la papelera, retención, restauración automática, el cron que invoque el reintento (hoy lo dispara un
   SUPER_ADMIN; A-24 puede alertar sobre `IMAGE_TRASH_PENDING` acumulados).
 - Lo ya hecho en `d214526` (catálogos: `borrado_estado`, `DELETING`, `TABLE_DELETED`, propiedad A-06, `delete_table`, reintentos,

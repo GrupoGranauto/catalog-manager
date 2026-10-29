@@ -3,7 +3,12 @@
 Objetivo: que cada cambio se pruebe y construya **sin tocar secretos ni recursos de producción**, y que un futuro
 despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya probado y sin llaves descargables.
 
-Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow de despliegue existe pero está
+> **Despliegue real hoy: Railway, no GitHub Actions.** Producción se despliega con el auto-deploy de Railway al hacer push a
+> `main`, con aprobación humana y estado terminal `SUCCESS` (`docs/runbook-despliegue.md`). El workflow `deploy.yml`
+> (Workload Identity Federation → Cloud Run) **nunca se usó** y está bloqueado a propósito: es **LEGADO**. Las secciones de
+> este documento sobre despliegue, WIF y Cloud Run son LEGADO; el CI (pruebas, escaneo, build de imágenes) sigue vigente.
+
+Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow de despliegue (LEGADO) existe pero está
 **bloqueado (fail-closed)** porque faltan Workload Identity Federation, la cuenta de despliegue, el proyecto DEV
 (A-21) y el servicio/configuración de Cloud Run (A-26). **Nada se ha ejecutado en GitHub** (no hubo push): la primera
 ejecución real necesitará un push autorizado.
@@ -106,7 +111,9 @@ dedicada, con roles mínimos (publicar la imagen y desplegar el servicio; sin `O
 el job `deploy` llevará `permissions: id-token: write`; los PR no. Los identificadores se guardan como **variables** de
 GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_RUN_SERVICE`), que el `guard` exige.
 
-## CD
+## CD (LEGADO: workflow de Cloud Run, bloqueado)
+
+> No es el despliegue de producción (ver el aviso al inicio). Se conserva porque el workflow sigue en el repositorio.
 
 - **development**: **bloqueado**. No existe un proyecto de GCP DEV dedicado (A-21 PARCIAL) y `base-maestra-gn` no se
   usa como DEV aunque tenga datasets `_dev`.
@@ -120,12 +127,14 @@ GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_R
   production`) y se ejecutan a mano.
 - No se imprimen tokens (OIDC, `gcloud`), credenciales de FTP/Firebase ni ADC en los logs.
 
-## Rollback (conceptual; no probado)
+## Rollback
 
-Cloud Run conserva las revisiones: volver a la anterior es redirigir el 100 % del tráfico a la revisión previa
-(`gcloud run services update-traffic … --to-revisions=<revision>=100`), o redesplegar la imagen anterior **por digest**
-(la etiqueta es el SHA del commit anterior). Los datos no se revierten con un rollback de código: para eso, los
-snapshots de A-20. Cambios de esquema irreversibles no deben ir en el mismo despliegue.
+**Vigente (Railway):** `docs/runbook-despliegue.md`, apartado 8 (rollback de Railway a un deployment anterior sano; `redeploy` y
+`restart` no son rollback). Los datos no se revierten con un rollback de código: para eso, los snapshots de A-20. Cambios de
+esquema irreversibles no deben ir en el mismo despliegue.
+
+**LEGADO (Cloud Run, nunca usado):** volver a la revisión anterior redirigiendo el 100 % del tráfico
+(`gcloud run services update-traffic … --to-revisions=<revision>=100`) o redesplegar la imagen anterior por digest.
 
 ## Reproducir el CI en local
 
@@ -152,7 +161,7 @@ entornos hace fallar el build (A-21).
 | `images` | `docker build` falla | reproducir con `docker build backend` / `frontend` (args en `ci.yml`) |
 | `guard` (deploy) | ambiente, ref o variables | es el comportamiento esperado hoy: falta infraestructura (WIF, cuenta, DEV, Cloud Run) |
 
-## Qué se necesitará para desplegar
+## Qué se necesitaría para desplegar por GitHub Actions + Cloud Run (LEGADO)
 
 1. Proyecto DEV, Firebase DEV y cuenta de servicio DEV (A-21) si se quiere el ambiente `development`.
 2. Pool/proveedor de WIF restringido al repositorio y cuenta de despliegue con roles mínimos (Owner/IAM, A-12).

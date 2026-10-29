@@ -19,7 +19,7 @@ así que el riesgo es del hosting, no de la API. El destino de A-34 es: la foto 
 | reintento de limpieza | `POST /admin/image-cleanup/retry` (SUPER_ADMIN) | sí | — |
 | importación / exportación | solo validan nombres (`safe_filename`); no mueven bytes | no | — |
 | ver / listar / descargar fotos | **no existe** (CSP `img-src 'self' blob:`; sin endpoint) | — | — |
-| arranque | `main.py` comprueba la jaula (`FTP_CHROOT`) | sí | A-05 |
+| arranque | (A-05 cancelada) `FTP_CHROOT` no existe en el código | n/a | A-05 |
 
 Sigue siendo cierto lo que encontró A-30: el backend no genera URLs públicas, el frontend no muestra fotos remotas y no hay endpoint de descarga ni listado. Por eso **no se crean URLs firmadas ni un endpoint de visualización**: solo harían falta si negocio decide mostrar fotos (A-30).
 Campos: `APV_IMG` y similares guardan el **nombre lógico del archivo** (no una ruta ni URL); `FOTO` es el campo de tipo imagen de catálogos nuevos y su semántica no cambia.

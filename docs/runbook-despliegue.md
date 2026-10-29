@@ -1,194 +1,284 @@
-# Runbook de despliegue en Google Cloud (Cloud Run)
+# Runbook de despliegue (Railway) — procedimiento vigente
 
-Proyecto: **base-maestra-gn** · Región: **us-central1** (todos los datasets de
-BigQuery están en `US`; misma región = menos latencia por consulta).
+Documento operativo **canónico** para liberar Catalog Manager a producción. Describe lo que **realmente ocurre hoy**
+(verificado en solo lectura contra Railway). Arquitectura, variables y riesgos de la credencial de BigQuery:
+`docs/despliegue-railway-completo.md`. El runbook anterior de Google Cloud quedó como **LEGADO**:
+`docs/legacy-runbook-cloud-run.md` (nunca se usó en producción).
 
-> Nada de esto se ha ejecutado. Cada paso que crea recursos o cambia permisos se
-> hace solo con aprobación. Los comandos son PowerShell (Windows).
->
-> **Cuenta de GCP:** todos los comandos `gcloud` de este runbook se ejecutan con
-> `bdccenter@grupogranauto.mx` (sesión activa, o `--account=bdccenter@grupogranauto.mx`).
-> No usar ADC personales ni otras cuentas como alternativa; si falta un permiso,
-> detenerse y reportarlo.
+> Reglas generales: una tarea y un commit selectivo por release; nunca `git add .`, `git add -A` ni `git commit -a`;
+> nada de `redeploy`, `restart` ni rollback como respuesta genérica a un fallo; producción es un entorno protegido.
 
-## 0. Recursos y cambios que se harán
+## 1. Qué es producción hoy
 
-| Qué | Dónde | Efecto |
+| Elemento | Valor |
+|---|---|
+| Proveedor de ejecución | **Railway** (frontend y backend). BigQuery, Firebase Auth y el FTPS siguen fuera de Railway |
+| Proyecto | `Catalog Manager` · `83f28643-e9c5-4819-9380-9daf4d23d272` |
+| Environment | `production` · `07c020d1-14d9-44af-8b7b-a71d6d159eee` (no hay otro environment) |
+| Backend | `catalog-manager-api-prod` · `d2abbebe-44ee-411f-833d-ea85f4d544f9` · FastAPI / Uvicorn · raíz `/backend` |
+| Frontend | `catalog-manager-web-prod` · `861964f9-3512-4c10-bcff-41b145650f84` · Next.js 16 · raíz `/frontend` |
+| Código fuente | GitHub `GrupoGranauto/catalog-manager`, rama `main` (ambos servicios) |
+| Dominios | `catalog-manager-web-prod-production.up.railway.app` (frontend) y `catalog-manager-api-prod-production.up.railway.app` (backend); sin dominio propio |
+| Réplicas | 1 por servicio (los contadores de A-15 y la caché de A-17 son por proceso: **no escalar** sin revisarlo) |
+| Región | `us-east4-eqdc4a` |
+| Build | Los deployments observados se construyen con el `Dockerfile` de cada servicio (los build logs muestran `load build definition from backend/Dockerfile` y `frontend/Dockerfile`), según el `railway.json` versionado. El panel/API de Railway muestra `RAILPACK` como builder del servicio: ver "Builder y configuración versionada" |
+| Healthcheck | backend `GET /health` (60 s) · frontend `GET /login` (120 s) · reinicio `ON_FAILURE`, 5 reintentos |
+| Cuenta | usar solo la cuenta de trabajo del workspace del proyecto; nunca credenciales personales ni tokens en el repositorio |
+
+### Builder y configuración versionada
+
+| Fuente | Qué dice (verificado en solo lectura el 2026-10-29) |
+|---|---|
+| Panel / API de Railway (configuración del servicio) | builder `RAILPACK`, ambos servicios |
+| `backend/railway.json` y `frontend/railway.json` | builder `DOCKERFILE`, healthcheck (`/health` 60 s, `/login` 120 s), reinicio `ON_FAILURE` con 5 reintentos |
+| Build logs de los deployments actuales (`9ce83caf…` backend, `e9f82904…` frontend, commit `ca72a23`) | construcción con BuildKit a partir de `backend/Dockerfile` y `frontend/Dockerfile` |
+| Documentación de Railway | un `railway.json` del repositorio **sobrescribe** los valores del panel para ese servicio |
+
+La interfaz de Railway puede mostrar `RAILPACK` como builder del servicio, pero los deployments actuales de Catalog Manager se
+construyen mediante los `Dockerfile` indicados por la configuración versionada del repositorio. Esto es coherente con lo que
+documenta Railway, aunque la API no expone el "origen de cada ajuste" que muestra el panel de detalle del deployment. **Para
+verificar un release concreto, los build logs de ese deployment son la evidencia operacional definitiva.**
+
+> **Riesgo con fecha.** Railway marca *Config as Code* (`railway.json` / `railway.toml`) como **obsoleto**: documenta que los
+> archivos existentes **dejan de leerse el 2026-12-01** (sin prórroga). Hoy ese archivo es lo que fija el builder `DOCKERFILE`, los
+> healthchecks y la política de reinicio. Pasada esa fecha **no debe asumirse** qué builder ni qué healthcheck usará Railway: el
+> panel muestra `RAILPACK` y no muestra healthchecks. Antes del 2026-12-01 hay que decidir y aplicar la migración (ajustes del
+> servicio o Infrastructure as Code de Railway) como **tarea de configuración aparte**, y verificar el siguiente deployment con
+> sus build logs y el smoke. Esta tarea no cambia nada en Railway.
+
+Cuatro cosas distintas que no se deben confundir:
+
+| Concepto | Qué es |
+|---|---|
+| **Commit fuente** | el hash de Git en `main` |
+| **Deployment** | un intento de Railway de construir y publicar un commit en **un** servicio |
+| **Servicio de runtime** | `catalog-manager-api-prod` o `catalog-manager-web-prod`: lo que ejecuta el contenedor |
+| **Environment** | `production`: agrupa servicios y **sus variables** |
+
+## 2. Flujo de liberación
+
+```text
+GitHub main  ──push──►  Railway crea un deployment por servicio
+                              │
+                              ▼
+                        NEEDS_APPROVAL   (todavía NO está desplegado)
+                              │  aprobación humana en el panel de Railway
+                              ▼
+                  QUEUED → BUILDING → DEPLOYING
+                              │
+                              ▼
+                           SUCCESS   ← único estado que significa "desplegado"
+                              │
+                              ▼
+                    logs + smoke público + smoke autenticado
+```
+
+Estados que verás (`list-deployments` / panel): `NEEDS_APPROVAL`, `WAITING`, `QUEUED`, `INITIALIZING`, `BUILDING`,
+`DEPLOYING` (**intermedios**), `SUCCESS` (terminal bueno), `FAILED`, `CRASHED` (terminales malos), `SKIPPED`, `REMOVING`,
+`REMOVED` (un deployment que ya fue reemplazado por uno más nuevo), `SLEEPING`.
+
+- **Aprobación (comportamiento observado).** Los deployments automáticos de producción pueden quedar en `NEEDS_APPROVAL`.
+  Mientras permanezcan ahí **no están desplegados**. La aprobación se hace **manualmente en Railway**, y después hay que
+  esperar hasta `SUCCESS`. La aprobación no está garantizada ni automatizada: no darla por hecha.
+- **Qué no sabemos.** No se pudo verificar en solo lectura *dónde* está configurada la aprobación ni su alcance (ambos
+  servicios, environment `production`). Railway documenta que un push de un autor de GitHub **sin cuenta de Railway vinculada**
+  (o sin rol Deployer o superior) no se despliega por defecto y genera una solicitud de aprobación; los deployments de este
+  proyecto no informan creador. Eso es lo que Railway describe, **no** una causa confirmada aquí. No afirmar en ningún reporte
+  en qué ajuste exacto vive el gate.
+- **No afirmar éxito antes de `SUCCESS`.** `BUILDING` o `DEPLOYING` no son éxito.
+- **Monorepo:** un commit que solo cambia el frontend (o solo el backend) puede generar deployment en **ambos** servicios,
+  porque pertenecen al mismo repositorio. Eso no significa que el otro servicio haya cambiado funcionalmente. El criterio
+  de un deployment sano es: **commit correcto + build correcto + runtime correcto**.
+
+## 3. Procedimiento de release (en orden)
+
+1. **Pre-check Git.** `git rev-parse HEAD`, `git rev-parse origin/main`, `git status --short`. El árbol debe estar limpio y
+   contener solo lo que se va a liberar.
+2. **Tests locales.** Backend: `cd backend` → `python -m unittest discover -s tests`. Frontend: `cd frontend` → `npm test`,
+   `npx tsc --noEmit`, `npm run lint`, `npm run build`. Un fallo se corrige en el código; nunca se oculta
+   (`docs/ci-cd.md`).
+3. **Commit selectivo.** Archivos por nombre; revisar `git diff --cached` antes de confirmar. Un commit por tarea.
+4. **Migraciones previas, si el release las exige.** Los scripts de esquema (`migrate_*.py`) no forman parte del deployment:
+   se ejecutan a mano, primero en simulación y luego `--apply --environment production`, **antes** de aprobar el código que
+   las usa (p. ej. `docs/eliminacion-registros-imagenes.md`, `docs/eliminacion-catalogos.md`). Con `bdccenter@grupogranauto.mx`.
+5. **Push** a `main` (solo con autorización explícita).
+6. **Identificar los deployments del hash exacto.** Listar los deployments recientes del environment `production` y anotar,
+   para cada servicio: **hash esperado**, **id del deployment**, **servicio** y **estado**. El hash está en el detalle del
+   deployment (`commitHash`).
+7. **Verificar el hash antes de aprobar.** Aprobar solo deployments cuyo `commitHash` sea el que se pretende liberar. Un
+   deployment de otro hash (p. ej. de un commit anterior que quedó pendiente) **no se aprueba**: se reporta.
+8. **Aprobar** (persona autorizada, en el panel de Railway).
+9. **Esperar un estado terminal** en ambos servicios: `SUCCESS`. Si alguno termina en `FAILED` o `CRASHED`, ir al
+   apartado 8 y no continuar.
+10. **Revisar logs** (apartado 6).
+11. **Smoke público** y **smoke autenticado** (apartado 5).
+12. **Verificar ausencia de regresiones:** el comportamiento que no debía cambiar sigue igual y no hubo escrituras inesperadas.
+13. **Cerrar el release:** anotar hash, ids de deployment, hora de `SUCCESS` y resultado del smoke.
+14. **Si algo falla:** apartado 8 (rollback).
+
+## 4. Cómo validar cada servicio
+
+**Backend** (`catalog-manager-api-prod`). Build: imagen de `backend/Dockerfile` construida y publicada sin errores. Runtime
+esperado en los logs: arranque de FastAPI completo y Uvicorn escuchando. Al arrancar, el log registra
+`Catalog Manager starting environment=production …` (sin secretos). Si falta una variable obligatoria o es inválida, el
+arranque se rechaza por diseño (`STARTUP_REJECTED`): eso es un `FAILED`/`CRASHED`, no un problema de red.
+
+**Frontend** (`catalog-manager-web-prod`). Build: `next build` compila, pasa TypeScript y genera las rutas; la imagen usa
+salida `standalone`. Runtime esperado: Next.js arranca y queda `Ready` escuchando en el puerto que asigna Railway.
+
+## 5. Smoke post-deploy
+
+### 5.1 Smoke mínimo obligatorio
+
+**Público (sin sesión):**
+
+| Petición | Esperado |
+|---|---|
+| `GET /` del frontend | `200`. El código no hace redirección de servidor en `/` (`app/page.tsx` ni `proxy.ts`); confirmar en el primer smoke |
+| `GET /login` del frontend | `200` (es el healthcheck de `frontend/railway.json`) |
+| `GET /health` del backend | `200` |
+| `GET /auth/me` del backend **sin token** | `401` (**es lo esperado**: la API exige JWT) |
+| `GET /docs` del backend | `404`: en producción `docs_url`, `redoc_url` y `openapi_url` están en `None` (`backend/app/main.py`). Comprobación de configuración, no un gate de release |
+
+**Autenticado (con una sesión real, nunca con un bypass):**
+
+| Prueba | Esperado |
+|---|---|
+| `/auth/me` | `200` con la identidad y rol correctos |
+| Inicio | carga la lista de organizaciones del usuario |
+| Catálogos | abre una organización y un catálogo; carga esquema y registros |
+| Accesos (SUPER_ADMIN / ADMIN) | carga la lista de usuarios |
+
+Ampliar según el cambio liberado (p. ej. un formulario tocado → abrirlo y cancelar; un cambio de permisos → probar un rol limitado).
+
+### 5.2 Principio de cero escrituras
+
+Para un release que no cambia datos, el smoke usa **solo** `GET`, `OPTIONS`, navegación y abrir/cancelar modales. Evitar
+`POST`, `PUT`, `PATCH` y `DELETE`, salvo que lo liberado exija expresamente una prueba de escritura. Cuando haga falta,
+la escritura en producción debe ser **deliberada, mínima, identificable** (nombre claro, organización de prueba) y con
+**limpieza** posterior cuando corresponda. Producción no se usa para experimentar.
+
+## 6. Logs
+
+**Backend:** buscar tracebacks, respuestas `5xx` y errores de arranque. **Frontend:** errores de arranque o de runtime,
+errores de chunks y de hidratación.
+
+- Railway puede marcar como `error` líneas normales que salen por `stderr` (p. ej. `INFO: Uvicorn running…`). **No
+  diagnosticar por la etiqueta visual: evaluar el contenido.**
+- Las líneas `AUDIT_EVENT` son eventos de auditoría de la aplicación; los correos salen enmascarados. No copiar valores
+  sensibles a reportes.
+- Un `401` en una petición de una página que aún no tenía token es normal; un `5xx` no lo es.
+
+### Aviso conocido: A-31 (pendiente separado)
+
+El backend de producción tiene `TOKEN_REVOCATION_CHECK=off` y lo advierte al arrancar. Es el pendiente **A-31** (revocación
+de tokens, `docs/revocacion-tokens.md`): **no es un error del deployment** ni se corrige como parte de un release. No
+ocultarlo ni tratarlo como fallo.
+
+## 7. Variables de entorno
+
+- Pertenecen a **environment + servicio**: las del backend no existen en el frontend y al revés.
+- Cambiar una variable genera un **cambio pendiente (staged)** que, al aplicarse, provoca un nuevo deployment. Revisar el
+  cambio pendiente antes de aplicarlo. Las variables `NEXT_PUBLIC_*` del frontend se incrustan **al compilar**: cambiar una
+  exige un build nuevo.
+- Nombres reales hoy (sin valores): **backend** `ALLOWED_EMAIL_DOMAINS`, `CATALOG_MANAGER_DATASET`, `CORS_ORIGINS`,
+  `ENVIRONMENT`, `FTP_HOST`, `FTP_PASSWORD`, `FTP_PORT`, `FTP_SECURITY`, `FTP_USER`, `GOOGLE_CLOUD_PROJECT`,
+  `GOOGLE_SERVICE_ACCOUNT_JSON`, `IMAGE_STORAGE_BACKEND`, `RATE_LIMIT_TRUSTED_PROXY_HOPS`, `SUPER_ADMIN_EMAILS`,
+  `TOKEN_REVOCATION_CHECK`; **frontend** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_ENV` y las seis `NEXT_PUBLIC_FIREBASE_*`.
+  El significado de cada una está en `docs/despliegue-railway-completo.md`.
+- **Registro de cambios de variables.** Si un release cambia variables, anotar **por separado** (fuera de Git y de estos
+  documentos): qué variables cambiaron, dónde guardar el valor anterior y el nuevo de forma protegida (gestor de secretos), y el
+  plan explícito para revertirlas. Nunca guardar valores secretos en Git, documentos o chats.
+- **No** poner valores reales en documentos, commits, chats ni logs. Las credenciales FTP (`FTP_USER`, `FTP_PASSWORD`)
+  viven como variables de Railway del backend; no se rotan ni se cambian por cuenta como parte de un release.
+
+## 8. Rollback
+
+### Qué dice Railway (documentación oficial; no se ejecutó ningún rollback para comprobarlo)
+
+- El rollback se hace desde *Service → Deployments*: menú (⋯) de un deployment **anterior** → confirmar. Revierte al
+  deployment exitoso elegido; Railway documenta que se restauran **la imagen Docker y las variables personalizadas**.
+- Los deployments más viejos que la retención del plan **no** se pueden restaurar (no aparece la opción). En la API,
+  `list-deployments` indica por deployment si `canRollback` es posible.
+- `Redeploy` crea un deployment **nuevo** con el mismo código y la misma configuración de build/deploy; `Restart` reinicia
+  el contenedor. Ninguno es un rollback.
+- Las variables se manejan aparte: editarlas genera cambios **staged** que se aplican con un deploy.
+
+**Regla del runbook:** aunque Railway documente que el rollback restaura variables, **no se da por garantizado** para este
+proyecto (no está probado aquí y "variables personalizadas" no detalla variables referenciadas, compartidas ni selladas). Un
+rollback de deployment **no** es un rollback garantizado de variables.
+
+### Caso A: regresión de código
+
+Situación: el deployment nuevo llegó a `SUCCESS` pero la funcionalidad está rota. Un deployment que falla **antes** de
+activarse (`FAILED`, healthcheck sin pasar) no requiere rollback: Railway sigue sirviendo el último deployment sano; se
+diagnostica con los logs y se corrige con un commit nuevo.
+
+1. Identificar el **deployment sano anterior** y **verificar su commit** (`commitHash`).
+2. Anotar el **deployment actual** (id y commit) y el **impacto**: ¿el release incluyó una migración de datos o de esquema?
+   Un rollback de código **no** revierte datos (para eso, los snapshots de `docs/backups-recuperacion.md`). ¿El otro servicio
+   también debe volver (monorepo)?
+3. Ejecutar el **mecanismo de rollback de Railway** (no un revert apresurado ni `redeploy`/`restart`).
+4. **Esperar el estado terminal** (`SUCCESS`).
+5. Revisar **logs** (apartado 6) y repetir el **smoke** (apartado 5).
+6. Corregir el defecto después, con un commit normal por el flujo del apartado 3. El rollback cambia lo que corre, no el
+   contenido de `main`: anotar qué hash quedó en producción.
+
+### Caso B: el release también cambió variables o configuración
+
+**No asumir** que el rollback del deployment las restauró. Después del rollback, **verificar explícitamente** el estado de las
+variables (nombres y cambios pendientes; los valores solo en el panel, nunca copiados a un documento) contra el registro de
+cambios del apartado 7. Si hay que revertir variables, es una **acción independiente y deliberada** (stage → revisar → aplicar
+→ `SUCCESS` → smoke), con el valor anterior guardado de forma protegida. Un cambio de configuración de servicio (builder,
+healthcheck, etc.) se revierte igual: por separado y con verificación.
+
+> **`redeploy` ≠ rollback y `restart` ≠ rollback.** Un `redeploy` vuelve a construir/publicar con el **mismo** código y la
+> misma configuración; un `restart` solo reinicia el contenedor actual. Ninguno devuelve a una versión anterior. No usarlos
+> como respuesta genérica a un fallo: solo con una causa concreta y entendida (p. ej. un proceso colgado sin cambio de código).
+
+## 9. Entornos: DEV vs PROD
+
+| | DEV / local | PROD (Railway) |
 |---|---|---|
-| Habilitar APIs: Cloud Run, Cloud Build, Artifact Registry, Secret Manager | `base-maestra-gn` | Sin costo por sí solas |
-| Cuenta de servicio `catalog-manager-api` | `base-maestra-gn` | Identidad del backend (sin llaves descargables) |
-| Rol `bigquery.jobUser` a esa cuenta | proyecto `base-maestra-gn` | Poder ejecutar consultas |
-| Acceso `WRITER` (dataEditor) a esa cuenta | 8 datasets: `base-maestra-gn.catalog_manager`, `base-maestra-gn.raw_catalogos` y `raw_catalogos` de delbravo, huerpel, mena, sado, sierra, y `gasme-bi` | Cambia permisos de esos datasets, **no sus datos** (lo hace `scripts/grant_bigquery_access.py`; primero en simulación) |
-| Secretos `ftp-user`, `ftp-password` | Secret Manager | Credenciales FTP fuera del código |
-| Servicio `catalog-manager-api` | Cloud Run | Backend público (la API exige token de Firebase) |
-| Repositorio `catalog-manager` | Artifact Registry | Imagen del frontend |
-| Servicio `catalog-manager-web` | Cloud Run | Frontend |
+| `ENVIRONMENT` | `development` | `production` |
+| Dataset de control | `catalog_manager_dev` | `catalog_manager` |
+| Catálogos | `raw_catalogos_dev` (sintéticos) | `raw_catalogos` de cada organización |
+| FTPS | local o falso | `FTP_HOST` real |
+| Backend | `http://127.0.0.1:8000` | dominio de Railway |
 
-Costos: Cloud Run cobra por uso (con tráfico bajo suele quedar en el nivel
-gratuito); Cloud Build y Artifact Registry, centavos por compilación. Con
-`--min-instances 1` el backend evita arranques en frío (cuesta algo más cada mes).
+Producción es un entorno **protegido**: las pruebas, el QA y los scripts de desarrollo no escriben indistintamente en ambos.
+El backend se niega a arrancar si mezcla recursos de DEV y PROD. Los scripts administrativos de `scripts/` operan sobre
+producción y solo escriben con `--environment production` (sin él, simulan). Detalle: `docs/entornos-dev-prod.md`.
 
-## 1. Sesión y APIs
-```powershell
-gcloud auth login
-gcloud config set project base-maestra-gn
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-```
+## 10. Arquitectura híbrida y Secret Manager
 
-## 2. Cuenta de servicio y permisos
-```powershell
-gcloud iam service-accounts create catalog-manager-api --display-name "Catalog Manager API"
-gcloud projects add-iam-policy-binding base-maestra-gn --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/bigquery.jobUser
+El **runtime** de la aplicación es Railway; **no** todo está en Railway. Siguen en Google Cloud: BigQuery (datos y control),
+Firebase Auth (identidad) y la cuenta de servicio cuya llave se entrega al backend como `GOOGLE_SERVICE_ACCOUNT_JSON`.
+Toda operación de Google Cloud, BigQuery, Firebase, IAM o Secret Manager usa **solo** `bdccenter@grupogranauto.mx`
+(proyecto `base-maestra-gn`).
 
-# Simulación (no cambia nada) y luego aplicar:
-backend\.venv\Scripts\python scripts\grant_bigquery_access.py --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com
-backend\.venv\Scripts\python scripts\grant_bigquery_access.py --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com --apply
-```
-Si el script reporta `ERROR` en algún proyecto, quien sea propietario de ese
-proyecto debe ejecutarlo o dar el acceso a mano.
+| Función | Estado |
+|---|---|
+| Credenciales FTP del backend en producción | **Variables de Railway** (`FTP_USER`, `FTP_PASSWORD`). Secret Manager **no** es la fuente de runtime del FTP |
+| Credencial de BigQuery en producción | Variable de Railway `GOOGLE_SERVICE_ACCOUNT_JSON` (no Secret Manager) |
+| Secretos `ftp-user` / `ftp-password` y versiones fijas (A-27) | **LEGADO** del plan de Cloud Run (`docs/secretos-versiones.md`); el runtime no los lee |
+| Revisiones de IAM sobre secretos (A-04, A-36) | siguen siendo válidas como higiene de seguridad del proyecto de GCP |
 
-Con `--apply` el script guarda antes una copia de los accesos originales de cada
-dataset en `scripts/backups/` (no se sube a git) y escribe con el etag leído, de
-modo que no pisa cambios hechos en paralelo. Para deshacerlo: el mismo comando con
-`--revoke --apply` (simulación probada: 8 datasets).
+## 11. Qué es LEGADO (no es el procedimiento vigente)
 
-## 3. Secretos del FTP
-```powershell
-"USUARIO_FTP" | gcloud secrets create ftp-user --data-file=-
-"CONTRASENA_FTP" | gcloud secrets create ftp-password --data-file=-
-gcloud secrets add-iam-policy-binding ftp-user --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/secretmanager.secretAccessor
-gcloud secrets add-iam-policy-binding ftp-password --member "serviceAccount:catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com" --role roles/secretmanager.secretAccessor
-```
-(Sustituye los valores; no los pegues en el repositorio ni en el chat.)
+`docs/legacy-runbook-cloud-run.md`, `docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`,
+`docs/secretos-versiones.md`, `scripts/deploy_cloud_run.py`, `backend/cloudbuild.yaml`, `frontend/cloudbuild.yaml` y el
+workflow `.github/workflows/deploy.yml` (bloqueado) pertenecen al plan de Cloud Run, que nunca se usó. Se conservan como
+historia; **ningún comando `gcloud run` de esos documentos aplica a producción**.
 
-## 4. Backend
-> **A-26 (reemplaza este paso):** el despliegue de producción ya no usa `--source` ni `--allow-unauthenticated`. Se hace con `python scripts/deploy_cloud_run.py` (dry-run por defecto): servicio `catalog-manager-api-prod`, runtime SA `catalog-manager-api` (nunca la cuenta de Compute por defecto), imagen **por digest** de Artifact Registry, `--max-instances` explícito, secretos con versión fija y revisión sin tráfico hasta hacer QA. Faltan: imagen por digest, WIF/deploy SA, URL de producción y la decisión del invoker público. Detalle, rollback y residuales (A-15 por instancia, A-17 TTL 60 s) en `docs/cloud-run-seguridad.md`. Los comandos de abajo quedan solo como referencia histórica.
-```powershell
-gcloud run deploy catalog-manager-api --source backend --region us-central1 `
-  --service-account catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com `
-  --allow-unauthenticated --memory 512Mi --max-instances 3 `
-  --set-env-vars "^|^ENVIRONMENT=production|GOOGLE_CLOUD_PROJECT=base-maestra-gn|CATALOG_MANAGER_DATASET=catalog_manager|FTP_HOST=svgs422.serverneubox.com.mx|FTP_PORT=21|FTP_SECURITY=tls|SUPER_ADMIN_EMAILS=gduran@grupogranauto.mx|ALLOWED_EMAIL_DOMAINS=grupogranauto.mx|CORS_ORIGINS=https://pendiente.invalid" `
-  --set-secrets "FTP_USER=ftp-user:<VERSION>,FTP_PASSWORD=ftp-password:<VERSION>"
-```
-El prefijo `^|^` cambia el separador de variables de `,` a `|` (no `@`: los correos de `SUPER_ADMIN_EMAILS` lo llevan y se partirian), porque
-`ALLOWED_EMAIL_DOMAINS` (y `SUPER_ADMIN_EMAILS`, `CORS_ORIGINS`) pueden llevar
-varios valores separados por coma; con `,` como separador gcloud los partiría.
+## 12. Procedimientos vigentes relacionados
 
-**`ALLOWED_EMAIL_DOMAINS`** (no es secreto) lista los dominios de **correo** que
-pueden entrar, separados por coma, sin `@` ni `*`. Ejemplo con varios:
-`ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com,mena.com.mx`. Con
-`ENVIRONMENT=production` el servicio **no arranca** si queda vacío o si algún
-valor no es un dominio válido. Un `SUPER_ADMIN_EMAILS` solo entra si su dominio
-también está en esta lista. Para agregar un dominio sin recompilar:
-```powershell
-gcloud run services update catalog-manager-api --region us-central1 --update-env-vars "^|^ALLOWED_EMAIL_DOMAINS=grupogranauto.mx,huerpel.com"
-```
-(Es la lista completa, no un añadido. Y es distinto de los "Dominios autorizados"
-de Firebase, que son dominios **web** del frontend; ver `docs/firebase-auth.md`.)
-`--allow-unauthenticated` solo abre la puerta de red: toda ruta (salvo `/health`
-y `/`) exige el token de Firebase.
-Anota la URL que imprime (`https://catalog-manager-api-…run.app`).
-
-### Límite de frecuencia (A-15) — revisar antes de abrir a usuarios
-1. Revisar los límites por defecto (`docs/rate-limiting.md`). Si se ajustan, se definen como variables
-   `RATE_LIMIT_<CATEGORIA>_REQUESTS` / `_WINDOW_SECONDS` del servicio. Con `ENVIRONMENT=production`,
-   `RATE_LIMIT_ENABLED=false` y cualquier valor inválido **impiden arrancar**.
-2. Definir `RATE_LIMIT_TRUSTED_PROXY_HOPS` con los saltos de proxy reales (Cloud Run directo suele ser `1`) y
-   **verificarlo**: enviar una petición con un `X-Forwarded-For` falso a la izquierda y comprobar que no cambia la
-   IP contada. Con `0` en producción el backend avisa al arrancar (todos compartirían la IP del proxy).
-3. Probar el 429 contra el servicio desplegado (p. ej. 61 tokens inválidos seguidos: del 61.º en adelante `429` con
-   `Retry-After`).
-4. El límite es **por instancia**: con `--max-instances 3` el efecto máximo por usuario es 3×. Revisar
-   `max-instances` y `concurrency` cuando se implemente A-26.
-
-## 5. Frontend
-> **ANTES DE PUBLICAR EL FRONTEND EN PRODUCCIÓN (A-13):** la API key web de Firebase está restringida
-> a `localhost:3000` y al `authDomain`; con la URL nueva el login falla si no se agrega.
-> 1. Conocer la URL productiva real del frontend (aún no existe; no inventarla).
-> 2. Agregarla a Firebase **Authorized domains** (si corresponde).
-> 3. Agregarla a los **HTTP referrers** de la API key conservando los existentes
->    (comando y detalle en `docs/firebase-api-key.md`).
-> 4. Reconstruir el frontend con `NEXT_PUBLIC_API_URL` del backend real: la CSP (A-14) toma de ahí su
->    `connect-src` (`docs/headers-seguridad.md`).
-> 5. Desplegar.
-> 6. Probar el login con Google, revisar la consola del navegador (sin violaciones de CSP) y las
->    cabeceras con `curl -I`; verificar HSTS sobre HTTPS.
-
-Los valores `NEXT_PUBLIC_*` salen de `frontend/.env.local`.
-```powershell
-gcloud artifacts repositories create catalog-manager --repository-format docker --location us-central1
-
-$img = "us-central1-docker.pkg.dev/base-maestra-gn/catalog-manager/web:latest"
-gcloud builds submit frontend --config frontend/cloudbuild.yaml --substitutions "_IMAGE=$img,_APP_ENV=production,_API_URL=URL_DEL_BACKEND,_FIREBASE_API_KEY=...,_FIREBASE_AUTH_DOMAIN=...,_FIREBASE_PROJECT_ID=...,_FIREBASE_STORAGE_BUCKET=...,_FIREBASE_MESSAGING_SENDER_ID=...,_FIREBASE_APP_ID=..."
-
-gcloud run deploy catalog-manager-web --image $img --region us-central1 --allow-unauthenticated --memory 512Mi --max-instances 3
-```
-Anota la URL del frontend.
-
-## 6. Conectar frontend y backend
-```powershell
-gcloud run services update catalog-manager-api --region us-central1 --update-env-vars "CORS_ORIGINS=URL_DEL_FRONTEND"
-```
-Y en la consola de Firebase (Authentication → Configuración → Dominios
-autorizados) agrega el dominio **web** del frontend (nunca dominios de correo).
-Revisión completa de Firebase Auth en `docs/firebase-auth.md`. Si luego se usa un dominio propio,
-hay que **recompilar el frontend** (la URL del backend se incrusta al compilar) y
-repetir este paso.
-
-## 7. Prueba de humo
-1. Abrir la URL del frontend → login con Google.
-2. Con una cuenta SUPER_ADMIN: ver organizaciones, abrir un catálogo, ver una foto.
-3. Con una cuenta ADMIN/EDITOR/VIEWER de una sola organización: solo ve la suya.
-4. `GET <backend>/docs` debe dar 404 (producción).
-5. Revisar los logs en Cloud Run por errores.
-
-## Investigar una operación (A-16)
-Con el `X-Request-ID` de la respuesta: buscarlo en los logs del servicio y en
-`catalog_manager.auditoria` (`WHERE request_id = '…'`; consulta completa en `docs/auditoria.md`). Antes del
-primer despliegue, comprobar que `scripts/migrate_audit_schema.py` no tiene nada pendiente (columnas nuevas de la
-tabla de auditoría).
-
-## Eliminación de registros e imágenes (A-28)
-Detalle en `docs/eliminacion-registros-imagenes.md`. Borrar un registro elimina primero la fila en BigQuery y solo después MUEVE la imagen a `_papelera` (nunca la borra). El estado de la limpieza vive en `catalog_manager.imagenes_pendientes`; si el FTPS falla, la imagen queda en su sitio y un SUPER_ADMIN puede reintentar con `POST /admin/image-cleanup/retry`. **Pre-deploy**: aplicar `scripts/migrate_image_cleanup_table.py` y `scripts/migrate_catalog_delete_state.py` (dry-run → revisión → `--apply --environment production`) y solo entonces desplegar la versión que las usa. No hay purga de la papelera.
-
-## Eliminación definitiva de catálogos (A-28)
-Detalle en `docs/eliminacion-catalogos.md`. Antes del primer despliegue aplicar la columna de estado: `python scripts/migrate_catalog_delete_state.py` (dry-run) y luego `--apply --environment production`. Aprobar (solo SUPER_ADMIN) elimina en orden seguro: valida propiedad (A-06) → marca `DELETING` → borra la tabla → `TABLE_DELETED` → campos → fila principal AL FINAL. Si falla a la mitad, reintentar la aprobación (continúa donde quedó). Una tabla ausente sin constancia da 409; solo se continúa confirmando `acknowledge_missing_table: true`. No borra imágenes del FTPS ni respaldos.
-
-## Versiones fijas de secretos (A-27)
-Detalle en `docs/secretos-versiones.md`. Producción nunca usa el alias `latest`: cada revisión referencia `ftp-user:<n>` y `ftp-password:<m>` (números fijos, existentes y ENABLED; pueden ser distintos). Procedimiento: `gcloud secrets versions list <secreto>` → elegir una ENABLED (`gcloud secrets versions describe <n> --secret=<secreto>`) → dry-run de `scripts/deploy_cloud_run.py` con `--ftp-user-secret-version` y `--ftp-password-secret-version` (muestra `exists/enabled/payload accessed: no`) → desplegar → QA → mover tráfico. Rollback: volver a la revisión anterior (conserva sus versiones). Deshabilitar versiones antiguas solo tras la ventana de rollback y revisar consumidores. Nunca leer el valor del secreto para validar.
-
-## Presupuesto y alertas de costos (A-25)
-Detalle en `docs/presupuesto-costos.md`. El presupuesto (50 % / 90 % / 100 %) **no está aplicado**: falta permiso de Billing sobre la cuenta de facturación, habilitar Cloud Billing Budget API, el monto mensual y el canal de notificación aprobados. Mide el gasto TOTAL del proyecto compartido `base-maestra-gn`. Para revisar: `python scripts/configure_budget_alerts.py` (dry-run). Aplicar solo con permiso, monto y canal aprobados: `--monthly-amount <N> --notification-channel <ID> --environment production --apply`.
-
-## Monitoreo y alertas (A-24)
-Detalle en `docs/monitoreo-alertas.md`. Los eventos alertables salen como JSON por el logger `app.ops` (campos fijos, sin datos sensibles, con `request_id`). Antes de abrir a usuarios: aprobar un canal de notificación y, con el servicio de Cloud Run ya creado (A-26), ejecutar `python scripts/configure_monitoring_alerts.py --service-name <servicio>` (dry-run) y luego con `--notification-channel <ID> --environment production --apply`. Requiere sesión válida de `bdccenter`. Los umbrales son provisionales hasta tener tráfico real.
-
-## CI/CD (A-22)
-Detalle en `docs/ci-cd.md`. El CI (`.github/workflows/ci.yml`) corre en cada PR y en cada push a `main` sin secretos ni recursos de producción; el despliegue (`deploy.yml`) está **bloqueado** hasta tener WIF, cuenta de despliegue, proyecto DEV (A-21) y Cloud Run (A-26).
-- Reproducir el CI en local: `cd backend` y `python -m unittest discover -s tests`; en `frontend`: `npm ci`, `npm test`, `npm run lint`, `npm run build`, `npx tsc --noEmit`; en la raíz: `python scripts/ci_secret_scan.py` y `python scripts/check_workflows.py`.
-- Un fallo de CI se corrige en el código; nunca se oculta con `continue-on-error` ni `|| true`. Un secreto hallado se retira del repositorio y, si era real, se rota.
-- Despliegue: hoy no existe. Cuando exista irá solo desde `main`, tras el CI del mismo commit, por OIDC/WIF (sin llaves JSON). Si falla, el rollback es volver a la revisión anterior de Cloud Run o a la imagen del SHA anterior (por digest). Las migraciones no forman parte del despliegue.
-
-## Entornos DEV / PROD (A-21)
-Detalle en `docs/entornos-dev-prod.md`. `ENVIRONMENT` es `development` | `test` | `production` (desconocido = no arranca; ausente = development).
-- Arrancar DEV: `backend/.env` desde `.env.example` (`catalog_manager_dev`, `FTP_HOST=localhost`) y `frontend/.env.local` con `NEXT_PUBLIC_APP_ENV=development`. Comprobar en el log `Catalog Manager starting environment=development …`.
-- Arrancar PROD (Cloud Run): `ENVIRONMENT=production`, `catalog_manager`, FTP real y secretos de Secret Manager, `CORS_ORIGINS` https. Usar `https://pendiente.invalid` hasta conocer la URL del frontend (paso 6): `localhost` o `http` impiden arrancar.
-- Validar el entorno: la primera línea del log al iniciar. DEV con recursos de PROD (o PROD con recursos DEV) aborta con `Configuracion de entorno no valida`.
-- Migraciones y scripts administrativos (auditoría, etiquetas, permisos, backups) operan sobre PRODUCCIÓN: escribir exige `--environment production` (sin él, solo dry-run). No tienen modo DEV.
-
-## Respaldo y recuperación de datos (A-20)
-Detalle, inventario y límites en `docs/backups-recuperacion.md`. Siempre con `bdccenter@grupogranauto.mx`.
-- Respaldo manual: `backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup` (plan) y luego
-  `… backup --apply --environment production`. Es idempotente: no sobrescribe snapshots existentes. Antes del primer despliegue y antes de
-  operaciones destructivas, ejecutar un `--apply`.
-- Validar: `… list`; los snapshots llevan vencimiento (diario 30 días, semanal 12 semanas, mensual 12 meses).
-- Restaurar a tabla temporal: `… restore --snapshot <nombre> --target restore_<algo> --apply --environment production`, luego
-  `… verify --snapshot <nombre> --target restore_<algo>` y, al terminar, `… drop-restore --target restore_<algo> --apply --environment production`.
-- Restore productivo: decisión humana, con un snapshot `manual` previo de la tabla actual; nunca con este script.
-- Las imágenes del FTPS **no** tienen respaldo verificable todavía (depende de A-05 / hosting).
-
-
-- FTPS: ya implementado (FTP_SECURITY=tls, valida el certificado; FTP_HOST debe ser svgs422.serverneubox.com.mx). FTP_SECURITY=plain vuelve al FTP sin cifrar si hiciera falta.
-- ¿El servidor FTP restringe por IP? Si sí, hace falta IP de salida fija
-  (conector VPC + Cloud NAT) o permitir el rango de Cloud Run.
-- Dominio definitivo de la app.
+| Tema | Documento |
+|---|---|
+| Arquitectura, variables, BigQuery y riesgo de la llave compartida | `docs/despliegue-railway-completo.md` |
+| CI (qué comprueba cada job) y reproducirlo en local | `docs/ci-cd.md` |
+| Entornos DEV / PROD y guardias | `docs/entornos-dev-prod.md` |
+| Respaldo y recuperación de datos | `docs/backups-recuperacion.md` |
+| Revocación de tokens (A-31, abierto) | `docs/revocacion-tokens.md` |
+| Firebase: dominios autorizados y dominios de correo | `docs/firebase-auth.md` |
+| Cabeceras de seguridad y CSP | `docs/headers-seguridad.md` |

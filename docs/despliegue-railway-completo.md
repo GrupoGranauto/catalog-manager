@@ -1,7 +1,11 @@
 # Despliegue completo en Railway (frontend y backend)
 
 Decisión: Catalog Manager corre en **Railway** (frontend Next.js y backend FastAPI). **BigQuery, Firebase Auth y el FTPS no cambian.** Cloud Run y Cloud Build dejan de ser necesarios para ejecutar la aplicación.
-Estado: **preparado, NO desplegado** (nada se subió a Railway; no se creó ninguna cuenta ni llave en GCP (se reutiliza una cuenta existente); sin push). Este documento reemplaza el plan de Cloud Run (`docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`), que queda como respaldo sin uso.
+Estado: **DESPLEGADO en producción** (verificado en solo lectura contra Railway: ambos servicios `SUCCESS` sobre `main`). Este documento describe la **arquitectura, las variables y los riesgos**; el procedimiento operativo de cada release (push, aprobación, `SUCCESS`, smoke, rollback) está en `docs/runbook-despliegue.md`. Reemplaza el plan de Cloud Run (`docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`), que es **LEGADO** y nunca se usó.
+
+Identificadores: proyecto `Catalog Manager` `83f28643-e9c5-4819-9380-9daf4d23d272` · environment `production` `07c020d1-14d9-44af-8b7b-a71d6d159eee` · backend `catalog-manager-api-prod` `d2abbebe-44ee-411f-833d-ea85f4d544f9` · frontend `catalog-manager-web-prod` `861964f9-3512-4c10-bcff-41b145650f84`. Ambos servicios despliegan desde `GrupoGranauto/catalog-manager`, rama `main`, con raíz `/backend` y `/frontend`.
+
+> Las secciones "Puerta antes de desplegar", "QA en Railway", "Rollback" y "Pendientes" fueron escritas **antes** del primer despliegue y se conservan como registro de esa puesta en marcha. Para operar hoy, usar el runbook.
 
 ## Arquitectura
 
@@ -75,7 +79,7 @@ Nada de BigQuery, FTP ni llaves en el frontend. **No hardcodear URLs calculadas:
 
 ## Backend
 
-`backend/railway.json`: `builder: DOCKERFILE`, `healthcheckPath: /health`, un réplica, reinicio `ON_FAILURE`. El `Dockerfile` copia solo `requirements.txt` y `app/`, corre sin root y arranca `uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers` (un solo proceso). `.dockerignore` excluye `.env`, `.venv` y `tests`.
+`backend/railway.json`: `builder: DOCKERFILE`, `healthcheckPath: /health`, un réplica, reinicio `ON_FAILURE` (Railway declara *Config as Code* obsoleto y deja de leer estos archivos el **2026-12-01**: ver `docs/runbook-despliegue.md`, "Builder y configuración versionada"). El `Dockerfile` copia solo `requirements.txt` y `app/`, corre sin root y arranca `uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers` (un solo proceso). `.dockerignore` excluye `.env`, `.venv` y `tests`.
 `GET /health` no depende de BigQuery, FTP, Firebase ni GCS.
 
 ## Frontend
@@ -148,8 +152,9 @@ Las pruebas con escritura se hacen sobre una organización de prueba (`Prueba`),
 
 ## Rollback
 
-No hay despliegue previo que restaurar. Si algo falla: detener los servicios en Railway, **retirar la llave** de `GOOGLE_SERVICE_ACCOUNT_JSON` (si hay que revocarla en GCP, avisar al otro proyecto que la usa) y dejar el acceso solo en desarrollo local (DEV). El plan de Cloud Run sigue preparado como respaldo
-(depende de los bindings pendientes de `docs/catalog-manager-build-iam.md`).
+**Rollback de un release:** ver `docs/runbook-despliegue.md` (apartado 8; mecanismo de rollback de Railway a un deployment anterior sano, sin `redeploy`/`restart` a ciegas).
+
+**Emergencia de credencial (no es un rollback de código):** si la llave de `GOOGLE_SERVICE_ACCOUNT_JSON` se compromete, retirarla de la variable del backend y revocarla en GCP avisando antes al otro proyecto de Railway que la comparte (rotar exige actualizar ambos proyectos a la vez). Cloud Run **no** es un plan de respaldo vigente: es LEGADO.
 
 ## Cleanup de GCP (futuro, separado)
 
@@ -169,4 +174,4 @@ Esto elimina los costos de hosting de Google Cloud, **no** toda la facturación 
 
 ## Pendientes
 
-Pegar la llave aprobada (usuario); crear los servicios y variables en Railway; dominios reales → CORS, `NEXT_PUBLIC_API_URL` y Firebase; validar `RATE_LIMIT_TRUSTED_PROXY_HOPS` y el acceso al FTP desde Railway; QA completo. A-05, A-30 a A-35 siguen como estaban.
+La puesta en marcha en Railway ya se realizó. Siguen abiertos, por separado: **A-31** (`TOKEN_REVOCATION_CHECK=off`, `docs/revocacion-tokens.md`), la validación de `RATE_LIMIT_TRUSTED_PROXY_HOPS` (A-15) y los pendientes de A-30 a A-35. **A-05** (cuenta FTPS exclusiva) está **CANCELADA**: no hay autorización para crear otra cuenta en el hosting, así que producción sigue usando las credenciales actuales (`FTP_USER` / `FTP_PASSWORD`).

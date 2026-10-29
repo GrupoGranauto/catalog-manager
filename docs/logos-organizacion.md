@@ -21,7 +21,7 @@ Cada organización puede tener su propio logo. Se muestra arriba a la izquierda 
 - La carpeta `_branding` se crea la primera vez.
 - Se aplican las validaciones de A-01 (`safe_directory`, `OrgFolder`): la carpeta queda confinada a la de la organización y un `ruta_ftp_base` inválido nunca llega al servidor FTP.
 - El nombre físico lo genera el servidor: **siempre** `logo.png`, `logo.jpg` o `logo.webp` según el formato real de la imagen. El nombre del archivo subido se descarta (`../../logo.png` o `mi/logo.jpg` no tienen ningún efecto).
-- `branding_storage.py` solo usa la API pública de `ftp_service` (`connect`, `remote_path` si existe), igual que `ftp_trash`; no depende de cómo se resuelva la jaula `FTP_CHROOT` (A-05).
+- `branding_storage.py` solo usa la API pública de `ftp_service` (`connect`, `remote_path` si existe), igual que `ftp_trash`; no depende de una eventual jaula del hosting (A-05, cancelada; no existe `FTP_CHROOT` en el código).
 
 ## Referencia en BigQuery: `organizaciones.logo_ruta`
 

@@ -1,5 +1,7 @@
 # Identidad de build de Catalog Manager: handoff para el Owner
 
+> **LEGADO / NOTA DE DESPLIEGUE:** Este documento prepara el build con **Cloud Build / Artifact Registry** para Cloud Run, que **nunca se ejecutó**. Producción construye en **Railway** con el `Dockerfile` de cada servicio (`docs/runbook-despliegue.md`).
+
 Estado: **BUILD BLOQUEADO hasta que el Owner configure la identidad.** El repositorio de imágenes (`catalog-manager-prod`, Docker, `us-central1`) existe y su política propia está vacía (sin `allUsers` ni `allAuthenticatedUsers`).
 Este documento no se ha ejecutado: no se creó ninguna cuenta ni binding, no se construyó ni subió ninguna imagen. Prepara una única build controlada.
 
