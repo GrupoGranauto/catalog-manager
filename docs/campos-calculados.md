@@ -117,10 +117,11 @@ QA visual: 375/768/1024/1440 px sin desbordes; teclado, foco y etiquetas; indica
 2. Escaneo de secretos del árbol de trabajo.
 3. Pruebas de backend completas.
 4. Pruebas de frontend (`npm test`, `tsc`, lint, build).
-5. Migrar el esquema de PROD (`catalogos_campos.calculo`). **Hoy `scripts/migrate_calculated_fields_schema.py` rechaza
-   producción a propósito** (solo ofrece `development`). Antes de migrar PROD: revisar y extender el script de forma
-   controlada con soporte explícito para `production`, con autorización de promoción; ejecutar primero el dry-run contra
-   PROD y solo después el apply. Ninguno de esos pasos está hecho.
+5. Migrar el esquema de PROD (`catalogos_campos.calculo`). El script `scripts/migrate_calculated_fields_schema.py` admite
+   producción **solo** con `--environment production --allow-production` (sin el flag se niega incluso el dry-run), con
+   destino fijo `base-maestra-gn.catalog_manager.catalogos_campos` y un único ALTER aditivo
+   (`ADD COLUMN IF NOT EXISTS calculo JSON`). Es dry-run por defecto; aplicar exige además `--apply`. Ejecutar primero el
+   dry-run y solo después el apply, con autorización de promoción.
 6. Verificar la migración.
 7. Publicar el código.
 8. Desplegar backend y frontend.

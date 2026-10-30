@@ -97,6 +97,94 @@ class Target(unittest.TestCase):
                 mig.resolve_target(environment)
 
 
+PROD_TABLE = "base-maestra-gn.catalog_manager.catalogos_campos"
+PROD_ALTER = f"ALTER TABLE `{PROD_TABLE}` ADD COLUMN IF NOT EXISTS calculo JSON"
+
+
+class ProductionTarget(unittest.TestCase):
+    """Produccion solo con --allow-production explicito, destino fijo y el unico ALTER aditivo."""
+
+    def test_el_destino_de_produccion_es_exactamente_el_esperado(self):
+        self.assertEqual(mig.PRODUCTION_TARGET, PROD_TABLE)
+        self.assertEqual(mig.PRODUCTION_PARTS, ("base-maestra-gn", "catalog_manager", "catalogos_campos"))
+        self.assertEqual(mig.resolve_target("production", allow_production=True), PROD_TABLE)
+
+    def test_sin_allow_production_se_niega_siempre(self):
+        for kwargs in ({}, {"allow_production": False}):
+            with self.assertRaises(SystemExit):
+                mig.resolve_target("production", **kwargs)
+
+    def test_allow_production_no_abre_otros_entornos(self):
+        for environment in (None, "prod", "staging", "", "Production"):
+            with self.assertRaises(SystemExit, msg=repr(environment)):
+                mig.resolve_target(environment, allow_production=True)
+
+    def test_development_sigue_igual_y_nunca_apunta_a_produccion(self):
+        self.assertEqual(mig.resolve_target("development", allow_production=True), DEV_TABLE)
+        self.assertNotIn(PROD_TABLE, mig.TARGETS.values())
+
+    def test_el_plan_de_produccion_es_un_unico_alter_aditivo(self):
+        self.assertEqual(mig.plan(PROD_TABLE, BASE_COLUMNS), [PROD_ALTER])
+        self.assertEqual(mig.PRODUCTION_STATEMENT, PROD_ALTER)                                  # la guarda de main() y plan() coinciden
+        self.assertEqual(mig.plan(PROD_TABLE, {**BASE_COLUMNS, "calculo": "JSON"}), [])
+
+
+class ProductionMain(unittest.TestCase):
+    PROD = ["--environment", "production", "--allow-production"]
+
+    def run_main(self, argv, columns):
+        client = FakeClient(columns)
+
+        with mock.patch.object(sys, "argv", ["migrate_calculated_fields_schema.py", *argv]), \
+                mock.patch.object(mig, "token", lambda: "tok"), \
+                mock.patch("google.cloud.bigquery.Client", lambda **kw: client), \
+                mock.patch("google.oauth2.credentials.Credentials", lambda token: object()):
+            mig.main()
+
+        return client
+
+    def test_dry_run_de_produccion_no_ejecuta_ddl_e_informa_el_plan(self):
+        with mock.patch("builtins.print") as printed:
+            client = self.run_main(self.PROD, BASE_COLUMNS)
+
+        output = "\n".join(" ".join(str(a) for a in call.args) for call in printed.call_args_list)
+
+        self.assertEqual(client.executed, [])
+        self.assertIn("project=base-maestra-gn dataset=catalog_manager table=catalogos_campos column=calculo type=JSON mode=NULLABLE", output)
+        self.assertIn("current: ABSENT", output)
+        self.assertIn("planned action: ADD JSON NULLABLE", output)
+        self.assertNotRegex(output.lower(), r"token|tok\b|password|secret")
+
+    def test_apply_de_produccion_sin_allow_production_no_ejecuta_nada(self):
+        for argv in (["--apply", "--environment", "production"], ["--environment", "production"]):
+            with self.assertRaises(SystemExit):
+                self.run_main(argv, BASE_COLUMNS)
+
+    def test_apply_de_produccion_ejecuta_solo_el_alter_esperado_y_es_idempotente(self):
+        client = self.run_main(["--apply", *self.PROD], BASE_COLUMNS)
+
+        self.assertEqual(client.executed, [PROD_ALTER])
+
+        again = self.run_main(["--apply", *self.PROD], client.columns)
+
+        self.assertEqual(again.executed, [])
+
+    def test_si_la_columna_existe_con_otro_tipo_se_detiene_sin_ddl(self):
+        with self.assertRaises(SystemExit):
+            self.run_main(["--apply", *self.PROD], {**BASE_COLUMNS, "calculo": "STRING"})
+
+    def test_un_plan_inesperado_en_produccion_se_detiene(self):
+        with mock.patch.object(mig, "plan", lambda table, existing: [f"ALTER TABLE `{table}` DROP COLUMN activo"]):
+            with self.assertRaises(SystemExit):
+                self.run_main(["--apply", *self.PROD], BASE_COLUMNS)
+
+    def test_la_fuente_no_contiene_ddl_destructivo_ni_credenciales(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertNotRegex(source, r"(?i)\bDROP\s+(TABLE|COLUMN)|TRUNCATE|DELETE\s+FROM|CREATE\s+OR\s+REPLACE|UPDATE\s+`")
+        self.assertNotRegex(source, r"(?i)password|private_key|BEGIN [A-Z ]*KEY")
+
+
 class Account(unittest.TestCase):
     def test_solo_bdccenter(self):
         run = mock.Mock(return_value=SimpleNamespace(stdout="gduran@grupogranauto.mx\n", returncode=0))
