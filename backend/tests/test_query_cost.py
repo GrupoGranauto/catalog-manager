@@ -84,8 +84,15 @@ class InnerJob:
         return self._rows
 
 
+class _Column:
+    def __init__(self, name):
+        self.name, self.field_type = name, "STRING"
+
+
 class ManagedTable:
     labels = {"managed_by": "catalog-manager", "catalogo_id": CAT}
+    # Tabla fisica completa (el preflight de escritura exige que existan las columnas del DML).
+    schema = [_Column(name) for name in ("registro_id", *[f["nombre_campo"] for f in FIELDS], "fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por")]
 
 
 class Inner:

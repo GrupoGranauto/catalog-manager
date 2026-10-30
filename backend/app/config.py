@@ -71,6 +71,10 @@ class Settings(BaseSettings):
 
     super_admin_emails: str = ""
 
+    # Campos calculados (docs/campos-calculados.md, en preparacion). Apagado por defecto: con la bandera apagada el servicio no lee ni escribe la columna
+    # `catalogos_campos.calculo` y se comporta exactamente como antes (no exige la migracion del esquema). Se enciende con CALCULATED_FIELDS_ENABLED=true.
+    calculated_fields_enabled: bool = False
+
     # Dominios de correo autorizados a entrar (separados por coma, comparacion
     # exacta de dominio completo; los subdominios se listan aparte). Vacio =
     # nadie entra (en production ademas impide arrancar). No es lo mismo que los

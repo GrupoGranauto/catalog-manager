@@ -4,6 +4,7 @@ import Badge from "@/components/ui/Badge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import SectionCard from "@/components/ui/SectionCard";
+import { calculatedFieldsOf, importableFields } from "@/lib/calculatedFields";
 import { getCatalogSchema } from "@/services/catalogSchema";
 
 interface ImportRecordsPageProps {
@@ -20,9 +21,13 @@ export default async function ImportRecordsPage({
 
   const schema = await getCatalogSchema(catalogId);
 
-  const fields = schema.fields
+  const activeFields = schema.fields
     .filter((field) => field.activo)
     .sort((a, b) => a.orden - b.orden);
+
+  // Los campos calculados no son de entrada: no van en las columnas esperadas, ni en la plantilla, ni pueden ser clave de duplicados.
+  const fields = importableFields(activeFields);
+  const calculated = calculatedFieldsOf(activeFields);
 
   const namingField = (schema.catalog.campo_nombre_imagen || "").toUpperCase();
 
@@ -53,6 +58,10 @@ export default async function ImportRecordsPage({
             nombre_campo: field.nombre_campo,
             etiqueta: field.etiqueta,
           }))}
+        calculatedFields={calculated.map((field) => ({
+          nombre_campo: field.nombre_campo,
+          etiqueta: field.etiqueta,
+        }))}
       >
         <SectionCard
           title="Columnas esperadas"

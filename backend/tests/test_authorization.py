@@ -475,7 +475,12 @@ class RecordAndFieldSwap(unittest.TestCase):
         for statement in ("SET\n            etiqueta", "WHERE campo_id = @campo_id\n          AND catalogo_id = @catalogo_id"):
             self.assertIn(statement.split("\n")[-1].strip(), source)
 
-        self.assertEqual(source.count("WHERE campo_id = @campo_id\n          AND catalogo_id = @catalogo_id"), 2)
+        # Cada UPDATE de `catalogos_campos` (editar, editar un campo calculado, eliminar) lleva el filtro por campo Y catalogo: ninguno puede quedar sin acotar.
+        updates = source.count(".catalogos_campos`\n        SET")
+        scoped = source.count("WHERE campo_id = @campo_id\n          AND catalogo_id = @catalogo_id")
+
+        self.assertGreaterEqual(updates, 2)
+        self.assertEqual(scoped, updates)
 
     def test_un_registro_se_busca_siempre_en_la_tabla_del_catalogo_de_la_ruta(self):
         from app.services.catalog_service import catalog_service

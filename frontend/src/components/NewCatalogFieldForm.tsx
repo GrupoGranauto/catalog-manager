@@ -7,12 +7,25 @@ import { useState } from "react";
 import Card from "@/components/ui/Card";
 import { inputClass } from "@/components/ui/FormField";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import CalculatedFormulaEditor from "@/components/CalculatedFormulaEditor";
 import { authFetch } from "@/lib/authFetch";
+import {
+  MSG_CALCULATED_NOT_CAPTURED,
+  buildFormula,
+  calculatedFieldsEnabled,
+  emptyDraft,
+  resultTypeOf,
+  validateDraft,
+  type FormulaDraft,
+} from "@/lib/calculatedFields";
+import type { CatalogField } from "@/services/catalogSchema";
 
 interface NewCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
   nextOrden: number;
+  // Campos ya creados del catalogo: las formulas de un campo calculado los referencian por campo_id, asi que un calculado se agrega DESPUES de crear los normales.
+  fields?: CatalogField[];
 }
 
 const API_URL =
@@ -33,6 +46,9 @@ type RowStatus = "idle" | "saving" | "done" | "error";
 
 interface FieldRow {
   id: number;
+  // Normal (comportamiento de siempre) o calculado (solo si la funcion esta habilitada en la interfaz).
+  kind: "normal" | "calculated";
+  draft: FormulaDraft;
   nombre_campo: string;
   etiqueta: string;
   tipo: string;
@@ -47,6 +63,8 @@ let nextRowId = 1;
 function emptyRow(orden: number): FieldRow {
   return {
     id: nextRowId++,
+    kind: "normal",
+    draft: emptyDraft(),
     nombre_campo: "",
     etiqueta: "",
     tipo: "STRING",
@@ -60,8 +78,12 @@ export default function NewCatalogFieldForm({
   organizationId,
   catalogId,
   nextOrden,
+  fields = [],
 }: NewCatalogFieldFormProps) {
   const router = useRouter();
+
+  // Solo oculta la interfaz mientras el backend no tenga la funcion habilitada; el backend decide (con su bandera apagada responde 409/400).
+  const calculatedEnabled = calculatedFieldsEnabled();
 
   const [rows, setRows] = useState<FieldRow[]>([
     emptyRow(nextOrden),
@@ -128,6 +150,36 @@ export default function NewCatalogFieldForm({
       updateRow(row.id, { status: "saving", error: undefined });
 
       try {
+        let payload: Record<string, unknown>;
+
+        if (row.kind === "calculated") {
+          // Validacion de UX (el backend vuelve a validar todo): evita un viaje con una formula incompleta.
+          const problems = validateDraft(row.draft, fields);
+
+          if (problems.length > 0) {
+            updateRow(row.id, { status: "error", error: problems[0] });
+            setSubmitting(false);
+            return;
+          }
+
+          // Un campo calculado no manda tipo (lo decide la formula) ni es obligatorio.
+          payload = {
+            nombre_campo: row.nombre_campo.trim().toUpperCase(),
+            etiqueta: row.etiqueta,
+            obligatorio: false,
+            orden: row.orden,
+            calculo: buildFormula(row.draft),
+          };
+        } else {
+          payload = {
+            nombre_campo: row.nombre_campo.trim().toUpperCase(),
+            etiqueta: row.etiqueta,
+            tipo: row.tipo,
+            obligatorio: row.obligatorio,
+            orden: row.orden,
+          };
+        }
+
         const response = await authFetch(
           `${API_URL}/catalogs/${catalogId}/fields`,
           {
@@ -135,13 +187,7 @@ export default function NewCatalogFieldForm({
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-              nombre_campo: row.nombre_campo.trim().toUpperCase(),
-              etiqueta: row.etiqueta,
-              tipo: row.tipo,
-              obligatorio: row.obligatorio,
-              orden: row.orden,
-            }),
+            body: JSON.stringify(payload),
           }
         );
 
@@ -218,6 +264,37 @@ export default function NewCatalogFieldForm({
                       : ""
                 }`}
               >
+                {calculatedEnabled && (
+                  <fieldset className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2" disabled={disabled}>
+                    <legend className="sr-only">Tipo de campo</legend>
+                    <span className="text-xs font-medium text-muted" aria-hidden="true">
+                      Tipo de campo:
+                    </span>
+
+                    <label className="flex items-center gap-2 text-sm text-ink">
+                      <input
+                        type="radio"
+                        name={`kind-${row.id}`}
+                        checked={row.kind === "normal"}
+                        onChange={() => updateRow(row.id, { kind: "normal" })}
+                        className="accent-primary"
+                      />
+                      Normal
+                    </label>
+
+                    <label className="flex items-center gap-2 text-sm text-ink">
+                      <input
+                        type="radio"
+                        name={`kind-${row.id}`}
+                        checked={row.kind === "calculated"}
+                        onChange={() => updateRow(row.id, { kind: "calculated", obligatorio: false })}
+                        className="accent-primary"
+                      />
+                      Calculado
+                    </label>
+                  </fieldset>
+                )}
+
                 <div className={`grid items-end gap-3 ${rowGrid}`}>
                   <div>
                     <label
@@ -274,24 +351,37 @@ export default function NewCatalogFieldForm({
                       Tipo *
                     </label>
 
-                    <select
-                      id={`tipo-${row.id}`}
-                      required
-                      disabled={disabled}
-                      value={row.tipo}
-                      onChange={(event) =>
-                        updateRow(row.id, {
-                          tipo: event.target.value,
-                        })
-                      }
-                      className={inputClass}
-                    >
-                      {FIELD_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
+                    {row.kind === "calculated" ? (
+                      // Solo lectura: lo determina la operacion (el backend lo vuelve a inferir y manda).
+                      <input
+                        id={`tipo-${row.id}`}
+                        type="text"
+                        readOnly
+                        disabled
+                        value={resultTypeOf(row.draft, fields) ?? "—"}
+                        aria-label="Tipo resultante (solo lectura)"
+                        className={inputClass}
+                      />
+                    ) : (
+                      <select
+                        id={`tipo-${row.id}`}
+                        required
+                        disabled={disabled}
+                        value={row.tipo}
+                        onChange={(event) =>
+                          updateRow(row.id, {
+                            tipo: event.target.value,
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        {FIELD_TYPES.map((type) => (
+                          <option key={type} value={type}>
+                            {type}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   <div>
@@ -319,8 +409,8 @@ export default function NewCatalogFieldForm({
                     <input
                       id={`obligatorio-${row.id}`}
                       type="checkbox"
-                      disabled={disabled}
-                      checked={row.obligatorio}
+                      disabled={disabled || row.kind === "calculated"}
+                      checked={row.kind === "calculated" ? false : row.obligatorio}
                       onChange={(event) =>
                         updateRow(row.id, {
                           obligatorio: event.target.checked,
@@ -358,6 +448,22 @@ export default function NewCatalogFieldForm({
                     )}
                   </div>
                 </div>
+
+                {row.kind === "calculated" && (
+                  <div className="mt-4 space-y-2">
+                    <p className="text-xs text-muted">
+                      {MSG_CALCULATED_NOT_CAPTURED} No es obligatorio. Solo puede usar campos ya creados en este catálogo.
+                    </p>
+
+                    <CalculatedFormulaEditor
+                      fields={fields}
+                      draft={row.draft}
+                      onChange={(draft) => updateRow(row.id, { draft })}
+                      disabled={disabled}
+                      idPrefix={`calc-${row.id}`}
+                    />
+                  </div>
+                )}
 
                 {(row.status === "done" ||
                   row.status === "saving" ||

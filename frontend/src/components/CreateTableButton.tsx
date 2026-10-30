@@ -50,10 +50,13 @@ export default function CreateTableButton({
         );
       }
 
+      const viewLabels: Record<string, string> = { created: "creada", updated: "actualizada", dropped: "eliminada" };
+      const viewNote = data.view && viewLabels[data.view.action] ? ` · Vista de campos calculados ${viewLabels[data.view.action]}` : "";
+
       setMessage(
-        data.added_columns && data.added_columns.length > 0
+        (data.added_columns && data.added_columns.length > 0
           ? `${data.message}: ${data.added_columns.join(", ")}`
-          : data.message
+          : data.message) + viewNote
       );
 
       router.refresh();

@@ -71,6 +71,7 @@ export default async function EditCatalogFieldPage({
         field={field}
         typeLock={typeLock.lock}
         physicalType={typeLock.actual}
+        fields={schema.fields.filter((item) => item.activo)}
       />
     </PageContainer>
   );

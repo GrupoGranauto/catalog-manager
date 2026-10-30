@@ -44,6 +44,7 @@ export default async function CatalogPage({
 
   let recordsResponse: RecordsResponse | null = recordsResult.data;
   let tableMissing = false;
+  let viewStale = false;
 
   if (recordsResult.error !== null) {
     const error = recordsResult.error;
@@ -59,7 +60,15 @@ export default async function CatalogPage({
     }
 
     recordsResponse = null;
-    tableMissing = true;
+
+    // Un 409 no es "tabla sin crear": es la vista de campos calculados desactualizada (la
+    // definicion cambio y falta "Actualizar tabla"); se distingue para no ofrecer crear una
+    // tabla que ya existe.
+    if (error instanceof Error && /Error API: 409/.test(error.message)) {
+      viewStale = true;
+    } else {
+      tableMissing = true;
+    }
   }
 
   const fields = schemaResponse.fields
@@ -112,7 +121,7 @@ export default async function CatalogPage({
           }
           actions={
             <>
-              {!tableMissing && (
+              {!tableMissing && !viewStale && (
                 <ExportButton
                   catalogId={catalogId}
                   catalogName={schemaResponse.catalog.nombre}
@@ -120,6 +129,7 @@ export default async function CatalogPage({
                     nombre_campo: field.nombre_campo,
                     etiqueta: field.etiqueta,
                     tipo: field.tipo,
+                    calculado: field.calculado,
                   }))}
                 />
               )}
@@ -136,7 +146,7 @@ export default async function CatalogPage({
               </Can>
 
               {/* VIEWER es solo lectura: importar y crear registros se dibujan solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
-              {!tableMissing && (
+              {!tableMissing && !viewStale && (
                 <Can organizationId={organizationId} capability="IMPORT_RECORDS">
                   <Link
                     href={`/organizations/${organizationId}/catalogs/${catalogId}/import`}
@@ -148,7 +158,7 @@ export default async function CatalogPage({
                 </Can>
               )}
 
-              {!tableMissing && (
+              {!tableMissing && !viewStale && (
                 <Can organizationId={organizationId} capability="WRITE_RECORDS">
                   <Link
                     href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
@@ -164,7 +174,23 @@ export default async function CatalogPage({
         />
 
         <Card padded={false} className="overflow-hidden">
-          {tableMissing ? (
+          {viewStale ? (
+            <EmptyState
+              icon={Database}
+              title="Los campos calculados no están al día."
+              description={
+                <>
+                  La definición de los campos cambió y la tabla debe actualizarse antes de
+                  mostrar los registros. Un administrador puede usar «Actualizar tabla».
+                </>
+              }
+              action={
+                <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                  <CreateTableButton catalogId={catalogId} tableExists />
+                </Can>
+              }
+            />
+          ) : tableMissing ? (
             <EmptyState
               icon={Database}
               title="El catálogo todavía no está inicializado."

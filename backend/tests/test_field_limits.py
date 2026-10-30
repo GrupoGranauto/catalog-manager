@@ -228,6 +228,7 @@ class ServiceCase(unittest.TestCase):
             mock.patch.object(catalog_service, "get_record", lambda **kw: dict(self.current)),
             mock.patch.object(catalog_service, "get_organization", lambda org: {"ruta_ftp_base": None}),
             mock.patch.object(catalog_service, "assert_managed_table", lambda *a, **k: None),
+            mock.patch.object(catalog_service, "assert_physical_columns", lambda *a, **k: None),     # el preflight de columnas se prueba en test_image_integrity
             mock.patch.object(cs_mod.bigquery_service, "client", self.client),
         ):
             patcher.start()

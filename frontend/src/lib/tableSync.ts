@@ -22,6 +22,11 @@ export interface TableSyncStatus {
   type_mismatches: TypeMismatch[];
   // Campos que ya tienen columna fisica: su tipo ya no se puede cambiar.
   physical_fields: string[];
+  // Vista de campos calculados (`<tabla>__calc`): solo aparecen con la funcion encendida en el backend. Una vista pendiente tambien deja `pending` en verdadero.
+  view_required?: boolean;
+  view_exists?: boolean;
+  view_synced?: boolean;
+  view_pending?: boolean;
 }
 
 // El catalogo cambio su estructura o su tabla fisica: quien muestra el estado vuelve a leerlo del backend.
@@ -61,7 +66,22 @@ export function parseTableSyncStatus(body: unknown): TableSyncStatus | null {
         })
       : [],
     physical_fields: strings(physical),
+    ...optionalFlags(body as Record<string, unknown>),
   };
+}
+
+function optionalFlags(body: Record<string, unknown>): Partial<Pick<TableSyncStatus, "view_required" | "view_exists" | "view_synced" | "view_pending">> {
+  const flags: Partial<Pick<TableSyncStatus, "view_required" | "view_exists" | "view_synced" | "view_pending">> = {};
+
+  for (const key of ["view_required", "view_exists", "view_synced", "view_pending"] as const) {
+    const value = body[key];
+
+    if (typeof value === "boolean") {
+      flags[key] = value;
+    }
+  }
+
+  return flags;
 }
 
 // Solo el estado leido del backend decide. Sin lectura (cargando, sin permiso, error de red): no se bloquea.
@@ -75,9 +95,20 @@ export function ctaLabel(status: TableSyncStatus): string {
 
 export const MSG_PENDING_TYPES = "Hay campos cuyo tipo no coincide con su columna física. Vuelve a editar esos campos con un tipo compatible con la columna (el tipo no puede modificarse después de crear la tabla física).";
 
+export const MSG_PENDING_VIEW = "Los campos calculados cambiaron y su vista todavía no está al día. Actualiza la tabla antes de salir de esta sección.";
+
 export function pendingMessage(status: TableSyncStatus): string {
   // Si solo hay tipos desalineados, "Actualizar tabla" no los resuelve: se explica que hay que corregir los campos.
-  return status.exists && status.missing_columns.length === 0 && status.type_mismatches.length > 0 ? MSG_PENDING_TYPES : status.exists ? MSG_PENDING_UPDATE : MSG_PENDING_CREATE;
+  if (status.exists && status.missing_columns.length === 0 && status.type_mismatches.length > 0) {
+    return MSG_PENDING_TYPES;
+  }
+
+  // Solo la vista de campos calculados esta pendiente: la tabla fisica ya esta completa.
+  if (status.exists && status.missing_columns.length === 0 && status.view_pending === true) {
+    return MSG_PENDING_VIEW;
+  }
+
+  return status.exists ? MSG_PENDING_UPDATE : MSG_PENDING_CREATE;
 }
 
 // Ruta base de la seccion Campos de un catalogo.

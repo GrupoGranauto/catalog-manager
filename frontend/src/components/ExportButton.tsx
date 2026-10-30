@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import {
   describeFilter,
   isFilterActive,
@@ -36,6 +37,7 @@ export default function ExportButton({
   const [error, setError] = useState<string | null>(null);
 
   const allSelected = selected.length === columns.length;
+  const hasCalculated = columns.some((column) => column.calculado === true);
   const activeFilters = filters.filter(isFilterActive);
 
   // Solo posición del panel: se alinea al botón sin salirse de la pantalla.
@@ -273,10 +275,15 @@ export default function ExportButton({
             </div>
           </div>
 
-          {!allSelected && (
-            <p className="mt-3 text-xs text-muted">
-              Para volver a importar el archivo con &quot;actualizar&quot;, exporta todas las columnas.
-            </p>
+          {hasCalculated ? (
+            // Con campos calculados el export es de consulta (lleva sus valores finales) y NO es reimportable: la fuente de un archivo de importacion es la plantilla.
+            <p className="mt-3 text-xs text-muted">{MSG_EXPORT_NOT_IMPORTABLE}</p>
+          ) : (
+            !allSelected && (
+              <p className="mt-3 text-xs text-muted">
+                Para volver a importar el archivo con &quot;actualizar&quot;, exporta todas las columnas.
+              </p>
+            )
           )}
 
           {error && (

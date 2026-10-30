@@ -184,7 +184,8 @@ class TableSync(Case):
         self.assertEqual(self.client.calls, 1)
 
     def test_las_columnas_internas_son_las_que_crea_create_physical_table(self):
-        source = inspect.getsource(catalog_service.create_physical_table)
+        # create_physical_table delega en _create_or_update_table (y luego sincroniza la vista de campos calculados): las columnas se definen en esta ultima.
+        source = inspect.getsource(catalog_service._create_or_update_table)
 
         for name in INTERNAL_COLUMNS:
             self.assertIn(f'("{name}"', source)

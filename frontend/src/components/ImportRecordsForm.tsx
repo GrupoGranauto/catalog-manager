@@ -12,6 +12,7 @@ import Stepper from "@/components/ui/Stepper";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 
 interface KeyOption {
   nombre_campo: string;
@@ -22,6 +23,8 @@ interface ImportRecordsFormProps {
   organizationId: string;
   catalogId: string;
   keyOptions: KeyOption[];
+  // Campos calculados del catalogo: no van en el archivo ni pueden ser clave de duplicados (el backend tambien lo rechaza con 400).
+  calculatedFields?: KeyOption[];
   // Panel informativo (columnas esperadas) que se muestra en el paso 1.
   children?: ReactNode;
 }
@@ -42,6 +45,7 @@ export default function ImportRecordsForm({
   organizationId,
   catalogId,
   keyOptions,
+  calculatedFields = [],
   children,
 }: ImportRecordsFormProps) {
   const router = useRouter();
@@ -54,7 +58,14 @@ export default function ImportRecordsForm({
   const [onDuplicate, setOnDuplicate] = useState<"skip" | "update">("skip");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
 
+  const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
+  const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
+
   function toggleKey(name: string) {
+    if (calculatedNames.has(name)) {
+      return;
+    }
+
     setKeyFields((current) =>
       current.includes(name)
         ? current.filter((n) => n !== name)
@@ -94,7 +105,7 @@ export default function ImportRecordsForm({
       uploadData.append("file", file);
 
       if (keyFields.length > 0) {
-        uploadData.append("key_fields", JSON.stringify(keyFields));
+        uploadData.append("key_fields", JSON.stringify(keyFields.filter((name) => !calculatedNames.has(name))));
         uploadData.append("on_duplicate", onDuplicate);
       }
 
@@ -193,6 +204,17 @@ export default function ImportRecordsForm({
 
           {children}
 
+          {calculatedFields.length > 0 && (
+            <Card className="bg-info-soft/40">
+              <p className="text-sm text-ink">
+                {MSG_IMPORT_CALCULATED_NOTE}{" "}
+                <span className="text-muted">
+                  Campos calculados de este catálogo: {calculatedFields.map((field) => field.nombre_campo).join(", ")}.
+                </span>
+              </p>
+            </Card>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-6">
             <SectionCard title="Archivo">
               <label htmlFor="archivo" className="sr-only">
@@ -213,7 +235,7 @@ export default function ImportRecordsForm({
               description="Elige el campo (o varios) que identifica a un registro, por ejemplo el ID. Si no eliges ninguno, todas las filas se agregan y pueden quedar duplicadas."
             >
               <div className="flex flex-wrap gap-x-5 gap-y-2">
-                {keyOptions.map((option) => (
+                {selectableKeys.map((option) => (
                   <label
                     key={option.nombre_campo}
                     className="flex items-center gap-2 text-sm text-ink"

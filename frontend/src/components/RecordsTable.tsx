@@ -10,6 +10,7 @@ import ImageStatus from "@/components/ImageStatus";
 import VendorStatusToggle from "@/components/VendorStatusToggle";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import Badge from "@/components/ui/Badge";
+import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
 import {
@@ -299,6 +300,9 @@ export default function RecordsTable({
               {fields.map((field) => (
                 <th key={field.campo_id} className={thStickyClass}>
                   {field.etiqueta}
+
+                  {/* Campo calculado: valor de solo lectura que sale de la vista; filtra y ordena como cualquier columna (lo ejecuta el backend). */}
+                  {field.calculado && <CalculatedBadge compact />}
 
                   {field.tipo.toUpperCase() !== "IMAGEN" && (
                     <ColumnHeaderFilter
