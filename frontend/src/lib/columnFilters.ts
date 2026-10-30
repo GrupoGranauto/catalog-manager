@@ -14,6 +14,8 @@ export interface FilterableColumn {
   nombre_campo: string;
   etiqueta: string;
   tipo: string;
+  // Campo calculado: se exporta como valor final pero no es importable.
+  calculado?: boolean;
 }
 
 export interface DistinctValue {

@@ -54,6 +54,7 @@ export default async function NewCatalogFieldPage({
         organizationId={organizationId}
         catalogId={catalogId}
         nextOrden={nextOrden}
+        fields={schema.fields.filter((field) => field.activo)}
       />
     </PageContainer>
   );

@@ -8,10 +8,12 @@ import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
+import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import FieldTypeBadge from "@/components/ui/FieldTypeBadge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { formulaSummary } from "@/lib/calculatedFields";
 import { isRedirectError } from "@/services/api";
 import {
   tableClass,
@@ -81,6 +83,8 @@ export default async function CatalogFieldsPage({
     .sort((a, b) => a.orden - b.orden);
 
   const newFieldHref = `/organizations/${organizationId}/catalogs/${catalogId}/fields/new`;
+
+  const nameOf = (campoId: string) => fields.find((item) => item.campo_id === campoId)?.nombre_campo ?? campoId;
 
   return (
     <PageContainer>
@@ -152,10 +156,20 @@ export default async function CatalogFieldsPage({
                     <td className={tdMutedClass}>{field.orden}</td>
                     <td className={`${tdClass} font-medium`}>
                       {field.nombre_campo}
+
+                      {/* La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`). */}
+                      {field.calculo && (
+                        <span className="block text-xs font-normal text-muted">
+                          {formulaSummary(field.calculo, nameOf)}
+                        </span>
+                      )}
                     </td>
                     <td className={tdMutedClass}>{field.etiqueta}</td>
                     <td className={tdClass}>
-                      <FieldTypeBadge tipo={field.tipo} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <FieldTypeBadge tipo={field.tipo} />
+                        {field.calculado && <CalculatedBadge />}
+                      </div>
                     </td>
                     <td className={tdClass}>
                       <Badge tone={field.obligatorio ? "primary" : "neutral"}>

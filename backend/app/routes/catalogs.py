@@ -11,7 +11,7 @@ from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
-from app.services.catalog_service import ExportTooLarge, UnmanagedTableError, catalog_service
+from app.services.catalog_service import UNSET, CalculatedFieldRejection, ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
@@ -79,6 +79,28 @@ def audit_operation_error(current_user, action, error, **context):
         outcome, status = Outcome.FAILURE, getattr(error, "status_code", 500)
 
     audit_service.event(current_user, action, outcome=outcome, status_code=status, **context)
+
+
+def calculated_field_metadata(result: dict) -> dict | None:
+    """Metadata de auditoria de un campo calculado: SOLO que es calculado, la operacion y los NOMBRES de sus dependencias (ni datos, ni SQL, ni la formula completa).
+    Un campo normal no lleva metadata (el evento es el de siempre)."""
+
+    if not result.get("calculado"):
+        return None
+
+    metadata = {"calculated": True, "operation": result.get("operacion"), "dependencies": result.get("dependencias")}
+
+    return {key: value for key, value in metadata.items() if value is not None}
+
+
+def audit_calculated_rejection(current_user, action, rejection, organization_id, catalog_id, field):
+    """Constancia (REJECTED) de un rechazo propio de los campos calculados: formula invalida, dependencias, conversion o bandera apagada. Solo el codigo del motivo."""
+
+    audit_operation_error(
+        current_user, action, rejection,
+        organization_id=organization_id, catalog_id=catalog_id, field=field,
+        metadata={"calculated": True, "reason": rejection.code},
+    )
 
 
 def parse_json_form(name: str, raw: str | None, expected: type):
@@ -243,14 +265,20 @@ def update_catalog_field(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
-    result = catalog_service.update_catalog_field(
-        catalog_id=catalog_id,
-        campo_id=campo_id,
-        etiqueta=data["etiqueta"],
-        tipo=data["tipo"],
-        obligatorio=data.get("obligatorio", False),
-        orden=data["orden"],
-    )
+    try:
+        result = catalog_service.update_catalog_field(
+            catalog_id=catalog_id,
+            campo_id=campo_id,
+            etiqueta=data["etiqueta"],
+            tipo=data.get("tipo"),
+            obligatorio=data.get("obligatorio", False),
+            orden=data["orden"],
+            # Ausente = no cambia; null o dict solo se aceptan en un campo ya calculado (la conversion normal <-> calculado se rechaza).
+            calculo=data["calculo"] if "calculo" in data else UNSET,
+        )
+    except CalculatedFieldRejection as rejection:
+        audit_calculated_rejection(current_user, AuditAction.UPDATE_FIELD, rejection, organization_id, catalog_id, campo_id)
+        raise
 
     audit_service.event(
         current_user,
@@ -258,6 +286,7 @@ def update_catalog_field(
         organization_id=organization_id,
         catalog_id=catalog_id,
         field=campo_id,
+        metadata=calculated_field_metadata(result),
     )
 
     return result
@@ -271,10 +300,14 @@ def delete_catalog_field(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
-    result = catalog_service.deactivate_catalog_field(
-        catalog_id=catalog_id,
-        campo_id=campo_id,
-    )
+    try:
+        result = catalog_service.deactivate_catalog_field(
+            catalog_id=catalog_id,
+            campo_id=campo_id,
+        )
+    except CalculatedFieldRejection as rejection:
+        audit_calculated_rejection(current_user, AuditAction.DELETE_FIELD, rejection, organization_id, catalog_id, campo_id)
+        raise
 
     audit_service.event(
         current_user,
@@ -282,6 +315,7 @@ def delete_catalog_field(
         organization_id=organization_id,
         catalog_id=catalog_id,
         field=campo_id,
+        metadata=calculated_field_metadata(result),
     )
 
     return result
@@ -983,17 +1017,23 @@ def create_catalog_field(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
-    result = catalog_service.create_catalog_field(
-        catalog_id=catalog_id,
-        nombre_campo=data["nombre_campo"],
-        etiqueta=data["etiqueta"],
-        tipo=data["tipo"],
-        obligatorio=data.get(
-            "obligatorio",
-            False,
-        ),
-        orden=data["orden"],
-    )
+    try:
+        result = catalog_service.create_catalog_field(
+            catalog_id=catalog_id,
+            nombre_campo=data["nombre_campo"],
+            etiqueta=data["etiqueta"],
+            # En un campo calculado el tipo es opcional (lo decide la formula; si viene y la contradice, 400).
+            tipo=data.get("tipo"),
+            obligatorio=data.get(
+                "obligatorio",
+                False,
+            ),
+            orden=data["orden"],
+            calculo=data.get("calculo"),
+        )
+    except CalculatedFieldRejection as rejection:
+        audit_calculated_rejection(current_user, AuditAction.CREATE_FIELD, rejection, organization_id, catalog_id, data.get("nombre_campo"))
+        raise
 
     audit_service.event(
         current_user,
@@ -1001,6 +1041,7 @@ def create_catalog_field(
         organization_id=organization_id,
         catalog_id=catalog_id,
         field=data["nombre_campo"],
+        metadata=calculated_field_metadata(result),
     )
 
     return result

@@ -5,9 +5,11 @@ import { FormEvent, useLayoutEffect, useRef, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
+import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { MSG_CALCULATED_NOT_CAPTURED, MSG_CALCULATED_ON_SAVE } from "@/lib/calculatedFields";
 import {
   clampInput,
   fieldInputError,
@@ -64,6 +66,7 @@ export default function DynamicRecordForm({
     Object.fromEntries(
       fields
         .filter((field) =>
+          !field.calculado &&
           LIMITED_TYPES.includes(field.tipo.toUpperCase())
         )
         .map((field) => [
@@ -132,6 +135,11 @@ export default function DynamicRecordForm({
       const problems: string[] = [];
 
       for (const field of fields) {
+        // Un campo calculado es de solo lectura: nunca forma parte del payload (el backend tambien lo rechaza con 400).
+        if (field.calculado) {
+          continue;
+        }
+
         const fieldName = field.nombre_campo;
         const fieldType = field.tipo.toUpperCase();
 
@@ -337,6 +345,7 @@ export default function DynamicRecordForm({
 
   const hasFieldErrors = dataFields.some(
     (field) =>
+      !field.calculado &&
       errorOf(field, values[field.nombre_campo] ?? "") !== null
   );
 
@@ -360,6 +369,38 @@ export default function DynamicRecordForm({
 
               const initialValue =
                 initialData[fieldName];
+
+              // Campo calculado: se muestra deshabilitado para que se entienda que existe, sin `name` (no viaja en el formulario). Su valor sale de la vista de BigQuery;
+              // tras guardar se vuelve a leer el registro, nunca se calcula en el navegador.
+              if (field.calculado) {
+                const hasValue =
+                  initialValue !== null &&
+                  initialValue !== undefined &&
+                  String(initialValue) !== "";
+
+                return (
+                  <FormField
+                    key={field.campo_id}
+                    label={field.etiqueta}
+                    htmlFor={fieldName}
+                    hint={MSG_CALCULATED_NOT_CAPTURED}
+                  >
+                    <div className="flex items-center gap-3">
+                      <input
+                        id={fieldName}
+                        type="text"
+                        readOnly
+                        disabled
+                        aria-readonly="true"
+                        value={mode === "edit" && hasValue ? String(initialValue) : ""}
+                        placeholder={mode === "edit" ? "Sin valor" : MSG_CALCULATED_ON_SAVE}
+                        className={inputClass}
+                      />
+                      <CalculatedBadge />
+                    </div>
+                  </FormField>
+                );
+              }
 
               const limited = LIMITED_TYPES.includes(fieldType);
               const text = values[fieldName] ?? "";

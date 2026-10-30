@@ -1,4 +1,5 @@
 import { apiGet } from "./api";
+import type { CalculatedFormula } from "@/lib/calculatedFields";
 import type { Catalog } from "@/types/catalog";
 
 export interface CatalogField {
@@ -10,6 +11,10 @@ export interface CatalogField {
   obligatorio: boolean;
   orden: number;
   activo: boolean;
+  // Campo calculado (solo lectura, se calcula en la vista de BigQuery). VIEWER y EDITOR reciben `calculado` pero NO `calculo`; ADMIN y SUPER_ADMIN reciben ambos.
+  // Con la funcion apagada en el backend las dos claves no existen.
+  calculado?: boolean;
+  calculo?: CalculatedFormula | null;
 }
 
 export interface CatalogSchemaResponse {

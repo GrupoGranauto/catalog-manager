@@ -1,3 +1,5 @@
+import json
+import logging
 import re
 import uuid
 
@@ -6,6 +8,7 @@ from google.api_core.exceptions import Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
+from app.services import calculated_fields, calculated_view
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -114,6 +117,67 @@ class TableMissingError(HTTPException):
 class DeleteInProgressError(HTTPException):
     def __init__(self):
         super().__init__(status_code=409, detail=MSG_DELETE_IN_PROGRESS)
+
+
+# --- Campos calculados (fase 2: metadata y CRUD de campos; el motor de formulas vive en calculated_fields.py) ---
+
+MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
+MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
+MSG_CALCULATED_CONVERSION = (
+    "Un campo no puede convertirse de normal a calculado ni de calculado a normal: cree un campo nuevo."
+)
+UNSET = object()                    # "no viene en la peticion" (distinto de null)
+
+
+class CalculatedFieldRejection(HTTPException):
+    """Rechazo propio de los campos calculados (formula invalida, dependencias, conversion...). Las rutas lo registran en la auditoria como REJECTED."""
+
+    def __init__(self, status_code: int, detail: str, code: str = "calculated_field_rejected"):
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+
+
+MSG_CALCULATED_FIELDS_OFF = (
+    "Este catalogo tiene campos calculados y la funcion esta deshabilitada (CALCULATED_FIELDS_ENABLED): "
+    "habilitela o elimine esos campos antes de operar con el catalogo."
+)
+MSG_VIEW_STALE = (
+    "La vista de campos calculados de este catalogo no existe o esta desactualizada: ejecute 'Actualizar tabla' (create-table) para regenerarla."
+)
+
+
+class CalculatedFieldNotImportable(HTTPException):
+    """Un archivo de importacion trae una columna calculada, o un campo calculado se usa como clave de duplicados (400, codigo estable)."""
+
+    def __init__(self, detail: str):
+        super().__init__(status_code=400, detail=detail)
+        self.code = "calculated_field_not_importable"
+
+
+class CalculatedFieldsDisabledError(HTTPException):
+    """El catalogo tiene campos calculados pero la bandera esta apagada: se bloquea (409) en vez de tratarlos como campos normales."""
+
+    def __init__(self):
+        super().__init__(status_code=409, detail=MSG_CALCULATED_FIELDS_OFF)
+        self.code = "calculated_fields_disabled"
+
+
+class CalculatedViewStaleError(HTTPException):
+    """La vista `__calc` no existe o no corresponde a la metadata actual (409): no se sirven valores calculados con una formula vieja."""
+
+    def __init__(self):
+        super().__init__(status_code=409, detail=MSG_VIEW_STALE)
+        self.code = "calculated_view_stale"
+
+
+def calculated_fields_enabled() -> bool:
+    return bool(settings.calculated_fields_enabled)
+
+
+def is_calculated(field: dict) -> bool:
+    """Un campo es calculado si su metadata `calculado` (derivada de `calculo`) es verdadera. Con la bandera apagada la metadata no se lee y ninguno lo es."""
+
+    return bool(field.get("calculado"))
 
 
 def ownership_labels(catalog_id: str) -> dict:
@@ -338,6 +402,13 @@ class CatalogService:
 
     @cached_metadata
     def get_catalog_fields(self, catalog_id: str):
+        # `calculo` (JSON) se lee como texto con TO_JSON_STRING: no depende de como el cliente de Python represente el tipo JSON.
+        # Bandera ENCENDIDA: siempre se lee. Bandera APAGADA: solo si el esquema ya tiene la columna (se comprueba y se cachea) para poder detectar campos calculados y NO
+        # tratarlos como normales; un esquema sin migrar (produccion hoy) mantiene la consulta de siempre, que no menciona `calculo`.
+        calculated = calculated_fields_enabled()
+        read_calculo = calculated or self._has_calculo_column()
+        calculo_column = ",\n            TO_JSON_STRING(calculo) AS calculo" if read_calculo else ""
+
         query = f"""
         SELECT
             campo_id,
@@ -347,7 +418,7 @@ class CatalogService:
             tipo,
             obligatorio,
             orden,
-            activo
+            activo{calculo_column}
         FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
         WHERE catalogo_id = @catalog_id
           AND activo = TRUE
@@ -369,7 +440,41 @@ class CatalogService:
             job_config=job_config,
         ).result()
 
-        return [dict(row.items()) for row in rows]
+        fields = [dict(row.items()) for row in rows]
+
+        if read_calculo:
+            for field in fields:
+                # TO_JSON_STRING(NULL) devuelve el texto "null": ambos significan campo normal.
+                raw = field.get("calculo")
+                field["calculo"] = json.loads(raw) if isinstance(raw, str) and raw else None
+                field["calculado"] = isinstance(field["calculo"], dict)
+
+            if not calculated:
+                # Bandera apagada: un campo calculado NO se trata como normal (se le escribiria o filtraria como si tuviera columna fisica). El catalogo se bloquea con 409
+                # hasta habilitar la funcion o eliminar esos campos; la metadata no se borra ni se convierte. Sin calculados, las filas son las de siempre.
+                if any(field["calculado"] for field in fields):
+                    raise CalculatedFieldsDisabledError()
+
+                for field in fields:
+                    del field["calculo"], field["calculado"]
+
+        return fields
+
+    def _has_calculo_column(self) -> bool:
+        """True si `catalogos_campos` ya tiene la columna `calculo` (esquema migrado). Se cachea con el resto de la metadata."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        key = ("calculo_column", base)
+        hit, value = metadata_cache.get(key)
+
+        if hit:
+            return value
+
+        table = bigquery_service.client.get_table(f"{base}.catalogos_campos")
+        value = any(column.name == "calculo" for column in table.schema)
+        metadata_cache.set(key, value)
+
+        return value
 
     # --- Propiedad de las tablas fisicas (A-06) ----------------------------
 
@@ -489,18 +594,20 @@ class CatalogService:
         if not catalog:
             raise HTTPException(status_code=404, detail="Catalogo no encontrado")
 
-        fields = self.get_catalog_fields(catalog_id)
+        # Los campos calculados no tienen columna fisica: no cuentan para la sincronizacion de la tabla (si para la de la vista).
+        all_fields = self.get_catalog_fields(catalog_id)
+        fields = [field for field in all_fields if not is_calculated(field)]
         bq_table = self._fetch_table(self._table_ref(catalog))
 
         if bq_table is None:
-            return {
+            return self._with_view_status({
                 "exists": False,
                 "synchronized": False,
                 "pending": bool(fields),
                 "missing_columns": [],
                 "type_mismatches": [],
                 "physical_fields": [],
-            }
+            }, catalog, all_fields, None)
 
         if not self._is_managed(bq_table, catalog):
             raise UnmanagedTableError()
@@ -526,14 +633,30 @@ class CatalogService:
 
         pending = bool(missing or mismatches)
 
-        return {
+        return self._with_view_status({
             "exists": True,
             "synchronized": not pending,
             "pending": pending,
             "missing_columns": missing,
             "type_mismatches": mismatches,
             "physical_fields": physical_fields,
-        }
+        }, catalog, all_fields, bq_table)
+
+    def _with_view_status(self, status: dict, catalog: dict, fields: list[dict], bq_table) -> dict:
+        """Con la funcion encendida suma el estado de la vista `__calc` (view_required / view_exists / view_synced / view_pending); una vista pendiente deja la tabla
+        'pendiente' (se resuelve con 'Actualizar tabla'). Apagada: el contrato es el de siempre."""
+
+        if not calculated_fields_enabled():
+            return status
+
+        view = self.view_status(catalog, fields, bq_table)
+        status.update(view)
+
+        if view["view_pending"]:
+            status["pending"] = True
+            status["synchronized"] = False
+
+        return status
 
     @staticmethod
     def _physical_types(bq_table) -> dict[str, str]:
@@ -546,6 +669,17 @@ class CatalogService:
 
     @invalidates_metadata
     def create_physical_table(self, catalog_id: str):
+        """Crea o amplia la tabla fisica y, con la funcion de campos calculados encendida, sincroniza despues la vista `__calc` (crearla, regenerarla o eliminarla).
+        Apagada: solo la tabla, como siempre."""
+
+        result = self._create_or_update_table(catalog_id)
+
+        if calculated_fields_enabled():
+            result["view"] = self.sync_calculated_view(catalog_id)
+
+        return result
+
+    def _create_or_update_table(self, catalog_id: str):
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
 
@@ -597,6 +731,10 @@ class CatalogService:
         ]
 
         for field in fields:
+            # Un campo calculado no tiene columna fisica: su valor se calcula (fase de la vista), nunca se almacena.
+            if is_calculated(field):
+                continue
+
             field_name = self.validate_identifier(
                 field["nombre_campo"]
             )
@@ -762,7 +900,7 @@ class CatalogService:
 
         limit, offset = self.validate_paging(limit, offset)
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._table_ref(catalog)
+        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition = self._record_condition(catalog_id, search, filters)
 
         self.assert_managed_table(catalog)
@@ -794,7 +932,7 @@ class CatalogService:
         con una consulta de agregacion (nunca descargando filas)."""
 
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._table_ref(catalog)
+        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition = self._record_condition(catalog_id, search, filters)
 
         self.assert_managed_table(catalog)
@@ -852,7 +990,7 @@ class CatalogService:
         if field is None or field["tipo"].upper() == "IMAGEN":
             raise HTTPException(status_code=400, detail="Columna no valida para filtrar")
 
-        table_ref = self._table_ref(catalog)
+        table_ref = self._read_ref(catalog, catalog_id)
         key = key_expression(column_sql(field["nombre_campo"]), field["tipo"])
 
         self.assert_managed_table(catalog)
@@ -901,7 +1039,7 @@ class CatalogService:
         max_rows = self.export_max_rows(column_count)
         select_list = ", ".join(quote_column(name) for name in field_names) if field_names else "*"
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._table_ref(catalog)
+        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition = self._record_condition(catalog_id, search, filters)
 
         self.assert_managed_table(catalog)
@@ -944,11 +1082,14 @@ class CatalogService:
             catalog["tabla_bigquery"]
         )
 
+        # Tabla fisica, o la vista `__calc` (con los valores calculados) si el catalogo tiene campos calculados.
+        read_ref = self._read_ref(catalog, catalog_id)
+
         self.assert_managed_table(catalog)
 
         query = f"""
         SELECT *
-        FROM `{project}.{dataset}.{table}`
+        FROM `{read_ref}`
         WHERE registro_id = @registro_id
         LIMIT 1
         """
@@ -1053,6 +1194,9 @@ class CatalogService:
                     status_code=400,
                     detail=f"Campo no permitido: {key}",
                 )
+
+            if is_calculated(allowed_fields[key]):
+                raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
 
         for field in fields:
             field_name = field["nombre_campo"]
@@ -1224,6 +1368,9 @@ class CatalogService:
                     status_code=400,
                     detail=f"Campo no permitido: {key}",
                 )
+
+            if is_calculated(allowed_fields[key]):
+                raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
 
         # Limites de entrada: solo sobre lo que se modifica. Un valor existente que se reenvia sin cambios (dato anterior al limite) no obliga a corregirlo.
         for key, value in data.items():
@@ -1755,18 +1902,25 @@ class CatalogService:
         catalog_id: str,
         nombre_campo: str,
         etiqueta: str,
-        tipo: str,
+        tipo: str | None,
         obligatorio: bool,
         orden: int,
         user: str = "sistema",
         # False solo en catalogos recien creados (alta e importacion): sin tabla fisica no hay columna con la que chocar y se evita una consulta a BigQuery por campo.
         check_physical: bool = True,
+        # Formula de un campo CALCULADO (None = campo normal, comportamiento de siempre). El tipo lo fija la formula; `obligatorio` se fuerza a False.
+        calculo: dict | None = None,
     ):
         catalog = self.get_catalog(catalog_id)
 
-        field_type = tipo.upper()
+        calculated = calculo is not None
 
-        if field_type not in ALLOWED_FIELD_TYPES:
+        if calculated and not calculated_fields_enabled():
+            raise CalculatedFieldRejection(400, MSG_CALCULATED_DISABLED, "calculated_disabled")
+
+        field_type = None if calculated else str(tipo).upper()
+
+        if not calculated and field_type not in ALLOWED_FIELD_TYPES:
             raise HTTPException(
                 status_code=400,
                 detail=f"Tipo no soportado: {field_type}",
@@ -1790,10 +1944,33 @@ class CatalogService:
                     detail=f"Ya existe un campo con el orden {orden} en este catalogo",
                 )
 
-        if check_physical:
+        formula_json = None
+        compiled = None
+
+        if calculated:
+            compiled = self._compile_calculation(calculo, existing_fields)
+
+            if sum(1 for existing in existing_fields if is_calculated(existing)) >= MAX_CALCULATED_FIELDS:
+                raise CalculatedFieldRejection(
+                    400, f"Un catalogo admite como maximo {MAX_CALCULATED_FIELDS} campos calculados.", "too_many_calculated_fields",
+                )
+
+            self._assert_declared_type_matches(tipo, compiled.output_type)
+
+            field_type = compiled.output_type
+            obligatorio = False
+            formula_json = json.dumps(compiled.to_dict(), ensure_ascii=False, separators=(",", ":"))
+
+            if check_physical:
+                self._assert_no_physical_column(catalog, field_name)
+        elif check_physical:
             self._assert_no_type_clash(catalog, field_name, field_type)
 
         campo_id = str(uuid.uuid4())
+
+        # La columna `calculo` solo aparece en el INSERT de un campo calculado: crear un campo normal no la menciona (funciona igual con el esquema sin migrar).
+        calculo_column = ",\n            calculo" if formula_json is not None else ""
+        calculo_value = ",\n            PARSE_JSON(@calculo)" if formula_json is not None else ""
 
         query = f"""
         INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
@@ -1807,7 +1984,7 @@ class CatalogService:
             orden,
             activo,
             fecha_creacion,
-            fecha_actualizacion
+            fecha_actualizacion{calculo_column}
         )
         VALUES
         (
@@ -1820,60 +1997,346 @@ class CatalogService:
             @orden,
             TRUE,
             CURRENT_TIMESTAMP(),
-            CURRENT_TIMESTAMP()
+            CURRENT_TIMESTAMP(){calculo_value}
         )
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "campo_id",
-                    "STRING",
-                    campo_id,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "catalogo_id",
-                    "STRING",
-                    catalog_id,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "nombre_campo",
-                    "STRING",
-                    field_name,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "etiqueta",
-                    "STRING",
-                    etiqueta,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "tipo",
-                    "STRING",
-                    field_type,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "obligatorio",
-                    "BOOL",
-                    obligatorio,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "orden",
-                    "INT64",
-                    orden,
-                ),
-            ]
-        )
+        query_parameters = [
+            bigquery.ScalarQueryParameter(
+                "campo_id",
+                "STRING",
+                campo_id,
+            ),
+            bigquery.ScalarQueryParameter(
+                "catalogo_id",
+                "STRING",
+                catalog_id,
+            ),
+            bigquery.ScalarQueryParameter(
+                "nombre_campo",
+                "STRING",
+                field_name,
+            ),
+            bigquery.ScalarQueryParameter(
+                "etiqueta",
+                "STRING",
+                etiqueta,
+            ),
+            bigquery.ScalarQueryParameter(
+                "tipo",
+                "STRING",
+                field_type,
+            ),
+            bigquery.ScalarQueryParameter(
+                "obligatorio",
+                "BOOL",
+                obligatorio,
+            ),
+            bigquery.ScalarQueryParameter(
+                "orden",
+                "INT64",
+                orden,
+            ),
+        ]
+
+        if formula_json is not None:
+            # La formula ya normalizada por el motor viaja como PARAMETRO (texto) y BigQuery la convierte con PARSE_JSON: nunca se concatena al SQL.
+            query_parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", formula_json))
+
+        job_config = bigquery.QueryJobConfig(query_parameters=query_parameters)
 
         bigquery_service.client.query(
             query,
             job_config=job_config,
         ).result()
 
-        return {
+        result = {
             "status": "ok",
             "message": "Campo creado correctamente",
             "campo_id": campo_id,
         }
+
+        if compiled is not None:
+            result.update(self._calculated_summary(compiled, existing_fields))
+            result["vista"] = self._auto_sync_view(catalog_id)
+
+        return result
+
+    # --- Campos calculados: validacion e integridad (el motor de formulas esta en calculated_fields.py) ---
+
+    @staticmethod
+    def _compile_calculation(calculo, fields: list[dict]):
+        """Formula validada contra los campos del catalogo; un error del motor se convierte en un rechazo 400 del servicio."""
+
+        try:
+            return calculated_fields.validate_formula(calculo, fields)
+        except calculated_fields.CalculatedFieldValidationError as error:
+            raise CalculatedFieldRejection(400, str(error), error.code) from error
+
+    @staticmethod
+    def _assert_declared_type_matches(declared, inferred: str) -> None:
+        """El tipo de un campo calculado lo decide la formula; si el cliente manda otro, 400 (no se ignora en silencio)."""
+
+        if declared not in (None, "") and str(declared).upper() != inferred:
+            raise CalculatedFieldRejection(
+                400, f"El tipo de un campo calculado lo determina su formula ({inferred}), no puede ser {str(declared).upper()}.", "type_mismatch",
+            )
+
+    @staticmethod
+    def _calculated_summary(compiled, fields: list[dict]) -> dict:
+        """Metadata segura de un campo calculado (para la respuesta y la auditoria): operacion y NOMBRES de las dependencias; nada de datos ni SQL."""
+
+        names = {field["campo_id"]: field["nombre_campo"] for field in fields}
+
+        return {
+            "calculado": True,
+            "tipo": compiled.output_type,
+            "operacion": compiled.formula.op,
+            "dependencias": [names[campo_id] for campo_id in compiled.dependencies],
+        }
+
+    @staticmethod
+    def _calculated_dependents(fields: list[dict], campo_id: str) -> list[dict]:
+        """Campos calculados activos cuya formula referencia `campo_id`."""
+
+        dependents = []
+
+        for field in fields:
+            if not is_calculated(field) or not field.get("activo", True):
+                continue
+
+            try:
+                dependencies = calculated_fields.extract_dependencies(field["calculo"])
+            except calculated_fields.CalculatedFieldValidationError:
+                continue
+
+            if campo_id in dependencies:
+                dependents.append(field)
+
+        return dependents
+
+    def _assert_no_physical_column(self, catalog: dict, field_name: str) -> None:
+        """Un campo calculado no puede llamarse como una columna que ya existe en la tabla fisica (p. ej. la de un campo desactivado): la vista tendria dos columnas iguales."""
+
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None or not self._is_managed(bq_table, catalog):
+            return
+
+        if field_name.upper() in self._physical_types(bq_table):
+            raise CalculatedFieldRejection(
+                409, "La tabla fisica ya tiene una columna con ese nombre: elija otro nombre para el campo calculado.", "physical_column_clash",
+            )
+
+    # --- Vista logica `<tabla>__calc` (fase 3). El DDL y la firma los arma calculated_view (puro); aqui se decide cuando crear, reemplazar, eliminar o servir lecturas desde ella. ---
+
+    def _view_ref(self, catalog: dict) -> str:
+        return calculated_view.view_ref(
+            self.validate_identifier(catalog["proyecto_bigquery"]),
+            self.validate_identifier(catalog["dataset_bigquery"]),
+            self.validate_identifier(catalog["tabla_bigquery"]),
+        )
+
+    def _view_plan(self, catalog: dict, fields: list[dict], physical_table):
+        """Plan de la vista con las columnas fisicas REALES de la tabla; un problema (formula, dependencia sin columna) es un 409 funcional."""
+
+        try:
+            return calculated_view.build_view_plan(
+                self.validate_identifier(catalog["proyecto_bigquery"]),
+                self.validate_identifier(catalog["dataset_bigquery"]),
+                self.validate_identifier(catalog["tabla_bigquery"]),
+                fields,
+                [column.name for column in physical_table.schema],
+                ownership_labels(catalog["catalogo_id"]),
+            )
+        except calculated_view.CalculatedViewError as error:
+            raise CalculatedFieldRejection(409, str(error), error.code) from error
+
+    def view_status(self, catalog: dict, fields: list[dict], physical_table) -> dict:
+        """Estado de la vista `__calc` frente a la metadata actual: requerida / existe / sincronizada / pendiente. Consulta BigQuery (sin cache). `physical_table` puede ser None."""
+
+        calculated = [field for field in fields if is_calculated(field) and field.get("activo", True)]
+        existing = self._fetch_table(self._view_ref(catalog))
+        owned = existing is not None and calculated_view.is_owned_view(existing, catalog["catalogo_id"])
+
+        if existing is not None and not owned:
+            # El nombre lo ocupa un objeto ajeno: nunca se reemplaza ni se elimina.
+            return {"view_required": bool(calculated), "view_exists": True, "view_synced": False, "view_pending": True, "view_blocked": True}
+
+        if not calculated:
+            return {"view_required": False, "view_exists": existing is not None, "view_synced": existing is None, "view_pending": existing is not None}
+
+        synced = False
+
+        if existing is not None and physical_table is not None:
+            try:
+                synced = calculated_view.view_signature(existing) == self._view_plan(catalog, fields, physical_table).signature
+            except CalculatedFieldRejection:
+                synced = False
+
+        return {"view_required": True, "view_exists": existing is not None, "view_synced": synced, "view_pending": not synced}
+
+    @invalidates_metadata
+    def sync_calculated_view(self, catalog_id: str) -> dict:
+        """Crea, reemplaza o elimina la vista `__calc` para que coincida con la metadata. Solo con la bandera encendida (apagada: no hace nada).
+
+        - Sin campos calculados activos: elimina la vista SI es de este catalogo; no deja vistas huerfanas.
+        - Con campos calculados: requiere la tabla fisica administrada y sincronizada; reemplaza solo una vista propia (o la crea). Un objeto ajeno con ese nombre -> 409.
+        - Idempotente: si la firma coincide no ejecuta nada."""
+
+        if not calculated_fields_enabled():
+            return {"action": "disabled"}
+
+        metadata_cache.clear()
+        catalog = self.get_catalog(catalog_id)
+        fields = self.get_catalog_fields(catalog_id)
+        calculated = [field for field in fields if is_calculated(field)]
+        view_ref = self._view_ref(catalog)
+        existing = self._fetch_table(view_ref)
+
+        if existing is not None and not calculated_view.is_owned_view(existing, catalog["catalogo_id"]):
+            if not calculated:
+                return {"action": "none", "view": view_ref}
+
+            raise CalculatedFieldRejection(
+                409, "Ya existe un objeto con el nombre de la vista de campos calculados y no es de este catalogo.", "view_name_taken",
+            )
+
+        if not calculated:
+            if existing is None:
+                return {"action": "none", "view": view_ref}
+
+            bigquery_service.client.delete_table(view_ref, not_found_ok=True)
+
+            return {"action": "dropped", "view": view_ref}
+
+        physical = self._fetch_table(self._table_ref(catalog))
+
+        if physical is None:
+            raise CalculatedFieldRejection(409, "Cree la tabla fisica antes de la vista de campos calculados.", "table_missing")
+
+        if not self._is_managed(physical, catalog):
+            raise UnmanagedTableError()
+
+        plan = self._view_plan(catalog, fields, physical)
+
+        if existing is not None and calculated_view.view_signature(existing) == plan.signature:
+            return {"action": "unchanged", "view": view_ref}
+
+        bigquery_service.execute_query(plan.ddl)
+
+        return {"action": "updated" if existing is not None else "created", "view": view_ref, "columns": list(plan.columns)}
+
+    def _auto_sync_view(self, catalog_id: str) -> dict | None:
+        """Tras cambiar un campo calculado: regenera la vista si ya hay tabla fisica. Un fallo NO deshace el cambio de metadata: las lecturas devuelven 409 (vista
+        desactualizada) hasta que 'Actualizar tabla' la regenere, nunca valores calculados con una formula vieja."""
+
+        if not calculated_fields_enabled():
+            return None
+
+        metadata_cache.clear()
+
+        try:
+            catalog = self.get_catalog(catalog_id)
+
+            if self._fetch_table(self._table_ref(catalog)) is None:
+                return {"action": "pending", "reason": "table_missing"}
+
+            return self.sync_calculated_view(catalog_id)
+        except HTTPException as error:
+            return {"action": "failed", "status": error.status_code}
+        except Exception:                                     # noqa: BLE001 - la metadata ya se guardo; el error se registra sin datos
+            logging.getLogger(__name__).error("No se pudo sincronizar la vista de campos calculados", exc_info=True)
+
+            return {"action": "failed"}
+
+    def _assert_view_fresh(self, catalog: dict, fields: list[dict], table_ref: str) -> None:
+        """La vista debe existir, ser de este catalogo y coincidir con la metadata actual; si no, 409. El resultado positivo se reutiliza hasta 30 s."""
+
+        view_ref = self._view_ref(catalog)
+        key = ("view_fresh", view_ref, str(catalog["catalogo_id"]).strip().lower())
+        hit, _ = metadata_cache.get(key)
+
+        if hit:
+            return
+
+        view = self._fetch_table(view_ref)
+        physical = self._fetch_table(table_ref)
+
+        if view is None or physical is None or not calculated_view.is_owned_view(view, catalog["catalogo_id"]):
+            raise CalculatedViewStaleError()
+
+        try:
+            expected = self._view_plan(catalog, fields, physical).signature
+        except CalculatedFieldRejection:
+            raise CalculatedViewStaleError()
+
+        if calculated_view.view_signature(view) != expected:
+            raise CalculatedViewStaleError()
+
+        metadata_cache.set(key, True)
+
+    def _read_ref(self, catalog: dict, catalog_id: str) -> str:
+        """FUENTE DE LECTURA unica del catalogo: la tabla fisica, o la vista `__calc` si tiene campos calculados activos y la funcion esta encendida (entonces la vista debe
+        estar al dia). Las ESCRITURAS siempre van a la tabla fisica. Con la bandera apagada no se consulta nada extra: la tabla fisica, como siempre."""
+
+        table_ref = self._table_ref(catalog)
+
+        if not calculated_fields_enabled():
+            return table_ref
+
+        fields = self.get_catalog_fields(catalog_id)
+
+        if not any(is_calculated(field) for field in fields):
+            return table_ref
+
+        self._assert_view_fresh(catalog, fields, table_ref)
+
+        return self._view_ref(catalog)
+
+    def _drop_calculated_view(self, catalog: dict) -> bool:
+        """Elimina la vista `__calc` del catalogo SOLO si es suya (etiquetas); un objeto ajeno con ese nombre no se toca. Solo con la bandera encendida."""
+
+        if not calculated_fields_enabled():
+            return False
+
+        view_ref = self._view_ref(catalog)
+        view = self._fetch_table(view_ref)
+
+        if view is None or not calculated_view.is_owned_view(view, catalog["catalogo_id"]):
+            return False
+
+        bigquery_service.client.delete_table(view_ref, not_found_ok=True)
+
+        return True
+
+    def _assert_dependents_accept_type(self, fields: list[dict], current: dict, new_type: str) -> None:
+        """409 si cambiar el tipo de `current` deja invalida alguna formula que lo usa o cambia el tipo de salida de un campo calculado (no se invalida nada en silencio)."""
+
+        dependents = self._calculated_dependents(fields, current["campo_id"])
+
+        if not dependents:
+            return
+
+        candidate = [dict(field, tipo=new_type) if field["campo_id"] == current["campo_id"] else field for field in fields]
+        broken = []
+
+        for dependent in dependents:
+            try:
+                output = calculated_fields.validate_formula(dependent["calculo"], candidate).output_type
+            except calculated_fields.CalculatedFieldValidationError:
+                broken.append(dependent["nombre_campo"])
+                continue
+
+            if output != str(dependent["tipo"]).upper():
+                broken.append(dependent["nombre_campo"])
+
+        if broken:
+            raise CalculatedFieldRejection(
+                409,
+                f'No se puede cambiar el tipo del campo "{current["nombre_campo"]}": lo usan los campos calculados {", ".join(broken)}.',
+                "dependency_type_change",
+            )
 
     @invalidates_metadata
     def update_catalog_field(
@@ -1881,21 +2344,36 @@ class CatalogService:
         catalog_id: str,
         campo_id: str,
         etiqueta: str,
-        tipo: str,
+        tipo: str | None,
         obligatorio: bool,
         orden: int,
+        # UNSET = la peticion no trae `calculo` (nada cambia). null/dict solo se aceptan en un campo ya calculado; convertir normal <-> calculado se rechaza.
+        calculo=UNSET,
     ):
         catalog = self.get_catalog(catalog_id)
 
-        field_type = tipo.upper()
+        existing_fields = self.get_catalog_fields(catalog_id)
+        current = next((item for item in existing_fields if item["campo_id"] == campo_id), None)
+        current_calculated = current is not None and is_calculated(current)
+
+        if calculo is not UNSET and calculo is not None and not calculated_fields_enabled():
+            raise CalculatedFieldRejection(400, MSG_CALCULATED_DISABLED, "calculated_disabled")
+
+        if current is not None and calculo is not UNSET:
+            # V1 bloquea la conversion en ambos sentidos. Un campo normal con `calculo: null` no cambia nada.
+            if (calculo is None) == current_calculated:
+                raise CalculatedFieldRejection(409, MSG_CALCULATED_CONVERSION, "calculated_conversion")
+
+        if current_calculated:
+            return self._update_calculated_field(catalog_id, campo_id, etiqueta, tipo, orden, calculo, existing_fields, current)
+
+        field_type = str(tipo).upper()
 
         if field_type not in ALLOWED_FIELD_TYPES:
             raise HTTPException(
                 status_code=400,
                 detail=f"Tipo no soportado: {field_type}",
             )
-
-        existing_fields = self.get_catalog_fields(catalog_id)
 
         for existing in existing_fields:
             if (
@@ -1909,9 +2387,9 @@ class CatalogService:
 
         # Una vez que el campo tiene columna fisica su tipo no se puede cambiar (la aplicacion solo agrega columnas, no altera tipos): evita metadata != BigQuery.
         # Unica excepcion: un campo que YA quedo con otro tipo que su columna (datos anteriores) puede volver a un tipo compatible con ella.
-        current = next((item for item in existing_fields if item["campo_id"] == campo_id), None)
-
         if current is not None and field_type != str(current["tipo"]).upper():
+            # Si una formula usa este campo, el nuevo tipo no puede dejarla invalida ni cambiar su tipo de salida (409; nada se invalida en silencio).
+            self._assert_dependents_accept_type(existing_fields, current, field_type)
             self._assert_type_change_allowed(catalog, current, field_type)
 
         query = f"""
@@ -1980,6 +2458,61 @@ class CatalogService:
             "campo_id": campo_id,
         }
 
+    def _update_calculated_field(self, catalog_id, campo_id, etiqueta, tipo, orden, calculo, existing_fields, current) -> dict:
+        """Actualiza un campo CALCULADO: etiqueta, orden y (opcional) la formula. El tipo se deriva de la formula y no es obligatorio."""
+
+        for existing in existing_fields:
+            if existing["campo_id"] != campo_id and existing["orden"] == orden:
+                raise HTTPException(status_code=409, detail=f"Ya existe un campo con el orden {orden} en este catalogo")
+
+        if calculo is UNSET:
+            formula = current["calculo"]
+            compiled = self._compile_calculation(formula, existing_fields)        # la formula guardada debe seguir siendo valida
+            formula_json = None
+        else:
+            compiled = self._compile_calculation(calculo, existing_fields)
+            formula_json = json.dumps(compiled.to_dict(), ensure_ascii=False, separators=(",", ":"))
+
+        self._assert_declared_type_matches(tipo, compiled.output_type)
+
+        set_calculo = ",\n            calculo = PARSE_JSON(@calculo)" if formula_json is not None else ""
+
+        query = f"""
+        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        SET
+            etiqueta = @etiqueta,
+            tipo = @tipo,
+            obligatorio = FALSE,
+            orden = @orden,
+            fecha_actualizacion = CURRENT_TIMESTAMP(){set_calculo}
+        WHERE campo_id = @campo_id
+          AND catalogo_id = @catalogo_id
+        """
+
+        query_parameters = [
+            bigquery.ScalarQueryParameter("etiqueta", "STRING", etiqueta),
+            bigquery.ScalarQueryParameter("tipo", "STRING", compiled.output_type),
+            bigquery.ScalarQueryParameter("orden", "INT64", orden),
+            bigquery.ScalarQueryParameter("campo_id", "STRING", campo_id),
+            bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+        ]
+
+        if formula_json is not None:
+            query_parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", formula_json))
+
+        job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters))
+
+        job.result()
+
+        if job.num_dml_affected_rows == 0:
+            raise HTTPException(status_code=404, detail="Campo no encontrado")
+
+        result = {"status": "ok", "message": "Campo actualizado correctamente", "campo_id": campo_id}
+        result.update(self._calculated_summary(compiled, existing_fields))
+        result["vista"] = self._auto_sync_view(catalog_id)
+
+        return result
+
     def _assert_type_change_allowed(self, catalog: dict, current: dict, new_type: str) -> None:
         """409 si el campo ya tiene columna fisica y el cambio de tipo no es una reparacion hacia el tipo de esa columna. Consulta BigQuery (sin cache)."""
 
@@ -2022,6 +2555,31 @@ class CatalogService:
     ):
         self.get_catalog(catalog_id)
 
+        summary = {}
+
+        # Siempre se leen los campos: con la funcion apagada y campos calculados existentes esta lectura responde 409 (no se elimina una dependencia a ciegas).
+        fields = self.get_catalog_fields(catalog_id)
+
+        if calculated_fields_enabled():
+            target = next((field for field in fields if field["campo_id"] == campo_id), None)
+            dependents = self._calculated_dependents(fields, campo_id)
+
+            # Sin cascada: si un campo calculado lo usa, 409 con los campos afectados; primero se elimina el calculado.
+            if dependents:
+                label = target["nombre_campo"] if target is not None else campo_id
+                raise CalculatedFieldRejection(
+                    409,
+                    f'No se puede eliminar el campo "{label}": lo usan los campos calculados '
+                    f'{", ".join(dependent["nombre_campo"] for dependent in dependents)}. Elimine primero esos campos calculados.',
+                    "field_has_dependents",
+                )
+
+            if target is not None and is_calculated(target):
+                try:
+                    summary = self._calculated_summary(self._compile_calculation(target["calculo"], fields), fields)
+                except CalculatedFieldRejection:
+                    summary = {"calculado": True}            # formula danada: se puede eliminar igual; solo falta el detalle
+
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
         SET
@@ -2059,11 +2617,19 @@ class CatalogService:
                 detail="Campo no encontrado",
             )
 
-        return {
+        result = {
             "status": "ok",
             "message": "Campo eliminado correctamente",
             "campo_id": campo_id,
         }
+
+        result.update(summary)
+
+        if summary:
+            # Eliminado un campo calculado: se regenera la vista (o se elimina si era el ultimo).
+            result["vista"] = self._auto_sync_view(catalog_id)
+
+        return result
 
     @invalidates_users
     @invalidates_metadata
@@ -2402,6 +2968,9 @@ class CatalogService:
                     raise TableMissingError()
 
                 if bq_table is not None:
+                    # La vista derivada `__calc` (solo si es de este catalogo y la funcion esta encendida) se elimina antes que la tabla de la que depende.
+                    self._drop_calculated_view(catalog)
+
                     step("eliminar_tabla")
 
                     try:

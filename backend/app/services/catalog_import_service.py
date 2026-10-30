@@ -16,7 +16,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from app.services import bq_policy
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
-from app.services.catalog_service import ALLOWED_FIELD_TYPES, catalog_service
+from app.services.catalog_service import ALLOWED_FIELD_TYPES, CalculatedFieldNotImportable, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
 from app.utils.ops_events import emit_error
@@ -419,6 +419,10 @@ class CatalogImportService:
                 )
             )
 
+        # Los campos calculados no son de entrada: no van en la plantilla (import_records_into_catalog rechaza un archivo que los traiga).
+        calculated = [f for f in fields if f.get("calculado")]
+        fields = [f for f in fields if not f.get("calculado")]
+
         # Mismas columnas que acepta import_records_into_catalog: los campos de
         # imagen son opcionales, asi que no se incluyen en la plantilla.
         columns = [f for f in fields if not is_optional(f)]
@@ -507,6 +511,13 @@ class CatalogImportService:
                 + "."
             )
 
+        if calculated:
+            notes.append(
+                "- Campos calculados (se generan automaticamente; NO los incluyas en el archivo, la importacion lo rechaza): "
+                + ", ".join(f["nombre_campo"] for f in calculated)
+                + "."
+            )
+
         for note in notes:
             guide.append([note])
 
@@ -538,9 +549,32 @@ class CatalogImportService:
                 detail="La tabla fisica de este catalogo aun no existe. Creala primero.",
             )
 
-        fields = catalog_service.get_catalog_fields(catalog_id)
+        all_fields = catalog_service.get_catalog_fields(catalog_id)
 
+        # Un campo calculado NO es de entrada (se calcula en la vista): el archivo se compara solo contra los campos NORMALES, y un archivo que traiga una columna calculada,
+        # o un campo calculado como clave de duplicados, se rechaza (400, calculated_field_not_importable); nunca se ignora ni se sobrescribe en silencio.
+        fields = [field for field in all_fields if not field.get("calculado")]
+        calculated_headers = {}
+
+        for field in all_fields:
+            if field.get("calculado"):
+                calculated_headers[normalize_header(field["nombre_campo"])] = field["nombre_campo"]
+                calculated_headers[normalize_header(field["etiqueta"])] = field["nombre_campo"]
+
+        for key in key_fields or []:
+            if normalize_header(key) in calculated_headers:
+                raise CalculatedFieldNotImportable(
+                    f"El campo calculado '{calculated_headers[normalize_header(key)]}' no puede usarse para detectar duplicados: se genera automaticamente."
+                )
         headers, data_rows = parse_file(filename, content)
+
+        included = list(dict.fromkeys(calculated_headers[normalize_header(h)] for h in headers if normalize_header(h) in calculated_headers))
+
+        if included:
+            raise CalculatedFieldNotImportable(
+                f"El archivo incluye columnas de campos calculados ({", ".join(included)}). Los campos calculados se generan automaticamente y no deben incluirse en el archivo: "
+                "descarga la plantilla de importacion actualizada y usala."
+            )
 
         naming_field = normalize_header(catalog.get("campo_nombre_imagen") or "")
 

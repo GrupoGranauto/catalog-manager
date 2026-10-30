@@ -47,9 +47,11 @@ CATALOG_INTERNAL_ONLY = ("storage_id",)
 # Campos (esquema) de un catalogo. VIEWER recibe solo lo necesario para DIBUJAR la tabla de registros (columna, etiqueta, orden y tipo, que necesitan los filtros y las celdas);
 # la configuracion de los campos (obligatoriedad, identificador del catalogo...) es de quien captura o administra.
 # EDITOR ademas necesita saber que campos son obligatorios para capturar registros; la configuracion completa de campos (catalogo_id, etc.) es de ADMIN/SUPER_ADMIN.
-FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo")
+# `calculado` (si el campo es calculado) lo necesita cualquiera que dibuje la tabla o el formulario (solo lectura, indicador). La formula (`calculo`) es configuracion
+# del campo: solo ADMIN y SUPER_ADMIN. Con la funcion apagada el esquema no trae estas claves y la respuesta es identica a la de siempre.
+FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo", "calculado")
 FIELD_EDITOR = FIELD_VIEWER + ("obligatorio",)
-FIELD_FULL = FIELD_EDITOR + ("catalogo_id",)
+FIELD_FULL = FIELD_EDITOR + ("catalogo_id", "calculo")
 
 
 def can_view_infrastructure_metadata(user: dict, organization_id: str | None) -> bool:
