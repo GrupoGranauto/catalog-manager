@@ -120,7 +120,7 @@ export default function OrganizationForm({
               name="codigo"
               type="text"
               required
-              pattern="[A-Za-z0-9_-]+"
+              pattern="[A-Za-z0-9_\-]+"
               placeholder="HUERPEL"
               defaultValue={organization?.codigo}
               className={inputClass}

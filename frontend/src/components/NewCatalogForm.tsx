@@ -323,7 +323,7 @@ export default function NewCatalogForm({
               name="tabla_bigquery"
               type="text"
               required
-              pattern="[A-Za-z0-9_-]+"
+              pattern="[A-Za-z0-9_\-]+"
               title="Solo letras, números, guion y guion bajo"
               placeholder="catalogo_asesores"
               className={inputClass}

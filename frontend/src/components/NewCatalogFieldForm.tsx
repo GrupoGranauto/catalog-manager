@@ -309,7 +309,7 @@ export default function NewCatalogFieldForm({
                       type="text"
                       required
                       disabled={disabled}
-                      pattern="[A-Za-z0-9_-]+"
+                      pattern="[A-Za-z0-9_\-]+"
                       title="Solo letras, números, guion y guion bajo"
                       placeholder="NUM_EMPLEADO"
                       value={row.nombre_campo}
