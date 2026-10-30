@@ -92,6 +92,7 @@ class Base(unittest.TestCase):
         for patcher in (
             mock.patch.object(catalog_service, "get_catalog", lambda cid: self.catalog),
             mock.patch.object(catalog_service, "table_exists", lambda cid: True),
+            mock.patch.object(catalog_service, "assert_physical_columns", lambda *a, **k: None),     # el preflight de columnas se prueba en test_image_integrity
             mock.patch.object(catalog_service, "get_catalog_fields", lambda cid: self.fields),
             mock.patch.object(mod.bigquery_service, "client", self.client),
         ):

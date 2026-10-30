@@ -133,6 +133,7 @@ class ImportBase(unittest.TestCase):
         patches = [
             mock.patch.object(cs, "get_catalog", lambda cid: self.catalog),
             mock.patch.object(cs, "table_exists", lambda cid: True),
+            mock.patch.object(cs, "assert_physical_columns", lambda *a, **k: None),     # el preflight de columnas se prueba en test_image_integrity
             mock.patch.object(cs, "get_catalog_fields", lambda cid: self.fields),
             mock.patch.object(mod.bigquery_service, "client", self.client),
         ]

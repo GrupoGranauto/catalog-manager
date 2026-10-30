@@ -8,7 +8,7 @@ from google.api_core.exceptions import Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import calculated_fields, calculated_view
+from app.services import calculated_fields, calculated_view, image_integrity
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -168,6 +168,24 @@ class CalculatedViewStaleError(HTTPException):
     def __init__(self):
         super().__init__(status_code=409, detail=MSG_VIEW_STALE)
         self.code = "calculated_view_stale"
+
+
+class CatalogIntegrityRejection(HTTPException):
+    """Rechazo de dominio de la integridad del catalogo: configuracion de imagenes invalida o tabla fisica desactualizada. Lleva un codigo estable (`code`) para la
+    auditoria y el frontend; el mensaje es para el usuario (sin SQL ni detalles internos)."""
+
+    def __init__(self, status_code: int, detail: str, code: str):
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
+
+
+MSG_TABLE_OUT_OF_SYNC = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de guardar registros."
+
+
+def table_out_of_sync(missing: list[str]) -> CatalogIntegrityRejection:
+    """409: hay campos activos de la definicion sin columna fisica (BigQuery rechazaria la escritura y el usuario veria un 500)."""
+
+    return CatalogIntegrityRejection(409, f"{MSG_TABLE_OUT_OF_SYNC} Faltan las columnas: {', '.join(missing)}.", "table_out_of_sync")
 
 
 def calculated_fields_enabled() -> bool:
@@ -543,6 +561,33 @@ class CatalogService:
 
         return bq_table
 
+    @staticmethod
+    def _missing_columns(physical: dict, names) -> list[str]:
+        """Nombres (tal como se pidieron, sin repetir) que la tabla fisica no tiene. Unica comparacion de columnas: la usan `table_sync_status` y el preflight de escritura.
+        Una columna fisica de mas (huerfana) no cuenta: solo importa lo que se va a escribir."""
+
+        return list(dict.fromkeys(name for name in names if str(name).upper() not in physical))
+
+    def assert_physical_columns(self, catalog: dict, columns) -> None:
+        """Preflight de escritura: las columnas que se van a escribir deben existir en la tabla fisica. Si falta alguna: 409 `table_out_of_sync` ANTES de ejecutar el DML
+        (si no, BigQuery lo rechaza y el usuario ve un 500). Ademas comprueba la propiedad de la tabla (como assert_managed_table). Un resultado positivo se reutiliza hasta
+        30 s (el cache de metadatos se vacia con 'Actualizar tabla' y con cualquier cambio de campos)."""
+
+        wanted = tuple(dict.fromkeys(str(name) for name in columns))
+        key = ("physical_columns", self._table_ref(catalog), str(catalog["catalogo_id"]).strip().lower(), tuple(sorted(name.upper() for name in wanted)))
+        hit, _ = metadata_cache.get(key)
+
+        if hit:
+            return
+
+        bq_table = self.assert_managed_table(catalog, fresh=True)
+        missing = self._missing_columns(self._physical_types(bq_table), wanted)
+
+        if missing:
+            raise table_out_of_sync(missing)
+
+        metadata_cache.set(key, True)
+
     def assert_table_name_free(self, project: str, dataset: str, table: str) -> None:
         """Un catalogo nuevo no puede adoptar una tabla que ya existe."""
 
@@ -614,7 +659,7 @@ class CatalogService:
 
         physical = self._physical_types(bq_table)
         expected = ["registro_id", *[field["nombre_campo"] for field in fields], *INTERNAL_COLUMNS]
-        missing = [name for name in expected if name.upper() not in physical]
+        missing = self._missing_columns(physical, expected)
 
         mismatches = []
         physical_fields = []
@@ -683,34 +728,11 @@ class CatalogService:
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
 
-        if catalog["permite_imagenes"] and catalog["campo_nombre_imagen"]:
-            campo_nombre_imagen = catalog["campo_nombre_imagen"]
+        # Misma validacion que protege eliminar/desactivar campos: un catalogo ya inconsistente se informa con un error claro (nunca se repara solo).
+        image_problem = image_integrity.validate_image_configuration(catalog, fields)
 
-            field_names = {
-                field["nombre_campo"].upper() for field in fields
-            }
-
-            if campo_nombre_imagen.upper() not in field_names:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"campo_nombre_imagen '{campo_nombre_imagen}' no coincide "
-                        "con ningun campo de este catalogo"
-                    ),
-                )
-
-            has_image_field = any(
-                field["tipo"].upper() == "IMAGEN" for field in fields
-            )
-
-            if not has_image_field:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "El catalogo permite imagenes pero no tiene ningun "
-                        "campo de tipo IMAGEN"
-                    ),
-                )
+        if image_problem is not None:
+            raise CatalogIntegrityRejection(400, image_problem.message, image_problem.code)
 
         project = self.validate_identifier(
             catalog["proyecto_bigquery"]
@@ -1296,8 +1318,12 @@ class CatalogService:
             ),
         ])
 
-        # La entrada ya esta validada; antes de escribir se comprueba la propiedad.
+        # La entrada ya esta validada; antes de escribir se comprueba la propiedad y que la tabla fisica tenga TODAS las columnas del INSERT (409 table_out_of_sync, no un 500).
         self.assert_managed_table(catalog)
+        self.assert_physical_columns(
+            catalog,
+            ["registro_id", *[field["nombre_campo"] for field in fields if field["nombre_campo"] in data], *INTERNAL_COLUMNS],
+        )
 
         columns_sql = ", ".join(columns)
         values_sql = ", ".join(parameter_names)
@@ -1427,6 +1453,7 @@ class CatalogService:
         )
 
         self.assert_managed_table(catalog)
+        self.assert_physical_columns(catalog, ["registro_id", *data.keys(), "fecha_actualizacion", "actualizado_por"])
 
         set_sql = ",\n".join(set_clauses)
 
@@ -1560,6 +1587,7 @@ class CatalogService:
         field_column = quote_column(field_name)
 
         self.assert_managed_table(catalog)
+        self.assert_physical_columns(catalog, ["registro_id", field_name, "fecha_actualizacion", "actualizado_por"])
 
         query = f"""
         UPDATE `{project}.{dataset}.{table}`
@@ -2388,6 +2416,12 @@ class CatalogService:
         # Una vez que el campo tiene columna fisica su tipo no se puede cambiar (la aplicacion solo agrega columnas, no altera tipos): evita metadata != BigQuery.
         # Unica excepcion: un campo que YA quedo con otro tipo que su columna (datos anteriores) puede volver a un tipo compatible con ella.
         if current is not None and field_type != str(current["tipo"]).upper():
+            # Dejar de ser IMAGEN el ultimo campo de imagen de un catalogo con imagenes rompe el mismo invariante que eliminarlo.
+            image_problem = image_integrity.check_field_removal(catalog, existing_fields, campo_id, new_type=field_type)
+
+            if image_problem is not None:
+                raise CatalogIntegrityRejection(409, image_problem.message, image_problem.code)
+
             # Si una formula usa este campo, el nuevo tipo no puede dejarla invalida ni cambiar su tipo de salida (409; nada se invalida en silencio).
             self._assert_dependents_accept_type(existing_fields, current, field_type)
             self._assert_type_change_allowed(catalog, current, field_type)
@@ -2565,12 +2599,18 @@ class CatalogService:
         catalog_id: str,
         campo_id: str,
     ):
-        self.get_catalog(catalog_id)
+        catalog = self.get_catalog(catalog_id)
 
         summary = {}
 
         # Siempre se leen los campos: con la funcion apagada y campos calculados existentes esta lectura responde 409 (no se elimina una dependencia a ciegas).
         fields = self.get_catalog_fields(catalog_id)
+
+        # Un catalogo con imagenes no se queda sin campo IMAGEN activo ni sin su campo de nombre de imagen (409; sin imagenes no cambia nada).
+        image_problem = image_integrity.check_field_removal(catalog, fields, campo_id)
+
+        if image_problem is not None:
+            raise CatalogIntegrityRejection(409, image_problem.message, image_problem.code)
 
         if calculated_fields_enabled():
             target = next((field for field in fields if field["campo_id"] == campo_id), None)

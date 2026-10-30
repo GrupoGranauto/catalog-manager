@@ -46,8 +46,9 @@ from audit_helpers import legacy_audit
 
 
 class FakeField:
-    def __init__(self, name):
+    def __init__(self, name, field_type="STRING"):
         self.name = name
+        self.field_type = field_type
 
 
 class FakeTable:

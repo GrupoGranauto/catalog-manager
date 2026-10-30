@@ -108,6 +108,7 @@ class Base(unittest.TestCase):
             mock.patch.object(catalog_service, "get_organization", lambda oid: {
                 "proyecto_bigquery": "p", "dataset_catalogos": "d", "ruta_ftp_base": None}),
             mock.patch.object(catalog_service, "assert_managed_table", lambda catalog: None),
+            mock.patch.object(catalog_service, "assert_physical_columns", lambda *a, **k: None),     # el preflight de columnas se prueba en test_image_integrity
             mock.patch.object(catalog_service, "_assert_record_ownership", lambda *a, **k: None, create=True),
         ]
         for p in patchers:

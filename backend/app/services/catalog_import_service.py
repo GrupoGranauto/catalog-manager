@@ -16,7 +16,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from app.services import bq_policy
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
-from app.services.catalog_service import ALLOWED_FIELD_TYPES, CalculatedFieldNotImportable, catalog_service
+from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
 from app.utils.ops_events import emit_error
@@ -638,6 +638,9 @@ class CatalogImportService:
             catalog_service.validate_identifier(f["nombre_campo"])
             for f in fields
         ]
+
+        # Preflight de la carga masiva: la tabla fisica debe tener todas las columnas del INSERT; si no, 409 `table_out_of_sync` antes de leer una sola fila.
+        catalog_service.assert_physical_columns(catalog, ["registro_id", *field_names, *INTERNAL_COLUMNS])
 
         columns_sql = ", ".join(
             ["`registro_id`"]

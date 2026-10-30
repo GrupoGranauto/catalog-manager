@@ -11,7 +11,7 @@ from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
-from app.services.catalog_service import UNSET, CalculatedFieldRejection, ExportTooLarge, UnmanagedTableError, catalog_service
+from app.services.catalog_service import UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
@@ -100,6 +100,16 @@ def audit_calculated_rejection(current_user, action, rejection, organization_id,
         current_user, action, rejection,
         organization_id=organization_id, catalog_id=catalog_id, field=field,
         metadata={"calculated": True, "reason": rejection.code},
+    )
+
+
+def audit_integrity_rejection(current_user, action, rejection, organization_id, catalog_id, field):
+    """Constancia (REJECTED) de un rechazo de integridad del catalogo (imagenes). Solo el codigo del motivo."""
+
+    audit_operation_error(
+        current_user, action, rejection,
+        organization_id=organization_id, catalog_id=catalog_id, field=field,
+        metadata={"reason": rejection.code},
     )
 
 
@@ -279,6 +289,9 @@ def update_catalog_field(
     except CalculatedFieldRejection as rejection:
         audit_calculated_rejection(current_user, AuditAction.UPDATE_FIELD, rejection, organization_id, catalog_id, campo_id)
         raise
+    except CatalogIntegrityRejection as rejection:
+        audit_integrity_rejection(current_user, AuditAction.UPDATE_FIELD, rejection, organization_id, catalog_id, campo_id)
+        raise
 
     audit_service.event(
         current_user,
@@ -307,6 +320,9 @@ def delete_catalog_field(
         )
     except CalculatedFieldRejection as rejection:
         audit_calculated_rejection(current_user, AuditAction.DELETE_FIELD, rejection, organization_id, catalog_id, campo_id)
+        raise
+    except CatalogIntegrityRejection as rejection:
+        audit_integrity_rejection(current_user, AuditAction.DELETE_FIELD, rejection, organization_id, catalog_id, campo_id)
         raise
 
     audit_service.event(
