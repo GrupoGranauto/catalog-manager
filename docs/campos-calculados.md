@@ -26,6 +26,12 @@ vista lógica  <tabla>__calc      -> SELECT explícito: campos normales + calcul
   (`view_name_taken` / `view_blocked`).
 - Las columnas físicas que ya no tienen campo activo (campos desactivados, columnas añadidas fuera de la app) no se
   exponen y no cambian la firma.
+- **Sincronización automática.** La vista se regenera sola al crear, editar o eliminar un campo calculado y también al
+  cambiar el orden o desactivar un campo **normal** de un catálogo con calculados (el SELECT depende del orden y de los
+  campos activos). El sincronizador compara la firma: si no cambia nada, no ejecuta DDL. Si la metadata se guardó pero la
+  regeneración falla, la metadata **no** se revierte: la vista queda pendiente y las lecturas responden 409 hasta que un
+  administrador pulse «Actualizar tabla». Desactivar un campo no borra su columna física, y un campo normal usado por una
+  fórmula sigue sin poder eliminarse (409).
 
 ## 3. Modelo de fórmula (v1, JSON estructurado, sin parser)
 
@@ -43,6 +49,12 @@ vista lógica  <tabla>__calc      -> SELECT explícito: campos normales + calcul
 | `ADD`/`SUBTRACT`/`MULTIPLY` | 2 operandos (≥1 campo; el otro puede ser literal) | INT64 si todo es estrictamente INT64; si no, NUMERIC |
 | `DIVIDE` | 2 operandos (divisor literal 0 rechazado al definir) | NUMERIC; divisor 0 desde un campo → NULL |
 
+**AGE y el 29 de febrero.** La edad se calcula con `DATE_DIFF(YEAR)` menos 1 si `DATE_ADD(nacimiento, INTERVAL n YEAR)`
+supera la referencia. En un año no bisiesto BigQuery ajusta el 29 de febrero al 28 de febrero, así que para una persona
+nacida un 29 de febrero el aniversario cuenta como **cumplido el 28 de febrero** (27 feb → un año menos; 28 feb → cumplido).
+En año bisiesto cumple el 29. Es la convención vigente; no se cambió el algoritmo (hay una prueba que la fija con fechas
+fijas, comprobada en BigQuery).
+
 Reglas: tamaño máximo 2 KB; máx. 20 calculados por catálogo; NULL se propaga; la aritmética usa `SAFE_*` (desborde o
 división por cero → NULL sin romper la vista); zona horaria por defecto `America/Hermosillo` (lista cerrada, no libre);
 el tipo del campo lo determina la operación (si se envía otro, 400). Las dependencias deben ser campos **normales,
@@ -59,7 +71,7 @@ activos y de tipo compatible**: no `IMAGEN`, no `BOOL`, no otro calculado (sin e
 
 | Bandera | Dónde | Valor por defecto | Efecto apagada |
 |---|---|---|---|
-| `CALCULATED_FIELDS_ENABLED` | backend | `false` | Catálogos normales: comportamiento histórico. Catálogo con calculados: **409** seguro (nunca se trata como normal). Crear un campo con `calculo`: 400. |
+| `CALCULATED_FIELDS_ENABLED` | backend | `false` | Catálogos sin calculados: comportamiento histórico. Catálogo que **ya tiene** calculados: **409** en todas sus rutas (lectura, esquema, escritura y administración de campos); nunca se trata como normal ni se convierten en normales. Crear un campo con `calculo`: 400. **Apagarla no es un rollback transparente** (ver «Retirar la funcionalidad»). |
 | `NEXT_PUBLIC_CALCULATED_FIELDS_ENABLED` | frontend (se incrusta en el build) | apagada | No se ofrece crear/editar fórmulas; los calculados existentes siguen viéndose como solo lectura. |
 
 ## 6. Permisos
@@ -82,7 +94,7 @@ SUPER_ADMIN ven ambos.
 | Tipo incompatible / dependencia inexistente, inactiva o calculada | 400 | indica el campo y el motivo, sin SQL |
 | Eliminar o cambiar el tipo de una dependencia | 409 | «lo usan los campos calculados X, Y. Elimine primero esos campos calculados.» |
 | Vista inexistente o desactualizada | 409 | pantalla «Los campos calculados no están al día» con el botón **Actualizar tabla** |
-| Bandera apagada con calculados | 409 | pide habilitar la función o eliminar los calculados |
+| Bandera apagada con calculados | 409 | «Este catálogo contiene campos calculados, pero la funcionalidad está deshabilitada. Vuelva a habilitar CALCULATED_FIELDS_ENABLED para acceder al catálogo o administrar y eliminar sus campos calculados.» Con la bandera apagada esos campos no se pueden administrar ni eliminar. |
 | Importación con calculado | 400 | pide usar la plantilla (sin columnas calculadas) |
 | Divisor literal 0, campo origen vacío (editor) | validación en cliente | «El divisor no puede ser cero.», «Campo origen: elige un campo.» |
 
@@ -105,7 +117,10 @@ QA visual: 375/768/1024/1440 px sin desbordes; teclado, foco y etiquetas; indica
 2. Escaneo de secretos del árbol de trabajo.
 3. Pruebas de backend completas.
 4. Pruebas de frontend (`npm test`, `tsc`, lint, build).
-5. Migrar el esquema de PROD (`catalogos_campos.calculo`).
+5. Migrar el esquema de PROD (`catalogos_campos.calculo`). **Hoy `scripts/migrate_calculated_fields_schema.py` rechaza
+   producción a propósito** (solo ofrece `development`). Antes de migrar PROD: revisar y extender el script de forma
+   controlada con soporte explícito para `production`, con autorización de promoción; ejecutar primero el dry-run contra
+   PROD y solo después el apply. Ninguno de esos pasos está hecho.
 6. Verificar la migración.
 7. Publicar el código.
 8. Desplegar backend y frontend.
@@ -116,7 +131,24 @@ QA visual: 375/768/1024/1440 px sin desbordes; teclado, foco y etiquetas; indica
 13. Prueba controlada con un catálogo real.
 14. Revisar logs.
 15. Plan de Railway/hosting en 0/0/0 (sin cambios de plan).
-16. Criterios de rollback: apagar las banderas (los calculados pasan a 409 seguro, sin pérdida de datos), borrar la vista
-    `__calc` es seguro porque no guarda datos; la columna `calculo` puede quedar.
+16. Criterios de rollback: ver la sección siguiente. Apagar la bandera por sí sola **no** revierte la funcionalidad.
+
+## 11. Retirar la funcionalidad (rollback)
+
+Apagar `CALCULATED_FIELDS_ENABLED` **no es un rollback transparente** para los catálogos que ya tienen campos calculados:
+
+- Catálogo **sin** calculados: sigue funcionando exactamente como antes.
+- Catálogo **con** calculados: queda bloqueado con **409** en todas sus rutas, y con la bandera apagada sus campos
+  calculados no se pueden administrar ni eliminar. No se convierten en campos normales y no hay pérdida de datos.
+
+Para retirar los calculados de un catálogo:
+
+1. Mantener o reactivar temporalmente la funcionalidad (backend y, si hace falta, frontend).
+2. Eliminar (o migrar a campos normales nuevos) los campos calculados de cada catálogo.
+3. Verificar que ningún catálogo tenga calculados activos (`calculo` no nulo en `catalogos_campos` con `activo = TRUE`).
+4. Entonces apagar la bandera.
+
+Borrar una vista `__calc` es seguro (no guarda datos; «Actualizar tabla» la regenera mientras la bandera esté encendida).
+La columna `catalogos_campos.calculo` puede quedar en el esquema.
 
 > Nota: la migración Railway → Coolify es una tarea aparte y no forma parte de esta funcionalidad.

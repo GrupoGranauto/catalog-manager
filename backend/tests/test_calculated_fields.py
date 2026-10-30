@@ -81,6 +81,43 @@ class AgeTests(unittest.TestCase):
         self.assertIn("> CURRENT_DATE(", sql)
         self.assertIn(", 1, 0)", sql)
 
+    def test_convencion_del_29_de_febrero_en_anos_no_bisiestos(self):
+        """Documenta la convencion vigente (docs/campos-calculados.md): `DATE_ADD(nacimiento, INTERVAL n YEAR)` de BigQuery ajusta el 29-feb al 28-feb en un ano no
+        bisiesto, asi que el aniversario cuenta como CUMPLIDO el 28 de febrero. Fechas fijas (no CURRENT_DATE). Los valores esperados se comprobaron en BigQuery con la
+        misma expresion; aqui se modela su semantica (DATE_DIFF YEAR = diferencia de anos de calendario; DATE_ADD YEAR ajusta al ultimo dia del mes) para que un cambio de
+        la expresion rompa la prueba."""
+
+        import calendar
+        import datetime
+
+        def date_add_years(day, years):
+            year = day.year + years
+
+            return datetime.date(year, day.month, min(day.day, calendar.monthrange(year, day.month)[1]))
+
+        def modeled_age(born, reference):
+            years = reference.year - born.year
+
+            return years - (1 if date_add_years(born, years) > reference else 0)
+
+        born = datetime.date(2000, 2, 29)
+        cases = {
+            datetime.date(2023, 2, 27): 22,       # ano no bisiesto: todavia no
+            datetime.date(2023, 2, 28): 23,       # ano no bisiesto: cumplido el 28 de febrero
+            datetime.date(2023, 3, 1): 23,
+            datetime.date(2024, 2, 28): 23,       # ano bisiesto: el cumpleanos real es el 29
+            datetime.date(2024, 2, 29): 24,
+        }
+
+        for reference, expected in cases.items():
+            self.assertEqual(modeled_age(born, reference), expected, msg=str(reference))
+
+        # el SQL generado es exactamente la expresion modelada
+        self.assertEqual(
+            cf.render_sql(formula("AGE", f("f-nac"), f("f-ref")), FIELDS),
+            self.age_sql("`FECHA_NACIMIENTO`", "`FECHA_REFERENCIA`"),
+        )
+
     def test_edad_con_fecha_de_referencia(self):
         sql = cf.render_sql(formula("AGE", f("f-nac"), f("f-ref")), FIELDS)
 

@@ -138,8 +138,8 @@ class CalculatedFieldRejection(HTTPException):
 
 
 MSG_CALCULATED_FIELDS_OFF = (
-    "Este catalogo tiene campos calculados y la funcion esta deshabilitada (CALCULATED_FIELDS_ENABLED): "
-    "habilitela o elimine esos campos antes de operar con el catalogo."
+    "Este catalogo contiene campos calculados, pero la funcionalidad esta deshabilitada. "
+    "Vuelva a habilitar CALCULATED_FIELDS_ENABLED para acceder al catalogo o administrar y eliminar sus campos calculados."
 )
 MSG_VIEW_STALE = (
     "La vista de campos calculados de este catalogo no existe o esta desactualizada: ejecute 'Actualizar tabla' (create-table) para regenerarla."
@@ -2452,11 +2452,23 @@ class CatalogService:
                 detail="Campo no encontrado",
             )
 
-        return {
+        result = {
             "status": "ok",
             "message": "Campo actualizado correctamente",
             "campo_id": campo_id,
         }
+
+        self._sync_view_after_normal_field_change(catalog_id, existing_fields, result)
+
+        return result
+
+    def _sync_view_after_normal_field_change(self, catalog_id: str, fields: list[dict], result: dict) -> None:
+        """Cambiar el orden o desactivar un campo NORMAL de un catalogo con calculados modifica el SELECT de la vista `__calc`. `_auto_sync_view` decide por la firma si hay algo que
+        regenerar (sin cambios: no ejecuta DDL) y un fallo no deshace la metadata: la vista queda pendiente y las lecturas responden 409. Sin calculados o con la bandera apagada no hace nada
+        y la respuesta es la de siempre."""
+
+        if calculated_fields_enabled() and any(is_calculated(field) for field in fields):
+            result["vista"] = self._auto_sync_view(catalog_id)
 
     def _update_calculated_field(self, catalog_id, campo_id, etiqueta, tipo, orden, calculo, existing_fields, current) -> dict:
         """Actualiza un campo CALCULADO: etiqueta, orden y (opcional) la formula. El tipo se deriva de la formula y no es obligatorio."""
@@ -2628,6 +2640,9 @@ class CatalogService:
         if summary:
             # Eliminado un campo calculado: se regenera la vista (o se elimina si era el ultimo).
             result["vista"] = self._auto_sync_view(catalog_id)
+        else:
+            # Campo normal que ninguna formula usa (las dependencias ya se rechazaron arriba): la vista deja de exponer su columna; la columna fisica no se toca.
+            self._sync_view_after_normal_field_change(catalog_id, fields, result)
 
         return result
 

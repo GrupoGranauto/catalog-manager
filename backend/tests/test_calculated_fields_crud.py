@@ -464,7 +464,11 @@ class DependenciesAndTypeChanges(World):
     def test_eliminar_un_campo_sin_dependientes_funciona_igual(self):
         result = catalog_service.deactivate_catalog_field(CAT, "f-nom")
 
-        self.assertEqual(result, {"status": "ok", "message": "Campo eliminado correctamente", "campo_id": "f-nom"})
+        # La respuesta de siempre; en un catalogo con calculados suma el estado de la vista (sin tabla fisica aqui: pendiente, sin error).
+        self.assertEqual(
+            result,
+            {"status": "ok", "message": "Campo eliminado correctamente", "campo_id": "f-nom", "vista": {"action": "pending", "reason": "table_missing"}},
+        )
         self.assertEqual(len(self.client.writes), 1)
 
     def test_eliminar_el_calculado_libera_a_la_dependencia(self):

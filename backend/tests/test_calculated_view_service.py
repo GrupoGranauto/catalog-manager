@@ -705,6 +705,97 @@ class AutoSync(World):
         self.assertEqual(self.client.sql("CREATE"), [])
 
 
+class NormalFieldAutoSync(World):
+    """M1: cambiar el orden o desactivar un campo NORMAL de un catalogo con calculados cambia el SELECT de la vista; se regenera sola (por firma) en vez de dejar las lecturas en 409."""
+
+    def creates(self):
+        return self.client.sql("CREATE OR REPLACE VIEW")
+
+    def test_cambiar_el_orden_de_un_campo_normal_regenera_la_vista(self):
+        self.sync()
+        result = catalog_service.update_catalog_field(CAT, "f-nom", "Nombre", "STRING", False, 10)
+
+        self.assertEqual(result["vista"]["action"], "updated")
+        self.assertEqual(len(self.creates()), 2)
+        self.assertTrue(catalog_service.view_status(dict(CATALOG), self.fields, self.tables[PHYS])["view_synced"])
+        self.assertIsNotNone(catalog_service._read_ref(dict(CATALOG), CAT))                 # las lecturas no responden 409
+
+    def test_desactivar_un_campo_normal_sin_dependientes_quita_su_columna_de_la_vista_y_no_toca_la_fisica(self):
+        self.fields.append(field("f-x", "EXTRA", "STRING", 9))
+        self.tables[PHYS].schema.append(SimpleNamespace(name="EXTRA", field_type="STRING"))
+        self.sync()
+        self.assertIn("`EXTRA`", self.creates()[-1])
+
+        result = catalog_service.deactivate_catalog_field(CAT, "f-x")
+
+        self.assertEqual(result["vista"]["action"], "updated")
+        self.assertNotIn("`EXTRA`", self.creates()[-1])
+        self.assertIn("EXTRA", [column.name for column in self.tables[PHYS].schema])        # la columna fisica permanece
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(self.client.sql("ALTER"), [])
+
+    def test_una_dependencia_se_sigue_rechazando_sin_tocar_metadata_ni_vista(self):
+        self.sync()
+        calls = len(self.client.calls)
+
+        with self.assertRaises(CalculatedFieldRejection) as caught:
+            catalog_service.deactivate_catalog_field(CAT, "f-cant")
+
+        self.assertEqual((caught.exception.status_code, caught.exception.code), (409, "field_has_dependents"))
+        self.assertEqual(self.client.calls[calls:], [])                                     # ni UPDATE de metadata ni DDL
+        self.assertTrue(next(f for f in self.fields if f["campo_id"] == "f-cant")["activo"])
+
+    def test_un_cambio_que_no_afecta_a_la_vista_no_ejecuta_ddl(self):
+        self.sync()
+        result = catalog_service.update_catalog_field(CAT, "f-nom", "Otra etiqueta", "STRING", False, 1)
+
+        self.assertEqual(result["vista"]["action"], "unchanged")
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_un_fallo_del_sync_no_deshace_la_metadata_y_las_lecturas_responden_409(self):
+        self.sync()
+        original = self.client.query
+
+        def failing(sql, job_config=None, **kw):
+            if sql.strip().startswith("CREATE OR REPLACE VIEW"):
+                raise RuntimeError("fallo de BigQuery")
+
+            return original(sql, job_config, **kw)
+
+        with mock.patch.object(self.client, "query", failing):
+            result = catalog_service.update_catalog_field(CAT, "f-nom", "Nombre", "STRING", False, 10)
+
+        self.assertEqual(result["vista"], {"action": "failed"})
+        self.assertEqual(next(f for f in self.fields if f["campo_id"] == "f-nom")["orden"], 10)      # la metadata si se guardo
+
+        with self.assertRaises(CalculatedViewStaleError):
+            catalog_service.get_record(CAT, "r1")
+
+    def test_un_catalogo_sin_calculados_no_toca_la_vista(self):
+        self.fields = base_fields(with_calculated=False)
+        result = catalog_service.update_catalog_field(CAT, "f-nom", "Nombre", "STRING", False, 10)
+        deactivated = catalog_service.deactivate_catalog_field(CAT, "f-prec")
+
+        self.assertNotIn("vista", result)
+        self.assertNotIn("vista", deactivated)
+        self.assertEqual(self.creates(), [])
+        self.assertNotIn(VIEW, self.fetches)
+
+
+class NormalFieldAutoSyncFlagOff(World):
+    enabled = False
+
+    def test_con_la_bandera_apagada_no_hay_ddl_de_vista_ni_consultas_a_ella(self):
+        result = catalog_service.update_catalog_field(CAT, "f-nom", "Nombre", "STRING", False, 10)
+        deactivated = catalog_service.deactivate_catalog_field(CAT, "f-prec")
+
+        self.assertNotIn("vista", result)
+        self.assertNotIn("vista", deactivated)
+        self.assertEqual(self.client.sql("CREATE"), [])
+        self.assertEqual(self.deleted, [])
+        self.assertNotIn(VIEW, self.fetches)
+
+
 class Deletion(World):
     def test_borra_solo_una_vista_propia(self):
         self.sync()
