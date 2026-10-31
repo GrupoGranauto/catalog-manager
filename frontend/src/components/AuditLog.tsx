@@ -72,6 +72,8 @@ const ACTION_LABELS: Record<string, string> = {
   UPDATE_FIELD: "Actualizar campo",
   DELETE_FIELD: "Eliminar campo",
   CREATE_OR_UPDATE_TABLE: "Crear/actualizar tabla",
+  CANCEL_CATALOG_CREATION: "Cancelar creación de catálogo",
+  CANCEL_PENDING_FIELDS: "Descartar campos pendientes",
   CREATE_ORGANIZATION: "Crear organización",
   UPDATE_ORGANIZATION: "Actualizar organización",
   ASSIGN_ROLE: "Asignar rol",

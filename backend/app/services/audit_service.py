@@ -75,6 +75,9 @@ class AuditAction(str, Enum):
     IMAGE_TRASHED = "IMAGE_TRASHED"
     IMAGE_TRASH_PENDING = "IMAGE_TRASH_PENDING"
     CREATE_OR_UPDATE_TABLE = "CREATE_OR_UPDATE_TABLE"
+    # Cancelar cambios pendientes de la tabla fisica: un borrador de catalogo (sin tabla) o solo los campos aun sin columna fisica.
+    CANCEL_CATALOG_CREATION = "CANCEL_CATALOG_CREATION"
+    CANCEL_PENDING_FIELDS = "CANCEL_PENDING_FIELDS"
     CREATE_FIELD = "CREATE_FIELD"
     UPDATE_FIELD = "UPDATE_FIELD"
     DELETE_FIELD = "DELETE_FIELD"

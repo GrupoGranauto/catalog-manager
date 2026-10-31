@@ -1,26 +1,37 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Database, RefreshCw } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import Modal from "@/components/ui/Modal";
-import { btnPrimary } from "@/components/ui/buttons";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { installBackGuard } from "@/lib/backGuard";
 import {
+  LABEL_CANCEL,
+  LABEL_CANCEL_BACK,
+  LABEL_CANCEL_FIELDS_CONFIRM,
+  LABEL_CANCEL_NEW_CONFIRM,
   LABEL_DIALOG_BACK,
+  MSG_CANCEL_FIELDS_TITLE,
+  MSG_CANCEL_NEW_BODY,
+  MSG_CANCEL_NEW_TITLE,
   MSG_DIALOG_BODY,
   MSG_DIALOG_TITLE,
   MSG_PENDING_TITLE,
   MSG_SYNCED,
   TABLE_CHANGED_EVENT,
-  ctaLabel,
+  canCancelPending,
+  cancelFieldsBody,
+  cancelsNewCatalog,
   isInsideFieldsSection,
   isPending,
   isPlainNavigationClick,
   needsBeforeUnload,
+  parseCancelResult,
   parseTableSyncStatus,
   pendingMessage,
   shouldBlockNavigation,
@@ -44,10 +55,12 @@ export default function TableSyncGuard({
   children: ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
 
   const [status, setStatus] = useState<TableSyncStatus | null>(null);
   const [justSynced, setJustSynced] = useState(false);
   const [blockedOpen, setBlockedOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wasPending = useRef(false);
@@ -171,21 +184,34 @@ export default function TableSyncGuard({
     return guard.dispose;
   }, [pending, organizationId, catalogId]);
 
-  async function handleSync() {
+  // Una sola operacion del BACKEND: el frontend NO borra campos ni el catalogo por su cuenta. El backend decide con el estado real de la tabla (borrador o campos pendientes).
+  async function handleCancel() {
+    setCancelOpen(false);
     setBusy(true);
     setError(null);
 
     try {
-      const response = await authFetch(`${API_URL}/catalogs/${encodeURIComponent(catalogId)}/create-table`, { method: "POST" });
+      const response = await authFetch(`${API_URL}/catalogs/${encodeURIComponent(catalogId)}/cancel-pending`, { method: "POST" });
+      const data = await response.json().catch(() => null);
 
       if (!response.ok) {
-        const data = await response.json().catch(() => null);
-
-        setError(parseApiError(response.status, data, "No se pudo crear o actualizar la tabla.").message);
+        setError(parseApiError(response.status, data, "No se pudieron cancelar los cambios pendientes.").message);
+        refresh();
 
         return;
       }
 
+      wasPending.current = false;                   // no se muestra "Tabla actualizada": no se sincronizo nada
+
+      if (parseCancelResult(data)?.mode === "catalog_creation_cancelled") {
+        setStatus(null);                            // el catalogo ya no existe: sin guarda, se vuelve a la lista de catalogos de la organizacion
+        router.push(`/organizations/${organizationId}`);
+        router.refresh();
+
+        return;
+      }
+
+      router.refresh();                             // campos, estado de la tabla y alerta se vuelven a leer
       refresh();
     } catch {
       setError("No se pudo conectar con el servidor.");
@@ -194,7 +220,7 @@ export default function TableSyncGuard({
     }
   }
 
-  const Icon = status?.exists ? RefreshCw : Database;
+  const newCatalog = status ? cancelsNewCatalog(status) : false;
 
   return (
     <>
@@ -211,10 +237,11 @@ export default function TableSyncGuard({
               </div>
             </div>
 
-            <button type="button" onClick={() => void handleSync()} disabled={busy} className={btnPrimary}>
-              <Icon className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
-              {ctaLabel(status)}
-            </button>
+            {canCancelPending(status) && (
+              <button type="button" onClick={() => setCancelOpen(true)} disabled={busy} className={btnSecondary}>
+                {LABEL_CANCEL}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -232,6 +259,16 @@ export default function TableSyncGuard({
       )}
 
       {children}
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title={newCatalog ? MSG_CANCEL_NEW_TITLE : MSG_CANCEL_FIELDS_TITLE}
+        description={newCatalog ? MSG_CANCEL_NEW_BODY : status ? cancelFieldsBody(status) : undefined}
+        confirmLabel={newCatalog ? LABEL_CANCEL_NEW_CONFIRM : LABEL_CANCEL_FIELDS_CONFIRM}
+        cancelLabel={LABEL_CANCEL_BACK}
+        onConfirm={() => void handleCancel()}
+        onCancel={() => setCancelOpen(false)}
+      />
 
       <Modal open={blockedOpen} title={MSG_DIALOG_TITLE} description={MSG_DIALOG_BODY} onClose={() => setBlockedOpen(false)}>
         <div className="flex justify-end">

@@ -14,6 +14,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
+import { isDeleteProtected } from "@/lib/imageProtection";
 import { isRedirectError } from "@/services/api";
 import {
   tableClass,
@@ -189,10 +190,13 @@ export default async function CatalogFieldsPage({
                           <span className="hidden lg:inline">Editar</span>
                         </Link>
 
-                        <DeleteCatalogFieldButton
-                          catalogId={catalogId}
-                          campoId={field.campo_id}
-                        />
+                        {/* El campo sigue visible; solo se oculta la accion que el backend rechazaria (ultimo IMAGEN o campo de nombre de imagen). */}
+                        {!isDeleteProtected(schema.catalog, fields, field) && (
+                          <DeleteCatalogFieldButton
+                            catalogId={catalogId}
+                            campoId={field.campo_id}
+                          />
+                        )}
                       </div>
                     </td>
                     </Can>

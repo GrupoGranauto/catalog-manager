@@ -254,6 +254,38 @@ def create_catalog_table(
     return result
 
 
+@router.post("/{catalog_id}/cancel-pending")
+def cancel_pending_changes(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Cancelar cambios pendientes de la tabla fisica. El backend decide con el estado REAL de BigQuery: sin tabla cancela la creacion del catalogo (borrador); con tabla descarta
+    solo los campos aun sin columna fisica. Revierte operaciones de campos (MANAGE_FIELDS) y de catalogo (MANAGE_CATALOG), asi que exige ambos permisos."""
+
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
+    authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS)
+
+    try:
+        result = catalog_service.cancel_pending_changes(catalog_id)
+    except CatalogIntegrityRejection as rejection:
+        audit_integrity_rejection(current_user, AuditAction.CANCEL_PENDING_FIELDS, rejection, organization_id, catalog_id, None)
+        raise
+
+    actions = {"catalog_creation_cancelled": AuditAction.CANCEL_CATALOG_CREATION, "pending_fields_discarded": AuditAction.CANCEL_PENDING_FIELDS}
+    action = actions.get(result["mode"])
+
+    if action is not None:                       # `nothing_to_cancel` no cambia nada: no se audita
+        audit_service.event(
+            current_user,
+            action,
+            organization_id=organization_id,
+            catalog_id=catalog_id,
+            metadata={"removed_fields": result["removed_fields"], "removed_field_ids": result.get("removed_field_ids", [])},
+        )
+
+    return result
+
+
 @router.get("/{catalog_id}/table-status")
 def get_catalog_table_status(
     catalog_id: str,

@@ -180,7 +180,8 @@ class CatalogIntegrityRejection(HTTPException):
 
 
 MSG_TABLE_OUT_OF_SYNC = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de guardar registros."
-MSG_TABLE_OUT_OF_SYNC_READ = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de consultar esos datos."
+MSG_TABLE_CHANGED_MEANWHILE = "La tabla física del catálogo cambió mientras tanto. Recarga la página para ver el estado actual."
+MSG_TABLE_OUT_OF_SYNC_READ ="La tabla física del catálogo está desactualizada. Actualiza la tabla antes de consultar esos datos."
 
 # Errores de esquema de BigQuery inequivocos (columna inexistente). Solo estos se traducen a 409 en una lectura: cualquier otro BadRequest sigue siendo un fallo real.
 _MISSING_COLUMN_ERROR = re.compile(r"unrecognized name|not found inside|name \S+ not found|field name \S+ does not exist", re.IGNORECASE)
@@ -882,6 +883,115 @@ class CatalogService:
             "table": table_ref,
             "added_columns": [name for name, _ in missing_columns],
         }
+
+    # --- Cancelar cambios pendientes de la tabla fisica ------------------------------------
+
+    @invalidates_users
+    @invalidates_metadata
+    def cancel_pending_changes(self, catalog_id: str) -> dict:
+        """Descarta lo que aun NO se materializo en la tabla fisica. La decision la toma el BACKEND con el estado REAL de BigQuery (nunca el del navegador):
+
+        - la tabla NO existe -> es un borrador: se cancela la creacion (se eliminan los campos y el catalogo; nunca se crea la tabla). Si la tabla aparece justo antes de borrar, 409.
+        - la tabla existe    -> se eliminan SOLO los campos activos normales sin columna fisica. Un campo calculado no tiene columna fisica y no cuenta como pendiente; los campos
+                                que ya existen (etiqueta, orden, tipo, obligatorio) y la tabla no se tocan. Si descartarlos romperia una formula o la configuracion de imagenes, 409.
+        - nada que descartar -> 200 `nothing_to_cancel` (idempotente: no borra nada).
+
+        Las carpetas de imagenes del FTPS no se tocan (misma politica que la eliminacion definitiva A-28)."""
+
+        catalog = self.get_catalog(catalog_id)
+        self._assert_not_deleting(catalog_id)
+
+        fields = self.get_catalog_fields(catalog_id)
+        bq_table = self._fetch_table(self._table_ref(catalog))          # siempre fresco: sin cache
+
+        if bq_table is None:
+            return self._cancel_catalog_creation(catalog, fields)
+
+        if not self._is_managed(bq_table, catalog):
+            raise UnmanagedTableError()
+
+        physical = self._physical_types(bq_table)
+        pending = [field for field in fields if not is_calculated(field) and field["nombre_campo"].upper() not in physical]
+
+        if not pending:
+            return {"status": "ok", "mode": "nothing_to_cancel", "removed_fields": [], "message": "No hay campos pendientes que descartar"}
+
+        self._assert_pending_fields_removable(catalog, fields, pending)
+
+        # Ultima comprobacion antes de borrar: si otro proceso creo la columna entretanto, ese campo ya no es pendiente.
+        fresh = self._fetch_table(self._table_ref(catalog))
+
+        if fresh is None or set(self._physical_types(fresh)) != set(physical):
+            raise CatalogIntegrityRejection(409, MSG_TABLE_CHANGED_MEANWHILE, "table_changed_concurrently")
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        ids = [field["campo_id"] for field in pending]
+
+        bigquery_service.client.query(
+            f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id AND campo_id IN UNNEST(@campo_ids) AND activo = TRUE",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
+                bigquery.ArrayQueryParameter("campo_ids", "STRING", ids),
+            ]),
+        ).result()
+
+        return {
+            "status": "ok",
+            "mode": "pending_fields_discarded",
+            "removed_fields": [field["nombre_campo"] for field in pending],
+            "removed_field_ids": ids,
+            "message": "Campos pendientes descartados",
+        }
+
+    def _cancel_catalog_creation(self, catalog: dict, fields: list[dict]) -> dict:
+        if not fields:
+            return {"status": "ok", "mode": "nothing_to_cancel", "removed_fields": [], "message": "El catalogo no tiene cambios pendientes que cancelar"}
+
+        # La tabla debe seguir sin existir JUSTO antes de borrar (otro proceso pudo crearla desde la ultima lectura): si existe, esto ya no es un borrador.
+        if self._fetch_table(self._table_ref(catalog)) is not None:
+            raise CatalogIntegrityRejection(409, MSG_TABLE_CHANGED_MEANWHILE, "table_changed_concurrently")
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        params = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog["catalogo_id"])])
+
+        # Misma regla que A-28: los campos primero y la fila principal AL FINAL (mientras exista, un reintento puede localizar el catalogo).
+        bigquery_service.client.query(f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id", job_config=params).result()
+        bigquery_service.client.query(f"DELETE FROM `{base}.catalogos` WHERE catalogo_id = @catalog_id AND activo = TRUE", job_config=params).result()
+
+        return {
+            "status": "ok",
+            "mode": "catalog_creation_cancelled",
+            "removed_fields": [field["nombre_campo"] for field in fields],
+            "removed_field_ids": [field["campo_id"] for field in fields],
+            "catalogo_id": catalog["catalogo_id"],
+            "message": "Creacion del catalogo cancelada",
+        }
+
+    def _assert_pending_fields_removable(self, catalog: dict, fields: list[dict], pending: list[dict]) -> None:
+        """409 (sin adivinar) si descartar los campos pendientes rompe la configuracion de imagenes o la formula de un campo calculado."""
+
+        remaining = list(fields)
+
+        for field in pending:
+            problem = image_integrity.check_field_removal(catalog, remaining, field["campo_id"])
+
+            if problem is not None:
+                raise CatalogIntegrityRejection(409, f"{problem.message} Ese cambio no se puede cancelar automaticamente.", problem.code)
+
+            remaining = [item for item in remaining if item["campo_id"] != field["campo_id"]]
+
+        pending_ids = {field["campo_id"] for field in pending}
+
+        for field in pending:
+            dependents = [item for item in self._calculated_dependents(fields, field["campo_id"]) if item["campo_id"] not in pending_ids]
+
+            if dependents:
+                raise CatalogIntegrityRejection(
+                    409,
+                    f'No se puede descartar el campo "{field["nombre_campo"]}": lo usan los campos calculados '
+                    f'{", ".join(item["nombre_campo"] for item in dependents)}. Elimine primero esos campos calculados.',
+                    "pending_field_used_by_calculated",
+                )
 
     # --- Lectura de registros: paginada, filtrada en SQL y con presupuesto (A-09) --------
     #

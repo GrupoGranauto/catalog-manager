@@ -111,6 +111,70 @@ export function pendingMessage(status: TableSyncStatus): string {
   return status.exists ? MSG_PENDING_UPDATE : MSG_PENDING_CREATE;
 }
 
+// --- Cancelar cambios pendientes -----------------------------------------------------------------------------------------------------------
+//
+// Un solo boton "Cancelar" en la alerta. QUE cancela lo decide el BACKEND con el estado real de BigQuery (POST /catalogs/{id}/cancel-pending): sin tabla fisica cancela la
+// creacion del catalogo (borrador); con tabla descarta solo los campos que aun no tienen columna. El frontend solo adapta el texto de la confirmacion al estado que leyo.
+
+export const LABEL_CANCEL = "Cancelar";
+export const LABEL_CANCEL_BACK = "Volver";
+export const MSG_CANCEL_NEW_TITLE = "¿Cancelar la creación del catálogo?";
+export const MSG_CANCEL_NEW_BODY =
+  "El catálogo y los campos configurados serán eliminados porque la tabla física todavía no ha sido creada. Esta acción no creará ni modificará ninguna tabla en BigQuery.";
+export const LABEL_CANCEL_NEW_CONFIRM = "Cancelar creación";
+export const MSG_CANCEL_FIELDS_TITLE = "¿Descartar los campos pendientes?";
+export const LABEL_CANCEL_FIELDS_CONFIRM = "Descartar campos";
+
+// Columnas que Catalog Manager agrega a toda tabla: no son campos del catalogo.
+const SYSTEM_COLUMNS = new Set(["registro_id", "fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"]);
+
+// Campos agregados que la tabla fisica aun no tiene (los que descarta "Cancelar" con una tabla existente).
+export function pendingFieldNames(status: TableSyncStatus): string[] {
+  return status.missing_columns.filter((name) => !SYSTEM_COLUMNS.has(name.toLowerCase()));
+}
+
+export function cancelsNewCatalog(status: TableSyncStatus): boolean {
+  return !status.exists;
+}
+
+// "Cancelar" solo se ofrece cuando hay algo que descartar: un borrador (sin tabla) o campos agregados sin columna. Tipos desalineados o una vista de campos calculados pendiente
+// no se pueden cancelar automaticamente: no se adivina.
+export function canCancelPending(status: TableSyncStatus | null | undefined): boolean {
+  if (!status || !isPending(status)) {
+    return false;
+  }
+
+  return cancelsNewCatalog(status) || pendingFieldNames(status).length > 0;
+}
+
+export function cancelFieldsBody(status: TableSyncStatus): string {
+  return (
+    `Se eliminarán únicamente los campos agregados que todavía no existen en la tabla física: ${pendingFieldNames(status).join(", ")}. ` +
+    "El catálogo, la tabla física, los demás campos y los registros no se modifican."
+  );
+}
+
+export type CancelMode = "catalog_creation_cancelled" | "pending_fields_discarded" | "nothing_to_cancel";
+
+export interface CancelResult {
+  mode: CancelMode;
+  removedFields: string[];
+}
+
+export function parseCancelResult(body: unknown): CancelResult | null {
+  if (typeof body !== "object" || body === null) {
+    return null;
+  }
+
+  const { mode, removed_fields: removed } = body as Record<string, unknown>;
+
+  if (mode !== "catalog_creation_cancelled" && mode !== "pending_fields_discarded" && mode !== "nothing_to_cancel") {
+    return null;
+  }
+
+  return { mode, removedFields: Array.isArray(removed) ? removed.filter((item): item is string => typeof item === "string") : [] };
+}
+
 // Ruta base de la seccion Campos de un catalogo.
 export function fieldsSectionPath(organizationId: string, catalogId: string): string {
   return `/organizations/${organizationId}/catalogs/${catalogId}/fields`;

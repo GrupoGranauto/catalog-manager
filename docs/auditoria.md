@@ -77,6 +77,7 @@ correlacionar con los logs del servidor.
 | `DELETE /catalogs/{id}`, `POST …/reactivate` | `DEACTIVATE_CATALOG`, `REACTIVATE_CATALOG` | idem | org, catálogo | — | SUCCESS |
 | `POST …/request-deletion`, `POST …/approve-deletion`, `DELETE …/deletion-request` | `REQUEST_DELETE_CATALOG`, `APPROVE_DELETE_CATALOG`, `REJECT_DELETE_CATALOG` | idem | catálogo | `delete_physical_table` | SUCCESS |
 | `POST …/create-table` | `CREATE_OR_UPDATE_TABLE` | idem | org, catálogo | `added_columns` | SUCCESS |
+| `POST …/cancel-pending` (el backend decide con el estado real de BigQuery: sin tabla cancela la creación del catálogo; con tabla descarta solo los campos sin columna física; no borra carpetas FTPS) | `CANCEL_CATALOG_CREATION`, `CANCEL_PENDING_FIELDS` | idem | org, catálogo | `removed_fields`, `removed_field_ids` | SUCCESS (un rechazo de integridad: REJECTED 409; «nada que cancelar» no se audita) |
 | tabla ajena en `create-table` / `approve-deletion` | `CREATE_TABLE_REJECTED_UNMANAGED`, `DROP_TABLE_REJECTED_UNMANAGED` | idem | catálogo | — | REJECTED 409 |
 | `POST/PUT/DELETE …/fields` | `CREATE_FIELD`, `UPDATE_FIELD`, `DELETE_FIELD` | idem | org, catálogo, campo | — | SUCCESS |
 | `POST …/records` | `CREATE_RECORD` | idem | registro | — | SUCCESS |

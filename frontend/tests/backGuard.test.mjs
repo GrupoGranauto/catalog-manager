@@ -275,7 +275,10 @@ test("ningun componente de la seccion Campos navega con router.push/replace fuer
     const code = source(path);
 
     for (const match of code.matchAll(/router\.(push|replace)\(\s*(`[^`]*`|"[^"]*")/g)) {
-      assert.match(match[2], /\/fields`$/, `${path}: ${match[0]}`);
+      // Unica excepcion: tras CANCELAR la creacion de un catalogo (ya no existe) la guarda sale a la lista de catalogos de la organizacion.
+      const cancelExit = path === "components/TableSyncGuard.tsx" && match[2] === "`/organizations/${organizationId}`";
+
+      assert.ok(cancelExit || /\/fields`$/.test(match[2]), `${path}: ${match[0]}`);
     }
   }
 });

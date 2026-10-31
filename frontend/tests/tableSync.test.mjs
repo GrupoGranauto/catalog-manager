@@ -163,7 +163,11 @@ test("navegacion interna: captura el clic en el documento, lo cancela y muestra 
   assert.match(code, /event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*setBlockedOpen\(true\)/);
   assert.match(code, /if \(!pending\) \{\s*return;\s*\}/);                                           // sin pendiente no se registra nada
   assert.match(code, /LABEL_DIALOG_BACK/);
-  assert.doesNotMatch(code, /salir de todos modos|Salir de todos modos|router\.push|router\.replace/i);
+  assert.doesNotMatch(code, /salir de todos modos|Salir de todos modos|router\.replace/i);
+
+  // La unica navegacion programatica es la salida tras cancelar la creacion de un catalogo (ya no existe), dentro de handleCancel.
+  assert.equal(code.match(/router\.push/g)?.length, 1);
+  assert.ok(code.indexOf("router.push") > code.indexOf("async function handleCancel"));
 });
 
 test("el dialogo dice lo acordado y solo ofrece volver a Campos", () => {
@@ -174,15 +178,23 @@ test("el dialogo dice lo acordado y solo ofrece volver a Campos", () => {
   assert.match(lib, /LABEL_DIALOG_BACK = "Volver a Campos"/);
 });
 
-test("la alerta es ambar suave con AlertTriangle y la accion Crear/Actualizar tabla; al sincronizar muestra 'Tabla actualizada'", () => {
+test("la alerta es ambar suave con AlertTriangle y SIN boton de crear/actualizar tabla (eso vive solo en el boton principal); al sincronizar muestra 'Tabla actualizada'", () => {
   const code = source("components/TableSyncGuard.tsx");
 
   assert.match(code, /bg-warning-soft/);
   assert.match(code, /AlertTriangle/);
-  assert.match(code, /ctaLabel\(status\)/);
-  assert.match(code, /\/create-table`, \{ method: "POST" \}/);
+  assert.doesNotMatch(code, /ctaLabel|create-table|Crear tabla|Actualizar tabla/);
   assert.match(code, /MSG_SYNCED/);
   assert.match(code, /MSG_PENDING_TITLE/);
+});
+
+test("el boton principal Crear tabla fisica / Actualizar tabla se conserva", () => {
+  const button = source("components/CreateTableButton.tsx");
+
+  assert.match(button, /"Actualizar tabla"/);
+  assert.match(button, /"Crear tabla física"/);
+  assert.match(button, /\/create-table`/);
+  assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx"), /<CreateTableButton/);
 });
 
 test("crear/actualizar la tabla y borrar un campo avisan a la guarda para releer el estado", () => {

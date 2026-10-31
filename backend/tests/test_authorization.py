@@ -103,6 +103,7 @@ ROUTES = [
     ("MANAGE_FIELDS", "DELETE", "/catalogs/c1/fields/f1", None),
     ("MANAGE_CATALOG", "POST", "/catalogs", "create_catalog"),
     ("MANAGE_CATALOG", "POST", "/catalogs/c1/create-table", None),
+    ("MANAGE_CATALOG", "POST", "/catalogs/c1/cancel-pending", None),
     ("MANAGE_CATALOG", "DELETE", "/catalogs/c1", None),
     ("MANAGE_CATALOG", "POST", "/catalogs/c1/reactivate", None),
     ("MANAGE_CATALOG", "POST", "/catalogs/c1/request-deletion", None),
