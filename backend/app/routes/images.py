@@ -181,6 +181,7 @@ async def upload_record_image(
             registro_id=registro_id,
             field_name=field_name,
             filename=filename,
+            user=current_user["usuario_id"],
         )
 
         # A-16: sin el nombre del archivo (sale del valor de negocio, p. ej. un nombre de persona) ni la ruta

@@ -66,6 +66,7 @@ class CreateCatalogFields(unittest.TestCase):
             descripcion="",
             tabla_bigquery="vendedores",
             carpeta_imagenes="Gerentes",
+            user="u",
         )
         defaults.update(kwargs)
 

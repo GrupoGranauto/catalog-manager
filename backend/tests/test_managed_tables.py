@@ -317,7 +317,7 @@ class ForeignExistingTable(ManagedBase):
             with self.assertRaises(HTTPException) as ctx:
                 catalog_service.create_catalog(
                     organization_id="orgA", nombre="Nuevo", descripcion="",
-                    tabla_bigquery="nis_bi", permite_imagenes=False, create_image_field=False,
+                    tabla_bigquery="nis_bi", permite_imagenes=False, create_image_field=False, user="u",
                 )
 
         self.assertEqual(ctx.exception.status_code, 409)
@@ -329,7 +329,7 @@ class ForeignExistingTable(ManagedBase):
                                lambda org: {"proyecto_bigquery": "p", "dataset_catalogos": "d"}):
             catalog_service.create_catalog(
                 organization_id="orgA", nombre="Nuevo", descripcion="",
-                tabla_bigquery="cm_nuevo", permite_imagenes=False, create_image_field=False,
+                tabla_bigquery="cm_nuevo", permite_imagenes=False, create_image_field=False, user="u",
             )
 
         self.assertTrue([s for s in self.bq.statements if s.upper().startswith("INSERT")])

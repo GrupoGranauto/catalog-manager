@@ -696,6 +696,7 @@ def create_catalog_record(
     result = catalog_service.create_record(
         catalog_id=catalog_id,
         data=data,
+        user=current_user["usuario_id"],                 # el actor sale SOLO del usuario autenticado, nunca del cuerpo
     )
 
     audit_service.event(
@@ -814,6 +815,7 @@ def update_catalog_record(
         catalog_id=catalog_id,
         registro_id=registro_id,
         data=data,
+        user=current_user["usuario_id"],
         current_record=current_record,
     )
 
@@ -850,6 +852,7 @@ def update_catalog_record(
                     registro_id=registro_id,
                     field_name=image_field,
                     filename=new_filename,
+                    user=current_user["usuario_id"],         # el renombrado no debe pisar con otro actor el que acaba de dejar update_record
                 )
 
         except FileExistsError:
@@ -886,6 +889,7 @@ def create_catalog(
         ),
         # Solo el NOMBRE de la carpeta (nunca una ruta): el backend arma la ruta dentro de la carpeta FTP de la organizacion.
         carpeta_imagenes=data.get("carpeta_imagenes"),
+        user=current_user["usuario_id"],
     )
 
     audit_service.event(
@@ -948,7 +952,7 @@ async def import_records_into_catalog(
                 catalog_id=catalog_id,
                 filename=file.filename or "",
                 content=content,
-                user=current_user["email"],
+                user=current_user["usuario_id"],
                 key_fields=parsed_key_fields,
                 on_duplicate=on_duplicate,
             )
@@ -1032,7 +1036,7 @@ async def import_catalog_from_file(
                 campo_nombre_imagen=campo_nombre_imagen or None,
                 filename=file.filename or "",
                 content=content,
-                user=current_user["email"],
+                user=current_user["usuario_id"],
                 field_types=parsed_field_types,
                 carpeta_imagenes=carpeta_imagenes,
             )

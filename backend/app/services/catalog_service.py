@@ -47,6 +47,20 @@ from app.utils.sql_identifiers import (
 # Columnas que Catalog Manager agrega a toda tabla de catalogo, ademas de registro_id y los campos (ver create_physical_table).
 INTERNAL_COLUMNS = ("fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por")
 
+# Actor de `creado_por` / `actualizado_por`. Un usuario autenticado se persiste SIEMPRE con su `usuario_id` (el mismo identificador de la auditoria), tomado de `current_user` en la ruta,
+# nunca del cuerpo de la peticion. `SYSTEM_ACTOR` es solo para procesos realmente automaticos y se pasa de forma EXPLICITA: ningun servicio lo asume por defecto (antes, olvidar
+# el actor degradaba en silencio a "sistema").
+SYSTEM_ACTOR = "sistema"
+
+
+def require_actor(user) -> str:
+    """El actor de una escritura: un `usuario_id` o `SYSTEM_ACTOR`. Vacio o de otro tipo es un error de programacion (ValueError), no un 'sistema' silencioso."""
+
+    if not isinstance(user, str) or not user.strip():
+        raise ValueError("Una escritura requiere su actor: el usuario_id del usuario autenticado o SYSTEM_ACTOR")
+
+    return user
+
 # Nombres con los que BigQuery informa el tipo de una columna (estandar y heredado) -> el tipo SQL que usa esta aplicacion.
 _BQ_TYPE_ALIASES = {"INTEGER": "INT64", "BOOLEAN": "BOOL", "FLOAT": "FLOAT64", "BIGNUMERIC": "BIGNUMERIC"}
 
@@ -1342,8 +1356,10 @@ class CatalogService:
         self,
         catalog_id: str,
         data: dict,
-        user: str = "sistema"
+        user: str,
     ):
+        require_actor(user)
+
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
 
@@ -1513,9 +1529,11 @@ class CatalogService:
         catalog_id: str,
         registro_id: str,
         data: dict,
-        user: str = "sistema",
+        user: str,
         current_record: dict | None = None,
     ):
+        require_actor(user)
+
         catalog = self.get_catalog(catalog_id)
         fields = self.get_catalog_fields(catalog_id)
 
@@ -1706,8 +1724,10 @@ class CatalogService:
         registro_id: str,
         field_name: str,
         filename: str,
-        user: str = "sistema"
+        user: str,
     ):
+        require_actor(user)
+
         # Ultima barrera: solo se guarda un nombre de archivo valido.
         filename = clean_image_value(field_name, filename)
 
@@ -1796,7 +1816,7 @@ class CatalogService:
         registro_id: str,
         field_name: str,
         filename: str,
-        user: str = "sistema"
+        user: str,
     ):
         return self.update_image_field(
             catalog_id=catalog_id,
@@ -1815,13 +1835,17 @@ class CatalogService:
         tabla_bigquery: str,
         permite_imagenes: bool = False,
         campo_nombre_imagen: str | None = None,
-        user: str = "sistema",
+        *,
+        # Actor (obligatorio, por nombre): el usuario_id de quien crea el catalogo o SYSTEM_ACTOR.
+        user: str,
         # Si es False no se crea el campo FOTO (lo usa la importacion desde
         # archivo, que lo crea ella misma respetando las columnas del archivo).
         create_image_field: bool = True,
         # Nombre (humano, sin ruta) de la carpeta de imagenes de ESTE catalogo dentro de la carpeta FTP de la organizacion. Obligatorio si permite_imagenes.
         carpeta_imagenes: str | None = None,
     ):
+        require_actor(user)
+
         organization = self.get_organization(
             organization_id
         )

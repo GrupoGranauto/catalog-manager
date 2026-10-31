@@ -444,8 +444,11 @@ class ApiBase(FtpTestCase):
                 self.bq_queries.append(sql)
                 raise AssertionError("no debe escribirse en BigQuery")
 
-        def update_record(catalog_id, registro_id, data, user="sistema", current_record=None):
+        self.update_users = []
+
+        def update_record(catalog_id, registro_id, data, user, current_record=None):
             self.updated.append(data)
+            self.update_users.append(user)
             return {"status": "ok"}
 
         patchers = [
@@ -566,7 +569,7 @@ class OriginalAttackEditorOrgAvsOrgB(ApiBase):
 
     def test_creacion_directa_en_el_servicio_con_imagen_maliciosa(self):
         with self.assertRaises(HTTPException) as ctx:
-            catalog_service.create_record("c1", {"FOTO": "../../OrganizacionB/APV/archivo.png"})
+            catalog_service.create_record("c1", {"FOTO": "../../OrganizacionB/APV/archivo.png"}, user="u")
 
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(self.bq_queries, [])
@@ -710,7 +713,7 @@ class DeleteRoute(ApiBase):
 class LegitimateOperations(ApiBase):
     def test_crear_registro_sin_imagen(self):
         with mock.patch.object(
-            catalog_service, "create_record", lambda catalog_id, data: {"status": "ok", "registro_id": "n1"}
+            catalog_service, "create_record", lambda catalog_id, data, user: {"status": "ok", "registro_id": "n1"}
         ):
             result = catalogs_routes.create_catalog_record(
                 catalog_id="c1", data={"APV_IMG": "Ana Ruiz"}, current_user=EDITOR_A

@@ -579,8 +579,8 @@ class ReadSource(World):
     def test_las_escrituras_siguen_en_la_tabla_fisica(self):
         self.sync()
         self.client.calls.clear()
-        catalog_service.create_record(CAT, {"NOMBRE": "Ana"})
-        catalog_service.update_record(CAT, "r1", {"NOMBRE": "Bea"})
+        catalog_service.create_record(CAT, {"NOMBRE": "Ana"}, user="u")
+        catalog_service.update_record(CAT, "r1", {"NOMBRE": "Bea"}, user="u")
 
         writes = self.client.sql("INSERT") + self.client.sql("UPDATE")
 
@@ -904,8 +904,8 @@ class FlagOffSafety(unittest.TestCase):
                 mock.patch.object(mod.settings, "catalog_manager_dataset", "cm"), mock.patch.object(mod.bigquery_service, "client", client), \
                 mock.patch.object(catalog_service, "get_catalog", lambda cid: dict(CATALOG)):
             for call in (
-                lambda: catalog_service.create_record(CAT, {"NOMBRE": "Ana", "EDAD": 5}),
-                lambda: catalog_service.update_record(CAT, "r1", {"EDAD": 6}),
+                lambda: catalog_service.create_record(CAT, {"NOMBRE": "Ana", "EDAD": 5}, user="u"),
+                lambda: catalog_service.update_record(CAT, "r1", {"EDAD": 6}, user="u"),
                 lambda: catalog_service.create_catalog_field(CAT, "EXTRA", "Extra", "STRING", False, 9, "u"),
                 lambda: catalog_service.update_catalog_field(CAT, "1", "Nombre", "STRING", False, 1),
                 lambda: catalog_service.deactivate_catalog_field(CAT, "2"),

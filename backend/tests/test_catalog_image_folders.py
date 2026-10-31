@@ -399,7 +399,7 @@ class CreateCatalog(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def create(self, **kwargs):
-        defaults = dict(organization_id=A, nombre="Gerentes", descripcion="", tabla_bigquery="gerentes")
+        defaults = dict(organization_id=A, nombre="Gerentes", descripcion="", tabla_bigquery="gerentes", user="u")
         defaults.update(kwargs)
 
         return catalog_service.create_catalog(**defaults)

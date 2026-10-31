@@ -235,10 +235,10 @@ class ServiceCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def create(self, **data):
-        return catalog_service.create_record(catalog_id="c1", data={"NOMBRE": "Ana", **data})
+        return catalog_service.create_record(catalog_id="c1", data={"NOMBRE": "Ana", **data}, user="u")
 
     def update(self, current_record=None, **data):
-        return catalog_service.update_record(catalog_id="c1", registro_id="r1", data=data, current_record=current_record)
+        return catalog_service.update_record(catalog_id="c1", registro_id="r1", data=data, user="u", current_record=current_record)
 
     def assertRejected(self, call, message):
         with self.assertRaises(HTTPException) as caught:
@@ -257,7 +257,7 @@ class Create(ServiceCase):
         self.assertRejected(lambda: self.create(DESCRIPCION="a" * 61), 'El campo "DESCRIPCION" permite un máximo de 60 caracteres.')
 
     def test_el_nombre_tambien_se_valida_aunque_sea_obligatorio(self):
-        self.assertRejected(lambda: catalog_service.create_record("c1", {"NOMBRE": "n" * 61}), 'El campo "NOMBRE" permite un máximo de 60 caracteres.')
+        self.assertRejected(lambda: catalog_service.create_record("c1", {"NOMBRE": "n" * 61}, user="u"), 'El campo "NOMBRE" permite un máximo de 60 caracteres.')
 
     def test_int_12_ok_13_no(self):
         for value in (123456789012, -123456789012, 0, -1):
@@ -285,7 +285,7 @@ class Create(ServiceCase):
 
     def test_la_obligatoriedad_se_comprueba_aparte_y_antes(self):
         with self.assertRaises(HTTPException) as caught:
-            catalog_service.create_record("c1", {"DESCRIPCION": "x" * 500})
+            catalog_service.create_record("c1", {"DESCRIPCION": "x" * 500}, user="u")
 
         self.assertEqual(caught.exception.detail, "Campo obligatorio faltante: NOMBRE")
 

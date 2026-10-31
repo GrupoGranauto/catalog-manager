@@ -531,14 +531,14 @@ class RecordGuards(World):
 
     def test_crear_registro_con_un_valor_para_el_calculado_es_400(self):
         with self.assertRaises(HTTPException) as caught:
-            catalog_service.create_record(CAT, {"NOMBRE": "Ana", "EDAD": 30})
+            catalog_service.create_record(CAT, {"NOMBRE": "Ana", "EDAD": 30}, user="u")
 
         self.assertEqual(caught.exception.status_code, 400)
         self.assertEqual(self.client.writes, [])
 
     def test_actualizar_registro_con_un_valor_para_el_calculado_es_400(self):
         with self.assertRaises(HTTPException) as caught:
-            catalog_service.update_record(CAT, "r1", {"EDAD": 31})
+            catalog_service.update_record(CAT, "r1", {"EDAD": 31}, user="u")
 
         self.assertEqual(caught.exception.status_code, 400)
         self.assertEqual(self.client.writes, [])
