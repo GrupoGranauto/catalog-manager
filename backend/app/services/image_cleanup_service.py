@@ -177,13 +177,16 @@ class ImageCleanupService:
             return False
 
         try:
-            catalog_service.assert_managed_table(catalog, fresh=True)
+            bq_table = catalog_service.assert_managed_table(catalog, fresh=True)
         except (HTTPException, NotFound):
             return False                               # sin tabla propia (aun no creada / ajena): no hay registros nuestros
 
         table = catalog_service._table_ref(catalog)
+        physical = catalog_service._physical_types(bq_table) if getattr(bq_table, "schema", None) is not None else None
 
         for field in image_fields:
+            if physical is not None and field.upper() not in physical:
+                continue                               # campo de la metadata aun sin columna fisica (pendiente de sincronizar): no puede haber referencias, y consultarla daria un 500
             column = catalog_service.validate_identifier(field)
             params = [_p("filename", filename)]
             condition = f"`{column}` = @filename"

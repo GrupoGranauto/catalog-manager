@@ -207,7 +207,8 @@ class ExportQuery(unittest.TestCase):
                 "catalogo_id": CAT, "organizacion_id": "orgA", "proyecto_bigquery": "p", "dataset_bigquery": "d",
                 "tabla_bigquery": "t", "activo": True}),
             mock.patch.object(catalog_service, "get_catalog_fields", lambda cid: list(FIELDS)),
-            mock.patch.object(catalog_service, "assert_managed_table", lambda catalog: None),
+            mock.patch.object(catalog_service, "assert_managed_table", lambda catalog, fresh=False: None),
+            mock.patch.object(catalog_service, "assert_physical_columns", lambda catalog, columns, reading=False: None),      # el preflight por columnas tiene sus pruebas en test_read_path_sync
         ]
         for p in patchers:
             p.start()

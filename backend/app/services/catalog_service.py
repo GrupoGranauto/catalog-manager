@@ -4,7 +4,7 @@ import re
 import uuid
 
 from fastapi import HTTPException
-from google.api_core.exceptions import Conflict, NotFound
+from google.api_core.exceptions import BadRequest, Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
@@ -27,7 +27,7 @@ from app.services.bq_policy import (
     limits,
 )
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
-from app.services.record_filters import build_condition, key_expression, where_clause
+from app.services.record_filters import build_condition, key_expression, referenced_fields, where_clause
 from app.services.field_limits import validate_field_value
 from app.services.record_filters import column as column_sql
 from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
@@ -180,12 +180,22 @@ class CatalogIntegrityRejection(HTTPException):
 
 
 MSG_TABLE_OUT_OF_SYNC = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de guardar registros."
+MSG_TABLE_OUT_OF_SYNC_READ = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de consultar esos datos."
+
+# Errores de esquema de BigQuery inequivocos (columna inexistente). Solo estos se traducen a 409 en una lectura: cualquier otro BadRequest sigue siendo un fallo real.
+_MISSING_COLUMN_ERROR = re.compile(r"unrecognized name|not found inside|name \S+ not found|field name \S+ does not exist", re.IGNORECASE)
 
 
-def table_out_of_sync(missing: list[str]) -> CatalogIntegrityRejection:
-    """409: hay campos activos de la definicion sin columna fisica (BigQuery rechazaria la escritura y el usuario veria un 500)."""
+def table_out_of_sync(missing: list[str], reading: bool = False) -> CatalogIntegrityRejection:
+    """409: hay campos activos de la definicion sin columna fisica (BigQuery rechazaria la operacion y el usuario veria un 500). `reading` ajusta el texto para una
+    lectura (consulta, filtro, valores distintos, exportacion); el codigo y el estado son los mismos."""
 
-    return CatalogIntegrityRejection(409, f"{MSG_TABLE_OUT_OF_SYNC} Faltan las columnas: {', '.join(missing)}.", "table_out_of_sync")
+    message = MSG_TABLE_OUT_OF_SYNC_READ if reading else MSG_TABLE_OUT_OF_SYNC
+
+    if missing:
+        message = f"{message} Faltan las columnas: {', '.join(missing)}."
+
+    return CatalogIntegrityRejection(409, message, "table_out_of_sync")
 
 
 def calculated_fields_enabled() -> bool:
@@ -568,10 +578,11 @@ class CatalogService:
 
         return list(dict.fromkeys(name for name in names if str(name).upper() not in physical))
 
-    def assert_physical_columns(self, catalog: dict, columns) -> None:
-        """Preflight de escritura: las columnas que se van a escribir deben existir en la tabla fisica. Si falta alguna: 409 `table_out_of_sync` ANTES de ejecutar el DML
-        (si no, BigQuery lo rechaza y el usuario ve un 500). Ademas comprueba la propiedad de la tabla (como assert_managed_table). Un resultado positivo se reutiliza hasta
-        30 s (el cache de metadatos se vacia con 'Actualizar tabla' y con cualquier cambio de campos)."""
+    def assert_physical_columns(self, catalog: dict, columns, reading: bool = False) -> None:
+        """Preflight: las columnas que se van a escribir (o a referenciar en una lectura) deben existir en la tabla fisica. Si falta alguna: 409 `table_out_of_sync` ANTES de
+        ejecutar la consulta (si no, BigQuery la rechaza y el usuario ve un 500). Ademas comprueba la propiedad de la tabla (como assert_managed_table): sin tabla, 404.
+        Un resultado positivo se reutiliza hasta 30 s (el cache de metadatos se vacia con 'Actualizar tabla' y con cualquier cambio de campos). `reading` solo cambia el
+        texto del 409."""
 
         wanted = tuple(dict.fromkeys(str(name) for name in columns))
         key = ("physical_columns", self._table_ref(catalog), str(catalog["catalogo_id"]).strip().lower(), tuple(sorted(name.upper() for name in wanted)))
@@ -584,9 +595,23 @@ class CatalogService:
         missing = self._missing_columns(self._physical_types(bq_table), wanted)
 
         if missing:
-            raise table_out_of_sync(missing)
+            raise table_out_of_sync(missing, reading=reading)
 
         metadata_cache.set(key, True)
+
+    def _assert_readable(self, catalog: dict, fields=(), internal=()) -> None:
+        """Preflight de LECTURA por columnas requeridas: la tabla debe existir (404) y tener las columnas fisicas de los `fields` que la consulta referencia (busqueda, filtros,
+        valores distintos, columnas exportadas) y las `internal` que usa (p. ej. el ORDER BY). Un campo calculado no tiene columna fisica (su valor sale de la vista `__calc`):
+        no se exige. Un `SELECT *` sin referencias dinamicas no pide nada mas que sus columnas internas: un catalogo con campos pendientes de sincronizar sigue listando."""
+
+        names = [field["nombre_campo"] for field in fields if not is_calculated(field)]
+        names.extend(internal)
+
+        if not names:
+            self.assert_managed_table(catalog)
+            return
+
+        self.assert_physical_columns(catalog, names, reading=True)
 
     def assert_table_name_free(self, project: str, dataset: str, table: str) -> None:
         """Un catalogo nuevo no puede adoptar una tabla que ya existe."""
@@ -904,11 +929,22 @@ class CatalogService:
                 status_code=404,
                 detail="La tabla fisica de este catalogo aun no ha sido creada",
             )
+        except BadRequest as error:
+            # Red de seguridad ante una carrera (la tabla cambio entre el preflight y la consulta): SOLO un error de columna inexistente se traduce; el resto se propaga.
+            if _MISSING_COLUMN_ERROR.search(str(error)):
+                raise table_out_of_sync([], reading=True) from error
 
-    def _record_condition(self, catalog_id: str, search, filters):
+            raise
+
+    def _record_filter(self, catalog_id: str, search, filters):
+        """(condicion SQL, campos que referencia). Los filtros invalidos se rechazan con 400 antes de cualquier consulta."""
+
         fields = self.get_catalog_fields(catalog_id) if (search or filters) else []
 
-        return build_condition(fields, search, filters)
+        return build_condition(fields, search, filters), referenced_fields(fields, search, filters)
+
+    def _record_condition(self, catalog_id: str, search, filters):
+        return self._record_filter(catalog_id, search, filters)[0]
 
     def get_records(
         self,
@@ -923,9 +959,9 @@ class CatalogService:
         limit, offset = self.validate_paging(limit, offset)
         catalog = self.get_catalog(catalog_id)
         table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
-        condition = self._record_condition(catalog_id, search, filters)
+        condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        self.assert_managed_table(catalog)
+        self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"))      # el ORDER BY usa las dos
 
         query = f"""
         SELECT *
@@ -955,9 +991,9 @@ class CatalogService:
 
         catalog = self.get_catalog(catalog_id)
         table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
-        condition = self._record_condition(catalog_id, search, filters)
+        condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        self.assert_managed_table(catalog)
+        self._assert_readable(catalog, referenced)
 
         if condition:
             query = f"SELECT COUNT(*) AS total, COUNTIF({condition.sql}) AS matching FROM `{table_ref}`"
@@ -1015,7 +1051,7 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id)
         key = key_expression(column_sql(field["nombre_campo"]), field["tipo"])
 
-        self.assert_managed_table(catalog)
+        self._assert_readable(catalog, [field])
 
         query = f"""
         SELECT {key} AS k, COUNT(*) AS n
@@ -1062,9 +1098,17 @@ class CatalogService:
         select_list = ", ".join(quote_column(name) for name in field_names) if field_names else "*"
         catalog = self.get_catalog(catalog_id)
         table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
-        condition = self._record_condition(catalog_id, search, filters)
+        condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        self.assert_managed_table(catalog)
+        # Columnas que la consulta referencia: las exportadas, las de busqueda/filtros y las del ORDER BY. Con `*` no se referencia ninguna columna dinamica; con `field_names`,
+        # las calculadas no tienen columna fisica (salen de la vista) y `_assert_readable` no las exige.
+        exported = []
+
+        if field_names:
+            by_name = {f["nombre_campo"].upper(): f for f in self.get_catalog_fields(catalog_id)}
+            exported = [by_name.get(str(name).upper(), {"nombre_campo": name}) for name in field_names]
+
+        self._assert_readable(catalog, [*referenced, *exported], internal=("registro_id", "fecha_creacion"))
 
         query = f"""
         SELECT {select_list}

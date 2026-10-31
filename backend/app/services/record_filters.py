@@ -196,11 +196,30 @@ def build_condition(fields: list[dict], search: str | None, filters: list | None
     return condition
 
 
+def referenced_fields(fields: list[dict], search: str | None, filters: list | None) -> list[dict]:
+    """Campos cuya columna referencia `build_condition` para esta busqueda y estos filtros (sin repetir). Se llama DESPUES de `build_condition` (que ya valido los filtros):
+    la busqueda toca todos los campos; cada filtro, el suyo."""
+
+    referenced: dict[str, dict] = {}
+    by_name = {f["nombre_campo"].upper(): f for f in fields}
+
+    if validate_search(search) and fields:
+        referenced.update(by_name)
+
+    for flt in filters or []:
+        field = by_name.get(str(flt.get("field", "")).upper()) if isinstance(flt, dict) else None
+
+        if field:
+            referenced[field["nombre_campo"].upper()] = field
+
+    return list(referenced.values())
+
+
 def where_clause(condition: Condition) -> str:
     return f"WHERE {condition.sql}" if condition else ""
 
 
 __all__ = [
-    "Condition", "build_condition", "column", "key_expression", "validate_search", "where_clause",
+    "Condition", "build_condition", "column", "key_expression", "referenced_fields", "validate_search", "where_clause",
     "DATE_TYPES", "NUMBER_TYPES",
 ]

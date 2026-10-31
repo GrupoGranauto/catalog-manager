@@ -52,7 +52,7 @@ class FakeField:
 
 
 class FakeTable:
-    def __init__(self, labels=None, columns=("registro_id",)):
+    def __init__(self, labels=None, columns=("registro_id", "fecha_creacion")):
         self.labels = dict(labels or {})
         self.schema = [FakeField(c) for c in columns]
 
@@ -175,7 +175,7 @@ class ManagedBase(unittest.TestCase):
         metadata_cache.clear()
         self.addCleanup(metadata_cache.clear)
 
-    def set_table(self, labels=None, columns=("registro_id",)):
+    def set_table(self, labels=None, columns=("registro_id", "fecha_creacion")):
         self.bq.tables[REF] = FakeTable(labels, columns)
         metadata_cache.clear()
 
