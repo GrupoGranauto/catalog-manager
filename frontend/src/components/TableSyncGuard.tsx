@@ -42,6 +42,9 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 const SYNCED_MESSAGE_MS = 6000;
 
+// Margen para que la guarda de historial termine de retirarse (su history.back() es asincrono) antes de navegar fuera de Campos.
+const GUARD_RELEASE_MS = 400;
+
 // Envuelve la seccion Campos (lista, nuevo y editar). Lee del BACKEND si la tabla fisica esta pendiente (no existe, o le faltan columnas de la definicion actual); mientras lo este
 // muestra una alerta con la accion para resolverlo y NO deja salir de Campos: enlaces internos (menu lateral, migas, volver...) y, con `beforeunload`, recargar o cerrar la pestana.
 // Sin tabla pendiente no hace nada. Para quien no administra campos (403) tampoco: no hay estado que mostrar.
@@ -204,8 +207,11 @@ export default function TableSyncGuard({
       wasPending.current = false;                   // no se muestra "Tabla actualizada": no se sincronizo nada
 
       if (parseCancelResult(data)?.mode === "catalog_creation_cancelled") {
-        setStatus(null);                            // el catalogo ya no existe: sin guarda, se vuelve a la lista de catalogos de la organizacion
-        router.push(`/organizations/${organizationId}`);        // SIN router.refresh(): re-renderizaria /fields de un catalogo que ya no existe
+        setStatus(null);                            // el catalogo ya no existe: se retira la guarda y se vuelve a la lista de catalogos de la organizacion
+
+        // Al retirarse, la guarda de historial hace history.back() (ver backGuard.dispose): navegar en la misma pasada lo deshacia y la pantalla se quedaba en /fields.
+        // Se navega cuando la guarda ya termino. SIN router.refresh(): re-renderizaria /fields de un catalogo que ya no existe.
+        window.setTimeout(() => router.push(`/organizations/${organizationId}`), GUARD_RELEASE_MS);
 
         return;
       }

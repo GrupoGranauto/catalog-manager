@@ -107,6 +107,12 @@ test("tras cancelar: borrador a la lista de catalogos de la organizacion; campos
 
   assert.ok(branch.includes("router.push"));
   assert.doesNotMatch(branch, /router\.refresh\(\)\s*;/);
+
+  // Regresion (QA en produccion): la guarda de historial hace history.back() al retirarse y deshacia un router.push de la misma pasada: se navega DESPUES.
+  assert.match(branch, /setStatus\(null\);/);
+  assert.match(branch, /window\.setTimeout\(\(\) => router\.push\(`\/organizations\/\$\{organizationId\}`\), GUARD_RELEASE_MS\)/);
+  assert.match(code, /const GUARD_RELEASE_MS = \d+;/);
+  assert.match(source("lib/backGuard.ts"), /history\.back\(\)/);                    // el motivo del margen sigue siendo cierto
 });
 
 test("Cancelar solo se dibuja cuando hay algo que cancelar", () => {
