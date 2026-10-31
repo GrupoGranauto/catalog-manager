@@ -101,6 +101,12 @@ test("tras cancelar: borrador a la lista de catalogos de la organizacion; campos
   assert.match(code, /catalog_creation_cancelled/);
   assert.match(code, /router\.push\(`\/organizations\/\$\{organizationId\}`\)/);
   assert.match(code, /router\.refresh\(\);\s*\/\/ campos, estado de la tabla y alerta se vuelven a leer\s*refresh\(\);/);
+
+  // Regresion (QA en produccion): tras cancelar un borrador NO se refresca la ruta actual: re-renderizaria /fields de un catalogo ya eliminado y mostraria un error.
+  const branch = code.slice(code.indexOf('parseCancelResult(data)?.mode === "catalog_creation_cancelled"'), code.indexOf("return;", code.indexOf("router.push")));
+
+  assert.ok(branch.includes("router.push"));
+  assert.doesNotMatch(branch, /router\.refresh\(\)\s*;/);
 });
 
 test("Cancelar solo se dibuja cuando hay algo que cancelar", () => {

@@ -205,8 +205,7 @@ export default function TableSyncGuard({
 
       if (parseCancelResult(data)?.mode === "catalog_creation_cancelled") {
         setStatus(null);                            // el catalogo ya no existe: sin guarda, se vuelve a la lista de catalogos de la organizacion
-        router.push(`/organizations/${organizationId}`);
-        router.refresh();
+        router.push(`/organizations/${organizationId}`);        // SIN router.refresh(): re-renderizaria /fields de un catalogo que ya no existe
 
         return;
       }
