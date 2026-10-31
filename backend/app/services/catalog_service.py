@@ -2774,12 +2774,18 @@ class CatalogService:
     @invalidates_users
     @invalidates_metadata
     def reactivate_catalog(self, catalog_id: str):
+        """Reactiva un catalogo inactivo. Una solicitud de borrado pendiente deja de tener sentido (solicitar y aprobar exigen un catalogo inactivo), asi que la MISMA sentencia
+        la limpia con la convencion de `reject_permanent_deletion`: si no, al volver a desactivarlo reaparecia como una solicitud antigua que un SUPER_ADMIN podia aprobar. Una
+        eliminacion en curso (`borrado_estado`) sigue bloqueando la reactivacion (409) y no se toca nada."""
+
         self._assert_not_deleting(catalog_id)
 
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         SET
             activo = TRUE,
+            borrado_solicitado = FALSE,
+            borrado_solicitado_por = NULL,
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE catalogo_id = @catalogo_id
           AND activo = FALSE

@@ -37,12 +37,21 @@ SUPER = {"usuario_id": "u-super", "email": "root@example.invalid", "is_super_adm
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class Row:
+    def __init__(self, data):
+        self.data = dict(data)
+
+    def items(self):
+        return self.data.items()
+
+
 class Job:
-    def __init__(self, affected=1):
+    def __init__(self, affected=1, rows=None):
         self.num_dml_affected_rows = affected
+        self.rows = rows or []
 
     def result(self):
-        return []
+        return self.rows
 
 
 class Table:
@@ -55,7 +64,7 @@ class World:
 
     def __init__(self):
         self.row = {"catalogo_id": CAT, "organizacion_id": "orgA", "nombre": "Cat", "proyecto_bigquery": "p", "dataset_bigquery": "d",
-                    "tabla_bigquery": "t", "activo": False, "borrado_solicitado": True, "borrado_estado": None}
+                    "tabla_bigquery": "t", "activo": False, "borrado_solicitado": True, "borrado_solicitado_por": "user@example.com", "borrado_estado": None}
         self.campos = [{"campo_id": "1"}, {"campo_id": "2"}]
         self.tables = {REF: Table(GOOD)}
         self.calls = []
@@ -111,20 +120,51 @@ class World:
             self.row = None
             return Job()
 
-        if text.startswith("UPDATE") and "SET borrado_solicitado = FALSE" in text.replace("SET     ", "SET ") or (text.startswith("UPDATE") and "borrado_solicitado = FALSE," in text):
+        # Reactivar (SET activo = TRUE ... WHERE activo = FALSE): con borrado_solicitado = FALSE en la MISMA sentencia limpia la solicitud pendiente.
+        if text.startswith("UPDATE") and "SET activo = TRUE" in text:
+            if self.row["activo"]:
+                return Job(0)
+
+            self.calls.append("reactivate")
+            self.row["activo"] = True
+
+            if "borrado_solicitado = FALSE" in text:
+                self.row["borrado_solicitado"] = False
+                self.row["borrado_solicitado_por"] = None
+
+            return Job(1)
+
+        # Desactivar (SET activo = FALSE ... WHERE activo = TRUE): no toca las columnas de borrado.
+        if text.startswith("UPDATE") and "SET activo = FALSE" in text:
+            if not self.row["activo"]:
+                return Job(0)
+
+            self.calls.append("deactivate")
+            self.row["activo"] = False
+
+            return Job(1)
+
+        if text.startswith("UPDATE") and "borrado_solicitado = FALSE," in text:
             self.calls.append("reject")
             self.row["borrado_solicitado"] = False
+            self.row["borrado_solicitado_por"] = None
             return Job(1)
 
         if text.startswith("UPDATE") and "borrado_solicitado = TRUE," in text:
+            if self.row["activo"]:
+                return Job(0)                                     # WHERE activo = FALSE: solo se solicita el borrado de un catalogo inactivo
+
             self.calls.append("request")
             self.row["borrado_solicitado"] = True
+            self.row["borrado_solicitado_por"] = params.get("user_email")
             return Job(1)
 
-        if text.startswith("UPDATE") and "activo = TRUE" in text:
-            self.calls.append("reactivate")
-            self.row["activo"] = True
-            return Job(1)
+        # Solicitudes pendientes (WHERE c.activo = FALSE AND c.borrado_solicitado = TRUE): el doble aplica el mismo predicado a la fila.
+        if text.startswith("SELECT") and "c.activo = FALSE" in text and "c.borrado_solicitado = TRUE" in text:
+            self.calls.append("list_requests")
+            pending = bool(self.row) and not self.row["activo"] and bool(self.row["borrado_solicitado"])
+
+            return Job(rows=[Row(self.row)] if pending else [])
 
         raise AssertionError(f"sentencia inesperada: {text[:80]}")
 
@@ -518,6 +558,110 @@ class ServerSide(Base):
 
         for forbidden in ("ftp", "snapshot", "backup", "delete_image", "rmd", "rmtree"):
             self.assertNotIn(forbidden, sources.lower(), forbidden)
+
+
+# ---------------------------------------------------------------------------
+# 5b) Reactivar limpia la solicitud de borrado pendiente (antes quedaba `activo = TRUE` con `borrado_solicitado = TRUE`)
+# ---------------------------------------------------------------------------
+class ReactivationClearsRequest(Base):
+    def test_reactivar_limpia_la_solicitud_pendiente(self):
+        self.assertTrue(self.w.row["borrado_solicitado"])
+
+        catalog_service.reactivate_catalog(CAT)
+
+        self.assertTrue(self.w.row["activo"])
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+        self.assertIsNone(self.w.row["borrado_estado"])
+
+    def test_la_limpieza_es_atomica_una_sola_sentencia(self):
+        catalog_service.reactivate_catalog(CAT)
+
+        self.assertEqual(self.writes(), ["reactivate"])
+
+    def test_usa_la_misma_convencion_que_rechazar(self):
+        reactivate = " ".join(inspect.getsource(mod.CatalogService.reactivate_catalog).split())
+        reject = " ".join(inspect.getsource(mod.CatalogService.reject_permanent_deletion).split())
+
+        for assignment in ("borrado_solicitado = FALSE", "borrado_solicitado_por = NULL"):
+            self.assertIn(assignment, reactivate)
+            self.assertIn(assignment, reject)
+
+    def test_un_catalogo_reactivado_no_aparece_en_las_solicitudes(self):
+        self.assertEqual(len(catalog_service.list_deletion_requests()), 1)          # antes de reactivar, si
+
+        catalog_service.reactivate_catalog(CAT)
+
+        self.assertEqual(catalog_service.list_deletion_requests(), [])
+
+    def test_sin_solicitud_fantasma_al_desactivar_de_nuevo(self):
+        self.w.row.update(activo=True, borrado_solicitado=False, borrado_solicitado_por=None)
+
+        catalog_service.deactivate_catalog(CAT)
+        catalog_service.request_permanent_deletion(CAT, "root@example.invalid")
+        self.assertEqual(len(catalog_service.list_deletion_requests()), 1)
+
+        catalog_service.reactivate_catalog(CAT)
+        catalog_service.deactivate_catalog(CAT)
+
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+        self.assertEqual(catalog_service.list_deletion_requests(), [], "sin una nueva solicitud explicita no hay solicitud")
+
+        catalog_service.request_permanent_deletion(CAT, "root@example.invalid")                # una solicitud nueva y explicita si cuenta
+
+        self.assertEqual(len(catalog_service.list_deletion_requests()), 1)
+
+    def test_una_eliminacion_en_curso_sigue_bloqueando_y_no_toca_nada(self):
+        for state in (DELETE_STATE_DELETING, DELETE_STATE_TABLE_DELETED):
+            with self.subTest(state=state):
+                self.w.row.update(activo=False, borrado_solicitado=True, borrado_solicitado_por="user@example.com", borrado_estado=state)
+                before = dict(self.w.row)
+
+                with self.assertRaises(DeleteInProgressError) as caught:
+                    catalog_service.reactivate_catalog(CAT)
+
+                self.assertEqual(caught.exception.status_code, 409)
+                self.assertEqual(self.w.row, before, "metadata sin cambios")
+
+        self.assertNotIn("reactivate", self.w.calls)
+
+    def test_reactivacion_normal_de_un_catalogo_sin_solicitud(self):
+        for flag in (False, None):
+            with self.subTest(borrado_solicitado=flag):
+                self.w.row.update(activo=False, borrado_solicitado=flag, borrado_solicitado_por=None, borrado_estado=None)
+
+                result = catalog_service.reactivate_catalog(CAT)
+
+                self.assertEqual(result["status"], "ok")
+                self.assertTrue(self.w.row["activo"])
+                self.assertFalse(self.w.row["borrado_solicitado"])
+                self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+    def test_reactivar_un_catalogo_ya_activo_sigue_siendo_404(self):
+        self.w.row["activo"] = True
+
+        with self.assertRaises(HTTPException) as caught:
+            catalog_service.reactivate_catalog(CAT)
+
+        self.assertEqual(caught.exception.status_code, 404)
+
+    def test_la_ruta_audita_solo_la_reactivacion_sin_un_segundo_evento(self):
+        source = inspect.getsource(routes.reactivate_catalog)
+
+        self.assertEqual(source.count("audit_service.event("), 1)
+        self.assertIn("REACTIVATE_CATALOG", source)
+        self.assertNotIn("REJECT_DELETE_CATALOG", source)
+
+    def test_rechazar_sigue_limpiando_la_solicitud_de_un_catalogo_activo(self):
+        # Es la via normal para limpiar el residuo historico de un catalogo ya reactivado (el SUPER_ADMIN la usa por API).
+        self.w.row.update(activo=True, borrado_solicitado=True, borrado_solicitado_por="user@example.com")
+
+        catalog_service.reject_permanent_deletion(CAT)
+
+        self.assertTrue(self.w.row["activo"])
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
 
 
 # ---------------------------------------------------------------------------
