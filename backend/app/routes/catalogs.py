@@ -414,9 +414,14 @@ def request_catalog_deletion(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
-    result = catalog_service.request_permanent_deletion(
-        catalog_id, current_user["usuario_id"]       # identidad canonica (la de la auditoria); el email se resuelve al mostrar
-    )
+    try:
+        result = catalog_service.request_permanent_deletion(
+            catalog_id, current_user["usuario_id"]       # identidad canonica (la de la auditoria); el email se resuelve al mostrar
+        )
+    except CatalogIntegrityRejection as rejection:
+        # Ya hay una solicitud pendiente: el solicitante original no se reemplaza. Queda constancia del intento.
+        audit_integrity_rejection(current_user, AuditAction.REQUEST_DELETE_CATALOG, rejection, organization_id, catalog_id, None)
+        raise
 
     audit_service.event(
         current_user,
@@ -453,7 +458,13 @@ def approve_catalog_deletion(
             acknowledge_missing_table=acknowledge_missing_table,
             audit=audit,
             trace=trace,
+            approver_usuario_id=current_user["usuario_id"],       # el aprobador sale solo de la sesion, nunca del cuerpo
+            approver_email=current_user.get("email"),
         )
+    except CatalogIntegrityRejection as rejection:
+        # Autoaprobacion bloqueada (cuatro ojos) en la validacion: no empezo la fase destructiva, asi que no es DELETE_CATALOG_FAILED.
+        audit_integrity_rejection(current_user, AuditAction.APPROVE_DELETE_CATALOG, rejection, None, catalog_id, None)
+        raise
     except UnmanagedTableError:
         # El DROP se rechazo: la tabla fisica no es de este catalogo. Queda
         # constancia del intento y no se borro ni la tabla ni el catalogo.

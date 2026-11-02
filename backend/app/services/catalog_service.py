@@ -193,6 +193,9 @@ class CatalogIntegrityRejection(HTTPException):
         self.code = code
 
 
+MSG_SELF_APPROVAL = "Quien solicitó la eliminación no puede aprobarla. Otro SUPER_ADMIN debe aprobar esta solicitud."
+MSG_REQUEST_ALREADY_PENDING = "Este catálogo ya tiene una solicitud de eliminación pendiente. Recházala antes de crear una nueva."
+
 MSG_TABLE_OUT_OF_SYNC = "La tabla física del catálogo está desactualizada. Actualiza la tabla antes de guardar registros."
 MSG_TABLE_CHANGED_MEANWHILE = "La tabla física del catálogo cambió mientras tanto. Recarga la página para ver el estado actual."
 MSG_TABLE_OUT_OF_SYNC_READ ="La tabla física del catálogo está desactualizada. Actualiza la tabla antes de consultar esos datos."
@@ -3008,6 +3011,7 @@ class CatalogService:
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE catalogo_id = @catalog_id
           AND activo = FALSE
+          AND borrado_solicitado IS NOT TRUE
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -3028,6 +3032,12 @@ class CatalogService:
         job.result()
 
         if job.num_dml_affected_rows == 0:
+            # Inmutabilidad del solicitante: una solicitud pendiente nunca cambia de solicitante (ni siquiera por el mismo usuario). Para cambiarlo hay que rechazarla y crear otra.
+            current = self.get_catalog_any_status(catalog_id)
+
+            if current and current.get("borrado_solicitado"):
+                raise CatalogIntegrityRejection(409, MSG_REQUEST_ALREADY_PENDING, "deletion_request_already_pending")
+
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -3113,6 +3123,20 @@ class CatalogService:
             "catalogo_id": catalog_id,
         }
 
+    @staticmethod
+    def _is_self_approval(requester, approver_usuario_id: str, approver_email: str | None) -> bool:
+        """El valor almacenado es el `usuario_id` (solicitudes nuevas) o un email (historicas). Un valor desconocido o ausente no bloquea."""
+
+        if not isinstance(requester, str) or not requester.strip():
+            return False
+
+        stored = requester.strip()
+
+        if stored == approver_usuario_id:
+            return True
+
+        return isinstance(approver_email, str) and bool(approver_email.strip()) and stored.casefold() == approver_email.strip().casefold()
+
     def _assert_not_deleting(self, catalog_id: str) -> None:
         catalog = self.get_catalog_any_status(catalog_id)
 
@@ -3147,6 +3171,8 @@ class CatalogService:
         acknowledge_missing_table: bool = False,
         audit=None,
         trace: list | None = None,
+        approver_usuario_id: str | None = None,
+        approver_email: str | None = None,
     ) -> dict:
         """Eliminacion definitiva (A-28): segura, reintentable e idempotente. Orden en `deletion_plan`.
 
@@ -3179,6 +3205,13 @@ class CatalogService:
                 status_code=409,
                 detail="El catalogo debe estar inactivo antes de eliminarlo definitivamente",
             )
+
+        # Cuatro ojos (apagado por defecto): antes de cualquier cambio o borrado fisico. Solo restringe aprobar.
+        if settings.four_eyes_delete_approval_enabled:
+            require_actor(approver_usuario_id)        # sin identidad del aprobador no se puede comparar: falla cerrado
+
+            if self._is_self_approval(catalog.get("borrado_solicitado_por"), approver_usuario_id, approver_email):
+                raise CatalogIntegrityRejection(409, MSG_SELF_APPROVAL, "self_approval_not_allowed")
 
         state = catalog.get("borrado_estado") or None
         table_ref = self._table_ref(catalog)       # valida proyecto / dataset / tabla; nunca vienen del cliente

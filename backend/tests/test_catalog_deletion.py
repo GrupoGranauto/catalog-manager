@@ -169,6 +169,9 @@ class World:
             if self.row["activo"]:
                 return Job(0)                                     # WHERE activo = FALSE: solo se solicita el borrado de un catalogo inactivo
 
+            if "borrado_solicitado IS NOT TRUE" in text and self.row["borrado_solicitado"]:
+                return Job(0)                                     # una solicitud pendiente no se reemplaza
+
             self.calls.append("request")
             self.row["borrado_solicitado"] = True
             self.requests.append(text)
@@ -815,14 +818,264 @@ class RequesterIdentity(Base):
         self.assertTrue(result["table_dropped"])
         self.assertIsNone(self.w.row)
 
-    def test_el_solicitante_es_informativo_no_participa_en_la_autorizacion(self):
-        # Aprobar y rechazar (servicio y ruta) deciden por rol y estado, nunca por quien solicito. (El rechazo SOLO lo pone en NULL, no lo lee.)
-        for function in (mod.CatalogService.approve_permanent_deletion, routes.approve_catalog_deletion, routes.reject_catalog_deletion):
+    def test_el_solicitante_no_participa_en_la_autorizacion_por_rol(self):
+        # La autorizacion (rol) no depende de quien solicito. El unico uso del solicitante es el control cuatro ojos del servicio (apagado por defecto) y el rechazo
+        # solo lo pone en NULL: ni la ruta de rechazo, ni la de aprobacion, ni `require_super_admin` lo leen.
+        for function in (routes.approve_catalog_deletion, routes.reject_catalog_deletion, require_super_admin):
             self.assertNotIn("borrado_solicitado_por", inspect.getsource(function), function.__name__)
 
-        self.assertNotIn("current_user[\"usuario_id\"]", inspect.getsource(routes.approve_catalog_deletion))
+        self.assertNotIn("borrado_solicitado_por", inspect.getsource(mod.CatalogService.reject_permanent_deletion).replace("borrado_solicitado_por = NULL", ""))
 
-        self.assertNotIn("borrado_solicitado_por", inspect.getsource(require_super_admin))
+
+# ---------------------------------------------------------------------------
+# 5d) Cuatro ojos (FOUR_EYES_DELETE_APPROVAL_ENABLED, apagado por defecto) e inmutabilidad del solicitante
+# ---------------------------------------------------------------------------
+USER_A = {"usuario_id": "uuid-A", "email": "a@empresa.com", "is_super_admin": True, "roles": []}
+USER_B = {"usuario_id": "uuid-B", "email": "b@empresa.com", "is_super_admin": True, "roles": []}
+GOOD_ROW = {"catalogo_id": CAT, "organizacion_id": "orgA", "nombre": "Cat", "proyecto_bigquery": "p", "dataset_bigquery": "d",
+            "tabla_bigquery": "t", "activo": False, "borrado_solicitado": True, "borrado_solicitado_por": "uuid-A", "borrado_estado": None}
+
+
+class FourEyes(Base):
+    def setUp(self):
+        super().setUp()
+        self.w.row.update(activo=False, borrado_solicitado=True, borrado_solicitado_por="uuid-A", borrado_estado=None)
+
+        for patcher in (
+            mock.patch.object(routes, "authorize_catalog", lambda user, cid, permission, **kw: mock.Mock(organization_id="orgA")),
+            mock.patch.object(mod.settings, "four_eyes_delete_approval_enabled", True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def flag(self, value):
+        patcher = mock.patch.object(mod.settings, "four_eyes_delete_approval_enabled", value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def approve_as(self, user, **body):
+        return routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True, **body}, current_user=user)
+
+    def assert_untouched(self, before):
+        self.assertEqual(self.w.row, before, "metadata sin cambios")
+        self.assertIn(REF, self.w.tables, "la tabla fisica sigue ahi")
+        self.assertEqual(self.writes(), [], "ninguna mutacion")
+
+    # --- bandera ---
+    def test_la_bandera_esta_apagada_por_defecto(self):
+        self.assertIs(mod.settings.__class__.model_fields["four_eyes_delete_approval_enabled"].default, False)
+
+    def test_bandera_apagada_la_autoaprobacion_sigue_permitida(self):
+        self.flag(False)
+
+        result = self.approve_as(USER_A)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNone(self.w.row)
+
+    # --- bloqueo ---
+    def test_bandera_encendida_bloquea_la_autoaprobacion_por_uuid(self):
+        before = dict(self.w.row)
+
+        with self.assertRaises(HTTPException) as caught:
+            self.approve_as(USER_A)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.code, "self_approval_not_allowed")
+        self.assert_untouched(before)
+
+    def test_el_intento_bloqueado_queda_auditado_como_rechazo_y_sin_delete_failed(self):
+        with self.assertRaises(HTTPException):
+            self.approve_as(USER_A)
+
+        self.assertEqual([a["accion"] for a in self.audit], ["APPROVE_DELETE_CATALOG"])
+
+        event = self.audit[0]
+
+        self.assertEqual(event["outcome"], routes.Outcome.REJECTED)
+        self.assertEqual(event["status_code"], 409)
+        self.assertEqual(event["metadata"], {"reason": "self_approval_not_allowed"})
+        self.assertEqual(event["catalog_id"], CAT)
+        self.assertEqual(event["actor"]["usuario_id"], "uuid-A")
+
+    def test_aprobador_distinto_continua(self):
+        result = self.approve_as(USER_B)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNone(self.w.row)
+        self.assertEqual([a["accion"] for a in self.audit], ["DELETE_CATALOG_STARTED", "DELETE_CATALOG_TABLE_DELETED", "APPROVE_DELETE_CATALOG"])
+
+    def test_el_aprobador_sale_de_la_sesion_y_no_del_cuerpo(self):
+        before = dict(self.w.row)
+
+        with self.assertRaises(HTTPException):
+            self.approve_as(USER_A, usuario_id="uuid-B", approver_usuario_id="uuid-B", email="b@empresa.com")
+
+        self.assert_untouched(before)
+
+    # --- compatibilidad historica ---
+    def test_solicitante_historico_con_email_se_bloquea_sin_distinguir_mayusculas(self):
+        for stored in ("a@empresa.com", "A@Empresa.COM", "  a@empresa.com "):
+            with self.subTest(stored=stored):
+                self.w.row.update(borrado_solicitado_por=stored)
+                before = dict(self.w.row)
+
+                with self.assertRaises(HTTPException) as caught:
+                    self.approve_as({**USER_A, "usuario_id": "uuid-other"})
+
+                self.assertEqual(caught.exception.code, "self_approval_not_allowed")
+                self.assert_untouched(before)
+
+    def test_solicitante_historico_con_otro_email_permite_aprobar(self):
+        self.w.row.update(borrado_solicitado_por="old@empresa.com")
+
+        self.assertEqual(self.approve_as(USER_B)["status"], "ok")
+
+    def test_solicitante_desconocido_no_bloquea(self):
+        for stored in ("legacy-value", "", None):
+            with self.subTest(stored=stored):
+                self.w.row = {**GOOD_ROW, "borrado_solicitado_por": stored}
+                self.w.tables[REF] = Table(GOOD)
+
+                self.assertEqual(self.approve_as(USER_B)["status"], "ok")
+
+    def test_sin_identidad_del_aprobador_falla_cerrado(self):
+        before = dict(self.w.row)
+
+        for bad in (None, "", " "):
+            with self.assertRaises(ValueError):
+                catalog_service.approve_permanent_deletion(CAT, True, approver_usuario_id=bad)
+
+        self.assert_untouched(before)
+
+    def test_la_comparacion_no_usa_joins_ni_consultas_adicionales(self):
+        source = inspect.getsource(mod.CatalogService._is_self_approval)
+
+        self.assertNotIn("JOIN", source)
+        self.assertNotIn("query", source)
+
+    def test_el_guard_corre_en_la_validacion_antes_de_cualquier_cambio(self):
+        trace = []
+
+        with self.assertRaises(HTTPException):
+            catalog_service.approve_permanent_deletion(CAT, True, trace=trace, approver_usuario_id="uuid-A")
+
+        self.assertEqual(trace, ["resolver_catalogo", "validar_solicitud"])
+
+    def test_no_altera_una_eliminacion_en_curso_de_otro_aprobador(self):
+        self.w.row.update(borrado_estado=DELETE_STATE_TABLE_DELETED)
+        del self.w.tables[REF]
+
+        self.assertEqual(self.approve_as(USER_B)["status"], "ok")
+
+    # --- rechazar y reactivar no cambian ---
+    def test_el_solicitante_puede_rechazar_su_propia_solicitud(self):
+        routes.reject_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+        self.assertEqual([a["accion"] for a in self.audit], ["REJECT_DELETE_CATALOG"])
+
+    def test_reactivar_no_se_ve_afectado_y_sigue_limpiando_la_solicitud(self):
+        result = catalog_service.reactivate_catalog(CAT)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(self.w.row["activo"])
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+    def test_el_cuatro_ojos_solo_vive_en_aprobar(self):
+        for function in (mod.CatalogService.reject_permanent_deletion, mod.CatalogService.reactivate_catalog, mod.CatalogService.request_permanent_deletion):
+            self.assertNotIn("four_eyes", inspect.getsource(function), function.__name__)
+
+    # --- inmutabilidad del solicitante ---
+    def test_otro_usuario_no_reemplaza_al_solicitante_de_una_solicitud_pendiente(self):
+        before = dict(self.w.row)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.code, "deletion_request_already_pending")
+        self.assertEqual(self.w.row, before)
+        self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-A")
+        self.assertNotIn("request", self.w.calls)
+
+    def test_el_mismo_usuario_tampoco_re_solicita_ni_hay_update(self):
+        before = dict(self.w.row)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+
+        self.assertEqual(caught.exception.code, "deletion_request_already_pending")
+        self.assertEqual(self.w.row, before)
+        self.assertEqual(self.w.requests, [])
+
+    def test_la_inmutabilidad_no_depende_de_la_bandera(self):
+        self.flag(False)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertEqual(caught.exception.code, "deletion_request_already_pending")
+        self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-A")
+
+    def test_una_eliminacion_en_curso_conserva_estado_y_solicitante(self):
+        self.w.row.update(borrado_estado=DELETE_STATE_DELETING)
+        before = dict(self.w.row)
+
+        with self.assertRaises(HTTPException):
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertEqual(self.w.row, before)
+
+    def test_la_re_solicitud_rechazada_queda_auditada(self):
+        with self.assertRaises(HTTPException):
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertEqual([a["accion"] for a in self.audit], ["REQUEST_DELETE_CATALOG"])
+
+        event = self.audit[0]
+
+        self.assertEqual(event["outcome"], routes.Outcome.REJECTED)
+        self.assertEqual(event["status_code"], 409)
+        self.assertEqual(event["metadata"], {"reason": "deletion_request_already_pending"})
+        self.assertEqual(event["organization_id"], "orgA")
+
+    def test_rechazar_y_solicitar_de_nuevo_cambia_el_solicitante(self):
+        routes.reject_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertTrue(self.w.row["borrado_solicitado"])
+        self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-B")
+
+    def test_secuencia_completa_el_bypass_por_re_solicitud_queda_cerrado(self):
+        # A solicita, B intenta re-solicitar (409), A intenta aprobar (409): el solicitante sigue siendo A.
+        with self.assertRaises(HTTPException):
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        with self.assertRaises(HTTPException) as caught:
+            self.approve_as(USER_A)
+
+        self.assertEqual(caught.exception.code, "self_approval_not_allowed")
+        self.assertIn(REF, self.w.tables)
+
+    def test_solicitar_un_catalogo_activo_sigue_siendo_400(self):
+        self.w.row.update(activo=True, borrado_solicitado=False, borrado_solicitado_por=None)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertEqual([a["accion"] for a in self.audit], [])
+
+    def test_la_solicitud_se_sigue_escribiendo_con_el_predicado_atomico(self):
+        source = " ".join(inspect.getsource(mod.CatalogService.request_permanent_deletion).split())
+
+        self.assertIn("AND activo = FALSE AND borrado_solicitado IS NOT TRUE", source)
 
 
 # ---------------------------------------------------------------------------
