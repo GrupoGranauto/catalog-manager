@@ -315,31 +315,45 @@ class CatalogService:
 
         return result[0]
 
+    @staticmethod
+    def _requester_sql(base: str) -> tuple[str, str]:
+        """(JOIN, expresion) para MOSTRAR quien solicito un borrado. `borrado_solicitado_por` persiste el `usuario_id` (la identidad canonica, la misma de la auditoria); la UI recibe el
+        email ya resuelto bajo la MISMA clave. Si no hay usuario que coincida (email historico, usuario desconocido) se devuelve el valor almacenado, sin alterarlo."""
+
+        return (
+            f"LEFT JOIN `{base}.usuarios` u ON u.usuario_id = c.borrado_solicitado_por",
+            "COALESCE(u.email, c.borrado_solicitado_por)",
+        )
+
     @cached_metadata
     def get_catalogs(self, organization_id: str, activo: bool = True):
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        requester_join, requester = self._requester_sql(base)
+
         query = f"""
         SELECT
-            catalogo_id,
-            organizacion_id,
-            nombre,
-            descripcion,
-            proyecto_bigquery,
-            dataset_bigquery,
-            tabla_bigquery,
-            permite_imagenes,
-            storage_id,
-            ruta_imagenes,
-            url_publica_imagenes,
-            campo_nombre_imagen,
-            activo,
-            borrado_solicitado,
-            borrado_solicitado_por,
-            fecha_creacion,
-            fecha_actualizacion
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-        WHERE organizacion_id = @organization_id
-          AND activo = @activo
-        ORDER BY nombre
+            c.catalogo_id,
+            c.organizacion_id,
+            c.nombre,
+            c.descripcion,
+            c.proyecto_bigquery,
+            c.dataset_bigquery,
+            c.tabla_bigquery,
+            c.permite_imagenes,
+            c.storage_id,
+            c.ruta_imagenes,
+            c.url_publica_imagenes,
+            c.campo_nombre_imagen,
+            c.activo,
+            c.borrado_solicitado,
+            {requester} AS borrado_solicitado_por,
+            c.fecha_creacion,
+            c.fecha_actualizacion
+        FROM `{base}.catalogos` c
+        {requester_join}
+        WHERE c.organizacion_id = @organization_id
+          AND c.activo = @activo
+        ORDER BY c.nombre
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -2981,13 +2995,16 @@ class CatalogService:
 
     @invalidates_metadata
     def request_permanent_deletion(
-        self, catalog_id: str, user_email: str
+        self, catalog_id: str, actor_id: str
     ) -> dict:
+        # `actor_id` es el `usuario_id` del usuario autenticado (nunca un email): el mismo identificador que la auditoria. Es metadata informativa, no participa en la autorizacion.
+        require_actor(actor_id)
+
         query = f"""
         UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
         SET
             borrado_solicitado = TRUE,
-            borrado_solicitado_por = @user_email,
+            borrado_solicitado_por = @actor_id,
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE catalogo_id = @catalog_id
           AND activo = FALSE
@@ -2999,7 +3016,7 @@ class CatalogService:
                     "catalog_id", "STRING", catalog_id
                 ),
                 bigquery.ScalarQueryParameter(
-                    "user_email", "STRING", user_email
+                    "actor_id", "STRING", actor_id
                 ),
             ]
         )
@@ -3031,6 +3048,7 @@ class CatalogService:
         no se cachea para que el SUPER_ADMIN vea siempre el estado real."""
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        requester_join, requester = self._requester_sql(base)
 
         query = f"""
         SELECT
@@ -3039,13 +3057,14 @@ class CatalogService:
             c.nombre,
             c.descripcion,
             c.tabla_bigquery,
-            c.borrado_solicitado_por,
+            {requester} AS borrado_solicitado_por,
             c.fecha_actualizacion,
             o.nombre AS organizacion_nombre,
             o.codigo AS organizacion_codigo
         FROM `{base}.catalogos` c
         LEFT JOIN `{base}.organizaciones` o
           ON o.organizacion_id = c.organizacion_id
+        {requester_join}
         WHERE c.activo = FALSE
           AND c.borrado_solicitado = TRUE
         ORDER BY c.fecha_actualizacion DESC

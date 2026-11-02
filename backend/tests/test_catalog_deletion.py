@@ -69,6 +69,21 @@ class World:
         self.tables = {REF: Table(GOOD)}
         self.calls = []
         self.fail = {}
+        self.users = {}              # usuario_id -> email (tabla `usuarios`)
+        self.requests = []           # sentencias de solicitud de borrado ejecutadas
+
+    def display(self, row, text):
+        """La fila tal como la devuelve el SQL de lectura: con el JOIN a `usuarios` y COALESCE(u.email, c.borrado_solicitado_por), el email si hay usuario y, si no, el valor almacenado."""
+
+        shown = dict(row)
+
+        if "LEFT JOIN `" in text and "usuarios` u ON u.usuario_id = c.borrado_solicitado_por" in text and "COALESCE(u.email, c.borrado_solicitado_por) AS borrado_solicitado_por" in text:
+            stored = row.get("borrado_solicitado_por")
+            shown["borrado_solicitado_por"] = self.users.get(stored, stored)
+        else:
+            shown["borrado_solicitado_por"] = row.get("borrado_solicitado_por")
+
+        return shown
 
     def maybe_fail(self, name):
         if self.fail.get(name, 0):
@@ -156,7 +171,8 @@ class World:
 
             self.calls.append("request")
             self.row["borrado_solicitado"] = True
-            self.row["borrado_solicitado_por"] = params.get("user_email")
+            self.requests.append(text)
+            self.row["borrado_solicitado_por"] = params.get("actor_id")
             return Job(1)
 
         # Solicitudes pendientes (WHERE c.activo = FALSE AND c.borrado_solicitado = TRUE): el doble aplica el mismo predicado a la fila.
@@ -164,7 +180,14 @@ class World:
             self.calls.append("list_requests")
             pending = bool(self.row) and not self.row["activo"] and bool(self.row["borrado_solicitado"])
 
-            return Job(rows=[Row(self.row)] if pending else [])
+            return Job(rows=[Row(self.display(self.row, text))] if pending else [])
+
+        # Listado de catalogos de una organizacion (get_catalogs): el doble filtra por organizacion y `activo` y resuelve igual que el SQL.
+        if text.startswith("SELECT") and "c.organizacion_id = @organization_id" in text and "c.activo = @activo" in text:
+            self.calls.append("list_catalogs")
+            match = bool(self.row) and self.row["organizacion_id"] == params["organization_id"] and self.row["activo"] == params["activo"]
+
+            return Job(rows=[Row(self.display(self.row, text))] if match else [])
 
         raise AssertionError(f"sentencia inesperada: {text[:80]}")
 
@@ -662,6 +685,144 @@ class ReactivationClearsRequest(Base):
         self.assertTrue(self.w.row["activo"])
         self.assertFalse(self.w.row["borrado_solicitado"])
         self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+
+# ---------------------------------------------------------------------------
+# 5c) Identidad del solicitante: se persiste el `usuario_id` (la identidad de la auditoria) y la UI recibe el email resuelto bajo la MISMA clave
+# ---------------------------------------------------------------------------
+REQUESTER = {"usuario_id": "uuid-123", "email": "persona@empresa.com", "is_super_admin": False, "roles": []}
+
+
+class RequesterIdentity(Base):
+    def setUp(self):
+        super().setUp()
+        self.events = []
+        self.w.row.update(activo=False, borrado_solicitado=False, borrado_solicitado_por=None)
+        self.w.users = {"uuid-123": "persona@empresa.com"}
+
+        for patcher in (
+            mock.patch.object(routes, "authorize_catalog", lambda user, cid, permission, **kw: mock.Mock(organization_id="orgA")),
+            mock.patch.object(routes.audit_service, "event", lambda actor, action, **kw: self.events.append((actor, getattr(action, "value", action)))),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    # --- escritura ---------------------------------------------------------------------------
+    def test_la_ruta_pasa_el_usuario_id_y_no_el_email(self):
+        with mock.patch.object(catalog_service, "request_permanent_deletion", wraps=catalog_service.request_permanent_deletion) as spy:
+            routes.request_catalog_deletion(catalog_id=CAT, current_user=REQUESTER)
+
+        self.assertEqual(spy.call_args.args, (CAT, "uuid-123"))
+        self.assertNotIn("persona@empresa.com", spy.call_args.args)
+
+    def test_se_persiste_el_uuid_y_no_el_email(self):
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=REQUESTER)
+
+        self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-123")
+        self.assertTrue(self.w.row["borrado_solicitado"])
+        self.assertIn("borrado_solicitado_por = @actor_id", self.w.requests[0])
+        self.assertNotIn("email", self.w.requests[0].lower())
+
+    def test_la_fila_y_la_auditoria_identifican_al_mismo_usuario(self):
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=REQUESTER)
+
+        actor, action = self.events[0]
+
+        self.assertEqual(action, "REQUEST_DELETE_CATALOG")
+        self.assertEqual(actor["usuario_id"], self.w.row["borrado_solicitado_por"])
+
+    def test_el_estado_de_eliminacion_no_cambia_al_solicitar(self):
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=REQUESTER)
+
+        self.assertFalse(self.w.row["activo"])
+        self.assertIsNone(self.w.row["borrado_estado"])
+
+    def test_un_actor_vacio_no_se_persiste(self):
+        for bad in (None, "", "  "):
+            with self.assertRaises(ValueError):
+                catalog_service.request_permanent_deletion(CAT, bad)
+
+        self.assertEqual(self.w.requests, [])
+
+    # --- lectura: UUID -> email para la UI ---------------------------------------------------
+    def listed(self):
+        return catalog_service.list_deletion_requests()[0]
+
+    def test_listado_de_solicitudes_resuelve_el_uuid_a_email(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-123")
+
+        self.assertEqual(self.listed()["borrado_solicitado_por"], "persona@empresa.com")
+
+    def test_usuario_no_encontrado_muestra_el_valor_almacenado(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-missing")
+
+        self.assertEqual(self.listed()["borrado_solicitado_por"], "uuid-missing")
+
+    def test_un_email_historico_se_muestra_sin_alterarlo(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="old@empresa.com")
+
+        self.assertEqual(self.listed()["borrado_solicitado_por"], "old@empresa.com")
+
+    def test_el_listado_de_catalogos_inactivos_resuelve_igual(self):
+        for stored, shown in (("uuid-123", "persona@empresa.com"), ("uuid-missing", "uuid-missing"), ("old@empresa.com", "old@empresa.com")):
+            with self.subTest(stored=stored):
+                metadata_cache.clear()
+                self.w.row.update(borrado_solicitado=True, borrado_solicitado_por=stored)
+
+                self.assertEqual(catalog_service.get_catalogs("orgA", activo=False)[0]["borrado_solicitado_por"], shown)
+
+    def test_el_contrato_del_frontend_no_cambia(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-123")
+        keys = set(self.listed())
+
+        self.assertIn("borrado_solicitado_por", keys)
+        self.assertEqual(keys, set(self.w.row), "mismas claves que la fila: no se agregan claves nuevas, la UI recibe la misma propiedad ya resuelta")
+        self.assertFalse({key for key in keys if "email" in key or "solicitante" in key})
+
+    def test_el_sql_de_lectura_resuelve_con_join_y_coalesce_en_las_dos_rutas(self):
+        for source in (inspect.getsource(mod.CatalogService.get_catalogs), inspect.getsource(mod.CatalogService.list_deletion_requests)):
+            self.assertIn("_requester_sql(", source)
+
+        join, expression = mod.CatalogService._requester_sql("p.d")
+
+        self.assertEqual(join, "LEFT JOIN `p.d.usuarios` u ON u.usuario_id = c.borrado_solicitado_por")
+        self.assertEqual(expression, "COALESCE(u.email, c.borrado_solicitado_por)")
+
+    # --- el resto de A-28 no cambia ----------------------------------------------------------
+    def test_rechazar_limpia_el_solicitante(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-123")
+
+        catalog_service.reject_permanent_deletion(CAT)
+
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+        self.assertIsNone(self.w.row["borrado_estado"])
+
+    def test_reactivar_limpia_el_solicitante(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-123")
+
+        catalog_service.reactivate_catalog(CAT)
+
+        self.assertTrue(self.w.row["activo"])
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+    def test_aprobar_funciona_con_un_uuid_como_solicitante(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-123")
+
+        result = catalog_service.approve_permanent_deletion(CAT, True)
+
+        self.assertTrue(result["table_dropped"])
+        self.assertIsNone(self.w.row)
+
+    def test_el_solicitante_es_informativo_no_participa_en_la_autorizacion(self):
+        # Aprobar y rechazar (servicio y ruta) deciden por rol y estado, nunca por quien solicito. (El rechazo SOLO lo pone en NULL, no lo lee.)
+        for function in (mod.CatalogService.approve_permanent_deletion, routes.approve_catalog_deletion, routes.reject_catalog_deletion):
+            self.assertNotIn("borrado_solicitado_por", inspect.getsource(function), function.__name__)
+
+        self.assertNotIn("current_user[\"usuario_id\"]", inspect.getsource(routes.approve_catalog_deletion))
+
+        self.assertNotIn("borrado_solicitado_por", inspect.getsource(require_super_admin))
 
 
 # ---------------------------------------------------------------------------

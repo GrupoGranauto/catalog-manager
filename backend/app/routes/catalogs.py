@@ -415,7 +415,7 @@ def request_catalog_deletion(
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
 
     result = catalog_service.request_permanent_deletion(
-        catalog_id, current_user["email"]
+        catalog_id, current_user["usuario_id"]       # identidad canonica (la de la auditoria); el email se resuelve al mostrar
     )
 
     audit_service.event(
