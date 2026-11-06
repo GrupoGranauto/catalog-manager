@@ -1,14 +1,30 @@
-# Runbook de despliegue (Railway) — procedimiento vigente
+# Runbook de despliegue (Railway) — LEGADO
 
-Documento operativo **canónico** para liberar Catalog Manager a producción. Describe lo que **realmente ocurre hoy**
-(verificado en solo lectura contra Railway). Arquitectura, variables y riesgos de la credencial de BigQuery:
+> **LEGADO — NO USAR COMO PROCEDIMIENTO DE PRODUCCIÓN ACTUAL.**
+>
+> Este runbook documenta el despliegue histórico de Catalog Manager en Railway.
+> La producción actual observada de Catalog Manager corre en Coolify
+> (verificado el 2026-11-06).
+>
+> El procedimiento vigente de despliegue en Coolify todavía debe documentarse
+> y verificarse antes de utilizarse.
+>
+> Todo lo que este documento presenta como "actual", "hoy" o equivalente
+> respecto a Railway debe interpretarse como referencia al estado observado
+> durante aquella etapa, no como descripción de la producción actual.
+>
+> No asumir que Railway está apagado, eliminado o fuera de servicio;
+> su estado actual no está verificado.
+
+Documento de referencia sobre la liberación de Catalog Manager en Railway. Describe lo que fue verificado en modo de
+solo lectura contra Railway durante esa etapa y se conserva como referencia histórica y operativa. Arquitectura, variables y riesgos de la credencial de BigQuery:
 `docs/despliegue-railway-completo.md`. El runbook anterior de Google Cloud quedó como **LEGADO**:
 `docs/legacy-runbook-cloud-run.md` (nunca se usó en producción).
 
 > Reglas generales: una tarea y un commit selectivo por release; nunca `git add .`, `git add -A` ni `git commit -a`;
 > nada de `redeploy`, `restart` ni rollback como respuesta genérica a un fallo; producción es un entorno protegido.
 
-## 1. Qué es producción hoy
+## 1. Producción en Railway (referencia)
 
 | Elemento | Valor |
 |---|---|
@@ -204,7 +220,7 @@ ocultarlo ni tratarlo como fallo.
 - Cambiar una variable genera un **cambio pendiente (staged)** que, al aplicarse, provoca un nuevo deployment. Revisar el
   cambio pendiente antes de aplicarlo. Las variables `NEXT_PUBLIC_*` del frontend se incrustan **al compilar**: cambiar una
   exige un build nuevo.
-- Nombres reales hoy (sin valores): **backend** `ALLOWED_EMAIL_DOMAINS`, `CATALOG_MANAGER_DATASET`, `CORS_ORIGINS`,
+- Nombres registrados para Railway (sin valores): **backend** `ALLOWED_EMAIL_DOMAINS`, `CATALOG_MANAGER_DATASET`, `CORS_ORIGINS`,
   `ENVIRONMENT`, `FTP_HOST`, `FTP_PASSWORD`, `FTP_PORT`, `FTP_SECURITY`, `FTP_USER`, `GOOGLE_CLOUD_PROJECT`,
   `GOOGLE_SERVICE_ACCOUNT_JSON`, `IMAGE_STORAGE_BACKEND`, `RATE_LIMIT_TRUSTED_PROXY_HOPS`, `SUPER_ADMIN_EMAILS`,
   `TOKEN_REVOCATION_CHECK`; **frontend** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_ENV` y las seis `NEXT_PUBLIC_FIREBASE_*`.
@@ -287,14 +303,14 @@ Toda operación de Google Cloud, BigQuery, Firebase, IAM o Secret Manager usa **
 | Secretos `ftp-user` / `ftp-password` y versiones fijas (A-27) | **LEGADO** del plan de Cloud Run (`docs/secretos-versiones.md`); el runtime no los lee |
 | Revisiones de IAM sobre secretos (A-04, A-36) | siguen siendo válidas como higiene de seguridad del proyecto de GCP |
 
-## 11. Qué es LEGADO (no es el procedimiento vigente)
+## 11. Plan de Cloud Run (LEGADO)
 
 `docs/legacy-runbook-cloud-run.md`, `docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`,
 `docs/secretos-versiones.md`, `scripts/deploy_cloud_run.py`, `backend/cloudbuild.yaml`, `frontend/cloudbuild.yaml` y el
 workflow `.github/workflows/deploy.yml` (bloqueado) pertenecen al plan de Cloud Run, que nunca se usó. Se conservan como
 historia; **ningún comando `gcloud run` de esos documentos aplica a producción**.
 
-## 12. Procedimientos vigentes relacionados
+## 12. Procedimientos relacionados
 
 | Tema | Documento |
 |---|---|
