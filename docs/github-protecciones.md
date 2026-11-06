@@ -1,7 +1,7 @@
 # Protecciones del repositorio GitHub (A-23)
 
 Repositorio: `GrupoGranauto/catalog-manager` · rama principal: `main` · remoto `origin`.
-Estado: **PARCIAL — ninguna protección se pudo aplicar ni auditar en GitHub**. Este documento fija la política
+Estado: **PARCIAL — al 2026-10-22, ninguna protección se pudo aplicar ni auditar en GitHub; el estado actual queda NOT VERIFIED**. Este documento fija la política
 objetivo, la secuencia para aplicarla sin quedarse fuera del repositorio y lo que depende de otras acciones.
 
 ## Por qué no se aplicó nada
@@ -19,9 +19,9 @@ Environments ni características de seguridad. **Cambios remotos realizados: nin
 administre el repositorio debe iniciar sesión (`gh auth login` con su cuenta, o abrir el navegador del asistente ya
 autenticado) y confirmar que tiene permiso `admin` sobre `GrupoGranauto/catalog-manager`.
 
-## Estado actual (lo que se pudo saber)
+## Estado registrado el 2026-10-22 (lo que se pudo saber)
 
-| Protección | Estado actual | Riesgo |
+| Protección | Estado en esa fecha | Riesgo |
 |---|---|---|
 | Ruleset / branch protection de `main` | **no auditado** (sin acceso) | push directo, force push y borrado posibles hasta verificarlo |
 | Permisos de Actions, forks, actions permitidas | **no auditado** | un workflow podría recibir escritura por defecto |
@@ -46,8 +46,8 @@ Objetivo `refs/heads/main` (sin comodines que alcancen ramas de trabajo).
 | Resolver conversaciones antes de mergear | sí | **ahora** |
 | Aprobaciones requeridas | 0 hoy → **1** cuando exista un revisor independiente real | **pendiente: revisor** |
 | Aprobación del último push (`require_last_push_approval`) | sí cuando haya ≥ 2 personas con capacidad de revisar | pendiente: revisor |
-| Checks de estado obligatorios | `repo-checks`, `backend`, `frontend`, `images` | **pendiente post-push** (ver abajo) |
-| Rama actualizada antes de mergear (`strict`) | sí, junto con los checks | pendiente post-push |
+| Checks de estado obligatorios | los cuatro jobs de `ci.yml` (contextos en la tabla de abajo) | estado actual **NOT VERIFIED**; pendiente de auditar y, si falta, aplicar |
+| Rama actualizada antes de mergear (`strict`) | sí, junto con los checks | estado actual **NOT VERIFIED**; se aplica junto con los checks |
 | Revisión de dueños de código | sí, junto con `CODEOWNERS` | pendiente: dueños verificables |
 | Commits firmados / historial lineal | **no** se exigen | no se comprobó que el equipo pueda firmar; el método de merge no está decidido |
 | Restringir quién actualiza `main` | solo vía PR (sin lista de usuarios) | ahora, implícito en la regla de PR |
@@ -58,11 +58,12 @@ flujo especial). Con `CODEOWNERS` además requerirán dueño.
 
 ### Checks obligatorios: no inventar contextos
 
-Los workflows de A-22 **no están publicados**, así que GitHub todavía no conoce ningún check. El contexto de un check
-es el `name:` del job, **no** su identificador. Cuando corran por primera vez, comprobar los nombres exactos en el PR;
-los esperados según `ci.yml` son:
+Registro del 2026-10-22: los workflows de A-22 aún no estaban publicados, así que GitHub no conocía ningún check.
+Al 2026-11-06, la referencia local `origin/main` incluye `ci.yml`; su ejecución remota, los checks obligatorios y la
+protección de `main` quedan **NOT VERIFIED**. El contexto de un check es el `name:` del job, **no** su identificador.
+Al auditar, comprobar los nombres exactos en GitHub; los esperados según `ci.yml` son:
 
-| Job (id) | Nombre del check esperado | Estado |
+| Job (id) | Nombre del check esperado | Estado registrado el 2026-10-22 |
 |---|---|---|
 | `repo-checks` | `Secretos y workflows` | PENDIENTE POST-PUSH |
 | `backend` | `Backend (unittest)` | PENDIENTE POST-PUSH |
@@ -104,21 +105,22 @@ guardan JSON de cuenta de servicio, ADC ni llaves privadas en GitHub Secrets.
 ### Características de seguridad de GitHub
 
 Auditar y, si el plan lo permite, activar: secret scanning y push protection, alertas de Dependabot, actualizaciones de
-seguridad de Dependabot y code scanning. Estado real: **no auditado**. Hallazgo de A-22 que debe atenderse antes del
-primer despliegue (no se remedió aquí): `npm audit --omit=dev` reporta 1 vulnerabilidad crítica (`next`) y 6 altas
-(`firebase` y dependencias, `sharp`, `source-map-js`); `pip-audit` no se ha ejecutado.
+seguridad de Dependabot y code scanning. Estado real: **no auditado**. Hallazgo de A-22, no remediado aquí (registro del 2026-10-21): `npm audit --omit=dev` reportó 7 vulnerabilidades, 1 crítica
+en `next` y 6 altas en `firebase` / `@firebase/firestore` / `@grpc/grpc-js` / `sharp` / `source-map-js`; `pip-audit` no se
+había ejecutado. Resultado actual **NOT VERIFIED**; sigue pendiente revisarlo y tratar los hallazgos vigentes.
 
 ## Secuencia segura para aplicar (evita el bloqueo)
 
-El remoto está 23 commits detrás del local. **Con la regla de PR activa, un `git push origin main` directo será
-rechazado**, así que el orden importa:
+Registro del 2026-10-22: el remoto estaba 23 commits detrás del local. La referencia local `origin/main` ya incluye esos
+commits; el estado remoto actual queda **NOT VERIFIED**. **Si la regla de PR está activa, un `git push origin main` directo
+será rechazado**, así que el orden importa:
 
 1. Alguien con permiso `admin` inicia sesión (ver arriba).
 2. Aplicar el ruleset de la fase 1 (borrado, no fast-forward, PR con 0 aprobaciones, aprobaciones obsoletas descartadas,
    conversaciones resueltas, sin bypass permanente) y los ajustes de Actions.
 3. Con autorización explícita, publicar una **rama de trabajo** (p. ej. `security/baseline`) y abrir un PR a `main`
-   (el historial es fast-forward desde `3f828f8`).
-4. El CI corre por primera vez en el PR: confirmar que pasa y anotar los nombres exactos de los checks.
+   (comprobar antes que el historial siga siendo fast-forward desde `origin/main`).
+4. Confirmar en el PR que el CI corre y pasa, y anotar los nombres exactos de los checks.
 5. Agregar los cuatro checks como obligatorios (y `strict`), y mergear el PR.
 6. Cuando haya un segundo revisor: subir las aprobaciones a 1, activar la aprobación del último push, crear `CODEOWNERS`
    y exigir revisión de dueños; proteger `production`.
@@ -142,7 +144,7 @@ gh api repos/GrupoGranauto/catalog-manager/environments                         
 |---|---|
 | Sesión de administrador en GitHub y auditoría real | persona con permiso `admin` |
 | Ruleset de `main` (fase 1) y ajustes de Actions | lo anterior |
-| Checks obligatorios y `strict` | push autorizado + primera ejecución de A-22 |
+| Checks obligatorios y `strict` | auditoría real (estado actual **NOT VERIFIED**) y confirmación de los nombres exactos en GitHub |
 | Aprobaciones ≥ 1, aprobación del último push, `CODEOWNERS` | un revisor independiente real |
 | Protección del ambiente `production` | revisor + A-22/A-26 |
 | Seguridad de GitHub (secret scanning, Dependabot, code scanning) y remediar `npm audit` | auditoría y plan de GitHub |

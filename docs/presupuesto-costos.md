@@ -153,7 +153,7 @@ python scripts/configure_budget_alerts.py --monthly-amount <N> --notification-ch
 | A-21 (PARCIAL) | sin proyecto DEV dedicado, el costo DEV/PROD no se separa por proyecto |
 | A-24 (PARCIAL) | las alertas operativas son otra acción; no se intentó completarlas aquí |
 | A-26 | Cloud Run futuro: sus costos serán atribuibles por servicio |
-| Hallazgo `npm audit` | 1 crítica y 6 altas siguen pendientes antes de producción; no se tocaron |
+| Hallazgo `npm audit` | registro del 2026-10-21: 1 crítica y 6 altas, no tratadas aquí; resultado actual **NOT VERIFIED** |
 
 Para marcar **CORREGIDO** faltará: permiso de Billing, API disponible, presupuesto real creado, monto aprobado, moneda
 validada, notificación aprobada y una alerta real verificada.
