@@ -23,7 +23,10 @@ Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 
 ## 0. Resumen ejecutivo
 
-### Lo que ya está bien **[CÓDIGO]**
+### Lo que ya estaba bien en el análisis del 2026-10-19 **[CÓDIGO]**
+
+> Registro del 2026-10-19; las filas siguen el análisis de esa fecha. Cambios posteriores en el código local: la autorización pasó de `check_org_permission` a `authorize_catalog` + `Permission.*` (`8b11a87`, 2026-10-21). Desde 2026-10-22, fuera de Google Cloud, el código local obtiene la credencial de la cuenta de servicio compartida `autoinsights@` mediante `GOOGLE_SERVICE_ACCOUNT_JSON` como variable secreta; por tanto, «sin claves JSON» y «cuenta de servicio dedicada» describen la imagen y el plan Cloud Run de aquella etapa, no el modelo local posterior. «Secretos FTP solo en Secret Manager» describía igualmente el diseño de despliegue Cloud Run (plan LEGADO): el backend local actual lee `FTP_USER` y `FTP_PASSWORD` mediante variables de entorno. El almacenamiento y la entrega actuales de secretos en producción son **NOT VERIFIED**.
+
 | Control | Evidencia |
 |---|---|
 | Valores en SQL siempre parametrizados; identificadores validados con `^[A-Za-z0-9_-]+$` | `catalog_service.validate_identifier`, `ScalarQueryParameter` en todas las consultas |
