@@ -53,8 +53,8 @@ validar el recurso. Hay una regresión que falla si alguien vuelve a borrar la f
 | `TABLE_DELETED` | la fase física se confirmó: **evidencia** para continuar si la tabla ya no existe |
 
 Es una columna nueva y nullable; `scripts/migrate_catalog_delete_state.py` la agrega (`ADD COLUMN IF NOT EXISTS`, dry-run por
-defecto, solo `bdccenter`, `--environment production` para escribir). **No se aplicó en GCP** y debe aplicarse antes del primer
-despliegue: sin ella, aprobar falla de forma segura (500 genérico) antes de borrar nada; las demás operaciones no cambian.
+defecto, solo `bdccenter`, `--environment production` para escribir). Registro del 2026-10-22: **no se había aplicado en GCP**; estado actual en producción **NOT VERIFIED**. Debe estar aplicada antes de aprobar
+una eliminación: sin ella, aprobar falla de forma segura (500 genérico) antes de borrar nada; las demás operaciones no cambian.
 No hay atomicidad real entre DDL y DML de BigQuery: la consistencia sale de esta máquina de estados e idempotencia, no de una
 transacción.
 

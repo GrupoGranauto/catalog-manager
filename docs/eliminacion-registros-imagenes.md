@@ -91,8 +91,7 @@ falla sin sobrescribir. Cuando el FTPS falla, la respuesta del DELETE no induce 
   `--environment production`). Es **independiente** de `scripts/migrate_catalog_delete_state.py` (`borrado_estado`, catálogos). Requisito
   pre-deploy: dry-run → revisión → aplicar ambas migraciones → recién después desplegar la versión que las usa. Sin la tabla, borrar un
   registro con imagen falla de forma segura (500) antes de borrar nada.
-- **A-05** está **cancelada**: la cuenta FTPS actual sigue siendo amplia (riesgo residual abierto).
-- Fuera de alcance: vaciar la papelera, retención, restauración automática, el cron que invoque el reintento (hoy lo dispara un
-  SUPER_ADMIN; A-24 puede alertar sobre `IMAGE_TRASH_PENDING` acumulados).
+- **A-05** está **cancelada**. Registro del 2026-10-29: la cuenta FTPS seguía siendo amplia (riesgo residual abierto); estado actual de la cuenta **NOT VERIFIED**.
+- Fuera de alcance: vaciar la papelera, retención, restauración automática y el mecanismo que invoque el reintento. En el código local, `POST /admin/image-cleanup/retry` requiere `SUPER_ADMIN`; no consta un cron en el repositorio y la existencia de cualquier invocador externo, así como el estado en producción, quedan **NOT VERIFIED**. A-24 puede alertar sobre `IMAGE_TRASH_PENDING` acumulados.
 - Lo ya hecho en `d214526` (catálogos: `borrado_estado`, `DELETING`, `TABLE_DELETED`, propiedad A-06, `delete_table`, reintentos,
   `acknowledge_missing_table`) no cambia.
