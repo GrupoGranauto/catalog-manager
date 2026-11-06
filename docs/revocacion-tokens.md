@@ -3,7 +3,7 @@
 Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **BLOQUEADO — IAM efectivo del runtime no demostrado**. La implementación y las pruebas están listas
 y apagadas por defecto; la activación (`TOKEN_REVOCATION_CHECK=enforce`) espera confirmar el acceso efectivo a `firebaseauth.users.get` de la identidad de runtime.
 
-> **Producción (Railway) hoy: `TOKEN_REVOCATION_CHECK=off`.** El backend lo advierte al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (el permiso `firebaseauth.users.get` de la cuenta de runtime no está demostrado con su identidad real; ver «Evidencia IAM»). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
+> **Registro del 2026-10-29 (Railway): `TOKEN_REVOCATION_CHECK=off`.** Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; el valor actual de `TOKEN_REVOCATION_CHECK` en producción permanece **NOT VERIFIED** en este documento. En ese registro el backend lo advertía al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (el permiso `firebaseauth.users.get` de la cuenta de runtime no está demostrado con su identidad real; ver «Evidencia IAM»). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
 
 ## Flujo real
 
@@ -46,7 +46,7 @@ Reproduce `verify_id_token(check_revoked=True)` del Admin SDK de Firebase (semá
 2. Sin usuario (cuenta eliminada) → rechazo. `disabled` → rechazo.
 3. `iat` del token < `validSince` (`tokensValidAfterTime`, que fija `revokeRefreshTokens`) → rechazo. Un token emitido **después** (nueva autenticación) pasa: no hay lista negra por uid.
 
-No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con la **misma credencial que BigQuery** (`load_credentials`): en producción (Railway), la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`;
+No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con la **misma credencial que BigQuery** (`load_credentials`): en producción (documentado en Railway al 2026-10-29), la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`;
 en desarrollo, ADC. El módulo no lee ni parsea llaves por sí mismo, no usa `GOOGLE_APPLICATION_CREDENTIALS` a un archivo ni `credenciales-json` de Secret Manager. El módulo es `app/services/token_revocation.py`.
 
 ### Activación
@@ -112,7 +112,7 @@ Mientras tanto **no activar `enforce`**.
 
 **Requisitos antes de activar (pendientes, no se hicieron):**
 
-1. **Permiso IAM efectivo, aún NO demostrado**: `firebaseauth.users.get` para la cuenta de servicio de la llave de Railway. Hay evidencia de un allow (ver «Evidencia IAM»), pero la evaluación efectiva con la identidad real sigue
+1. **Permiso IAM efectivo, aún NO demostrado**: `firebaseauth.users.get` para la cuenta de servicio de la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`. Hay evidencia de un allow (ver «Evidencia IAM»), pero la evaluación efectiva con la identidad real sigue
    **INCONCLUSA**. Sin el permiso efectivo, `enforce` deja a **todos** los usuarios con 503. Esa cuenta es compartida con otro proyecto de Railway: cualquier concesión la afecta también y se decide por separado.
 2. **Valor correcto**: `TOKEN_REVOCATION_CHECK=enforce` (no `on`).
 3. **QA controlado** con una cuenta de pruebas explícita (nunca `bdccenter`, `gduran` ni un SUPER_ADMIN): revocar sus sesiones y comprobar 401 en ≤ 60 s. Fase aparte.

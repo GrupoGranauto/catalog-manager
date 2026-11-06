@@ -59,7 +59,7 @@ BigQuery no ofrece aquí una transacción entre sentencias, así que cada operac
 
 ## Caché y revocación inmediata
 
-Todas las operaciones que cambian accesos usan `@invalidates_users` (`invalidate_user_access`): la siguiente petición del usuario afectado recalcula su identidad. Es **local a la instancia**; Railway corre con 1 **réplica**. Con varias réplicas, las demás conservarían la identidad hasta 60 s: antes de escalar hay que revisarlo (igual que A-15 y A-17).
+Todas las operaciones que cambian accesos usan `@invalidates_users` (`invalidate_user_access`): la siguiente petición del usuario afectado recalcula su identidad. Es **local a la instancia** (al 2026-10-29 Railway corría con 1 **réplica**; Railway ya no se utiliza y el número de réplicas de la producción actual en Coolify es **NOT VERIFIED**). Con varias réplicas, las demás conservarían la identidad hasta 60 s: antes de escalar hay que revisarlo (igual que A-15 y A-17).
 
 ## Auditoría
 

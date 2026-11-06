@@ -73,7 +73,7 @@ Desactivar un dominio **no** borra usuarios, roles ni catálogos: las personas c
 
 ## Caché
 
-La lista de dominios **no se cachea** (se consulta solo cuando el dominio del correo no está en la lista global y la identidad no está en la caché de 60 s). Aun así, cada alta, cambio, activación, desactivación o cambio de principal vacía la caché de identidad (`invalidate_user_access`), para que un dominio desactivado deje de aceptarse en el siguiente request y no hasta 60 s después. Es local a la instancia; Railway corre con 1 réplica (misma limitación que `docs/acceso-catalogos.md`).
+La lista de dominios **no se cachea** (se consulta solo cuando el dominio del correo no está en la lista global y la identidad no está en la caché de 60 s). Aun así, cada alta, cambio, activación, desactivación o cambio de principal vacía la caché de identidad (`invalidate_user_access`), para que un dominio desactivado deje de aceptarse en el siguiente request y no hasta 60 s después. Es local a la instancia (al 2026-10-29 Railway corría con 1 réplica; Railway ya no se utiliza y el número de réplicas de la producción actual en Coolify es **NOT VERIFIED**); misma limitación que `docs/acceso-catalogos.md`.
 
 ## Auditoría
 

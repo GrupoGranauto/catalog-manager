@@ -54,8 +54,8 @@ Es idéntica para dominio no permitido, usuario inexistente, inactivo, sin organ
 ## Caché de identidad y revocación
 
 - `user_cache` guarda el usuario resuelto **60 s** (nunca más allá del `exp` del token). Un usuario sin acceso efectivo **no se cachea**.
-- `@invalidates_users` vacía esa caché al asignar o revocar roles. Con Railway en **1 réplica**, revocar la última organización de alguien surte efecto en su **siguiente petición** (probado: `test_revocar_la_ultima_organizacion_corta_el_acceso_en_la_siguiente_peticion`).
-- **Limitación multi-réplica:** si Railway pasa a varias réplicas, la invalidación es local a la instancia que atendió la revocación; las demás conservarían la identidad hasta 60 s. No se resuelve aquí una arquitectura distribuida: antes de escalar a más de una réplica hay que revisar este punto (los contadores de A-15 y la caché de A-17 ya exigen `numReplicas: 1`).
+- `@invalidates_users` vacía esa caché al asignar o revocar roles. Con una sola réplica (al 2026-10-29 Railway corría con 1 réplica; Railway ya no se utiliza y el número de réplicas de la producción actual en Coolify es **NOT VERIFIED**), revocar la última organización de alguien surte efecto en su **siguiente petición** (probado: `test_revocar_la_ultima_organizacion_corta_el_acceso_en_la_siguiente_peticion`).
+- **Limitación multi-réplica:** si el servicio pasa a varias réplicas, la invalidación es local a la instancia que atendió la revocación; las demás conservarían la identidad hasta 60 s. No se resuelve aquí una arquitectura distribuida: antes de escalar a más de una réplica hay que revisar este punto (los contadores de A-15 y la caché de A-17 ya exigen una sola réplica; `numReplicas: 1` era la configuración histórica de Railway).
 
 ## Usuarios actuales (2026-10-23)
 

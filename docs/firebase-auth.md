@@ -1,5 +1,7 @@
 # Firebase Authentication: configuración y revisión (A-03)
 
+> **NOTA DE PLATAFORMA:** Al 2026-10-29 este documento daba por producción a **Railway**; las menciones a variables de Railway y al dominio `up.railway.app` corresponden a ese despliegue histórico. **Railway ya no se utiliza y el proyecto fue eliminado.** La producción actual corre en **Coolify**. El dominio actual de producción y su autorización efectiva en Firebase no se verifican en este bloque y permanecen **NOT VERIFIED**.
+
 Regla final:
 
 > **Firebase decide quién puede autenticarse con Google.**
