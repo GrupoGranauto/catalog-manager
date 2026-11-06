@@ -1,6 +1,6 @@
 # Monitoreo y alertas (A-24)
 
-> **LEGADO / NOTA DE DESPLIEGUE:** Las políticas de alertas de este documento se diseñaron para **Cloud Run** y Cloud Monitoring. Producción corre en **Railway**: las métricas y los logs del servicio están en Railway y **no se han adaptado** estas alertas (seguimiento pendiente). El registro de eventos `app.ops` sigue vigente.
+> **NOTA DE PLATAFORMA:** Las políticas de alertas de este documento se diseñaron originalmente para **Cloud Run** y después se documentaron frente a Railway. **Railway ya no se utiliza y el proyecto fue eliminado.** La producción actual corre en **Coolify**. El origen actual de métricas y logs de infraestructura en Coolify y la adaptación de estas alertas permanecen **NOT VERIFIED**. El registro de eventos `app.ops` del código local sigue vigente.
 
 Objetivo: detectar fallos operativos y eventos de seguridad importantes **sin** alertar por cada 401/403/429, sin
 guardar datos personales y sin vigilar recursos de otros sistemas del proyecto compartido (`base-maestra-gn`).

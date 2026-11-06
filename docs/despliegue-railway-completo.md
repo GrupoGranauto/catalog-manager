@@ -1,5 +1,7 @@
 # Despliegue completo en Railway (frontend y backend)
 
+> **LEGACY / HISTÓRICO — Railway.** Railway ya no se utiliza para Catalog Manager y el proyecto fue eliminado. Este documento conserva únicamente la arquitectura, variables, riesgos y procedimiento del despliegue histórico en Railway documentado hasta octubre de 2026. La producción actual corre en **Coolify**. No usar este documento como procedimiento de despliegue actual.
+
 Decisión: Catalog Manager corre en **Railway** (frontend Next.js y backend FastAPI). **BigQuery, Firebase Auth y el FTPS no cambian.** Cloud Run y Cloud Build dejan de ser necesarios para ejecutar la aplicación.
 Estado: **DESPLEGADO en producción** (verificado en solo lectura contra Railway: ambos servicios `SUCCESS` sobre `main`). Este documento describe la **arquitectura, las variables y los riesgos**; el procedimiento operativo de cada release (push, aprobación, `SUCCESS`, smoke, rollback) está en `docs/runbook-despliegue.md`. Reemplaza el plan de Cloud Run (`docs/cloud-run-seguridad.md`, `docs/catalog-manager-build-iam.md`), que es **LEGADO** y nunca se usó.
 

@@ -22,6 +22,8 @@ adivinar por el nombre: un dataset que termine en `_dev` pero no esté en la lis
 
 ## Recursos por entorno
 
+> **Nota histórica:** las celdas que muestran Railway como entorno de producción corresponden al despliegue anterior. Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; los servicios, variables, identidad de runtime y demás detalles específicos del entorno actual deben considerarse **NOT VERIFIED** cuando no estén documentados explícitamente para Coolify.
+
 | Recurso | TEST | DEV | PROD |
 |---|---|---|---|
 | Proyecto GCP (BigQuery) | cualquiera (doble) | `base-maestra-gn` (**compartido**, sin proyecto DEV) | `base-maestra-gn` |
@@ -98,7 +100,7 @@ Firebase compartido), por lo que `catalog_manager_dev.usuarios` guarda correos d
 
 ## Procedimiento futuro (Cloud Run, A-22 / A-26) — LEGADO
 
-> Producción corre en Railway (`docs/runbook-despliegue.md`); esta sección describe el plan de Cloud Run que no se ejecutó. Un entorno DEV desplegado, si se crea, tendría que definirse sobre Railway.
+> La producción actual corre en Coolify (Railway ya no se utiliza y su proyecto fue eliminado; `docs/runbook-despliegue.md` es LEGACY); esta sección describe el plan de Cloud Run que no se ejecutó. Un entorno DEV desplegado, si se crea, tendría que definirse sobre la plataforma de producción actual (Coolify).
 
 - Servicio `-prod`: `ENVIRONMENT=production`, `CATALOG_MANAGER_DATASET=catalog_manager`, FTP real y secretos desde
   Secret Manager, `CORS_ORIGINS` con la URL https del frontend. Frontend: `_APP_ENV=production` en `cloudbuild.yaml`.
@@ -115,7 +117,7 @@ Firebase compartido), por lo que `catalog_manager_dev.usuarios` guarda correos d
 | Firebase DEV | un solo Firebase Auth para DEV y PROD (mismos usuarios y misma API key, A-13) |
 | Cuenta de servicio DEV y secretos `dev-*` | no existen; DEV usa credenciales del desarrollador |
 | FTP DEV | no hay servidor falso preparado; el FTP real queda bloqueado en DEV (A-05 cancelada) |
-| Cloud Run DEV/PROD | LEGADO: PROD corre en Railway; no hay despliegue DEV |
+| Cloud Run DEV/PROD | LEGACY: PROD corrió en Railway (ya no se utiliza) y corre actualmente en Coolify; no hay despliegue DEV |
 
 La creación de un proyecto, la facturación, Firebase DEV, IAM y secretos DEV queda fuera de A-21 (A-12 sigue PARCIAL).
 Las guardias de nombres por sí solas **no** son una separación completa: este documento declara el nivel alcanzado.

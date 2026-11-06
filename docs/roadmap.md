@@ -45,7 +45,7 @@ Medición (2026-10-17, lecturas de solo consulta): cada consulta a BigQuery tard
 
 ## Paso 4 · Despliegue
 
-> **Actualización:** el despliegue de producción se hizo en **Railway** (no en Cloud Run); procedimiento vigente en `docs/runbook-despliegue.md`. El texto de este paso es el plan original.
+> **Actualización:** el despliegue documentado en octubre de 2026 se realizó en **Railway** (no en Cloud Run). Railway ya no se utiliza y el proyecto fue eliminado; la producción actual corre en **Coolify**. El runbook Railway se conserva únicamente como historial LEGACY. El texto de este paso corresponde al plan original.
 
 Preparado en el repositorio (sin ejecutar nada en Google Cloud): `backend/Dockerfile`, `frontend/Dockerfile` + `cloudbuild.yaml` (salida `standalone` solo cuando `NEXT_OUTPUT=standalone`; verificado que el build normal y el standalone funcionan), `scripts/grant_bigquery_access.py` (simulación probada: 8 datasets) y `docs/runbook-despliegue.md` con cada comando y recurso. Región elegida: `us-central1` (todos los datasets están en `US`). Falta: aprobación del usuario para ejecutar, `gcloud auth login` (la sesión de gcloud expiró), FTPS/IP del FTP y dominio.
 - Backend (FastAPI) en Cloud Run: Dockerfile, cuenta de servicio, variables, health check.

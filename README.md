@@ -46,4 +46,4 @@ npm run build
 - Nunca subas `.env` ni `.env.local`: contienen credenciales.
 - `SUPER_ADMIN_EMAILS` (backend) define quién es SUPER_ADMIN; no se asigna desde la base de datos.
 - Plan de trabajo pendiente: `docs/roadmap.md`.
-- Despliegue: producción corre en **Railway** (frontend y backend; BigQuery, Firebase y el FTPS siguen fuera). Procedimiento de cada release (push, aprobación, `SUCCESS`, smoke, rollback): `docs/runbook-despliegue.md`; arquitectura y variables: `docs/despliegue-railway-completo.md`. Cloud Run es **legado** y nunca se usó.
+- Despliegue: la producción corre actualmente en **Coolify**. **Railway ya no se utiliza y el proyecto fue eliminado**; sus referencias se conservan únicamente como historial del despliegue anterior. El flujo exacto de despliegue, build y rollback de Coolify debe consultarse en la documentación vigente de Coolify del proyecto; donde aún no esté documentado explícitamente queda **NOT VERIFIED**. Cloud Run es **LEGACY** y nunca se utilizó en producción.

@@ -1,6 +1,6 @@
 # Versiones fijas de secretos (A-27)
 
-> **LEGADO / NOTA DE DESPLIEGUE:** Describe las versiones fijas de **Secret Manager** para las revisiones de **Cloud Run** (plan que **nunca se ejecutó**). En producción las credenciales FTP son **variables de Railway** (`FTP_USER`, `FTP_PASSWORD`) y **Secret Manager no es la fuente de runtime del FTP** (`docs/runbook-despliegue.md`, apartado 10).
+> **LEGACY / NOTA DE DESPLIEGUE:** Este documento describe las versiones fijas de **Secret Manager** previstas para revisiones de **Cloud Run**, plan que nunca se ejecutó, y conserva referencias al despliegue posterior en Railway. Railway ya no se utiliza y su proyecto fue eliminado. La producción actual corre en **Coolify**; el almacenamiento y la entrega actuales de `FTP_USER`, `FTP_PASSWORD` y demás secretos en Coolify permanecen **NOT VERIFIED**.
 
 Objetivo: que producción nunca dependa del alias mutable `latest` de Secret Manager. Cada revisión de Cloud Run queda atada a
 **secreto + versión numérica**; crear una versión nueva no cambia ninguna revisión ya desplegada.

@@ -1,5 +1,5 @@
 > **LEGACY / HISTÓRICO — NO USAR PARA PRODUCCIÓN ACTUAL.** Este es el runbook original de despliegue en Google Cloud (Cloud Run, Cloud Build, Artifact Registry, Secret Manager).
-> **Nunca se usó en producción**: Catalog Manager corre en **Railway**. El procedimiento vigente y único es [`docs/runbook-despliegue.md`](runbook-despliegue.md).
+> **Nunca se usó en producción** (plan Cloud Run). Railway fue posteriormente la plataforma de producción, pero ya no se utiliza y su proyecto fue eliminado. La producción actual corre en **Coolify**. `docs/runbook-despliegue.md` es LEGACY y no debe usarse como procedimiento vigente.
 > Se conserva solo como historia y referencia de pasos de GCP (IAM, datasets, migraciones previas). Los comandos `gcloud run` y `--set-secrets` de este documento **no describen el runtime real**.
 
 # Runbook de despliegue en Google Cloud (Cloud Run)

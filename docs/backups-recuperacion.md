@@ -167,7 +167,7 @@ Modificar IAM sigue siendo A-12 (Owner).
 
 ## Automatización (documentada, no desplegada)
 
-Producción corre en **Railway**, no en Cloud Run: el respaldo programado sigue **sin automatizar** y el diseño siguiente (Cloud Run job + Cloud Scheduler) es **LEGADO**, a rediseñar. Plan original (A-22/A-26): un **Cloud Run job** con la cuenta de respaldos que
+Railway fue la plataforma documentada anteriormente, pero ya no se utiliza y su proyecto fue eliminado. La producción actual corre en **Coolify**. El respaldo programado figuraba **sin automatizar** y el diseño basado en Cloud Run Job + Cloud Scheduler es **LEGACY**. El mecanismo actual de automatización y recuperación específico de Coolify permanece **NOT VERIFIED** hasta documentarlo. Plan original (A-22/A-26): un **Cloud Run job** con la cuenta de respaldos que
 ejecute `backup --apply --tier auto`, disparado por **Cloud Scheduler** una vez al día (p. ej. 02:00 UTC), con alerta si
 falla (A-24). Mientras tanto el backup es manual.
 

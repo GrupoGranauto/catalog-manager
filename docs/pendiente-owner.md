@@ -1,6 +1,6 @@
 # Permisos que solo un Owner de `base-maestra-gn` puede otorgar
 
-> **LEGADO / NOTA DE DESPLIEGUE:** Nota: los permisos de este documento (`secretAccessor` condicional sobre `ftp-*`, etc.) corresponden al plan de **Cloud Run**. Producción corre en **Railway** y las credenciales FTP son variables de Railway, no secretos de Secret Manager.
+> **LEGACY / NOTA DE DESPLIEGUE:** Los permisos de este documento (`secretAccessor` condicional sobre `ftp-*`, etc.) corresponden al diseño histórico de Cloud Run y al periodo posterior en Railway. Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; el almacenamiento y la entrega actuales de secretos en Coolify permanecen **NOT VERIFIED**.
 
 > **Actualización 2026-10-19 (verificado con `bdccenter`, solo lectura):** los 3
 > permisos de abajo **ya están aplicados**. `catalog-manager-api` tiene
