@@ -8,6 +8,8 @@ Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 > No usar `docs/runbook-despliegue.md`, basado en Railway, como procedimiento vigente hasta actualizarlo para Coolify. La tabla de acciones (A-xx) sigue siendo el registro de
 > estado de cada control (A-05 cancelada, A-31 abierta).
 
+> **Fotografía del 2026-10-19.** Las fases 0–15, los riesgos adicionales y el resumen ejecutivo describen el análisis de esa fecha; las expresiones en presente («hoy», «estado actual», «Hoy [CÓDIGO]») sin otra fecha se refieren a ella. Prevalecen sobre ellas la tabla de acciones A-xx de la Fase 16, las notas con fecha posterior y los anexos revisados. Cuando se describe código local posterior se indica, y el estado en producción no verificado permanece **NOT VERIFIED**.
+
 **Cómo leer este documento**
 - Todo lo marcado **[CÓDIGO]** se verificó leyendo el repositorio (commit `448802e` y posteriores).
 - Lo marcado **[CONSOLA]** depende de la configuración real en Google Cloud/Firebase/Workspace y **no se pudo
@@ -163,8 +165,7 @@ Principal ─▶ ¿activo? ─▶ rol efectivo en la organización del recurso �
 Regla de oro: **nunca** tomar `organizacion_id` de la URL/cuerpo para decidir permisos (salvo en
 `GET /catalogs?organization_id=` y `POST /catalogs`, donde se valida contra los roles del usuario).
 
-Hoy la regla se cumple **[CÓDIGO]**: todas las rutas hacen `catalog = get_catalog(catalog_id)` y
-`check_org_permission(user, catalog["organizacion_id"], ROLES)`. Un usuario de Granauto que llame a
+Registro del 2026-10-19: la regla se cumplía **[CÓDIGO]**: todas las rutas hacían `catalog = get_catalog(catalog_id)` y `check_org_permission(user, catalog["organizacion_id"], ROLES)`. Desde `8b11a87` (2026-10-21) lo sustituye `authorize_catalog(…, Permission.X)` en el código local; estado en producción **NOT VERIFIED**. Un usuario de Granauto que llame a
 `GET /catalogs/{id_de_Mena}/records` recibe 403 aunque cambie la URL.
 
 ### Mejora: un único punto de decisión (sin reescribir rutas)
@@ -178,7 +179,7 @@ def authorize_catalog(user, catalog_id, allowed_roles, *, log_denied=True) -> di
         raise HTTPException(403)
     return catalog
 ```
-Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (hoy no existe, ver R-13);
+Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (al 2026-10-19 no existía, ver R-13; A-16 la añadió en el código local);
 (3) fácil prueba automática de la matriz (Fase 5).
 
 - **Pruebas de comprobación** (a automatizar): matriz rol × organización × endpoint con usuarios de prueba:
@@ -227,9 +228,9 @@ Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (hoy
 ### Inyección SQL y consultas arbitrarias
 - **Estado [CÓDIGO]**: valores parametrizados; identificadores (`proyecto`, `dataset`, `tabla`, columnas)
   validados con regex antes de interpolarse; filtros del export: registro del 2026-10-19, en Python; desde `b0a7d88` (2026-10-21), en SQL parametrizado en el código local; no existe
-  endpoint que acepte SQL del cliente. **Riesgo residual**: el regex admite `-` y mayúsculas (válido para
-  BigQuery) y **no** impide nombres reservados ni colisiones con columnas técnicas (`registro_id`,
-  `fecha_creacion`…).
+  endpoint que acepte SQL del cliente. **Riesgo residual** (registro del 2026-10-19): el regex admitía `-` y mayúsculas (válido para
+  BigQuery) y **no** impedía nombres reservados ni colisiones con columnas técnicas (`registro_id`,
+  `fecha_creacion`…). Desde A-29 (`6b3585b`, 2026-10-22) los campos nuevos usan una gramática estricta y rechazan nombres reservados en el código local; los campos heredados conservan la gramática antigua (`docs/nombres-campos-seguros.md`). Estado en producción **NOT VERIFIED**.
 - **Pasos**: (1) lista de nombres reservados para `nombre_campo`; (2) test que intenta `;`, `` ` ``, `--`,
   espacios, `../` en `tabla_bigquery`, `nombre_campo`, `field_name`, `registro_id` → 400/parametrizado;
   (3) en `sql` dinámico usar siempre backticks por identificador.
@@ -241,7 +242,7 @@ Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (hoy
 - **Pasos**:
   1. `QueryJobConfig(maximum_bytes_billed=...)` por defecto en `bigquery_service` (p. ej. 2 GiB) y
      etiquetas `labels={"app":"catalog-manager"}` (también permite medir costo de la app).
-  2. `LIMIT` configurable + paginación en servidor para catálogos > N filas (el frontend hoy pagina en cliente).
+  2. `LIMIT` configurable + paginación en servidor para catálogos > N filas (el frontend paginaba en cliente al 2026-10-19; el código local actual envía `limit` y `offset`).
   3. Cuota personalizada de consultas diarias por proyecto/usuario (BigQuery → Cuotas).
   4. Alertas de presupuesto (Fase 15).
 - **Comprobar**: una consulta que exceda el tope falla con error claro; el job aparece con la etiqueta.
@@ -295,7 +296,7 @@ Clasificación **[CÓDIGO]** de las rutas reales (tu lista usaba nombres aproxim
 
 **Pasos**: (1) test automatizado que recorre `app.routes` y falla si una ruta (salvo las 2 públicas) no
 declara dependencia de autenticación; (2) la matriz de la Fase 3 como test de integración; (3) retirar
-`/images/ftp-test` del código de producción (o dejarlo detrás de un flag) — hoy lista un directorio fijo.
+`/images/ftp-test` del código de producción (o dejarlo detrás de un flag) — al 2026-10-19 listaba un directorio fijo; la ruta se eliminó con A-19.
 **Comprobar**: el test de "ruta sin auth" rompe el CI si alguien añade un endpoint abierto.
 
 ---
@@ -309,8 +310,8 @@ Registro del 2026-10-19 **[CÓDIGO]** (`delete_catalog_record`). El código loca
 4. Se borran las imágenes en FTP y luego el registro (`DELETE` parametrizado) y se audita.
 
 **Brechas registradas el 2026-10-19** (el orden cambió después con A-28)
-- **Orden**: hoy se borran las imágenes del FTP **antes** de borrar el registro; si el borrado en BigQuery falla,
-  se pierden fotos con el registro intacto. Invertir (primero registro, luego imágenes con reintento) o hacer
+- **Orden** (al 2026-10-19): se borraban las imágenes del FTP **antes** de borrar el registro; si el borrado en BigQuery fallaba,
+  se perdían fotos con el registro intacto. Invertir (primero registro, luego imágenes con reintento) o hacer
   la imagen "mover a papelera".
 - **Nombre de archivo sin validar** al borrar (R-03).
 - **Respuestas distintas** (404 vs 403) permiten enumerar IDs de catálogos de otras organizaciones: aceptable
@@ -635,7 +636,7 @@ Canales: correo del equipo + chat; propietario de cada alerta definido en la tab
 
 ### R-05 — Acceso cruzado entre organizaciones (vista de conjunto)
 - **Escenario**: usuario de Granauto cambia IDs en URL/API para leer/modificar Mena.
-- **Estado**: bloqueado por `check_org_permission` derivado del catálogo **[CÓDIGO]**; riesgo residual por
+- **Estado** (registro del 2026-10-19): bloqueado por `check_org_permission` derivado del catálogo **[CÓDIGO]**; en el código local actual lo hace `authorize_catalog`; riesgo residual por
   nuevas rutas sin el chequeo y por el caché de roles (≤60 s tras revocación; se vacía al asignar/revocar).
 - **Solución**: Fase 3 (`authorize_catalog`) + matriz de pruebas automatizada en CI.
 - **Comprobar**: la matriz completa en verde; revisión de PR que añada rutas.
