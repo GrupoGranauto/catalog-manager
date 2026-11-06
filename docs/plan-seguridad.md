@@ -226,7 +226,7 @@ Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (hoy
 
 ### Inyección SQL y consultas arbitrarias
 - **Estado [CÓDIGO]**: valores parametrizados; identificadores (`proyecto`, `dataset`, `tabla`, columnas)
-  validados con regex antes de interpolarse; filtros del export se aplican en Python, no en SQL; no existe
+  validados con regex antes de interpolarse; filtros del export: registro del 2026-10-19, en Python; desde `b0a7d88` (2026-10-21), en SQL parametrizado en el código local; no existe
   endpoint que acepte SQL del cliente. **Riesgo residual**: el regex admite `-` y mayúsculas (válido para
   BigQuery) y **no** impide nombres reservados ni colisiones con columnas técnicas (`registro_id`,
   `fecha_creacion`…).
@@ -235,7 +235,7 @@ Beneficios: (1) sitio único para auditar; (2) registro de **denegaciones** (hoy
   (3) en `sql` dinámico usar siempre backticks por identificador.
 
 ### R-07 — Consultas costosas / abuso de costo
-- **Riesgo**: `get_records` y `export` hacen `SELECT *` sin `LIMIT`; no hay tope de bytes por consulta.
+- **Riesgo** (registro del 2026-10-19): `get_records` y `export` hacían `SELECT *` sin `LIMIT`; no había tope de bytes por consulta. Desde `b0a7d88` (2026-10-21, A-09), en el código local el export aplica búsqueda y filtros en SQL antes de `LIMIT`, con 50 000 filas por defecto y filas × columnas ≤ 1 000 000, y las lecturas llevan `maximum_bytes_billed`. Estado en producción **NOT VERIFIED**.
 - **Escenario**: una tabla grande (o muchas peticiones repetidas) genera facturación elevada y latencia/DoS.
 - **Solución**: tope de bytes facturados por consulta, etiquetas de job, límite de filas, cuotas.
 - **Pasos**:
@@ -302,13 +302,13 @@ declara dependencia de autenticación; (2) la matriz de la Fase 3 como test de i
 
 ## Fase 6 — IDOR: `DELETE /catalogs/{id}/records/{registro_id}`
 
-Estado actual **[CÓDIGO]** (`delete_catalog_record`):
+Registro del 2026-10-19 **[CÓDIGO]** (`delete_catalog_record`). El código local actual usa `authorize_catalog(…, Permission.WRITE_RECORDS)` y el orden de A-28 (primero el registro; la imagen va a la papelera); estado en producción **NOT VERIFIED**. Secuencia registrada entonces:
 1. `catalog = get_catalog(catalog_id)` → 404 si no existe/inactivo. ✔
 2. `check_org_permission(user, catalog["organizacion_id"], EDITOR_ROLES)` → 403 si no tiene rol en **esa** organización. ✔
 3. `get_record_image_files` → `get_record(catalog_id, registro_id)` lee `WHERE registro_id = @id` **en la tabla de ese catálogo**: un `registro_id` de otro catálogo/organización no existe en esa tabla → 404. ✔ (pertenencia garantizada por construcción)
 4. Se borran las imágenes en FTP y luego el registro (`DELETE` parametrizado) y se audita.
 
-**Brechas a cerrar**
+**Brechas registradas el 2026-10-19** (el orden cambió después con A-28)
 - **Orden**: hoy se borran las imágenes del FTP **antes** de borrar el registro; si el borrado en BigQuery falla,
   se pierden fotos con el registro intacto. Invertir (primero registro, luego imágenes con reintento) o hacer
   la imagen "mover a papelera".

@@ -72,8 +72,8 @@ Una exportación masiva tiene más riesgo de exfiltración que leer registros pa
 
 `/public_html/Fotos/<Organización>/_papelera/<UUID><ext>`: ninguna API de Catalog Manager la lista ni la expone (solo `ftp_trash.py` e `image_cleanup_service.py`; prueba de código). Pero está **dentro de `public_html`**:
 si el hosting sirve esa ruta, `GET https://<dominio>/Fotos/<Org>/_papelera/<UUID>.<ext>` abriría la foto a quien tenga la URL (el UUID no es autorización) y, si hay listado de directorios, también se vería el contenido.
-La URL anterior de la foto deja de funcionar al moverla. **No se verificó**: no hay un dominio público confirmado para `Fotos/` ni forma segura de subir un archivo sintético a un hosting compartido de producción
-con la cuenta amplia actual (A-05). No se subió ningún `.htaccess` ni se tocó el hosting.
+La URL anterior de la foto deja de funcionar al moverla. **No se verificó** (registro del 2026-10-22): no había un dominio público confirmado para `Fotos/` ni forma segura de subir un archivo sintético a un hosting compartido de producción
+con la cuenta FTPS, que entonces tenía alcance amplio (A-05, cancelada después). En esa revisión no se subió ningún `.htaccess` ni se tocó el hosting. El estado actual de los permisos de la cuenta y del dominio queda **NOT VERIFIED**.
 
 Configuración que debe aplicar el responsable del hosting (Owner), probada primero con un archivo sintético:
 
