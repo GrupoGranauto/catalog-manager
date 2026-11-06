@@ -61,8 +61,8 @@ Separados del resto; registro de esa fecha, con actualizaciones parciales del 20
 
 | # | Requisito | Estado en la foto | Quién |
 |---|---|---|---|
-| 1 | Migración `scripts/migrate_catalog_delete_state.py` (columna `borrado_estado`, A-28) | **sin aplicar** (dry-run → revisión → aplicar) | Dev con `bdccenter` |
-| 2 | Migración `scripts/migrate_image_cleanup_table.py` (tabla `imagenes_pendientes`, A-28); sin ella borrar un registro con imagen falla de forma segura (500) | **sin aplicar** | Dev con `bdccenter` |
+| 1 | Migración `scripts/migrate_catalog_delete_state.py` (columna `borrado_estado`, A-28) | **sin aplicar** en la foto (dry-run → revisión → aplicar). Verificación read-only del 2026-11-06: `catalogos.borrado_estado` existe en producción (`STRING`); prerrequisito de esquema de A-28 presente | Dev con `bdccenter` |
+| 2 | Migración `scripts/migrate_image_cleanup_table.py` (tabla `imagenes_pendientes`, A-28); sin ella borrar un registro con imagen falla de forma segura (500) | **sin aplicar** en la foto. Verificación read-only del 2026-11-06: `imagenes_pendientes` existe en producción (`TABLE`) | Dev con `bdccenter` |
 | 3 | Migración de `imagenes_pendientes` para el backend de almacenamiento (A-34), solo si se decide usar GCS | **no escrita** | Dev |
 | 4 | A-26: imagen por digest, servicio `catalog-manager-api-prod` con la runtime SA (nunca la Compute), max instances, versiones fijas de secretos (A-27) | no desplegado | Dev + Owner |
 | 5 | A-22: WIF, cuenta de despliegue, CI verde en GitHub; A-23: protecciones de `main` | pendiente | Dev + Owner + admin de GitHub |

@@ -67,7 +67,7 @@ activos y de tipo compatible**: no `IMAGEN`, no `BOOL`, no otro calculado (sin e
 
 ## 4. Metadatos y auditoría
 
-- `catalogos_campos.calculo JSON NULL` (registro del 2026-10-30: solo en DEV; estado en PROD **NOT VERIFIED** en este documento; migración: `scripts/migrate_calculated_fields_schema.py`).
+- `catalogos_campos.calculo JSON NULL` (registro del 2026-10-30: solo en DEV; verificación read-only del 2026-11-06: la columna `calculo` existe en producción con tipo `JSON`; migración: `scripts/migrate_calculated_fields_schema.py`).
   Se lee con `TO_JSON_STRING(calculo)` y se escribe con `PARSE_JSON(@calculo)`.
 - La auditoría de campos calculados guarda **solo** `{calculated, operation, dependencies}`; los rechazos guardan
   `{calculated, reason}`. Nunca la fórmula completa, SQL ni datos.
