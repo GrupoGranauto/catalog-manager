@@ -60,7 +60,7 @@ Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `ma
 | `frontend` | idem | ninguna (valores ficticios y locales) | pruebas, ESLint, `next build`, `tsc` |
 | `images` | idem; necesita los tres anteriores | ninguna | el `docker build` del backend o del frontend |
 
-Los nombres de estos cuatro jobs son los checks que **A-23** podrá marcar como obligatorios.
+Estos cuatro jobs son los checks candidatos de **A-23**; el contexto de cada check es el `name:` del job (ver `docs/github-protecciones.md`). Si actualmente son obligatorios queda **NOT VERIFIED**.
 
 - **Aislamiento (A-21)**: el backend corre como `test`: no lee `.env`, y los clientes reales de BigQuery y FTP fallan
   antes de la red. El frontend se compila con `NEXT_PUBLIC_APP_ENV=development`, backend `http://127.0.0.1:8000` y
@@ -188,5 +188,5 @@ despliegue parcial, aplicar el rollback de arriba.
 | A-21 (PARCIAL) | sin proyecto/Firebase/cuenta DEV no hay despliegue `development` |
 | A-23 | En la revisión inicial (2026-10-21) no se pudo auditar la configuración de GitHub. Si los checks son obligatorios actualmente, la protección de `main` y los revisores quedan **NOT VERIFIED** (requiere acceso a GitHub). `CODEOWNERS` no existe en el historial local del repositorio. |
 | A-26 | despliegue real, publicación por digest y configuración de Cloud Run |
-| Auditoría de dependencias | **no incluida en el CI**: hoy `npm audit --omit=dev` reporta 7 vulnerabilidades (1 crítica en `next`, altas en `firebase`/`@firebase/firestore`/`@grpc/grpc-js`/`sharp`/`source-map-js`) y `pip-audit` no se ejecutó. Meterla como paso obligatorio pondría el CI en rojo desde el primer día y ocultarla con `continue-on-error` está prohibido; actualizar dependencias queda fuera de A-22. Pendiente: tratar esos hallazgos y entonces activar `npm audit` / `pip-audit` como checks obligatorios |
+| Auditoría de dependencias | **no incluida en el CI**. Registro de 2026-10-21: `npm audit --omit=dev` reportó 7 vulnerabilidades (1 crítica en `next`, altas en `firebase` / `@firebase/firestore` / `@grpc/grpc-js` / `sharp` / `source-map-js`) y `pip-audit` no se había ejecutado. El resultado actual queda **NOT VERIFIED**: esa salida no está versionada y depende de los avisos publicados. En esa fecha no se hizo obligatoria porque habría puesto el CI en rojo; ocultarla con `continue-on-error` está prohibido y actualizar dependencias queda fuera de A-22. Pendiente: tratar los hallazgos vigentes y entonces activar `npm audit` / `pip-audit` como checks obligatorios. |
 | Validación inicial del CI (2026-10-21) | El YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker). La ejecución actual en runners de GitHub queda **NOT VERIFIED**. |
