@@ -76,12 +76,12 @@ datos, y al final lo que endurece.
 
 | # | Revisar | Qué comprobar y por qué | Cómo detectar lo inseguro | Riesgo | Corrección |
 |---|---|---|---|---|---|
-| 1.1 | **Firebase Auth: proveedores** [CONSOLA] | Es lo que decide R-02: si hay Email/Password, Anónimo o Teléfono habilitados, cualquiera puede obtener un token Firebase válido con un correo arbitrario | Consola Firebase → Authentication → Sign-in method. API: `GET https://identitytoolkit.googleapis.com/admin/v2/projects/base-maestra-gn/config` (campos `signIn.email.enabled`, `signIn.anonymous.enabled`, `authorizedDomains`) | CRÍTICO | Dejar **solo Google**; deshabilitar el resto; limitar dominios autorizados al dominio real de la app |
-| 1.2 | **IAM del proyecto** [CONSOLA] | Quién es Owner/Editor y qué cuentas de servicio tienen Editor (en la lectura del IAM del 2026-10-17: Owner = `aarellano@`; Editor = `drivera@` y las cuentas `573195873234@cloudservices` y `base-maestra-gn@appspot`) | `gcloud projects get-iam-policy base-maestra-gn --flatten="bindings[].members" --format="table(bindings.role,bindings.members)"`; buscar `roles/owner`, `roles/editor`, `allUsers`, `allAuthenticatedUsers` | ALTO | Quitar Editor a las cuentas por defecto (`cloudservices`, `appspot`) si ningún servicio depende de ellas (comprobar antes); Owner solo para administración; ningún servicio nuevo con la SA Compute por defecto |
-| 1.3 | **Cuentas de servicio y claves** [CONSOLA] | Claves JSON de usuario = credencial que no caduca | `gcloud iam service-accounts keys list --iam-account=<sa> --managed-by=user` para cada SA (hay ≥17 SAs en el proyecto) | ALTO | Eliminar claves; activar política `iam.disableServiceAccountKeyCreation`; usar identidad del servicio |
-| 1.4 | **Cloud Run** [CONSOLA] | Servicios públicos, ingress, SA de ejecución, variables en claro | `gcloud run services describe <svc> --region us-central1 --format=yaml` (ver `ingress`, `serviceAccountName`, `env`); `gcloud run services get-iam-policy <svc>` (buscar `allUsers`) | MEDIO | Ver Fase 9 |
-| 1.5 | **Secretos** [CONSOLA] | Quién puede leer `ftp-*`; existe `credenciales-json` en el mismo proyecto | `gcloud secrets get-iam-policy ftp-user`; `gcloud projects get-iam-policy …` filtrando `secretmanager.*` | ALTO | Ver Fase 8 |
-| 1.6 | **BigQuery** [CONSOLA] | Accesos por dataset (¿`allAuthenticatedUsers`, `projectReaders` amplios?), cuentas con `bigquery.admin` | `bq show --format=prettyjson base-maestra-gn:catalog_manager` (campo `access`); `gcloud projects get-iam-policy … --filter="bindings.role:bigquery"` | ALTO | Ver Fase 4 |
+| 1.1 | **Firebase Auth: proveedores** [CONSOLA] | Es lo que decide R-02: si hay Email/Password, Anónimo o Teléfono habilitados, cualquiera puede obtener un token Firebase válido con un correo arbitrario | Consola Firebase → Authentication → Sign-in method. API, con máscara del lado del servidor y sin descargar `config` completo: `GET https://identitytoolkit.googleapis.com/admin/v2/projects/base-maestra-gn/config?fields=signIn.email.enabled,signIn.anonymous.enabled,signIn.phoneNumber.enabled,authorizedDomains` (un campo `enabled` ausente = no habilitado; un HTTP distinto de 2xx = NOT VERIFIED, nunca «vacío») | CRÍTICO | Dejar **solo Google**; deshabilitar el resto; limitar dominios autorizados al dominio real de la app |
+| 1.2 | **IAM del proyecto** [CONSOLA] | Quién es Owner/Editor y qué cuentas de servicio tienen Editor (en la lectura del IAM del 2026-10-17: Owner = `aarellano@`; Editor = `drivera@` y las cuentas `573195873234@cloudservices` y `base-maestra-gn@appspot`) | `gcloud projects get-iam-policy base-maestra-gn --account=bdccenter@grupogranauto.mx --flatten="bindings[].members" --format="table(bindings.role,bindings.members)"`; buscar `roles/owner`, `roles/editor`, `allUsers`, `allAuthenticatedUsers` | ALTO | Quitar Editor a las cuentas por defecto (`cloudservices`, `appspot`) si ningún servicio depende de ellas (comprobar antes); Owner solo para administración; ningún servicio nuevo con la SA Compute por defecto |
+| 1.3 | **Cuentas de servicio y claves** [CONSOLA] | Claves JSON de usuario = credencial que no caduca | `gcloud iam service-accounts keys list --iam-account=<sa> --managed-by=user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` para cada SA (hay ≥17 SAs en el proyecto) | ALTO | Eliminar claves; activar política `iam.disableServiceAccountKeyCreation`; usar identidad del servicio |
+| 1.4 | **Cloud Run** [CONSOLA] | Servicios públicos, ingress, SA de ejecución, variables en claro | **LEGADO — NO EJECUTAR COMO PROCEDIMIENTO DE PRODUCCIÓN ACTUAL** (ver Anexo B). Referencia, sin imprimir el recurso completo ni valores de variables: `gcloud run services describe <svc> --region us-central1 --project=base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(metadata.annotations.'run.googleapis.com/ingress',spec.template.spec.serviceAccountName)"`; para variables, usar las consultas de solo nombres del Anexo B; `gcloud run services get-iam-policy <svc> --region us-central1 --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` (buscar `allUsers`) | MEDIO | Ver Fase 9 |
+| 1.5 | **Secretos** [CONSOLA] | Quién puede leer `ftp-*`; existe `credenciales-json` en el mismo proyecto | `gcloud secrets get-iam-policy ftp-user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` (solo política, sin leer versiones); `gcloud projects get-iam-policy base-maestra-gn --account=bdccenter@grupogranauto.mx …` filtrando `secretmanager.*` | ALTO | Ver Fase 8 |
+| 1.6 | **BigQuery** [CONSOLA] | Accesos por dataset (¿`allAuthenticatedUsers`, `projectReaders` amplios?), cuentas con `bigquery.admin` | Respuesta parcial de `datasets.get`, con token de `bdccenter@grupogranauto.mx` (comando en el Anexo B): `GET https://bigquery.googleapis.com/bigquery/v2/projects/base-maestra-gn/datasets/catalog_manager?fields=access(role,specialGroup,iamMember,domain)`. Detecta ciertos accesos amplios; **NO sirve para auditar todos los accesos individuales** ni reemplaza una auditoría completa de permisos: la máscara excluye tipos de principal individuales, y una entrada solo con `role` puede corresponder a un principal fuera de la máscara, no a una ausencia de acceso. No usar `bq show` (metadata completa y cuenta activa implícita); `gcloud projects get-iam-policy base-maestra-gn --account=bdccenter@grupogranauto.mx … --filter="bindings.role:bigquery"` | ALTO | Ver Fase 4 |
 | 1.7 | **Endpoints** [CÓDIGO] | Cada ruta tiene dependencia de auth y chequeo de organización/rol | Inventario de la Fase 5 (hecho) | — | Ver Fase 5 |
 | 1.8 | **CORS** [CÓDIGO] | Orígenes explícitos, sin `*` con credenciales | `grep allow_origins backend/app/main.py` (hecho: lista desde `CORS_ORIGINS`) | OK | Verificar el valor en producción |
 | 1.9 | **FTP** [CÓDIGO+EXTERNO] | Cifrado (hecho), cuenta compartida con acceso a todo el hosting, fotos en `public_html` (públicas por URL) | Ver R-03/R-18 y Fase 7 | ALTO | Usuario FTP enjaulado a `/public_html/Fotos/` |
@@ -90,7 +90,7 @@ datos, y al final lo que endurece.
 | 1.12 | **Docker/CI** [CÓDIGO] | Imágenes sin root (hecho), sin secretos en args (solo `NEXT_PUBLIC_*`), base sin fijar por digest | `Dockerfile` | BAJO/MEDIO | Fase 14 |
 | 1.13 | **Variables de entorno** [CÓDIGO] | Ningún secreto en `NEXT_PUBLIC_*` (hecho: solo config pública de Firebase y URL) | `grep NEXT_PUBLIC_ frontend/src` | OK | Restringir la API key en Google Cloud |
 | 1.14 | **Frontend** [CÓDIGO] | Sin `dangerouslySetInnerHTML`/`eval` (hecho); falta CSP/headers | `grep` (sin resultados) | MEDIO | Fase 10 |
-| 1.15 | **Políticas de organización** [CONSOLA] | `iam.allowedPolicyMemberDomains` puede impedir `allUsers` en Cloud Run | `gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains --project base-maestra-gn --effective` | INFO | Condiciona el despliegue público |
+| 1.15 | **Políticas de organización** [CONSOLA] | `iam.allowedPolicyMemberDomains` puede impedir `allUsers` en Cloud Run | `gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains --project base-maestra-gn --effective --account=bdccenter@grupogranauto.mx` | INFO | Condiciona el despliegue público |
 | 1.16 | **MFA y cuentas** [CONSOLA] | 2SV obligatoria para todos; cuentas compartidas (`bdccenter@`) | Admin de Workspace → Seguridad → Verificación en 2 pasos | ALTO | R-17 |
 
 ---
@@ -421,12 +421,16 @@ el servidor (desactivar FTP plano en el hosting) y vigilar la renovación del ce
 | Rotación | Contraseña FTP: cada 90 días y **antes del primer despliegue** (ha estado en `.env` locales y se leyó para crear el secreto); procedimiento: crear versión nueva en el hosting → `gcloud secrets versions add` → desplegar → deshabilitar la versión anterior → verificar subida de foto |
 | Auditoría | Activar Data Access audit logs de Secret Manager y alerta ante acceso por identidades distintas a la SA |
 
-- **Comprobar**: `gcloud secrets get-iam-policy ftp-user` solo lista la SA; desde otra identidad el acceso falla;
-  `gcloud run services describe` muestra `secretKeyRef` y **ningún** valor en claro.
+- **Comprobar**: `gcloud secrets get-iam-policy ftp-user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` solo lista la SA; desde otra identidad el acceso falla;
+  (LEGADO, Cloud Run) las consultas de solo nombres del Anexo B muestran un `secretKeyRef` para cada secreto y **ninguna** variable
+  sensible sin referencia, sin imprimir el recurso completo ni valores.
 
 ---
 
 ## Fase 9 — Cloud Run
+
+> **LEGADO — NO EJECUTAR COMO PROCEDIMIENTO DE PRODUCCIÓN ACTUAL.** Esta fase corresponde a una arquitectura anterior. Se conserva
+> como referencia; ver las condiciones de reutilización en el Anexo B.
 
 ### ¿Cuándo es aceptable que Cloud Run sea público (`allUsers`)?
 Cuando (1) la aplicación autentica **cada** petición (Firebase), (2) el servicio no expone secretos ni rutas de
@@ -446,7 +450,7 @@ Cloud Armor) son mejoras de capa de red, no sustitutos de la validación en back
 | Escalado | `--max-instances 3` (acota costo/abuso); `--concurrency` 40–80; `--timeout` 60 s; `--memory 512Mi` |
 | Abuso | Fase 11/15: límites por usuario, alertas; opcional Cloud Armor con balanceador |
 | Revisiones | Despliegues solo desde CI (Fase 14); sin `gcloud run deploy` manual de cuentas personales |
-| Comprobación | `gcloud run services get-iam-policy` (solo `allUsers: run.invoker`), `describe` (SA, ingress, env) |
+| Comprobación | `gcloud run services get-iam-policy` (solo `allUsers: run.invoker`), `describe` con los campos mínimos del Anexo B (SA, ingress, nombres de variables y referencias a secretos; nunca valores) |
 
 ---
 
@@ -648,7 +652,7 @@ Canales: correo del equipo + chat; propietario de cada alerta definido en la tab
   4. Alertas de IAM y de uso anómalo de la SA (Fase 15); revisar *Cloud Audit Logs* de `catalog-manager-api`.
   5. Binary Authorization / firma de imágenes (opcional, madurez).
   6. Revisión de dependencias (Fase 14) para reducir RCE.
-- **Comprobar**: `gcloud iam service-accounts keys list` sin claves de usuario; la SA no puede
+- **Comprobar**: `gcloud iam service-accounts keys list --iam-account=<sa> --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` sin claves de usuario; la SA no puede
   `bigquery.datasets.update` ni crear otras SAs; prueba de "contención": con la SA, intentar leer otro dataset
   no autorizado → 403.
 
@@ -797,9 +801,9 @@ credenciales, restauración) y ejercicios semestrales.
 | 15 | Error interno forzado | Mensaje genérico + `request_id` (sin SQL/host) |
 | 16 | `GET /docs` en producción | 404 |
 | 17 | CORS desde un origen no permitido | Sin `Access-Control-Allow-Origin` |
-| 18 | `gcloud run services get-iam-policy` | Solo `allUsers: roles/run.invoker` |
-| 19 | `gcloud secrets get-iam-policy ftp-user` | Solo la SA del backend |
-| 20 | `gcloud iam service-accounts keys list --managed-by=user` | Vacío |
+| 18 | (LEGADO) `gcloud run services get-iam-policy` | Solo `allUsers: roles/run.invoker` |
+| 19 | `gcloud secrets get-iam-policy ftp-user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` | Solo la SA del backend |
+| 20 | `gcloud iam service-accounts keys list --iam-account=<sa> --managed-by=user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` | Vacío |
 | 21 | Cabeceras (`curl -I`) | HSTS, nosniff, CSP, frame-ancestors/XFO |
 | 22 | Denegación forzada (403) | Evento `authz_denied` en logs y auditoría |
 | 23 | Alerta de cambio de IAM | Llega notificación al modificar un binding de prueba |
@@ -808,21 +812,42 @@ credenciales, restauración) y ejercicios semestrales.
 ## Anexo B — Comandos de auditoría de solo lectura (para quien administre GCP)
 ```powershell
 # IAM del proyecto y cuentas con roles amplios
-gcloud projects get-iam-policy base-maestra-gn --format="table(bindings.role,bindings.members)"
+gcloud projects get-iam-policy base-maestra-gn --account=bdccenter@grupogranauto.mx --format="table(bindings.role,bindings.members)"
 # Claves JSON de usuario en todas las cuentas de servicio
-foreach ($sa in (gcloud iam service-accounts list --project base-maestra-gn --format="value(email)")) { "$sa"; gcloud iam service-accounts keys list --iam-account $sa --managed-by=user --format="value(name)" }
-# Servicios Cloud Run públicos y su configuración
-gcloud run services list --project base-maestra-gn --format="table(metadata.name,region)"
-gcloud run services get-iam-policy <servicio> --region us-central1 --project base-maestra-gn
-gcloud run services describe <servicio> --region us-central1 --project base-maestra-gn --format=yaml
-# Accesos a datasets
-bq show --format=prettyjson base-maestra-gn:catalog_manager
-# Secretos
-gcloud secrets get-iam-policy ftp-user --project base-maestra-gn
+foreach ($sa in (gcloud iam service-accounts list --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(email)")) { "$sa"; gcloud iam service-accounts keys list --iam-account $sa --managed-by=user --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(name)" }
+# LEGADO — NO EJECUTAR COMO PROCEDIMIENTO DE PRODUCCIÓN ACTUAL. Servicios Cloud Run públicos y su configuración, de una arquitectura anterior.
+# `catalog-manager-api` no aparece como servicio Cloud Run en `base-maestra-gn` (consulta del 2026-11-06), así que su estado actual queda NOT VERIFIED.
+# Antes de reutilizar estos comandos, verificar la plataforma actual. No probarlos contra otros servicios para validar la sintaxis.
+# Cualquier infraestructura potencialmente compartida: SHARED IMPACT = UNKNOWN; ver un recurso no autoriza a modificarlo.
+# FORMAT FIELD NAMES: verified against local SDK schema. LIVE SERVICE VALIDATION: NOT VERIFIED.
+gcloud run services list --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="table(metadata.name,region)"
+gcloud run services get-iam-policy <servicio> --region us-central1 --project base-maestra-gn --account=bdccenter@grupogranauto.mx
+# Salida mínima: no usar --format=yaml/json ni imprimir `env[].value`. `--format` solo limita lo que se muestra, no lo que descarga gcloud.
+gcloud run services describe <servicio> --region us-central1 --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(metadata.annotations.'run.googleapis.com/ingress',spec.template.spec.serviceAccountName)"
+# Solo nombres de variables y de referencias a secretos, sin valores (containers[0] = primer contenedor). Nunca leer el secreto referenciado.
+gcloud run services describe <servicio> --region us-central1 --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(spec.template.spec.containers[0].env[].name)"
+gcloud run services describe <servicio> --region us-central1 --project base-maestra-gn --account=bdccenter@grupogranauto.mx --format="value(spec.template.spec.containers[0].env[].valueFrom.secretKeyRef.name)"
+# Accesos amplios a un dataset: respuesta parcial del servidor con `datasets.get` e identidad fijada en el token.
+# No usar `bq show`: devuelve toda la metadata y usa la cuenta activa de gcloud (no tiene --account).
+# Detecta ciertos accesos amplios; NO sirve para auditar todos los accesos individuales ni reemplaza una auditoría completa de permisos.
+# La máscara excluye tipos de principal individuales: una entrada solo con `role` puede corresponder a un principal fuera de la máscara, no a una ausencia de acceso. Los correos con acceso son metadata potencialmente
+# sensible e innecesaria para esta comprobación. Un HTTP distinto de 2xx es NOT VERIFIED o ERROR.
+$bqHeaders = @{ Authorization = "Bearer $(gcloud auth print-access-token --account=bdccenter@grupogranauto.mx)" }
+Invoke-RestMethod "https://bigquery.googleapis.com/bigquery/v2/projects/base-maestra-gn/datasets/catalog_manager?fields=access(role,specialGroup,iamMember,domain)" -Headers $bqHeaders | ConvertTo-Json -Depth 4
+# Secretos: solo la política de acceso; no usar `gcloud secrets versions access`.
+gcloud secrets get-iam-policy ftp-user --project base-maestra-gn --account=bdccenter@grupogranauto.mx
 # Política de organización relevante
-gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains --project base-maestra-gn --effective
-# Proveedores de Firebase Auth
-curl -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "x-goog-user-project: base-maestra-gn" https://identitytoolkit.googleapis.com/admin/v2/projects/base-maestra-gn/config
+gcloud resource-manager org-policies describe iam.allowedPolicyMemberDomains --project base-maestra-gn --effective --account=bdccenter@grupogranauto.mx
+# Proveedores de Firebase Auth: solo campos no sensibles, con máscara del lado del servidor (`fields`).
+# No descargar `config` ni los proveedores completos para filtrarlos localmente: pueden incluir `hashConfig` o `clientSecret`.
+# Un HTTP distinto de 2xx es NOT VERIFIED o ERROR, nunca «0», «vacío» ni «no existe». Más detalle en `docs/firebase-auth.md`.
+$t = gcloud auth print-access-token --account=bdccenter@grupogranauto.mx
+$h = @{ Authorization = "Bearer $t"; "x-goog-user-project" = "base-maestra-gn" }
+$base = "https://identitytoolkit.googleapis.com/admin/v2/projects/base-maestra-gn"
+Invoke-RestMethod "$base/config?fields=signIn.email.enabled,signIn.anonymous.enabled,signIn.phoneNumber.enabled,authorizedDomains,multiTenant,mfa.state" -Headers $h | ConvertTo-Json -Depth 4
+Invoke-RestMethod "$base/defaultSupportedIdpConfigs?fields=defaultSupportedIdpConfigs(name,enabled)" -Headers $h | ConvertTo-Json -Depth 4
+Invoke-RestMethod "$base/oauthIdpConfigs?fields=oauthIdpConfigs(name,enabled)" -Headers $h | ConvertTo-Json -Depth 4   # OIDC
+Invoke-RestMethod "$base/inboundSamlConfigs?fields=inboundSamlConfigs(name,enabled)" -Headers $h | ConvertTo-Json -Depth 4   # SAML
 ```
 
 ## Anexo C — Cambios arquitectónicos recomendados (resumen)
