@@ -652,7 +652,7 @@ Canales: correo del equipo + chat; propietario de cada alerta definido en la tab
   4. Alertas de IAM y de uso anómalo de la SA (Fase 15); revisar *Cloud Audit Logs* de `catalog-manager-api`.
   5. Binary Authorization / firma de imágenes (opcional, madurez).
   6. Revisión de dependencias (Fase 14) para reducir RCE.
-- **Comprobar**: `gcloud iam service-accounts keys list --iam-account=<sa> --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` sin claves de usuario; la SA no puede
+- **Comprobar**: `gcloud iam service-accounts keys list --iam-account=<sa> --managed-by=user --project=base-maestra-gn --account=bdccenter@grupogranauto.mx` sin claves de usuario; la SA no puede
   `bigquery.datasets.update` ni crear otras SAs; prueba de "contención": con la SA, intentar leer otro dataset
   no autorizado → 403.
 
