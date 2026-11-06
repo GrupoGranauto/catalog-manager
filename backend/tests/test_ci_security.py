@@ -1,6 +1,6 @@
 """A-22: seguridad del CI/CD. Valida los workflows de .github/workflows y el escaner de secretos, sin red ni GitHub.
 
-Los workflows NO se han ejecutado en GitHub (no hubo push): aqui solo se comprueba su contenido.
+Aqui solo se comprueba el contenido de los workflows y de la documentacion: su ejecucion en GitHub y la configuracion remota (proteccion de rama, checks obligatorios, revisores) estan NOT VERIFIED y no se prueban.
 """
 
 import importlib.util
@@ -390,11 +390,49 @@ class Docs(unittest.TestCase):
         text = (ROOT / "docs" / "github-protecciones.md").read_text(encoding="utf-8")
         jobs = yaml.safe_load(read("ci.yml"))["jobs"]
 
-        for job_id, job in jobs.items():
-            self.assertIn(f"| `{job_id}` | `{job['name']}` |", text, job_id)
+        # Un job definido en ci.yml no es un check exigido en GitHub: cada fila existe una sola vez y sigue en NOT VERIFIED.
+        rows = [line.strip() for line in text.splitlines()]
 
-        for needle in ("PENDIENTE POST-PUSH", "no auditado", "Cambios remotos realizados: ninguno", "secuencia", "CODEOWNERS"):
-            self.assertIn(needle.lower(), text.lower(), needle)
+        for job_id, job in jobs.items():
+            prefix = f"| `{job_id}` | `{job['name']}` |"
+            matching = [row for row in rows if row.startswith(prefix)]
+
+            self.assertEqual(len(matching), 1, job_id)
+            self.assertIn("not verified", matching[0].lower(), job_id)
+
+        lowered = " ".join(text.split()).lower()
+
+        # Se conserva lo que ya protegia: nada auditado, nada aplicado en GitHub, secuencia segura y plan de CODEOWNERS.
+        for needle in (
+            "no auditado",
+            "cambios remotos realizados: ninguno",
+            "secuencia",
+            "codeowners",
+        ):
+            self.assertIn(needle, lowered, needle)
+
+        # El documento debe declarar explicitamente que el estado remoto sigue sin verificar.
+        self.assertIn(
+            "estado remoto actual: **not verified**",
+            lowered,
+            "estado remoto actual",
+        )
+        self.assertIn(
+            "ruleset / branch protection, checks obligatorios o revisores obligatorios",
+            lowered,
+            "estado remoto de protecciones",
+        )
+
+        # Afirmaciones que solo serian ciertas tras una auditoria real en GitHub.
+        for claim in (
+            "protección de `main` activa",
+            "branch protection activa",
+            "checks obligatorios activos",
+            "ruleset aplicado",
+            "ruleset activo",
+            "ya está protegida",
+        ):
+            self.assertNotIn(claim, lowered, claim)
 
     def test_codeowners_si_existe_no_tiene_usuarios_inventados(self):
         for candidate in (ROOT / ".github" / "CODEOWNERS", ROOT / "CODEOWNERS", ROOT / "docs" / "CODEOWNERS"):

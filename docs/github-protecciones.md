@@ -4,6 +4,8 @@ Repositorio: `GrupoGranauto/catalog-manager` · rama principal: `main` · remoto
 Estado: **PARCIAL — al 2026-10-22, ninguna protección se pudo aplicar ni auditar en GitHub; el estado actual queda NOT VERIFIED**. Este documento fija la política
 objetivo, la secuencia para aplicarla sin quedarse fuera del repositorio y lo que depende de otras acciones.
 
+> Estado remoto actual: **NOT VERIFIED**. Los workflows y jobs están definidos localmente, pero no se ha verificado en GitHub su ejecución remota ni que `main` tenga ruleset / branch protection, checks obligatorios o revisores obligatorios.
+
 ## Por qué no se aplicó nada
 
 | Comprobación (2026-10-22) | Resultado |
@@ -15,7 +17,7 @@ objetivo, la secuencia para aplicarla sin quedarse fuera del repositorio y lo qu
 | Remoto de solo lectura | `git ls-remote`: `main` = `3f828f8`, **ancestro** del `HEAD` local; el local lleva 23 commits sin publicar |
 
 Sin una sesión autenticada con permiso de administrador no hay forma legítima de leer ni cambiar Rulesets, Actions,
-Environments ni características de seguridad. **Cambios remotos realizados: ninguno.** Para continuar, quien
+Environments ni características de seguridad. **Cambios remotos realizados: ninguno** (por esta auditoría del 2026-10-22; la referencia local `origin/main` avanzó después y su estado remoto actual queda **NOT VERIFIED**). Para continuar, quien
 administre el repositorio debe iniciar sesión (`gh auth login` con su cuenta, o abrir el navegador del asistente ya
 autenticado) y confirmar que tiene permiso `admin` sobre `GrupoGranauto/catalog-manager`.
 
@@ -63,12 +65,12 @@ Al 2026-11-06, la referencia local `origin/main` incluye `ci.yml`; su ejecución
 protección de `main` quedan **NOT VERIFIED**. El contexto de un check es el `name:` del job, **no** su identificador.
 Al auditar, comprobar los nombres exactos en GitHub; los esperados según `ci.yml` son:
 
-| Job (id) | Nombre del check esperado | Estado registrado el 2026-10-22 |
+| Job (id) | Nombre del check esperado | Estado remoto actual |
 |---|---|---|
-| `repo-checks` | `Secretos y workflows` | PENDIENTE POST-PUSH |
-| `backend` | `Backend (unittest)` | PENDIENTE POST-PUSH |
-| `frontend` | `Frontend (tests, lint, tipos, build)` | PENDIENTE POST-PUSH |
-| `images` | `Imágenes (build sin push)` | PENDIENTE POST-PUSH |
+| `repo-checks` | `Secretos y workflows` | **NOT VERIFIED** (registro del 2026-10-22: pendiente post-push) |
+| `backend` | `Backend (unittest)` | **NOT VERIFIED** (registro del 2026-10-22: pendiente post-push) |
+| `frontend` | `Frontend (tests, lint, tipos, build)` | **NOT VERIFIED** (registro del 2026-10-22: pendiente post-push) |
+| `images` | `Imágenes (build sin push)` | **NOT VERIFIED** (registro del 2026-10-22: pendiente post-push) |
 
 Si se renombra un job hay que actualizar la regla (un check requerido que ya no existe bloquea todos los merges).
 
