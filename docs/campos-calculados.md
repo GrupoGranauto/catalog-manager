@@ -1,7 +1,12 @@
 # Campos calculados en catálogos
 
-Estado: **solo LOCAL + BigQuery DEV. Sin commit, sin push, sin cambios en Railway/Coolify ni en PROD.**
-Última validación: 2026-10-30 (Fase 5, QA integral).
+Registro del 2026-10-30: solo LOCAL + BigQuery DEV, sin commit ni push, sin cambios en Railway/Coolify ni en PROD.
+
+Posteriormente, este documento y el código aparecen en la referencia local `origin/main`, y las banderas
+`CALCULATED_FIELDS_ENABLED` y `NEXT_PUBLIC_CALCULATED_FIELDS_ENABLED` se observaron activas en producción durante la
+revisión de seguridad. La fecha de activación no está registrada aquí.
+
+Última validación documentada: 2026-10-30 (Fase 5, QA integral).
 
 ## 1. Qué es
 
@@ -62,7 +67,7 @@ activos y de tipo compatible**: no `IMAGEN`, no `BOOL`, no otro calculado (sin e
 
 ## 4. Metadatos y auditoría
 
-- `catalogos_campos.calculo JSON NULL` (hoy solo en DEV; migración: `scripts/migrate_calculated_fields_schema.py`).
+- `catalogos_campos.calculo JSON NULL` (registro del 2026-10-30: solo en DEV; estado en PROD **NOT VERIFIED** en este documento; migración: `scripts/migrate_calculated_fields_schema.py`).
   Se lee con `TO_JSON_STRING(calculo)` y se escribe con `PARSE_JSON(@calculo)`.
 - La auditoría de campos calculados guarda **solo** `{calculated, operation, dependencies}`; los rechazos guardan
   `{calculated, reason}`. Nunca la fórmula completa, SQL ni datos.
@@ -111,7 +116,7 @@ idempotencia; concurrencia; caché; auditoría; costo). Latencia vista/normal 1.
 todas las consultas con `maximum_bytes_billed` y etiquetas.
 QA visual: 375/768/1024/1440 px sin desbordes; teclado, foco y etiquetas; indicador `fx` + texto «Calculado».
 
-## 10. Promoción futura (NO ejecutar sin autorización explícita)
+## 10. Promoción (procedimiento registrado el 2026-10-30; no ejecutar sin autorización explícita)
 
 1. Revisar el diff acumulado.
 2. Escaneo de secretos del árbol de trabajo.

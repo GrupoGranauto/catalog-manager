@@ -78,18 +78,18 @@ No se ejecutó ninguna consulta costosa para medir esto. Los jobs anteriores a A
 | Consultas de BigQuery | **ATRIBUIBLE** (jobs con `application`/`app`; presupuesto por consulta de A-09) | solo desde A-25 con `application`/`environment`; antes, por `app` |
 | Almacenamiento de BigQuery (tablas de catálogo) | **PARCIALMENTE ATRIBUIBLE** | por dataset/tabla etiquetada (A-06); datasets compartidos con otros sistemas |
 | Snapshots de A-20 (`catalog_manager_backups`) | **ATRIBUIBLE** | dataset propio |
-| Cloud Run (futuro, A-26) | **ATRIBUIBLE** cuando exista | el servicio será propio |
-| Logging / Monitoring (futuro, A-24) | **PARCIALMENTE ATRIBUIBLE** | por filtros de `service_name`; el volumen total es compartido |
+| Cloud Run (escenario LEGADO, A-26) | **ATRIBUIBLE** si hubiera existido; el plan nunca se ejecutó | registro del 2026-10-22: el servicio habría sido propio |
+| Logging / Monitoring (previsto al 2026-10-22, A-24) | **PARCIALMENTE ATRIBUIBLE** | por filtros de `service_name`; el volumen total es compartido |
 | Firebase Auth | **NO ATRIBUIBLE** | proyecto y cuota compartidos con PROD y otros sistemas |
 | FTPS / hosting de imágenes | **fuera de GCP Billing** | costo del proveedor de hosting |
 | DEV vs PROD | **parcial** | A-21 sigue PARCIAL: comparten proyecto, así que sus costos no se separan por proyecto; solo por la etiqueta `environment` en los jobs |
 
-No hay una cifra total de Catalog Manager porque hoy no puede atribuirse con certeza.
+No hay una cifra total de Catalog Manager porque al 2026-10-22 no podía atribuirse con certeza; el estado actual queda **NOT VERIFIED**.
 
 ## Script: `scripts/configure_budget_alerts.py`
 
 Dry-run por defecto, solo `bdccenter`, **proyecto fijo** `base-maestra-gn` (no hay `--project`), solo crea, sin secretos,
-sin acciones destructivas. Dry-run real de hoy (sin escribir nada):
+sin acciones destructivas. Dry-run real del 2026-10-22 (sin escribir nada):
 
 ```text
 Project: base-maestra-gn
@@ -120,8 +120,8 @@ python scripts/configure_budget_alerts.py --monthly-amount <N> --notification-ch
 2. Validar `bdccenter` (`gcloud auth login` si hace falta; token válido).
 3. Verificar la cuenta de facturación (el dry-run la compara con la esperada).
 4. Verificar la moneda (el dry-run la muestra).
-5. Acordar el monto mensual *(pendiente, no definido hoy)*.
-6. Acordar el destinatario/canal de notificación *(pendiente, no definido hoy)*.
+5. Acordar el monto mensual *(pendiente; no definido al 2026-10-22, estado actual **NOT VERIFIED**)*.
+6. Acordar el destinatario/canal de notificación *(pendiente; no definido al 2026-10-22, estado actual **NOT VERIFIED**)*.
 7. Ejecutar el dry-run.
 8. Revisar el plan (`Apply allowed: SI`).
 9. Ejecutar `--apply`.
@@ -152,7 +152,7 @@ python scripts/configure_budget_alerts.py --monthly-amount <N> --notification-ch
 | A-12 (Owner/IAM) | sin rol de Billing no se puede aplicar ni verificar nada; A-25 permanece PARCIAL |
 | A-21 (PARCIAL) | sin proyecto DEV dedicado, el costo DEV/PROD no se separa por proyecto |
 | A-24 (PARCIAL) | las alertas operativas son otra acción; no se intentó completarlas aquí |
-| A-26 | Cloud Run futuro: sus costos serán atribuibles por servicio |
+| A-26 | LEGADO: el plan de Cloud Run nunca se ejecutó; los costos de la plataforma actual quedan **NOT VERIFIED** en este documento |
 | Hallazgo `npm audit` | registro del 2026-10-21: 1 crítica y 6 altas, no tratadas aquí; resultado actual **NOT VERIFIED** |
 
 Para marcar **CORREGIDO** faltará: permiso de Billing, API disponible, presupuesto real creado, monto aprobado, moneda

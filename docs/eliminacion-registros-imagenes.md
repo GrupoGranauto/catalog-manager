@@ -87,7 +87,7 @@ falla sin sobrescribir. Cuando el FTPS falla, la respuesta del DELETE no induce 
 
 ## Dependencias y pendientes
 
-- **Migración sin aplicar**: `scripts/migrate_image_cleanup_table.py` crea `imagenes_pendientes` (dry-run por defecto, `bdccenter`,
+- **Migración (registro del 2026-10-22: sin aplicar; estado actual en producción NOT VERIFIED)**: `scripts/migrate_image_cleanup_table.py` crea `imagenes_pendientes` (dry-run por defecto, `bdccenter`,
   `--environment production`). Es **independiente** de `scripts/migrate_catalog_delete_state.py` (`borrado_estado`, catálogos). Requisito
   pre-deploy: dry-run → revisión → aplicar ambas migraciones → recién después desplegar la versión que las usa. Sin la tabla, borrar un
   registro con imagen falla de forma segura (500) antes de borrar nada.

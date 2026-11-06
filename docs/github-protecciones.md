@@ -25,7 +25,7 @@ autenticado) y confirmar que tiene permiso `admin` sobre `GrupoGranauto/catalog-
 |---|---|---|
 | Ruleset / branch protection de `main` | **no auditado** (sin acceso) | push directo, force push y borrado posibles hasta verificarlo |
 | Permisos de Actions, forks, actions permitidas | **no auditado** | un workflow podría recibir escritura por defecto |
-| GitHub Environments | **no auditado**; el job `deploy` referencia `development` y `production` | un nombre referenciado se crea sin protección en el primer uso (hoy el `guard` falla antes) |
+| GitHub Environments | **no auditado**; el job `deploy` referencia `development` y `production` | un nombre referenciado se crea sin protección en el primer uso (al 2026-10-22, el `guard` fallaba antes) |
 | Secret scanning, push protection, Dependabot, code scanning | **no auditado** | disponibilidad depende del plan |
 | `CODEOWNERS` | **no existe** (`.github/`, raíz ni `docs/`) | cambios a workflows y a archivos sensibles sin dueño |
 | `SECURITY.md` | no existe (no obligatorio en A-23) | — |
@@ -44,7 +44,7 @@ Objetivo `refs/heads/main` (sin comodines que alcancen ramas de trabajo).
 | Pull Request obligatorio | sí | **ahora** (ver secuencia) |
 | Descartar aprobaciones al haber commits nuevos | sí | **ahora** |
 | Resolver conversaciones antes de mergear | sí | **ahora** |
-| Aprobaciones requeridas | 0 hoy → **1** cuando exista un revisor independiente real | **pendiente: revisor** |
+| Aprobaciones requeridas | 0 en la fase 1 → **1** cuando exista un revisor independiente real | **pendiente: revisor** |
 | Aprobación del último push (`require_last_push_approval`) | sí cuando haya ≥ 2 personas con capacidad de revisar | pendiente: revisor |
 | Checks de estado obligatorios | los cuatro jobs de `ci.yml` (contextos en la tabla de abajo) | estado actual **NOT VERIFIED**; pendiente de auditar y, si falta, aplicar |
 | Rama actualizada antes de mergear (`strict`) | sí, junto con los checks | estado actual **NOT VERIFIED**; se aplica junto con los checks |
@@ -94,9 +94,9 @@ Residual (A-22): las actions se fijan por **tag** (`@v4`, `@v5`), no por SHA; no
 
 ### Environments
 
-| Ambiente | Objetivo | Hoy |
+| Ambiente | Objetivo | Registro del 2026-10-22 |
 |---|---|---|
-| `production` | ramas de despliegue = solo `main`; revisor requerido cuando exista uno independiente | no auditado; el despliegue real está bloqueado (A-22/A-26) |
+| `production` | ramas de despliegue = solo `main`; revisor requerido cuando exista uno independiente | no auditado; el workflow de despliegue (LEGADO) está bloqueado |
 | `development` | puede existir como estructura, **sin** recursos de PROD y con despliegue bloqueado hasta tener proyecto DEV (A-21) | no auditado |
 
 No se crean ni se guardan secretos ni variables de despliegue (WIF, cuenta de servicio, proyecto, FTP, Firebase). Jamás se

@@ -34,6 +34,8 @@ Salvedades de las corregidas: A-13 y A-14 necesitan la **URL de producción** (r
 
 ## 2. Acciones PARCIALES (16)
 
+Nota: en esta sección y en la sección 4, A-26 (Cloud Run) aparece como dependencia **histórica** de la foto. A-26 está LEGADO y no es un prerrequisito operativo actual; los controles equivalentes en la plataforma actual quedan **NOT VERIFIED**.
+
 | Acción | Bloqueo | Dependencia | Quién debe actuar | Evidencia que falta |
 |---|---|---|---|---|
 | **A-05** FTPS | **CANCELADA**: no está autorizado crear otra cuenta FTP/FTPS en el hosting. Al 2026-10-29, producción usaba la credencial existente (`FTP_USER` / `FTP_PASSWORD` en Railway); el riesgo de cuenta amplia queda como **riesgo residual abierto** | A-35, A-20, A-34 | Host | solo se reabre si el hosting autoriza una cuenta exclusiva |
@@ -46,7 +48,7 @@ Salvedades de las corregidas: A-13 y A-14 necesitan la **URL de producción** (r
 | **A-24** Alertas | nada creado en GCP: sin Cloud Run, canal de notificación aprobado ni umbrales definitivos | A-26 | Dev + Owner (canal) | políticas y métricas creadas, prueba de alerta |
 | **A-25** Presupuesto | `bdccenter` sin permiso de facturación, API deshabilitada, monto/moneda/canal pendientes | — | Owner de facturación | presupuesto 50/90/100 % creado |
 | **A-26** Cloud Run | **LEGADO**: el plan de Cloud Run nunca se ejecutó. Al 2026-10-29, producción corría en Railway (`docs/runbook-despliegue.md`, marcado LEGADO); la producción actual observada corre en Coolify | — | — | no aplica; los controles equivalentes deben revisarse sobre la plataforma actual |
-| **A-30** Exportación/fotos | **dos decisiones de Negocio**: ¿VIEWER puede exportar masivamente? (hoy sí) y ¿las fotos activas pueden ser públicas?; validación HTTP del hosting | A-34, A-35 | Negocio / Seguridad + Host | decisiones escritas; prueba con archivo sintético en el hosting |
+| **A-30** Exportación/fotos | **dos decisiones de Negocio**: ¿VIEWER puede exportar masivamente? (al 2026-10-22 sí; estado actual **NOT VERIFIED**) y ¿las fotos activas pueden ser públicas?; validación HTTP del hosting | A-34, A-35 | Negocio / Seguridad + Host | decisiones escritas; prueba con archivo sintético en el hosting |
 | **A-31** Revocación | implementación y tests preparados; **activación bloqueada** hasta confirmar acceso efectivo a `firebaseauth.users.get` de la identidad runtime (`roles/viewer` ya lo incluye; falta evidencia efectiva) | A-26, A-12 | Owner (IAM) + Dev | confirmación IAM efectiva, `enforce` activo, QA en runtime real |
 | **A-32** Auditoría append-only | no existen el bucket de Logging ni el sink; retención sin aprobar; `bdccenter` sin `logging.buckets.create`/`logging.sinks.create` | A-26, A-12 | Owner / admin de Logging | bucket + sink creados, enrutamiento verificado, retención aprobada (y bloqueo, decisión irreversible) |
 | **A-33** Identidad por organización | la arquitectura no está aprobada; recomendación: endurecer la SA única primero | A-26, A-12, A-21, A-22 | Owner + Dev | decisión de arquitectura; IAM aplicado |
@@ -73,11 +75,11 @@ Separados del resto; registro de esa fecha, con actualizaciones parciales del 20
 | 12 | A-34: bucket privado (solo si se decide usar GCS) | no existe | Negocio + Owner |
 | 13 | A-30: decisiones de VIEWER y de fotos públicas | pendientes | Negocio / Seguridad |
 
-## 4. Dependencias entre las acciones parciales
+## 4. Dependencias entre las acciones parciales (foto histórica; A-26 LEGADO)
 
 ```text
-A-12 (Owner/IAM) ──► A-31 rol Firebase · A-32 Logging · A-33 IAM · A-34 IAM · A-26 invoker
-A-22 (WIF/CI) ─► A-23 (protecciones) ─► A-26 (Cloud Run) ─► A-24 (alertas) · A-31 (QA) · A-32 (archivo) · A-33
+A-12 (Owner/IAM) ──► A-31 rol Firebase · A-32 Logging · A-33 IAM · A-34 IAM · A-26 invoker (LEGADO)
+A-22 (WIF/CI) ─► A-23 (protecciones) ─► A-26 (Cloud Run, LEGADO) ─► A-24 (alertas) · A-31 (QA) · A-32 (archivo) · A-33
 A-05 (CANCELADA) ─► A-35 (TLS) · A-20 (imágenes) · A-34 (migración legacy)
 A-30 (decisión) ─► A-34 (GCS)
 A-21 (DEV real) ─► A-22 · A-33
