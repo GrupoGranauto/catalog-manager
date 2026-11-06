@@ -100,8 +100,8 @@ Fijarlas por SHA y mantenerlas con Dependabot queda para cuando se revise A-23/A
 ## Artefactos trazables
 
 El artefacto se identifica por el **SHA del commit**: `catalog-manager-api:<sha>` y `catalog-manager-web:<sha>` (nunca
-`latest`). El resumen del job `images` registra commit, etiquetas e ID local de cada imagen. No hay push, así que aún no
-existe digest de registro. Diseño para A-26: **construir una vez y promover el mismo digest** (CI construye y publica
+`latest`). El resumen del job `images` registra commit, etiquetas e ID local de cada imagen. Este job no hace push de imágenes
+a un registro, así que no genera digest de registro. Diseño para A-26: **construir una vez y promover el mismo digest** (CI construye y publica
 `…/api@sha256:…`; el despliegue usa ese digest, no reconstruye). Para el frontend, `NEXT_PUBLIC_*` se incrustan al
 compilar, así que cada ambiente necesita su propia imagen (PROD con `_APP_ENV=production`).
 
@@ -186,7 +186,7 @@ despliegue parcial, aplicar el rollback de arriba.
 | Pendiente | Efecto |
 |---|---|
 | A-21 (PARCIAL) | sin proyecto/Firebase/cuenta DEV no hay despliegue `development` |
-| A-23 | los checks existen pero aún no son obligatorios; sin protección de `main`, revisores ni CODEOWNERS |
+| A-23 | En la revisión inicial (2026-10-21) no se pudo auditar la configuración de GitHub. Si los checks son obligatorios actualmente, la protección de `main` y los revisores quedan **NOT VERIFIED** (requiere acceso a GitHub). `CODEOWNERS` no existe en el historial local del repositorio. |
 | A-26 | despliegue real, publicación por digest y configuración de Cloud Run |
 | Auditoría de dependencias | **no incluida en el CI**: hoy `npm audit --omit=dev` reporta 7 vulnerabilidades (1 crítica en `next`, altas en `firebase`/`@firebase/firestore`/`@grpc/grpc-js`/`sharp`/`source-map-js`) y `pip-audit` no se ejecutó. Meterla como paso obligatorio pondría el CI en rojo desde el primer día y ocultarla con `continue-on-error` está prohibido; actualizar dependencias queda fuera de A-22. Pendiente: tratar esos hallazgos y entonces activar `npm audit` / `pip-audit` como checks obligatorios |
-| Sin ejecución remota | el YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker) |
+| Validación inicial del CI (2026-10-21) | El YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker). La ejecución actual en runners de GitHub queda **NOT VERIFIED**. |
