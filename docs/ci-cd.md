@@ -15,8 +15,9 @@ despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya p
 
 Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow de despliegue (LEGADO) existe pero está
 **bloqueado (fail-closed)** porque faltan Workload Identity Federation, la cuenta de despliegue, el proyecto DEV
-(A-21) y el servicio/configuración de Cloud Run (A-26). **Nada se ha ejecutado en GitHub** (no hubo push): la primera
-ejecución real necesitará un push autorizado.
+(A-21) y el servicio/configuración de Cloud Run (A-26). Registro de la implementación inicial (2026-10-21): en ese
+momento el CI no se había ejecutado en GitHub porque aún no había push. Ya existen commits posteriores en `origin/main`;
+la ejecución remota del CI queda **NOT VERIFIED**. Un push a `main` puede tener efectos de despliegue (ver el aviso inicial).
 
 ## Arquitectura
 
@@ -45,7 +46,7 @@ Deploy (.github/workflows/deploy.yml)  ──  BLOQUEADO
 | Componente | Test | Lint / tipos | Build | Deploy |
 |---|---|---|---|---|
 | Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | procedimiento en Coolify pendiente de documentar y verificar; el runbook de Railway es LEGADO y no debe usarse como procedimiento actual |
-| Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | `frontend/cloudbuild.yaml` manual |
+| Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | procedimiento en Coolify pendiente de documentar y verificar; `frontend/cloudbuild.yaml` es LEGADO del plan de Cloud Run (solo construye y publica la imagen) y no debe usarse como procedimiento actual |
 
 Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `main`. Remoto: `origin`
 (`GrupoGranauto/catalog-manager`). Gestor de paquetes: npm con `package-lock.json`. La suite es `unittest` (no `pytest`).
