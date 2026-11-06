@@ -66,9 +66,10 @@ Fuente: Identity Toolkit Admin API de `base-maestra-gn` (`config`,
 
 No hizo falta modificar nada: Firebase ya estaba en el estado objetivo.
 
-> Atención: la respuesta de `defaultSupportedIdpConfigs` **incluye el
-> `clientSecret` del cliente OAuth de Google**. No pegar esa salida en chats,
-> tickets ni commits; los comandos de abajo la filtran.
+> Atención: sin máscara de campos, la respuesta de `defaultSupportedIdpConfigs`
+> **incluye el `clientSecret` del cliente OAuth de Google**. No pegar esa salida en
+> chats, tickets ni commits; los comandos de abajo piden al servidor solo los
+> campos necesarios.
 
 ### Authorized domains (dominios WEB, no de correo)
 
@@ -95,26 +96,79 @@ Consola de Firebase → proyecto `base-maestra-gn` → **Authentication** →
 
 ### Comandos de lectura/cambio por línea de comandos (con `bdccenter`)
 
+> **SEGURIDAD**
+>
+> No consultar ni imprimir `hashConfig` completo durante revisiones ordinarias.
+>
+> `hashConfig` puede contener material utilizado para el hash de contraseñas,
+> incluido `signerKey`.
+>
+> Para inventarios y auditorías utilizar máscaras de campos del lado del servidor.
+
+**NO descargar la configuración completa para después filtrarla localmente.** Un
+filtro local (`Select-Object`, `jq`, `.campo`) llega tarde: el contenido sensible ya
+llegó al equipo. Cada consulta pide al servidor solo sus campos con el parámetro
+`fields` y no solicita `hashConfig`, `signerKey`, hashes, salts ni secretos OAuth.
+
 Lectura (necesita `roles/serviceusage.serviceUsageConsumer` y un rol de
 Firebase Auth/Editor):
 ```powershell
 $t = gcloud auth print-access-token --account=bdccenter@grupogranauto.mx
 $h = @{ Authorization = "Bearer $t"; "x-goog-user-project" = "base-maestra-gn" }
 $base = "https://identitytoolkit.googleapis.com/admin/v2/projects/base-maestra-gn"
-(Invoke-RestMethod "$base/config" -Headers $h) | Select-Object -ExpandProperty signIn | Select-Object * -ExcludeProperty hashConfig   # email / phoneNumber / anonymous (ausentes = no habilitados)
-(Invoke-RestMethod "$base/config" -Headers $h).authorizedDomains
-(Invoke-RestMethod "$base/defaultSupportedIdpConfigs" -Headers $h).defaultSupportedIdpConfigs | Select-Object name, enabled   # NO imprimir clientSecret
-Invoke-RestMethod "$base/oauthIdpConfigs" -Headers $h | ConvertTo-Json -Depth 4              # OIDC personalizados
-Invoke-RestMethod "$base/inboundSamlConfigs" -Headers $h | ConvertTo-Json -Depth 4           # SAML
+(Invoke-RestMethod "$base/config?fields=signIn.email.enabled,signIn.phoneNumber.enabled,signIn.anonymous.enabled,mfa.state" -Headers $h) | ConvertTo-Json -Depth 4   # email / phoneNumber / anonymous (ausentes = no habilitados)
+(Invoke-RestMethod "$base/config?fields=authorizedDomains" -Headers $h).authorizedDomains
+(Invoke-RestMethod "$base/defaultSupportedIdpConfigs?fields=defaultSupportedIdpConfigs(name,enabled)" -Headers $h).defaultSupportedIdpConfigs
+(Invoke-RestMethod "$base/oauthIdpConfigs?fields=oauthIdpConfigs(name,enabled)" -Headers $h) | ConvertTo-Json -Depth 4      # OIDC personalizados
+(Invoke-RestMethod "$base/inboundSamlConfigs?fields=inboundSamlConfigs(name,enabled)" -Headers $h) | ConvertTo-Json -Depth 4   # SAML
+(Invoke-RestMethod "$base/config?fields=multiTenant" -Headers $h) | ConvertTo-Json -Depth 4   # allowTenants ausente = multi-tenant no habilitado
 ```
-Deshabilitar (solo después de revisar la lectura anterior):
+Inventario de proveedores por usuario (solo agregados; no imprimir la respuesta por
+usuario, ni correos o UID):
+```powershell
+$users = "https://identitytoolkit.googleapis.com/v1/projects/base-maestra-gn/accounts:batchGet?maxResults=500&fields=users(providerUserInfo/providerId,passwordUpdatedAt,disabled),nextPageToken"
+# Si hay nextPageToken, repetir con &nextPageToken=<valor> y contar por proveedor.
+```
+Deshabilitar (solo después de revisar la lectura anterior). La respuesta de un `PATCH`
+también es el recurso actualizado: pedir en ella solo los campos modificados.
 ```powershell
 $body = '{"signIn":{"email":{"enabled":false},"phoneNumber":{"enabled":false},"anonymous":{"enabled":false}}}'
-Invoke-RestMethod -Method Patch "$base/config?updateMask=signIn.email.enabled,signIn.phoneNumber.enabled,signIn.anonymous.enabled" -Headers $h -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Patch "$base/config?updateMask=signIn.email.enabled,signIn.phoneNumber.enabled,signIn.anonymous.enabled&fields=signIn.email.enabled,signIn.phoneNumber.enabled,signIn.anonymous.enabled" -Headers $h -ContentType "application/json" -Body $body
 
 # Para cada proveedor distinto de google.com que aparezca habilitado (ejemplo: facebook.com):
-Invoke-RestMethod -Method Patch "$base/defaultSupportedIdpConfigs/facebook.com?updateMask=enabled" -Headers $h -ContentType "application/json" -Body '{"enabled":false}'
+Invoke-RestMethod -Method Patch "$base/defaultSupportedIdpConfigs/facebook.com?updateMask=enabled&fields=name,enabled" -Headers $h -ContentType "application/json" -Body '{"enabled":false}'
 ```
+
+## Estado verificado — 2026-11-06
+
+Solo lectura con `bdccenter`, con máscaras de campos del lado del servidor.
+
+- Google provider: enabled
+- Email/password: disabled
+- Phone: disabled
+- Anonymous: disabled
+- OIDC providers: 0
+- SAML providers: 0
+- Multi-tenant: no habilitado (`multiTenant.allowTenants` ausente). El listado de
+  tenants respondió `INVALID_PROJECT_ID`: el número de tenants no quedó verificado.
+- MFA: disabled
+- Firebase users: 10
+- Google-only users: 10
+- Password users: 0
+
+Con esta configuración, Catalog Manager no utiliza `signerKey` en su flujo de
+autenticación actual.
+
+Conclusión: **ROTATION NOT REQUIRED FOR CURRENT CATALOG MANAGER AUTH FLOW**. Esta
+nota describe el estado de esa fecha y el flujo actual; no indica que el valor haya
+cambiado.
+
+Reevaluar `hashConfig` / `signerKey` antes de:
+
+- habilitar email/password;
+- importar usuarios con contraseña;
+- migrar hashes de contraseñas;
+- incorporar otro sistema que use password auth en el mismo proyecto Firebase.
 
 ## Dominios de correo de los usuarios actuales (verificado 2026-10-19, `bdccenter`)
 
