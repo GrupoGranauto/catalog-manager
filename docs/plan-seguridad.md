@@ -11,7 +11,7 @@ Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 > **Fotografía del 2026-10-19.** Las fases 0–15, los riesgos adicionales y el resumen ejecutivo describen el análisis de esa fecha; las expresiones en presente («hoy», «estado actual», «Hoy [CÓDIGO]») sin otra fecha se refieren a ella. Prevalecen sobre ellas la tabla de acciones A-xx de la Fase 16, las notas con fecha posterior y los anexos revisados. Cuando se describe código local posterior se indica, y el estado en producción no verificado permanece **NOT VERIFIED**.
 
 **Cómo leer este documento**
-- Todo lo marcado **[CÓDIGO]** se verificó leyendo el repositorio (commit `448802e` y posteriores).
+- Todo lo marcado **[CÓDIGO]** se verificó leyendo el repositorio local el 2026-10-19; el SHA exacto que se leyó no quedó registrado (**NOT VERIFIED**). Las líneas de la Fase 16 y las notas posteriores cubren el código modificado después.
 - Lo marcado **[CONSOLA]** depende de la configuración real en Google Cloud/Firebase/Workspace y **no se pudo
   comprobar** (la sesión de gcloud expiró); incluye el comando para comprobarlo.
 - Cada riesgo relevante sigue el formato: **Riesgo → escenario de ataque → impacto → solución → pasos →
@@ -39,7 +39,10 @@ Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 | Secretos FTP solo en Secret Manager | `ftp-user`, `ftp-password` |
 | Auditoría de altas/bajas/cambios (incluye `EXPORT_RECORDS`, roles, catálogos) | `audit_service`, rutas |
 
-### Hallazgos verificados que hay que corregir antes de publicar
+### Hallazgos verificados que hay que corregir antes de publicar (registro del 2026-10-19)
+
+> Registro del 2026-10-19: estos hallazgos estaban abiertos en esa fecha. Para el estado posterior de cada uno prevalece la tabla de acciones A-xx de la Fase 16 (p. ej. R-03 → A-01, R-02 → A-02, R-04 → A-06; R-06, R-15 y R-17 siguen parciales). Estado en producción **NOT VERIFIED**.
+
 | ID | Hallazgo | Gravedad |
 |---|---|---|
 | R-03 | **Path traversal en FTP**: el nombre nuevo de imagen en el renombrado y los valores de campos IMAGEN llegan sin sanear desde el cliente | **CRÍTICA** |
