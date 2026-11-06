@@ -3,8 +3,13 @@
 Objetivo: que cada cambio se pruebe y construya **sin tocar secretos ni recursos de producción**, y que un futuro
 despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya probado y sin llaves descargables.
 
-> **Despliegue real hoy: Railway, no GitHub Actions.** Producción se despliega con el auto-deploy de Railway al hacer push a
-> `main`, con aprobación humana y estado terminal `SUCCESS` (`docs/runbook-despliegue.md`). El workflow `deploy.yml`
+> **La producción actual observada de Catalog Manager corre en Coolify.**
+>
+> **Un push a `main` puede tener efectos de despliegue:** puede activar webhooks de despliegue asociados a recursos de
+> producción. El flujo exacto de despliegue, sus posibles gates de aprobación y el procedimiento operativo de Coolify todavía
+> deben documentarse y verificarse. No asumir el comportamiento histórico de Railway como comportamiento actual.
+>
+> El workflow `deploy.yml`
 > (Workload Identity Federation → Cloud Run) **nunca se usó** y está bloqueado a propósito: es **LEGADO**. Las secciones de
 > este documento sobre despliegue, WIF y Cloud Run son LEGADO; el CI (pruebas, escaneo, build de imágenes) sigue vigente.
 
@@ -39,7 +44,7 @@ Deploy (.github/workflows/deploy.yml)  ──  BLOQUEADO
 
 | Componente | Test | Lint / tipos | Build | Deploy |
 |---|---|---|---|---|
-| Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | manual (runbook) |
+| Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | procedimiento en Coolify pendiente de documentar y verificar; el runbook de Railway es LEGADO y no debe usarse como procedimiento actual |
 | Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | `frontend/cloudbuild.yaml` manual |
 
 Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `main`. Remoto: `origin`
@@ -129,7 +134,9 @@ GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_R
 
 ## Rollback
 
-**Vigente (Railway):** `docs/runbook-despliegue.md`, apartado 8 (rollback de Railway a un deployment anterior sano; `redeploy` y
+**Actual (Coolify):** el procedimiento de rollback está **NOT VERIFIED**; todavía debe documentarse y verificarse.
+
+**LEGADO / referencia histórica (Railway):** `docs/runbook-despliegue.md`, apartado 8 (rollback de Railway a un deployment anterior sano; `redeploy` y
 `restart` no son rollback). Los datos no se revierten con un rollback de código: para eso, los snapshots de A-20. Cambios de
 esquema irreversibles no deben ir en el mismo despliegue.
 
