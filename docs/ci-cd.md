@@ -16,7 +16,8 @@ despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya p
 Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow de despliegue (LEGADO) existe pero está
 **bloqueado (fail-closed)** porque faltan Workload Identity Federation, la cuenta de despliegue, el proyecto DEV
 (A-21) y el servicio/configuración de Cloud Run (A-26). Registro de la implementación inicial (2026-10-21): en ese
-momento el CI no se había ejecutado en GitHub porque aún no había push. Ya existen commits posteriores en `origin/main`;
+momento los commits que introducen el CI todavía no se habían publicado en el remoto, por lo que el CI no se había
+ejecutado en GitHub. Ya existen commits posteriores en `origin/main`;
 la ejecución remota del CI queda **NOT VERIFIED**. Un push a `main` puede tener efectos de despliegue (ver el aviso inicial).
 
 ## Arquitectura
@@ -56,7 +57,7 @@ Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `ma
 | Job | Trigger | Credenciales | Qué falla |
 |---|---|---|---|
 | `repo-checks` | PR, push a main, `workflow_call` | ninguna | un secreto versionado; un workflow que incumple las reglas |
-| `backend` | idem | ninguna (`ENVIRONMENT=test`) | cualquier prueba (771 hoy, aislada de BigQuery/FTP reales por A-21) |
+| `backend` | idem | ninguna (`ENVIRONMENT=test`) | cualquier prueba (771 registradas en la revisión del 2026-10-21; aisladas de BigQuery/FTP reales por A-21) |
 | `frontend` | idem | ninguna (valores ficticios y locales) | pruebas, ESLint, `next build`, `tsc` |
 | `images` | idem; necesita los tres anteriores | ninguna | el `docker build` del backend o del frontend |
 

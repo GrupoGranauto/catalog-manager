@@ -1,7 +1,7 @@
 # Estado final del plan de seguridad (A-01 a A-36)
 
 Fecha de consolidación: 2026-10-22. Fuente: `docs/plan-seguridad.md` y la documentación de cada acción. **20 acciones CORREGIDAS y 16 PARCIALES.** No se crea una A-37; los pendientes se rastrean en este documento y en `docs/iam-remediation-backlog.md`.
-> **Actualización:** este documento es una foto de los A-xx previa al despliegue en Railway. Hoy el trabajo está en `main` y desplegado en Railway (`docs/runbook-despliegue.md`). **A-05 está CANCELADA** (no hay autorización para crear otra cuenta FTPS): no queda código ni documentación de A-05 sin commit.
+> **Foto histórica, no estado actual:** este documento consolida principalmente el estado al 2026-10-22, con actualizaciones parciales del 2026-10-29. Las expresiones "hoy", "estado real" y "PRE-DEPLOY" se refieren a esas fechas; lo que no se haya confirmado después queda **NOT VERIFIED**. La producción actual observada de Catalog Manager corre en Coolify; Railway es la plataforma documentada en 2026-10-29 y su estado remoto actual queda **NOT VERIFIED**. **A-05 está CANCELADA** (no hay autorización para crear otra cuenta FTPS): no queda código ni documentación de A-05 sin commit.
 
 Distinción usada en todo el documento: **pendiente técnico** (código, configuración o infraestructura que se puede ejecutar) frente a **decisión de Owner / Negocio / Host** (que el repositorio no puede tomar ni suplir).
 
@@ -36,16 +36,16 @@ Salvedades de las corregidas: A-13 y A-14 necesitan la **URL de producción** (r
 
 | Acción | Bloqueo | Dependencia | Quién debe actuar | Evidencia que falta |
 |---|---|---|---|---|
-| **A-05** FTPS | **CANCELADA**: no está autorizado crear otra cuenta FTP/FTPS en el hosting. Producción sigue con la credencial actual (`FTP_USER` / `FTP_PASSWORD` en Railway); el riesgo de cuenta amplia queda como **riesgo residual abierto** | A-35, A-20, A-34 | Host | solo se reabre si el hosting autoriza una cuenta exclusiva |
+| **A-05** FTPS | **CANCELADA**: no está autorizado crear otra cuenta FTP/FTPS en el hosting. Al 2026-10-29, producción usaba la credencial existente (`FTP_USER` / `FTP_PASSWORD` en Railway); el riesgo de cuenta amplia queda como **riesgo residual abierto** | A-35, A-20, A-34 | Host | solo se reabre si el hosting autoriza una cuenta exclusiva |
 | **A-11** 2SV | verificación en 2 pasos de administradores | — | Administrador de Workspace | captura/export de 2SV obligatoria y llaves FIDO |
 | **A-12** IAM | `bdccenter` no puede modificar IAM; IAM de la organización invisible; el inventario original omitió las llaves USER_MANAGED (erratas aplicadas) | A-26, A-36 | Owner / organización | decisiones sobre el backlog y aplicación; IAM de la organización |
 | **A-20** Backups | imágenes del FTPS sin respaldo verificable; copia externa a GCS y job programado | A-05, A-26, A-34 | Dev + Host | backup de imágenes, job programado al desplegar |
 | **A-21** DEV/PROD | proyecto de GCP, Firebase, SA, secretos y FTP DEV dedicados | — | Owner + Dev | entorno DEV real separado de `base-maestra-gn` |
 | **A-22** CI/CD | Al 2026-10-22, CI sin ejecutar en GitHub (estado actual **NOT VERIFIED**); WIF y cuenta de despliegue; digest; `npm audit` (1 crítica y 6 altas en esa fecha; estado actual **NOT VERIFIED**) | A-21, A-23, A-26 | Dev + Owner (WIF/IAM) | evidencia de un CI verde en GitHub, WIF + SA de despliegue, auditoría de dependencias limpia |
-| **A-23** GitHub | protecciones de `main`, checks obligatorios, `CODEOWNERS`, entorno `production`; no hay `gh` ni sesión | A-22 | Administrador de GitHub | ruleset aplicado y verificado |
+| **A-23** GitHub | Al 2026-10-22 no se pudo auditar ni aplicar nada en GitHub: `gh` no estaba instalado y no había sesión de administrador. Protecciones de `main`, checks obligatorios, revisores y entorno `production`: estado actual **NOT VERIFIED**. `CODEOWNERS` no existe en el historial local del repositorio | A-22 | Administrador de GitHub | ruleset verificado y, si falta, aplicado |
 | **A-24** Alertas | nada creado en GCP: sin Cloud Run, canal de notificación aprobado ni umbrales definitivos | A-26 | Dev + Owner (canal) | políticas y métricas creadas, prueba de alerta |
 | **A-25** Presupuesto | `bdccenter` sin permiso de facturación, API deshabilitada, monto/moneda/canal pendientes | — | Owner de facturación | presupuesto 50/90/100 % creado |
-| **A-26** Cloud Run | **LEGADO**: producción corre en Railway (`docs/runbook-despliegue.md`); el plan de Cloud Run nunca se ejecutó | — | — | no aplica; los controles equivalentes se revisan sobre Railway |
+| **A-26** Cloud Run | **LEGADO**: el plan de Cloud Run nunca se ejecutó. Al 2026-10-29, producción corría en Railway (`docs/runbook-despliegue.md`, marcado LEGADO); la producción actual observada corre en Coolify | — | — | no aplica; los controles equivalentes deben revisarse sobre la plataforma actual |
 | **A-30** Exportación/fotos | **dos decisiones de Negocio**: ¿VIEWER puede exportar masivamente? (hoy sí) y ¿las fotos activas pueden ser públicas?; validación HTTP del hosting | A-34, A-35 | Negocio / Seguridad + Host | decisiones escritas; prueba con archivo sintético en el hosting |
 | **A-31** Revocación | implementación y tests preparados; **activación bloqueada** hasta confirmar acceso efectivo a `firebaseauth.users.get` de la identidad runtime (`roles/viewer` ya lo incluye; falta evidencia efectiva) | A-26, A-12 | Owner (IAM) + Dev | confirmación IAM efectiva, `enforce` activo, QA en runtime real |
 | **A-32** Auditoría append-only | no existen el bucket de Logging ni el sink; retención sin aprobar; `bdccenter` sin `logging.buckets.create`/`logging.sinks.create` | A-26, A-12 | Owner / admin de Logging | bucket + sink creados, enrutamiento verificado, retención aprobada (y bloqueo, decisión irreversible) |
@@ -53,11 +53,11 @@ Salvedades de las corregidas: A-13 y A-14 necesitan la **URL de producción** (r
 | **A-34** Fotos privadas (GCS) | sin bucket, ubicación ni IAM; decisión A-30; migración de metadatos y de fotos legacy sin hacer | A-30, A-12, A-05 | Negocio + Owner + Dev | bucket PAP/UBLA, IAM mínimo, migración copiada y verificada |
 | **A-35** FTPS/TLS | alias `ftp.bi-grupogranauto.mx` no coincide con el certificado; el servidor acepta `USER` sin TLS | A-05 | Host | TLS obligatorio para autenticación y datos; FTP plano deshabilitado |
 
-## 3. Pendientes PRE-DEPLOY (antes del primer despliegue productivo)
+## 3. Pendientes PRE-DEPLOY (foto del 2026-10-22, antes del primer despliegue productivo)
 
-Separados del resto; estado real del repositorio y de GCP:
+Separados del resto; registro de esa fecha, con actualizaciones parciales del 2026-10-29, no estado actual. Sin evidencia posterior, cada estado queda **NOT VERIFIED**:
 
-| # | Requisito | Estado hoy | Quién |
+| # | Requisito | Estado en la foto | Quién |
 |---|---|---|---|
 | 1 | Migración `scripts/migrate_catalog_delete_state.py` (columna `borrado_estado`, A-28) | **sin aplicar** (dry-run → revisión → aplicar) | Dev con `bdccenter` |
 | 2 | Migración `scripts/migrate_image_cleanup_table.py` (tabla `imagenes_pendientes`, A-28); sin ella borrar un registro con imagen falla de forma segura (500) | **sin aplicar** | Dev con `bdccenter` |
@@ -96,5 +96,5 @@ A-21 (DEV real) ─► A-22 · A-33
 ## 6. Estado del repositorio
 
 - Suite: 1301 pruebas en verde (cifra histórica; la suite actual es mayor). Frontend: 29 pruebas, `tsc`, `eslint` y `next build` en verde.
-- `npm audit`: **1 crítica y 6 altas** pendientes (en `next`); no se usó `npm audit fix --force`.
+- `npm audit` (registro del 2026-10-21, repetido en la consolidación del 2026-10-22): 7 vulnerabilidades, 1 crítica en `next` y 6 altas en `firebase` / `@firebase/firestore` / `@grpc/grpc-js` / `sharp` / `source-map-js`; no se usó `npm audit fix --force`. Resultado actual **NOT VERIFIED**.
 - Errata aplicadas: A-12 (llaves USER_MANAGED) y A-33 (condición de `secretAccessor`); ningún estado cambió.
