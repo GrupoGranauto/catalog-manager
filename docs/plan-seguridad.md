@@ -65,7 +65,7 @@ La app usa `ADMIN`, `EDITOR`, `VIEWER` por organización y `SUPER_ADMIN` global 
 | (Plataforma) | `SUPER_ADMIN` | Todo, incluidas organizaciones, usuarios/roles, auditoría, aprobar borrados |
 
 > Decisión de política pendiente: ¿el rol "Usuario" (`VIEWER`) debe poder **exportar** todo el catálogo?
-> Hoy sí (`ANY_ROLES` en `/export`; queda auditado). Si no debe, bajar `/export` a `EDITOR_ROLES`.
+> Registro del 2026-10-19: sí (`ANY_ROLES` en `/export`; queda auditado). Desde `8b11a87` (2026-10-21), el código local usa `Permission.EXPORT`; VIEWER lo tiene para los catálogos asignados. Estado en producción **NOT VERIFIED**. Opciones técnicas: `docs/exportacion-fotografias.md`.
 
 ---
 

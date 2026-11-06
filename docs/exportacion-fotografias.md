@@ -44,13 +44,13 @@ Una exportación masiva tiene más riesgo de exfiltración que leer registros pa
 
 | Opción | Efecto técnico |
 |---|---|
-| 1. Mantener VIEWER+ (estado actual) | sin cambios; la prueba `test_viewer_puede_exportar_…` documenta la decisión |
+| 1. Mantener VIEWER+ (vigente en el código local) | sin cambios; la prueba `test_viewer_puede_exportar_…` documenta la decisión |
 | 2. EDITOR+ | quitar `Permission.EXPORT` de `_VIEWER` en `app/utils/authorization.py` (un solo lugar), actualizar `docs/autorizacion.md`, `EXPECTED` de `test_authorization.py`, el manifiesto de `test_route_auth.py` y ocultar el botón a VIEWER en el frontend |
 | 3. VIEWER con tope menor | nuevo límite de filas por rol (requiere definir el número) |
 
 ## B. Fotografías
 
-### Cómo funcionan hoy
+### Cómo funcionan (código local; hosting y producción **NOT VERIFIED**)
 
 - Se guardan por FTPS en `/public_html/Fotos/<Organización>/…` (hosting compartido Neubox/cPanel). El backend **no genera URLs de fotos, no las sirve y no tiene un endpoint de listado ni de descarga**
   (se comprobó en el código; hay pruebas que lo vigilan). La CSP del frontend es `img-src 'self' blob:`: la aplicación **no muestra** las fotos remotas; solo consulta si el archivo existe (`…/exists`).
@@ -85,18 +85,18 @@ Configuración que debe aplicar el responsable del hosting (Owner), probada prim
 
 ### Lo que resolverá A-34
 
-Fotos privadas en Cloud Storage con acceso autenticado (URL firmada o proxy del backend): hoy no existe ningún control de acceso por usuario sobre una foto servida por el hosting. A-30 **no migra** nada ni implementa URLs firmadas.
+Fotos privadas en Cloud Storage con acceso autenticado (URL firmada o proxy del backend): registro del 2026-10-22: no existía ningún control de acceso por usuario sobre una foto servida por el hosting; estado actual **NOT VERIFIED**. A-30 **no migra** nada ni implementa URLs firmadas.
 
 ## POLÍTICA APROBADA / PENDIENTE
 
 | Tema | Estado |
 |---|---|
-| VIEWER puede exportar | **Vigente (VIEWER+) pero PENDIENTE de decisión de Negocio/Seg.** Sin evidencia para cambiarlo; ver opciones |
+| VIEWER puede exportar | **Permitido en el código local actual para los catálogos asignados; estado en producción NOT VERIFIED; PENDIENTE de decisión de Negocio/Seg.** Sin evidencia para cambiarlo; ver opciones |
 | Exportación: scope por catálogo/organización del servidor, columnas ∩ esquema, sin columnas internas, límites A-09, auditoría sin datos, sin temporales, nombre fijo | **Aplicado y probado** |
 | Fórmulas CSV/XLSX | **Aplicado** (incluye `-` en textos) |
-| Fotografías activas son | **PENDIENTE**: no hay política aprobada. Hoy la aplicación no las sirve ni las muestra; el hosting puede publicarlas. No se declaran privadas |
+| Fotografías activas son | **PENDIENTE**: no hay política aprobada. En el código local actual, la aplicación no las sirve ni las muestra; estado en producción **NOT VERIFIED**. El hosting puede publicarlas. No se declaran privadas |
 | Papelera es | **No pública por diseño, no verificado**: ninguna API la expone; el bloqueo HTTP (`Require all denied`) y `-Indexes` **requieren al Owner del hosting** y una prueba con archivo sintético. PENDIENTE |
 | Validación HTTP real del hosting | **PENDIENTE** (sin archivo sintético ni dominio confirmado; no se improvisó) |
 | A-34 requerido para | control de acceso real sobre fotos activas (privadas/autenticadas); mientras tanto, conocer la URL basta |
 
-Fuera de alcance de A-30: A-05 (cuenta FTPS), A-34, migraciones de A-28 (`borrado_estado`, `imagenes_pendientes`, siguen pendientes antes del despliegue), cambios en GCP (ninguno).
+Fuera de alcance de A-30: A-05 (cuenta FTPS), A-34, migraciones de A-28 y cambios en GCP (ninguno). Registro del 2026-10-22: las migraciones de `borrado_estado` e `imagenes_pendientes` estaban pendientes antes del despliegue. Verificación read-only del 2026-11-06: `catalogos.borrado_estado` e `imagenes_pendientes` están presentes en producción.
