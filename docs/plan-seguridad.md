@@ -4,8 +4,8 @@ Fecha: 2026-10-19 · Estado: borrador para revisión · Alcance: backend FastAPI
 Firebase Auth, BigQuery, Secret Manager, Cloud Run, FTP/FTPS, CI/CD.
 
 > **HISTÓRICO en lo que respecta al despliegue.** Este plan se escribió contra un diseño de Cloud Run y Secret Manager.
-> Producción corre en **Railway**: las fases y comandos de Cloud Run / Secret Manager de este documento son LEGADO. El
-> procedimiento operativo vigente es `docs/runbook-despliegue.md`. La tabla de acciones (A-xx) sigue siendo el registro de
+> La producción actual corre en **Coolify**; las referencias a Railway corresponden a documentación histórica o pendiente de actualización. Las fases y comandos de Cloud Run / Secret Manager de este documento son LEGADO.
+> No usar `docs/runbook-despliegue.md`, basado en Railway, como procedimiento vigente hasta actualizarlo para Coolify. La tabla de acciones (A-xx) sigue siendo el registro de
 > estado de cada control (A-05 cancelada, A-31 abierta).
 
 **Cómo leer este documento**
