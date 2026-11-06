@@ -1,6 +1,6 @@
 # Cloud Run seguro para Catalog Manager (A-26)
 
-> **LEGADO / NOTA DE DESPLIEGUE:** Este documento describe el plan de **Cloud Run**, que **nunca se ejecutó**. Producción corre en **Railway** (`docs/runbook-despliegue.md`, `docs/despliegue-railway-completo.md`). No usar sus comandos `gcloud run` para producción.
+> **LEGADO / NOTA DE DESPLIEGUE:** Este documento describe el plan de **Cloud Run**, que **nunca se ejecutó** (A-26 marcada LEGADO). Al 2026-10-29 la documentación daba por producción a **Railway** (`docs/runbook-despliegue.md`, marcado LEGADO, y `docs/despliegue-railway-completo.md`); la producción actual observada corre en **Coolify** y su flujo exacto de despliegue es **NOT VERIFIED**. No usar sus comandos `gcloud run` para producción. Las expresiones en presente («hoy», «todavía», «pendiente», «no hay») y el inventario de este documento se refieren al 2026-10-22; el repositorio de imágenes `catalog-manager-prod`, que `docs/catalog-manager-build-iam.md` da por existente más tarde ese mismo día, no figura en ese inventario, y su estado actual es **NOT VERIFIED**.
 
 Objetivo: que el backend, cuando se despliegue, tenga una configuración explícita y mínima: identidad de runtime,
 entorno, ingress, imagen inmutable, límites de instancias y secretos. Estado: **PARCIAL — Catalog Manager NO DESPLEGADO**.
@@ -80,7 +80,7 @@ CI (A-22) → build → Artifact Registry → digest sha256 → MISMO digest →
 
 Nunca `gcloud run deploy --source` en producción (reconstruiría un artefacto distinto del probado) ni `:latest` ni un tag
 mutable: el digest es la identidad del artefacto. Requiere un repositorio en Artifact Registry y que A-22 publique la imagen
-(hoy no hay push).
+(al 2026-10-22 el CI construía la imagen pero no la publicaba en un registro).
 
 ## Proxy y límite de frecuencia (A-15)
 
@@ -134,7 +134,7 @@ producción; cabeceras de A-14; `/docs`, `/redoc` y `/openapi.json` ausentes; l�
 | Dependencia | Efecto |
 |---|---|
 | Imagen por digest en Artifact Registry | sin ella no hay despliegue (hoy no existe) |
-| A-22 | WIF + SA de despliegue + publicación del digest (CI sin push todavía); un despliegue manual no corrige A-22 |
+| A-22 | WIF + SA de despliegue + publicación del digest (al 2026-10-22 el CI no publicaba la imagen en un registro); un despliegue manual no corrige A-22 |
 | URL de producción | CORS, referrer de la API key de Firebase (A-13, sin comodines ni `*.run.app`), uptime de A-24 |
 | A-21 | sin proyecto DEV, el despliegue `development` está bloqueado |
 | A-24 | las alertas necesitan el servicio real y un canal aprobado |
