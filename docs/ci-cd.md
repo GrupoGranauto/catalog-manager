@@ -10,6 +10,8 @@ despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya p
 > **NOT VERIFIED**, así como los posibles gates de aprobación. No asumir el comportamiento histórico de Railway como
 > comportamiento actual. Estado verificado de Coolify: [`docs/coolify-produccion.md`](coolify-produccion.md).
 >
+> **GitHub `main` — estado remoto verificado:** `main` reporta `protected: false`; no hay PR, aprobaciones ni required checks obligatorios. Los cuatro jobs de CI existen y fueron observados en `success`, pero no son requisitos de merge/push. Un push directo a `main` es un **riesgo de producción** por los webhooks de Coolify. Véase `docs/github-protecciones.md`.
+>
 > El workflow `deploy.yml`
 > (Workload Identity Federation → Cloud Run) **nunca se usó** y está bloqueado a propósito: es **LEGADO**. Las secciones de
 > este documento sobre despliegue, WIF y Cloud Run son LEGADO; el CI (pruebas, escaneo, build de imágenes) sigue vigente.
@@ -19,7 +21,7 @@ Estado: **PARCIAL**. El CI está completo y validado **localmente**; el workflow
 (A-21) y el servicio/configuración de Cloud Run (A-26). Registro de la implementación inicial (2026-10-21): en ese
 momento los commits que introducen el CI todavía no se habían publicado en el remoto, por lo que el CI no se había
 ejecutado en GitHub. Ya existen commits posteriores en `origin/main`;
-la ejecución remota del CI queda **NOT VERIFIED**. Un push a `main` puede tener efectos de despliegue (ver el aviso inicial).
+el 2026-11-06 se observó que el CI se ejecuta en GitHub (34 ejecuciones; las últimas tres por `push` sobre `main`, en `success`). Un push a `main` puede tener efectos de despliegue (ver el aviso inicial).
 
 ## Arquitectura
 
@@ -62,7 +64,7 @@ Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `ma
 | `frontend` | idem | ninguna (valores ficticios y locales) | pruebas, ESLint, `next build`, `tsc` |
 | `images` | idem; necesita los tres anteriores | ninguna | el `docker build` del backend o del frontend |
 
-Estos cuatro jobs son los checks candidatos de **A-23**; el contexto de cada check es el `name:` del job (ver `docs/github-protecciones.md`). Si actualmente son obligatorios queda **NOT VERIFIED**.
+Estos cuatro jobs son los checks candidatos de **A-23**; el contexto de cada check es el `name:` del job (ver `docs/github-protecciones.md`). Al 2026-11-06 existen y terminaron en `success` sobre el SHA desplegado, pero **no son obligatorios** (no hay protección de rama ni ruleset).
 
 - **Aislamiento (A-21)**: el backend corre como `test`: no lee `.env`, y los clientes reales de BigQuery y FTP fallan
   antes de la red. El frontend se compila con `NEXT_PUBLIC_APP_ENV=development`, backend `http://127.0.0.1:8000` y
@@ -128,8 +130,9 @@ GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_R
 - **production**: solo desde `refs/heads/main`, tras el CI completo del mismo commit y con los prerrequisitos de WIF.
   Hoy el job `deploy` falla a propósito. Un `workflow_dispatch` desde una rama de feature falla en el `guard`.
 - **Fail-closed**: falta de ambiente válido, ref autorizada, variables de WIF/cuenta/servicio o artefacto → no hay despliegue.
-- Los `GitHub Environments` (`development`, `production`) los referencia el job `deploy`, pero **no se ha verificado**
-  que existan ni que tengan revisores o restricciones de rama: eso es A-23.
+- Los `GitHub Environments` (`development`, `production`) los referencia el job `deploy`. Observado el 2026-11-06: en GitHub
+  solo existe `Catalog Manager / production`, con 0 reglas de protección; el `deploy.yml` LEGADO espera `production`:
+  coincidencia exacta NO. No se modificó el workflow.
 - Las migraciones (`migrate_audit_schema.py`, `label_managed_tables.py`, `grant_bigquery_access.py`,
   `backup_catalog_manager.py`) **no** forman parte del despliegue; conservan las guardias de A-21 (`--environment
   production`) y se ejecutan a mano.
@@ -188,7 +191,7 @@ despliegue parcial, aplicar el rollback de arriba.
 | Pendiente | Efecto |
 |---|---|
 | A-21 (PARCIAL) | sin proyecto/Firebase/cuenta DEV no hay despliegue `development` |
-| A-23 | En la revisión inicial (2026-10-21) no se pudo auditar la configuración de GitHub. Si los checks son obligatorios actualmente, la protección de `main` y los revisores quedan **NOT VERIFIED** (requiere acceso a GitHub). `CODEOWNERS` no existe en el historial local del repositorio. |
+| A-23 | En la revisión inicial (2026-10-21) no se pudo auditar la configuración de GitHub. Auditada el 2026-11-06 (solo lectura): `main` no tiene protección de rama ni ruleset (plan GitHub Free, repositorio privado), sin PR, aprobaciones ni checks obligatorios; `CODEOWNERS` no existe. Véase `docs/github-protecciones.md`. |
 | A-26 | despliegue real, publicación por digest y configuración de Cloud Run |
 | Auditoría de dependencias | **no incluida en el CI**. Registro de 2026-10-21: `npm audit --omit=dev` reportó 7 vulnerabilidades (1 crítica en `next`, altas en `firebase` / `@firebase/firestore` / `@grpc/grpc-js` / `sharp` / `source-map-js`) y `pip-audit` no se había ejecutado. El resultado actual queda **NOT VERIFIED**: esa salida no está versionada y depende de los avisos publicados. En esa fecha no se hizo obligatoria porque habría puesto el CI en rojo; ocultarla con `continue-on-error` está prohibido y actualizar dependencias queda fuera de A-22. Pendiente: tratar los hallazgos vigentes y entonces activar `npm audit` / `pip-audit` como checks obligatorios. |
-| Validación inicial del CI (2026-10-21) | El YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker). La ejecución actual en runners de GitHub queda **NOT VERIFIED**. |
+| Validación inicial del CI (2026-10-21) | El YAML se validó con PyYAML y las reglas propias; **no** con `actionlint` (no instalado) ni en un runner de GitHub. Linux y `docker build` no se probaron localmente (sin Docker). El 2026-11-06 se observó la ejecución del CI en runners de GitHub (`success`). |

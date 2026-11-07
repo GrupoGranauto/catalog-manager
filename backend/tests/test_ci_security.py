@@ -1,6 +1,6 @@
 """A-22: seguridad del CI/CD. Valida los workflows de .github/workflows y el escaner de secretos, sin red ni GitHub.
 
-Aqui solo se comprueba el contenido de los workflows y de la documentacion: su ejecucion en GitHub y la configuracion remota (proteccion de rama, checks obligatorios, revisores) estan NOT VERIFIED y no se prueban.
+Aqui solo se comprueba el contenido de los workflows y de la documentacion, sin red ni GitHub. El estado remoto verificado el 2026-11-06 (main sin proteccion de rama, sin checks requeridos) se documenta en docs/github-protecciones.md y aqui solo se valida su redaccion.
 """
 
 import importlib.util
@@ -390,7 +390,8 @@ class Docs(unittest.TestCase):
         text = (ROOT / "docs" / "github-protecciones.md").read_text(encoding="utf-8")
         jobs = yaml.safe_load(read("ci.yml"))["jobs"]
 
-        # Un job definido en ci.yml no es un check exigido en GitHub: cada fila existe una sola vez y sigue en NOT VERIFIED.
+        # Estado remoto verificado (2026-11-06): los jobs existen y corren, pero ninguno es un check requerido.
+        # Cada fila de la tabla vigente existe una sola vez y dice NO REQUERIDO (nunca NOT VERIFIED ni "requerido").
         rows = [line.strip() for line in text.splitlines()]
 
         for job_id, job in jobs.items():
@@ -398,11 +399,12 @@ class Docs(unittest.TestCase):
             matching = [row for row in rows if row.startswith(prefix)]
 
             self.assertEqual(len(matching), 1, job_id)
-            self.assertIn("not verified", matching[0].lower(), job_id)
+            self.assertIn("no requerido", matching[0].lower(), job_id)
+            self.assertNotIn("not verified", matching[0].lower(), job_id)
 
         lowered = " ".join(text.split()).lower()
 
-        # Se conserva lo que ya protegia: nada auditado, nada aplicado en GitHub, secuencia segura y plan de CODEOWNERS.
+        # Se conserva el registro historico: nada se aplico en GitHub, secuencia segura y plan de CODEOWNERS.
         for needle in (
             "no auditado",
             "cambios remotos realizados: ninguno",
@@ -411,19 +413,24 @@ class Docs(unittest.TestCase):
         ):
             self.assertIn(needle, lowered, needle)
 
-        # El documento debe declarar explicitamente que el estado remoto sigue sin verificar.
-        self.assertIn(
-            "estado remoto actual: **not verified**",
-            lowered,
-            "estado remoto actual",
-        )
-        self.assertIn(
-            "ruleset / branch protection, checks obligatorios o revisores obligatorios",
-            lowered,
-            "estado remoto de protecciones",
-        )
+        # Evidencia del estado remoto verificado: main sin proteccion, repositorio privado en GitHub Free,
+        # sin PR, aprobaciones ni checks requeridos, y CODEOWNERS ausente.
+        for needle in (
+            "protected: false",
+            "github free",
+            "repositorio privado",
+            "sin pr obligatorio",
+            "sin aprobaciones requeridas",
+            "sin checks requeridos",
+        ):
+            self.assertIn(needle, lowered, needle)
 
-        # Afirmaciones que solo serian ciertas tras una auditoria real en GitHub.
+        self.assertRegex(lowered, r"codeowners[^\n]*ausente")
+
+        # La semantica vieja (estado remoto sin verificar) ya no es vigente.
+        self.assertNotIn("estado remoto actual: **not verified**", lowered)
+
+        # Afirmaciones falsas sobre el estado vigente de main (no se verifico ninguna proteccion activa).
         for claim in (
             "protección de `main` activa",
             "branch protection activa",
@@ -431,6 +438,11 @@ class Docs(unittest.TestCase):
             "ruleset aplicado",
             "ruleset activo",
             "ya está protegida",
+            "`main` está protegida",
+            "main está protegida",
+            "los checks son obligatorios",
+            "pr obligatorio activo",
+            "revisión de codeowners requerida actualmente",
         ):
             self.assertNotIn(claim, lowered, claim)
 

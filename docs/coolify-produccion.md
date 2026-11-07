@@ -79,6 +79,8 @@ Por tanto:
 
 El MCP no expone un flag inequívoco de `auto_deploy`, por lo que no debe documentarse que absolutamente todos los pushes despliegan automáticamente. La evidencia sí confirma que existen deployments disparados mediante webhook sobre `main`.
 
+La auditoría remota de GitHub confirmó además que `main` reporta `protected: false`: no existe PR obligatorio ni required checks que impidan un push directo antes de que los webhooks de Coolify puedan reaccionar. El detalle se mantiene en [`github-protecciones.md`](github-protecciones.md).
+
 ## Estado y health
 
 Metadata observada para los servicios oficiales:
