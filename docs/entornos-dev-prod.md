@@ -22,7 +22,7 @@ adivinar por el nombre: un dataset que termine en `_dev` pero no esté en la lis
 
 ## Recursos por entorno
 
-> **Nota histórica:** las celdas que muestran Railway como entorno de producción corresponden al despliegue anterior. Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; los servicios, variables, identidad de runtime y demás detalles específicos del entorno actual deben considerarse **NOT VERIFIED** cuando no estén documentados explícitamente para Coolify.
+> **Nota histórica:** las celdas que muestran Railway como entorno de producción corresponden al despliegue anterior. Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify** (estado verificado en [`docs/coolify-produccion.md`](coolify-produccion.md)): servicios y dominios **VERIFIED**; inventario de nombres de variables **VERIFIED sin leer valores**; identidad de runtime **NOT VERIFIED**. Los demás detalles específicos del entorno actual deben considerarse **NOT VERIFIED** cuando no estén documentados explícitamente para Coolify.
 
 | Recurso | TEST | DEV | PROD |
 |---|---|---|---|

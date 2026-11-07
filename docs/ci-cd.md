@@ -5,9 +5,10 @@ despliegue solo pueda hacerse desde una ref autorizada, con el mismo commit ya p
 
 > **La producción actual observada de Catalog Manager corre en Coolify.**
 >
-> **Un push a `main` puede tener efectos de despliegue:** puede activar webhooks de despliegue asociados a recursos de
-> producción. El flujo exacto de despliegue, sus posibles gates de aprobación y el procedimiento operativo de Coolify todavía
-> deben documentarse y verificarse. No asumir el comportamiento histórico de Railway como comportamiento actual.
+> **Un push a `main` puede tener efectos de despliegue:** se verificaron en Coolify deployments con `is_webhook=true` sobre
+> `main`, por lo que todo push a `main` se trata como riesgo de despliegue a producción. El flag explícito de auto-deploy sigue
+> **NOT VERIFIED**, así como los posibles gates de aprobación. No asumir el comportamiento histórico de Railway como
+> comportamiento actual. Estado verificado de Coolify: [`docs/coolify-produccion.md`](coolify-produccion.md).
 >
 > El workflow `deploy.yml`
 > (Workload Identity Federation → Cloud Run) **nunca se usó** y está bloqueado a propósito: es **LEGADO**. Las secciones de
@@ -46,8 +47,8 @@ Deploy (.github/workflows/deploy.yml)  ──  BLOQUEADO
 
 | Componente | Test | Lint / tipos | Build | Deploy |
 |---|---|---|---|---|
-| Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | procedimiento en Coolify pendiente de documentar y verificar; el runbook de Railway es LEGADO y no debe usarse como procedimiento actual |
-| Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | procedimiento en Coolify pendiente de documentar y verificar; `frontend/cloudbuild.yaml` es LEGADO del plan de Cloud Run (solo construye y publica la imagen) y no debe usarse como procedimiento actual |
+| Backend (FastAPI, Python 3.14, `unittest`) | `python -m unittest discover -s tests` | — (sin linter configurado) | `backend/Dockerfile` (`python:3.14-slim`) | Coolify (API): Dockerfile, base `/backend`; el runbook de Railway es LEGADO y no debe usarse como procedimiento actual |
+| Frontend (Next.js, Node 24, npm) | `npm test` (`node --test`) | `npm run lint` (ESLint) + `tsc` | `npm run build` + `frontend/Dockerfile` | Coolify (WEB): Dockerfile, base `/frontend`; `frontend/cloudbuild.yaml` es LEGADO del plan de Cloud Run (solo construye y publica la imagen) y no debe usarse como procedimiento actual |
 
 Antes de A-22 **no existía** `.github/` (ni CI ni CD). Rama principal real: `main`. Remoto: `origin`
 (`GrupoGranauto/catalog-manager`). Gestor de paquetes: npm con `package-lock.json`. La suite es `unittest` (no `pytest`).
@@ -136,7 +137,7 @@ GitHub (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `CLOUD_R
 
 ## Rollback
 
-**Actual (Coolify):** el procedimiento de rollback está **NOT VERIFIED**; todavía debe documentarse y verificarse.
+**Actual (Coolify):** Coolify mostraba tres imágenes locales por servicio durante la inspección; existe metadata utilizable para rollback, pero el procedimiento de rollback no se ejecutó y permanece **NOT VERIFIED**. Véase [`docs/coolify-produccion.md`](coolify-produccion.md).
 
 **LEGADO / referencia histórica (Railway):** `docs/runbook-despliegue.md`, apartado 8 (rollback de Railway a un deployment anterior sano; `redeploy` y
 `restart` no son rollback). Los datos no se revierten con un rollback de código: para eso, los snapshots de A-20. Cambios de

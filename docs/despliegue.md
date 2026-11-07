@@ -2,9 +2,11 @@
 
 Proyecto de Google Cloud donde se despliega la app: **base-maestra-gn**
 (el mismo donde ya viven el dataset `catalog_manager` y Firebase).
-> **Producción actual: Coolify.** Railway ya no se utiliza y su proyecto fue eliminado; las referencias a Railway de este documento corresponden al despliegue histórico documentado hasta octubre de 2026. `docs/runbook-despliegue.md` y `docs/despliegue-railway-completo.md` se conservan como documentación LEGACY/histórica. Cloud Run también es **LEGACY** y nunca se utilizó en producción. Cuando este documento describa mecanismos específicos de Railway o Cloud Run, no deben interpretarse como el procedimiento actual de Coolify.
+> **Producción actual: Coolify.** Railway ya no se utiliza y su proyecto fue eliminado; las referencias a Railway de este documento corresponden al despliegue histórico documentado hasta octubre de 2026. `docs/runbook-despliegue.md` y `docs/despliegue-railway-completo.md` se conservan como documentación LEGACY/histórica. Cloud Run también es **LEGACY** y nunca se utilizó en producción. Cuando este documento describa mecanismos específicos de Railway o Cloud Run, no deben interpretarse como el procedimiento actual de Coolify. El estado de producción actualmente verificado mediante metadata de Coolify se mantiene en [`docs/coolify-produccion.md`](coolify-produccion.md).
 
 ## Variables de entorno
+
+> Los nombres de las variables actualmente presentes en Coolify fueron verificados sin leer sus valores. Véase [`docs/coolify-produccion.md`](coolify-produccion.md).
 
 ### Backend
 | Variable | Local | Producción |

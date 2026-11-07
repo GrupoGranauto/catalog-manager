@@ -6,15 +6,13 @@
 > La producción actual observada de Catalog Manager corre en Coolify
 > (verificado el 2026-11-06).
 >
-> El procedimiento vigente de despliegue en Coolify todavía debe documentarse
-> y verificarse antes de utilizarse.
+> Este runbook permanece **LEGACY** y describe el despliegue histórico en Railway. El estado actual verificado de producción en Coolify se documenta en [`docs/coolify-produccion.md`](coolify-produccion.md). Este archivo no debe utilizarse como procedimiento vigente de despliegue.
 >
 > Todo lo que este documento presenta como "actual", "hoy" o equivalente
 > respecto a Railway debe interpretarse como referencia al estado observado
 > durante aquella etapa, no como descripción de la producción actual.
 >
-> No asumir que Railway está apagado, eliminado o fuera de servicio;
-> su estado actual no está verificado.
+> Railway ya no se utiliza y su proyecto fue eliminado.
 
 Documento de referencia sobre la liberación de Catalog Manager en Railway. Describe lo que fue verificado en modo de
 solo lectura contra Railway durante esa etapa y se conserva como referencia histórica y operativa. Arquitectura, variables y riesgos de la credencial de BigQuery:
