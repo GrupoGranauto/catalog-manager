@@ -151,6 +151,7 @@ Auditar y, si el plan lo permite, activar: secret scanning y push protection, al
 seguridad de Dependabot y code scanning. Estado real: **no auditado**. Hallazgo de A-22, no remediado aquí (registro del 2026-10-21): `npm audit --omit=dev` reportó 7 vulnerabilidades, 1 crítica
 en `next` y 6 altas en `firebase` / `@firebase/firestore` / `@grpc/grpc-js` / `sharp` / `source-map-js`; `pip-audit` no se
 había ejecutado. Resultado actual **NOT VERIFIED**; sigue pendiente revisarlo y tratar los hallazgos vigentes.
+Estado posterior: P-BLOCKED-01 fue remediado y cerrado el 2026-11-06 (**RESUELTO — remediado con riesgo residual documentado**); véase `docs/dependencias-frontend.md`. Las características de seguridad de GitHub (secret scanning, Dependabot, code scanning) siguen **no auditadas**.
 
 ## Secuencia segura para aplicar (evita el bloqueo)
 
@@ -191,4 +192,4 @@ gh api repos/GrupoGranauto/catalog-manager/environments                         
 | Checks obligatorios y `strict` | lo anterior; los nombres exactos ya están confirmados (cuatro jobs, hoy no requeridos) |
 | Aprobaciones ≥ 1, aprobación del último push, `CODEOWNERS` | un revisor independiente real |
 | Protección del ambiente `production` | revisor + A-22/A-26 |
-| Seguridad de GitHub (secret scanning, Dependabot, code scanning) y remediar `npm audit` | auditoría y plan de GitHub |
+| Seguridad de GitHub (secret scanning, Dependabot, code scanning) | auditoría y plan de GitHub (no auditado); la remediación de `npm audit` ya está cerrada (P-BLOCKED-01, `docs/dependencias-frontend.md`) |

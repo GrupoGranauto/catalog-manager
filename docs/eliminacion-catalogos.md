@@ -15,6 +15,29 @@ tabla huérfana sin metadata, metadata sin tabla, campos huérfanos ni una tabla
 La autorización de A-17 no cambió: aprobar y rechazar son exclusivos de SUPER_ADMIN (`require_super_admin`, identidad validada
 por el servidor); el rol nunca se toma del cuerpo. Solicitar exige `MANAGE_CATALOG` sobre la organización **real** del catálogo.
 
+## Cuatro ojos (A-28)
+
+Extensión opcional de A-28: con ella, **quien solicitó** la eliminación de un catálogo **no puede aprobarla**. Todo lo que sigue sale del código y de las pruebas (`backend/tests/test_catalog_deletion.py`, clase `FourEyes`).
+
+| Aspecto | Comportamiento implementado |
+|---|---|
+| Interruptor | variable `FOUR_EYES_DELETE_APPROVAL_ENABLED` (`four_eyes_delete_approval_enabled` en `backend/app/config.py`). **Apagada por defecto**: si no se configura, un SUPER_ADMIN puede aprobar también una solicitud propia |
+| Quién solicita | un usuario con `MANAGE_CATALOG` sobre la organización real del catálogo (ADMIN de esa organización o SUPER_ADMIN); el catálogo debe estar inactivo. Se guarda su `usuario_id` (de la sesión, nunca del cuerpo) en `borrado_solicitado_por` |
+| Quién aprueba | solo SUPER_ADMIN (`require_super_admin`); el aprobador (`usuario_id` y correo) sale solo de la sesión |
+| Autoaprobación | con el interruptor encendido, aprobar una solicitud propia responde **409** con el código `self_approval_not_allowed` y el mensaje «Quien solicitó la eliminación no puede aprobarla. Otro SUPER_ADMIN debe aprobar esta solicitud.» |
+| Cuándo se comprueba | en la fase `validar_solicitud`, **antes** de marcar `DELETING`, de tocar la metadata o de borrar nada físico |
+| Cómo se compara | por `usuario_id`; para valores históricos (guardados como correo) por correo sin distinguir mayúsculas. Un solicitante desconocido o ausente **no** bloquea. Sin identidad del aprobador, la operación falla cerrada |
+| Auditoría | el intento bloqueado queda como `APPROVE_DELETE_CATALOG` con resultado `REJECTED` y `metadata.reason = self_approval_not_allowed` (no como `DELETE_CATALOG_FAILED`, porque la fase destructiva no empezó) |
+| Qué no restringe | solo limita **aprobar**: rechazar (`DELETE …/deletion-request`) y reactivar no cambian |
+
+**Solicitante inmutable (con o sin el interruptor).** Una solicitud pendiente nunca cambia de solicitante: pedir de nuevo el borrado de un catálogo que ya tiene una solicitud pendiente responde **409** `deletion_request_already_pending` («Este catálogo ya tiene una solicitud de eliminación pendiente. Recházala antes de crear una nueva.»), deja la fila intacta y se audita como `REQUEST_DELETE_CATALOG` rechazada. El solicitante solo cambia si la solicitud se rechaza y se crea otra.
+
+**Riesgo operativo: un solo aprobador posible.** Solo un SUPER_ADMIN aprueba, y un SUPER_ADMIN también puede solicitar. Si la solicitud la hizo el único SUPER_ADMIN efectivo, con el interruptor encendido no existe otra persona válida para aprobarla. Una solicitud hecha por un ADMIN sí puede aprobarla el SUPER_ADMIN. La cifra actual de SUPER_ADMIN efectivos en producción (lista `SUPER_ADMIN_EMAILS`) es **NOT VERIFIED**.
+
+**Estado de activación.** El **código** está desplegado en el SHA `cf97fc1` observado en Coolify (la clave del interruptor existe en la API; su valor no se leyó y es **NOT VERIFIED**). La **funcionalidad** no está validada operativamente: ese ejercicio controlado está previsto no antes del 2026-11-09 (plan operativo, no una condición del código).
+
+Nota de nomenclatura: «A-28» sigue siendo el identificador de la eliminación segura de catálogos, registros e imágenes; los cuatro ojos son una extensión dentro de ese mismo identificador. No se renumera nada.
+
 ## Resolución en el servidor y propiedad (A-06)
 
 El destino sale solo de `catalog_id` → fila de `catalogos` → `proyecto.dataset.tabla` (identificadores validados); el cuerpo

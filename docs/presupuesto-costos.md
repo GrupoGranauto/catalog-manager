@@ -153,7 +153,7 @@ python scripts/configure_budget_alerts.py --monthly-amount <N> --notification-ch
 | A-21 (PARCIAL) | sin proyecto DEV dedicado, el costo DEV/PROD no se separa por proyecto |
 | A-24 (PARCIAL) | las alertas operativas son otra acción; no se intentó completarlas aquí |
 | A-26 | LEGADO: el plan de Cloud Run nunca se ejecutó; los costos de la plataforma actual quedan **NOT VERIFIED** en este documento |
-| Hallazgo `npm audit` | registro del 2026-10-21: 1 crítica y 6 altas, no tratadas aquí; resultado actual **NOT VERIFIED** |
+| Hallazgo `npm audit` | registro del 2026-10-21: 1 crítica y 6 altas, no tratadas aquí; resultado actual **NOT VERIFIED**. Estado posterior: P-BLOCKED-01 fue remediado y cerrado el 2026-11-06; véase `docs/dependencias-frontend.md` |
 
 Para marcar **CORREGIDO** faltará: permiso de Billing, API disponible, presupuesto real creado, monto aprobado, moneda
 validada, notificación aprobada y una alerta real verificada.

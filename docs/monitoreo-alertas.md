@@ -159,4 +159,4 @@ compartido y un filtro amplio de IAM generaría ruido de otros sistemas; se defi
 Límites: los umbrales no están calibrados; las políticas nunca se probaron con notificación real; el clasificador de
 errores distingue BigQuery/FTP por el origen del error (clase y traceback), no por su mensaje, así que un error
 inesperado de otro origen cae en `UNHANDLED_ERROR`. El hallazgo de `npm audit` (registro del 2026-10-21: 1 crítica y 6 altas;
-resultado actual **NOT VERIFIED**) no se trata aquí.
+resultado actual **NOT VERIFIED**) no se trata aquí. Estado posterior: P-BLOCKED-01 fue remediado y cerrado el 2026-11-06; véase `docs/dependencias-frontend.md`.
