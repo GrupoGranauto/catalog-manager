@@ -284,8 +284,8 @@ test("tabindex itinerante: la seleccionada si se puede usar; si no, la primera h
 
 // --- alcance del Paso A -------------------------------------------------------------------------------------------------
 
-test("el Paso A solo agrega infraestructura: las pantallas de campos no usan todavia los componentes nuevos", () => {
-  for (const file of ["components/NewCatalogFieldForm.tsx", "components/EditCatalogFieldForm.tsx", "components/CalculatedFormulaEditor.tsx", "components/DeleteCatalogFieldButton.tsx"]) {
+test("alcance: solo el constructor de creacion (Paso B) usa los componentes nuevos; editar, eliminar y el editor de formulas no", () => {
+  for (const file of ["components/EditCatalogFieldForm.tsx", "components/CalculatedFormulaEditor.tsx", "components/DeleteCatalogFieldButton.tsx"]) {
     assert.doesNotMatch(source(file), /AutoInsightsLoader|LoadingButton|SegmentedControl/, file);
   }
 });

@@ -80,7 +80,7 @@ export default function SegmentedControl<T extends string>({
             }}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={`inline-flex min-h-9 items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 ${
-              isSelected ? "bg-primary text-on-primary disabled:bg-hover disabled:text-muted disabled:opacity-100" : "text-secondary hover:bg-hover hover:text-ink"
+              isSelected ? "bg-primary-soft text-primary ring-1 ring-primary disabled:bg-hover disabled:text-muted disabled:opacity-100 disabled:ring-line-strong" : "text-secondary hover:bg-hover hover:text-ink"
             }`}
           >
             {option.label}

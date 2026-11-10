@@ -18,6 +18,33 @@ export const SQL_TYPE_OF: Record<FieldType, string> = {
   IMAGEN: "STRING",
 };
 
+// Nombres amigables para la interfaz: el usuario no necesita conocer los tipos de BigQuery, pero el tipo que se envia al backend sigue siendo el del codigo. Decimal es NUMERIC
+// (no hay FLOAT64 en el backend).
+export const FIELD_TYPE_SHORT: Record<FieldType, string> = {
+  STRING: "Texto",
+  INT64: "Entero",
+  NUMERIC: "Decimal",
+  BOOL: "Sí / No",
+  DATE: "Fecha",
+  DATETIME: "Fecha y hora",
+  TIMESTAMP: "Timestamp",
+  IMAGEN: "Imagen",
+};
+
+// "Texto" (resumen compacto). Un tipo desconocido se muestra tal cual.
+export function fieldTypeShort(tipo: string): string {
+  const key = tipo.toUpperCase() as FieldType;
+
+  return FIELD_TYPE_SHORT[key] ?? tipo;
+}
+
+// "Texto (STRING)": nombre amigable y tipo real entre parentesis.
+export function fieldTypeLabel(tipo: string): string {
+  const key = tipo.toUpperCase() as FieldType;
+
+  return FIELD_TYPE_SHORT[key] ? `${FIELD_TYPE_SHORT[key]} (${key})` : tipo;
+}
+
 export const MSG_TYPE_LOCKED = "El tipo de dato no puede modificarse después de crear la tabla física.";
 export const MSG_TYPE_REPAIR = "El tipo de este campo no coincide con su columna física. Solo puedes volver a un tipo compatible con la columna.";
 

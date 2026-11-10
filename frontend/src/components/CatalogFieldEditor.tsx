@@ -1,0 +1,152 @@
+import CalculatedFormulaEditor from "@/components/CalculatedFormulaEditor";
+import Card from "@/components/ui/Card";
+import FormField, { inputClass } from "@/components/ui/FormField";
+import SegmentedControl from "@/components/ui/SegmentedControl";
+import { MSG_CALCULATED_NOT_CAPTURED, type CalculableField } from "@/lib/calculatedFields";
+import { KIND_LABEL, withKind, type FieldKind, type FieldRow, type RowProblems } from "@/lib/fieldBuilder";
+import { FIELD_TYPES, fieldTypeLabel } from "@/lib/fieldTypes";
+
+interface CatalogFieldEditorProps {
+  row: FieldRow;
+  // Posicion en la lista (solo para el titulo).
+  position: number;
+  // Campos ya creados del catalogo: las formulas de un campo calculado los referencian por campo_id.
+  fields: readonly CalculableField[];
+  // Solo oculta la eleccion Normal/Calculado mientras el backend no tenga la funcion habilitada; el backend decide.
+  calculatedEnabled: boolean;
+  // El campo ya se creo o el guardado esta en curso.
+  disabled?: boolean;
+  // Errores de validacion previa a mostrar junto a cada control (solo despues de intentar crear).
+  problems?: RowProblems;
+  onChange: (changes: Partial<FieldRow>) => void;
+}
+
+const KIND_OPTIONS = (Object.keys(KIND_LABEL) as FieldKind[]).map((value) => ({ value, label: KIND_LABEL[value] }));
+
+// Panel derecho: la configuracion del campo seleccionado. Reutiliza el editor de formulas y la logica de campos calculados tal cual.
+export default function CatalogFieldEditor({ row, position, fields, calculatedEnabled, disabled = false, problems = {}, onChange }: CatalogFieldEditorProps) {
+  const locked = disabled || row.status === "saving" || row.status === "done";
+  const calculated = row.kind === "calculated";
+  const kindLabelId = `kind-label-${row.id}`;
+
+  return (
+    <Card className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h2 className="text-base font-semibold text-ink">Campo {position}</h2>
+
+        {row.status === "done" && <p className="text-sm font-medium text-success">Campo creado</p>}
+        {row.status === "saving" && <p className="text-sm text-muted">Guardando...</p>}
+      </div>
+
+      {row.error && (
+        <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          {row.error}
+        </p>
+      )}
+
+      {calculatedEnabled && (
+        <div className="space-y-2">
+          <span id={kindLabelId} className="block text-[13px] font-medium text-secondary">
+            Modalidad
+          </span>
+
+          <SegmentedControl
+            value={row.kind}
+            onChange={(kind) => onChange(withKind(row, kind))}
+            options={KIND_OPTIONS}
+            disabled={locked}
+            ariaLabelledBy={kindLabelId}
+          />
+        </div>
+      )}
+
+      <div className="grid gap-5 sm:grid-cols-2">
+        <FormField label="Nombre interno" htmlFor={`nombre-${row.id}`} required error={problems.nombre} hint="Es el nombre de la columna en BigQuery y no se puede cambiar después.">
+          <input
+            id={`nombre-${row.id}`}
+            type="text"
+            required
+            disabled={locked}
+            pattern="[A-Za-z0-9_\-]+"
+            title="Solo letras, números, guion y guion bajo"
+            placeholder="NUM_EMPLEADO"
+            value={row.nombre_campo}
+            aria-invalid={problems.nombre ? true : undefined}
+            onChange={(event) => onChange({ nombre_campo: event.target.value })}
+            className={inputClass}
+          />
+        </FormField>
+
+        <FormField label="Etiqueta visible" htmlFor={`etiqueta-${row.id}`} required error={problems.etiqueta}>
+          <input
+            id={`etiqueta-${row.id}`}
+            type="text"
+            required
+            disabled={locked}
+            placeholder="Num Empleado"
+            value={row.etiqueta}
+            aria-invalid={problems.etiqueta ? true : undefined}
+            onChange={(event) => onChange({ etiqueta: event.target.value })}
+            className={inputClass}
+          />
+        </FormField>
+
+        {/* En un campo calculado el tipo lo determina la operacion y se muestra (solo lectura) en el bloque del calculo: aqui no se repite. */}
+        {!calculated && (
+          <FormField label="Tipo" htmlFor={`tipo-${row.id}`} required>
+            <select id={`tipo-${row.id}`} required disabled={locked} value={row.tipo} onChange={(event) => onChange({ tipo: event.target.value })} className={inputClass}>
+              {FIELD_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {fieldTypeLabel(type)}
+                </option>
+              ))}
+            </select>
+          </FormField>
+        )}
+
+        <div className="space-y-1">
+          <span className="mb-2 block text-[13px] font-medium text-secondary">Obligatorio</span>
+
+          <div className="flex min-h-10 items-center gap-2">
+            <input
+              id={`obligatorio-${row.id}`}
+              type="checkbox"
+              disabled={locked || calculated}
+              checked={calculated ? false : row.obligatorio}
+              onChange={(event) => onChange({ obligatorio: event.target.checked })}
+              className="h-4 w-4 rounded border-line accent-primary"
+            />
+
+            <label htmlFor={`obligatorio-${row.id}`} className="text-sm font-medium text-ink">
+              Obligatorio
+            </label>
+          </div>
+
+          {calculated && <p className="text-xs text-muted">{MSG_CALCULATED_NOT_CAPTURED} No es obligatorio.</p>}
+        </div>
+      </div>
+
+      {calculated && (
+        <div className="space-y-2 border-t border-line pt-5">
+          <p className="text-xs text-muted">Solo puede usar campos ya creados en este catálogo.</p>
+
+          <CalculatedFormulaEditor fields={fields} draft={row.draft} onChange={(draft) => onChange({ draft })} disabled={locked} idPrefix={`calc-${row.id}`} />
+
+          {problems.formula && (
+            <p role="alert" className="text-xs text-danger">
+              {problems.formula}
+            </p>
+          )}
+        </div>
+      )}
+
+      <details className="group border-t border-line pt-4">
+        <summary className="cursor-pointer text-sm font-medium text-secondary">
+          Configuración avanzada <span className="ml-1 text-xs font-normal text-muted">(próximamente)</span>
+        </summary>
+
+        <p className="mt-3 text-sm text-muted">Aquí se incorporarán más opciones del campo. Todavía no hay nada que configurar.</p>
+      </details>
+    </Card>
+  );
+}
