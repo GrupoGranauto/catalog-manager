@@ -15,6 +15,7 @@ const read = (url) => readFileSync(url, "utf8").replace(/\r\n/g, "\n");
 const source = (path) => read(new URL(`../src/${path}`, import.meta.url));
 
 const builder = await loadTsx("@/lib/fieldBuilder");
+const names = await loadTsx("@/lib/fieldNames");
 const { default: CatalogFieldList } = await loadTsx("@/components/CatalogFieldList");
 const { default: CatalogFieldEditor } = await loadTsx("@/components/CatalogFieldEditor");
 
@@ -151,9 +152,10 @@ test("el payload de un campo calculado no manda tipo y nunca es obligatorio", ()
 
 test("sin nombre ni etiqueta, o con un nombre invalido, el campo tiene problemas", () => {
   assert.deepEqual(Object.keys(rowProblems(emptyRow(1, 1), FIELDS)).sort(), ["etiqueta", "nombre"]);
-  assert.equal(rowProblems(named(1, 1, "campo espacio", "x"), FIELDS).nombre, builder.MSG_NAME_INVALID);
-  assert.equal(rowProblems(named(1, 1, "ñandu", "x"), FIELDS).nombre, builder.MSG_NAME_INVALID);
-  assert.deepEqual(rowProblems(named(1, 1, "NUM_EMPLEADO-2", "Num"), FIELDS), {});
+  assert.equal(rowProblems(named(1, 1, "campo espacio", "x"), FIELDS).nombre, names.MSG_NAME_SPACES);
+  assert.equal(rowProblems(named(1, 1, "ñandu", "x"), FIELDS).nombre, names.MSG_NAME_CHARS);
+  assert.equal(rowProblems(named(1, 1, "NUM_EMPLEADO-2", "Num"), FIELDS).nombre, names.MSG_NAME_CHARS, "el guion ya no se permite en campos nuevos (como el backend)");
+  assert.deepEqual(rowProblems(named(1, 1, "NUM_EMPLEADO_2", "Num"), FIELDS), {});
 });
 
 test("la regla del nombre coincide con el atributo pattern del editor", () => {
@@ -185,7 +187,7 @@ test("se revisan todas las filas pendientes (no solo la visible) y se salta lo y
 // --- guardado secuencial -------------------------------------------------------------------------------------------------
 
 const okResponse = { ok: true, json: async () => ({}) };
-const failResponse = (detail) => ({ ok: false, json: async () => (detail ? { detail } : {}) });
+const failResponse = (detail, status = 400) => ({ ok: false, status, json: async () => (detail ? { detail } : {}) });
 
 function recorder(rows) {
   const state = new Map(rows.map((row) => [row.id, { ...row }]));
@@ -331,16 +333,16 @@ test("solo el campo seleccionado esta marcado como actual y no hay asa de arrast
   assert.doesNotMatch(markup, /draggable/);
 });
 
-test("despues de intentar crear, la lista marca los campos incompletos aunque no esten seleccionados", () => {
-  const markup = html(list({ incompleteIds: [1, 3] }));
+test("la lista marca los campos con algo que revisar aunque no esten seleccionados", () => {
+  const markup = html(list({ invalidIds: [1, 3] }));
 
-  assert.equal(count(markup, "Incompleto"), 2);
-  assert.doesNotMatch(html(list()), /Incompleto/);
+  assert.equal(count(markup, "Revisar"), 2);
+  assert.doesNotMatch(html(list()), /Revisar/);
 
-  // Un campo con error del servidor muestra "Error", no "Incompleto".
-  const failed = html(list({ rows: [{ ...listRows[0], status: "error", error: "x" }, listRows[1]], incompleteIds: [1, 2] }));
+  // Un campo con error del servidor muestra "Error", no "Revisar".
+  const failed = html(list({ rows: [{ ...listRows[0], status: "error", error: "x" }, listRows[1]], invalidIds: [1, 2] }));
 
-  assert.equal(count(failed, "Incompleto"), 1);
+  assert.equal(count(failed, "Revisar"), 1);
   assert.equal(count(failed, "Error</span>"), 1);
 });
 
@@ -513,7 +515,7 @@ test("el formulario conecta lista, editor, guardado y boton de carga sin tempori
   assert.match(form, /saving\.current = true;[\s\S]*?finally \{\s*saving\.current = false;\s*setSubmitting\(false\);/);
   // Se valida todo antes de enviar nada.
   assert.ok(form.indexOf("firstInvalidRow(rows, fields)") < form.indexOf("await saveRows("));
-  assert.match(form, /incompleteIds=\{incompleteIds\}/);
+  assert.match(form, /invalidIds=\{invalidIds\}/);
   assert.match(form, /noValidate/);
 });
 

@@ -15,14 +15,14 @@ interface CatalogFieldListProps {
   onRemove: (id: number) => void;
   // Guardado en curso: nada de la lista cambia mientras tanto.
   disabled?: boolean;
-  // Campos con datos por completar (despues de intentar crear): se marcan en la lista aunque no sean el seleccionado.
-  incompleteIds?: readonly number[];
+  // Campos con algo que revisar (datos por completar, nombre invalido, reservado o repetido): se marcan en la lista aunque no sean el seleccionado.
+  invalidIds?: readonly number[];
 }
 
 const STATUS_TEXT: Partial<Record<FieldRow["status"], string>> = { saving: "Guardando...", done: "Creado" };
 
 // Panel izquierdo: los campos configurados (todavia sin guardar o ya creados). Seleccionar un campo no cambia ningun dato. Sin asa de arrastre mientras el reordenamiento no exista: no debe parecer que funciona.
-export default function CatalogFieldList({ rows, fields, selectedId, onSelect, onAdd, onRemove, disabled = false, incompleteIds = [] }: CatalogFieldListProps) {
+export default function CatalogFieldList({ rows, fields, selectedId, onSelect, onAdd, onRemove, disabled = false, invalidIds = [] }: CatalogFieldListProps) {
   return (
     <Card padded={false} className="overflow-hidden">
       <div className="border-b border-line px-4 py-3">
@@ -57,10 +57,10 @@ export default function CatalogFieldList({ rows, fields, selectedId, onSelect, o
                     Error
                   </span>
                 ) : (
-                  incompleteIds.includes(row.id) && (
+                  invalidIds.includes(row.id) && (
                     <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-danger">
                       <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                      Incompleto
+                      Revisar
                     </span>
                   )
                 )}

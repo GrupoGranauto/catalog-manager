@@ -23,6 +23,7 @@ import {
   FIELD_TYPES,
   MSG_TYPE_LOCKED,
   MSG_TYPE_REPAIR,
+  fieldTypeLabel,
   typeToSend,
   typesCompatibleWith,
   type TypeLock,
@@ -204,7 +205,7 @@ export default function EditCatalogFieldForm({
                     type="text"
                     readOnly
                     disabled
-                    value={(formulaChanged ? resultTypeOf(draft, fields) : null) ?? field.tipo.toUpperCase()}
+                    value={fieldTypeLabel((formulaChanged ? resultTypeOf(draft, fields) : null) ?? field.tipo)}
                     className={inputClass}
                   />
                   <CalculatedBadge />
@@ -240,7 +241,7 @@ export default function EditCatalogFieldForm({
                 >
                   {(typeLock === "repair" && physicalType ? [...typesCompatibleWith(physicalType)] : [...FIELD_TYPES]).map((type) => (
                     <option key={type} value={type}>
-                      {type}
+                      {fieldTypeLabel(type)}
                     </option>
                   ))}
                 </select>

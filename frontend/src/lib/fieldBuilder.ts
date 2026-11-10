@@ -1,10 +1,21 @@
 // Constructor de campos (pantalla "Nuevo campo"): borradores, seleccion, validacion previa y guardado secuencial. Modulo puro (sin React) para probarlo con `npm test`.
 //
 // Conserva el comportamiento de siempre: un POST por campo, en el orden de la lista, deteniendose en el primer error; los campos ya creados no se reenvian. El BACKEND es la
-// autoridad: la validacion de aqui solo evita viajes con datos obviamente incompletos. El valor de `orden` sigue siendo el de siempre (el siguiente libre al agregar la fila):
-// el reordenamiento visual llega despues.
+// autoridad: la validacion de aqui solo da feedback inmediato (formato, reservados y duplicados) y evita viajes con datos obviamente incompletos; un 400/409 del servidor se
+// muestra junto al control que lo causa. El valor de `orden` sigue siendo el de siempre (el siguiente libre al agregar la fila): el reordenamiento visual llega despues.
 import { buildFormula, emptyDraft, resultTypeOf, validateDraft, type CalculableField, type FormulaDraft } from "@/lib/calculatedFields";
+import {
+  MSG_NAME_DUPLICATE_DRAFT,
+  MSG_NAME_DUPLICATE_EXISTING,
+  MSG_NAME_REQUIRED,
+  canonicalName,
+  mapServerError,
+  nameProblem,
+  type ServerErrorField,
+} from "@/lib/fieldNames";
 import { fieldTypeShort } from "@/lib/fieldTypes";
+
+export { MSG_NAME_REQUIRED };
 
 export type FieldKind = "normal" | "calculated";
 export type RowStatus = "idle" | "saving" | "done" | "error";
@@ -19,18 +30,15 @@ export interface FieldRow {
   obligatorio: boolean;
   orden: number;
   status: RowStatus;
+  // Error del servidor o de la formula. Con `errorField` se muestra junto a ese control; sin el, como error del campo.
   error?: string;
+  errorField?: ServerErrorField;
 }
 
-export const MSG_NAME_REQUIRED = "Escribe el nombre del campo.";
-export const MSG_NAME_INVALID = "Usa solo letras, números, guion y guion bajo.";
 export const MSG_LABEL_REQUIRED = "Escribe la etiqueta visible.";
 export const MSG_FIX_FIELDS = "Revisa los campos marcados antes de crearlos.";
 export const MSG_CREATE_FAILED = "No se pudo crear el campo";
 export const MSG_UNEXPECTED = "Ocurrió un error inesperado";
-
-// Misma regla que el atributo `pattern` del campo Nombre (htmlPatterns.test.mjs comprueba que coincidan).
-const NAME_RULE = /^[A-Za-z0-9_-]+$/;
 
 export function emptyRow(id: number, orden: number): FieldRow {
   return {
@@ -87,6 +95,14 @@ export function updateRow(rows: readonly FieldRow[], id: number, changes: Partia
   return rows.map((row) => (row.id === id ? { ...row, ...changes } : row));
 }
 
+// Un error del servidor asociado al nombre o al tipo se retira en cuanto se edita ESE control (el siguiente envio lo vuelve a comprobar). Un error general se conserva hasta reenviar.
+export function applyChanges(row: FieldRow, changes: Partial<FieldRow>): Partial<FieldRow> {
+  const clears =
+    row.status === "error" && ((row.errorField === "nombre" && "nombre_campo" in changes) || (row.errorField === "tipo" && "tipo" in changes));
+
+  return clears ? { ...changes, status: "idle", error: undefined, errorField: undefined } : changes;
+}
+
 // Cambiar a calculado fuerza obligatorio = false (un calculado no se captura). El borrador de la formula se conserva al volver a normal.
 export function withKind(row: FieldRow, kind: FieldKind): FieldRow {
   return kind === "calculated" ? { ...row, kind, obligatorio: false } : { ...row, kind };
@@ -115,14 +131,15 @@ export interface RowProblems {
   formula?: string;
 }
 
+export type ProblemControl = "nombre" | "etiqueta" | "formula";
+
+// Problemas propios del campo, sin mirar a los demas: formato, reservado, etiqueta y formula.
 export function rowProblems(row: FieldRow, fields: readonly CalculableField[]): RowProblems {
   const problems: RowProblems = {};
-  const name = row.nombre_campo.trim();
+  const name = nameProblem(row.nombre_campo);
 
-  if (name === "") {
-    problems.nombre = MSG_NAME_REQUIRED;
-  } else if (!NAME_RULE.test(name)) {
-    problems.nombre = MSG_NAME_INVALID;
+  if (name) {
+    problems.nombre = name;
   }
 
   if (row.etiqueta.trim() === "") {
@@ -140,10 +157,22 @@ export function rowProblems(row: FieldRow, fields: readonly CalculableField[]): 
   return problems;
 }
 
-export const hasProblems = (problems: RowProblems): boolean => Object.keys(problems).length > 0;
+// Duplicados, sin distinguir mayusculas (como el backend): contra los demas campos de la lista (incluidos los ya creados en esta sesion) y contra los campos activos del
+// catalogo. Un nombre invalido o reservado no se compara: ya tiene su propio mensaje.
+function duplicateProblem(row: FieldRow, rows: readonly FieldRow[], fields: readonly CalculableField[]): string | null {
+  const name = canonicalName(row.nombre_campo);
 
-// Revisa las filas pendientes (las ya creadas no se vuelven a validar). Devuelve la primera con problemas, para seleccionarla y mostrar sus errores.
-export function firstInvalidRow(rows: readonly FieldRow[], fields: readonly CalculableField[]): { row: FieldRow; problems: RowProblems } | null {
+  if (rows.some((other) => other.id !== row.id && canonicalName(other.nombre_campo) === name)) {
+    return MSG_NAME_DUPLICATE_DRAFT;
+  }
+
+  return fields.some((field) => field.activo !== false && canonicalName(field.nombre_campo) === name) ? MSG_NAME_DUPLICATE_EXISTING : null;
+}
+
+// Problemas de todos los campos PENDIENTES (los ya creados no se vuelven a validar). Solo aparecen en el mapa los que tienen algun problema.
+export function validateRows(rows: readonly FieldRow[], fields: readonly CalculableField[]): Map<number, RowProblems> {
+  const result = new Map<number, RowProblems>();
+
   for (const row of rows) {
     if (row.status === "done") {
       continue;
@@ -151,8 +180,41 @@ export function firstInvalidRow(rows: readonly FieldRow[], fields: readonly Calc
 
     const problems = rowProblems(row, fields);
 
+    if (!problems.nombre) {
+      const duplicate = duplicateProblem(row, rows, fields);
+
+      if (duplicate) {
+        problems.nombre = duplicate;
+      }
+    }
+
     if (hasProblems(problems)) {
-      return { row, problems };
+      result.set(row.id, problems);
+    }
+  }
+
+  return result;
+}
+
+export const hasProblems = (problems: RowProblems): boolean => Object.keys(problems).length > 0;
+
+// Primer control con problema de un campo (para llevar el foco): el nombre, luego la etiqueta; la formula no recibe foco automatico.
+export function firstProblemControl(problems: RowProblems): ProblemControl | null {
+  return problems.nombre ? "nombre" : problems.etiqueta ? "etiqueta" : problems.formula ? "formula" : null;
+}
+
+// Revisa las filas pendientes. Devuelve la primera con problemas, para seleccionarla y mostrar sus errores.
+export function firstInvalidRow(
+  rows: readonly FieldRow[],
+  fields: readonly CalculableField[],
+): { row: FieldRow; problems: RowProblems; control: ProblemControl } | null {
+  const validation = validateRows(rows, fields);
+
+  for (const row of rows) {
+    const problems = validation.get(row.id);
+
+    if (problems) {
+      return { row, problems, control: firstProblemControl(problems) as ProblemControl };
     }
   }
 
@@ -176,13 +238,28 @@ export function buildPayload(row: FieldRow): Record<string, unknown> {
 
 export interface PostResult {
   ok: boolean;
-  json: () => Promise<{ detail?: string }>;
+  status?: number;
+  json: () => Promise<{ detail?: unknown }>;
 }
 
 export type SaveOutcome = { outcome: "nothing-to-save" } | { outcome: "completed" } | { outcome: "stopped"; failedId: number };
 
+// El `detail` del backend suele ser texto; en algunos rechazos de permisos es un objeto con `message`. Nunca se muestra "[object Object]".
+function detailText(detail: unknown): string {
+  if (typeof detail === "string" && detail.trim() !== "") {
+    return detail;
+  }
+
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    return (detail as { message: string }).message;
+  }
+
+  return MSG_CREATE_FAILED;
+}
+
 // Guarda las filas pendientes UNA POR UNA, en el orden de la lista (las compuestas por formula necesitan los campos ya creados). Se detiene en el primer error y deja ese campo
-// en estado de error; los campos ya creados quedan "done" y no se reenvian al reintentar. `post` y `onStatus` los pone quien llama (la solicitud real y el estado de la pantalla).
+// en estado de error (asociado a su control cuando el backend lo permite); los campos ya creados quedan "done" y no se reenvian al reintentar. `post` y `onStatus` los pone quien
+// llama (la solicitud real y el estado de la pantalla).
 export async function saveRows(
   rows: readonly FieldRow[],
   fields: readonly CalculableField[],
@@ -196,7 +273,7 @@ export async function saveRows(
   }
 
   for (const row of pending) {
-    onStatus(row.id, { status: "saving", error: undefined });
+    onStatus(row.id, { status: "saving", error: undefined, errorField: undefined });
 
     try {
       if (row.kind === "calculated") {
@@ -214,7 +291,7 @@ export async function saveRows(
       if (!response.ok) {
         const errorData = await response.json();
 
-        onStatus(row.id, { status: "error", error: errorData.detail || MSG_CREATE_FAILED });
+        onStatus(row.id, { status: "error", ...mapServerError(response.status, detailText(errorData.detail)) });
         return { outcome: "stopped", failedId: row.id };
       }
 

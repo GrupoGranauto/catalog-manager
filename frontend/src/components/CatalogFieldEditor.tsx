@@ -28,6 +28,9 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
   const locked = disabled || row.status === "saving" || row.status === "done";
   const calculated = row.kind === "calculated";
   const kindLabelId = `kind-label-${row.id}`;
+  // Validacion previa (en el navegador) o, si no hay, el error del servidor asociado a ese control.
+  const nameError = problems.nombre ?? (row.errorField === "nombre" ? row.error : undefined);
+  const typeError = row.errorField === "tipo" ? row.error : undefined;
 
   return (
     <Card className="space-y-6">
@@ -38,7 +41,8 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
         {row.status === "saving" && <p className="text-sm text-muted">Guardando...</p>}
       </div>
 
-      {row.error && (
+      {/* Un error del servidor asociado al nombre o al tipo sale junto a ese control; el que no se puede asociar, aqui, completo. */}
+      {row.error && !row.errorField && (
         <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
           {row.error}
         </p>
@@ -61,17 +65,17 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
       )}
 
       <div className="grid gap-5 sm:grid-cols-2">
-        <FormField label="Nombre interno" htmlFor={`nombre-${row.id}`} required error={problems.nombre} hint="Es el nombre de la columna en BigQuery y no se puede cambiar después.">
+        <FormField label="Nombre interno" htmlFor={`nombre-${row.id}`} required error={nameError} hint="Es el nombre de la columna en BigQuery y no se puede cambiar después.">
           <input
             id={`nombre-${row.id}`}
             type="text"
             required
             disabled={locked}
-            pattern="[A-Za-z0-9_\-]+"
-            title="Solo letras, números, guion y guion bajo"
+            pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
+            title="Empieza con una letra; solo letras sin acentos, números y guion bajo (máximo 64)"
             placeholder="NUM_EMPLEADO"
             value={row.nombre_campo}
-            aria-invalid={problems.nombre ? true : undefined}
+            aria-invalid={nameError ? true : undefined}
             onChange={(event) => onChange({ nombre_campo: event.target.value })}
             className={inputClass}
           />
@@ -93,8 +97,16 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
 
         {/* En un campo calculado el tipo lo determina la operacion y se muestra (solo lectura) en el bloque del calculo: aqui no se repite. */}
         {!calculated && (
-          <FormField label="Tipo" htmlFor={`tipo-${row.id}`} required>
-            <select id={`tipo-${row.id}`} required disabled={locked} value={row.tipo} onChange={(event) => onChange({ tipo: event.target.value })} className={inputClass}>
+          <FormField label="Tipo" htmlFor={`tipo-${row.id}`} required error={typeError}>
+            <select
+              id={`tipo-${row.id}`}
+              required
+              disabled={locked}
+              value={row.tipo}
+              aria-invalid={typeError ? true : undefined}
+              onChange={(event) => onChange({ tipo: event.target.value })}
+              className={inputClass}
+            >
               {FIELD_TYPES.map((type) => (
                 <option key={type} value={type}>
                   {fieldTypeLabel(type)}

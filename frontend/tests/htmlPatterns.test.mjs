@@ -39,14 +39,18 @@ test("la regla de identificadores acepta letras, numeros, guion y guion bajo", (
 
   assert.equal(identifier.length, 3, "nombre de campo, tabla fisica y codigo de organizacion");
 
-  for (const { pattern } of identifier) {
+  for (const { file, pattern } of identifier) {
     const rule = compile(pattern);
 
-    for (const value of ["ABC", "abc_123", "campo-prueba", "A", "NUM_EMPLEADO"]) {
+    // El nombre de un campo NUEVO sigue la regla estricta del backend (A-29): empieza con letra, sin guion, maximo 64. Tabla fisica y codigo de organizacion conservan la regla
+    // de siempre (letras, numeros, guion y guion bajo).
+    const strictFieldName = /CatalogFieldEditor\.tsx$/.test(file);
+
+    for (const value of strictFieldName ? ["ABC", "abc_123", "A", "NUM_EMPLEADO", "A".repeat(64)] : ["ABC", "abc_123", "campo-prueba", "A", "NUM_EMPLEADO"]) {
       assert.ok(rule.test(value), `${value} debe aceptarse (${pattern})`);
     }
 
-    for (const value of ["campo espacio", "campo$", "", "campo.punto", "campo/ruta", "ñandu"]) {
+    for (const value of ["campo espacio", "campo$", "", "campo.punto", "campo/ruta", "ñandu", ...(strictFieldName ? ["campo-prueba", "1ABC", "_X", "A".repeat(65)] : [])]) {
       assert.ok(!rule.test(value), `${JSON.stringify(value)} debe rechazarse (${pattern})`);
     }
   }
