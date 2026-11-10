@@ -98,7 +98,9 @@ class World(unittest.TestCase):
         statement = Statement(sql, params)
         self.statements.append(statement)
 
-        if statement.text.startswith("DELETE FROM") and "catalogos_campos" in statement.text:
+        if statement.text.startswith("DELETE FROM") and "catalog_field_structure_control" in statement.text:
+            pass                                                    # la fila de control se retira con el catalogo
+        elif statement.text.startswith("DELETE FROM") and "catalogos_campos" in statement.text:
             ids = params.get("campo_ids")
             self.campos = [f for f in self.campos if ids is not None and f["campo_id"] not in ids] if ids is not None else []
         elif statement.text.startswith("DELETE FROM") and ".catalogos`" in statement.text:
@@ -135,7 +137,8 @@ class NewCatalogDraft(World):
         catalog_service.cancel_pending_changes(CAT)
 
         self.assertIn("catalogos_campos", self.sql()[0])
-        self.assertIn(".catalogos`", self.sql()[1])
+        self.assertIn("catalog_field_structure_control", self.sql()[1])           # la fila de control se retira con los campos, antes de la fila principal
+        self.assertIn(".catalogos`", self.sql()[2])
 
     def test_un_borrador_con_imagenes_se_cancela_aunque_el_catalogo_lo_exija(self):
         self.cat.update(permite_imagenes=True, campo_nombre_imagen="A")

@@ -89,7 +89,7 @@ class FakeClient:
 
     @property
     def writes(self):
-        return [(sql, params) for sql, params in self.calls if sql.lstrip().upper().startswith(("INSERT", "UPDATE"))]
+        return [(sql, params) for sql, params in self.calls if sql.lstrip().upper().startswith(("INSERT", "UPDATE", "BEGIN"))]       # el alta es un script BEGIN ... INSERT ... COMMIT (fila de control)
 
 
 class World(unittest.TestCase):

@@ -24,7 +24,12 @@ class FakeJob:
 
 
 class FakeClient:
+    def __init__(self):
+        self.calls = []
+
     def query(self, sql, job_config=None):
+        self.calls.append((" ".join(sql.split()), {p.name: p.value for p in (job_config.query_parameters if job_config else [])}))
+
         return FakeJob()
 
     def get_table(self, table_ref):
@@ -35,6 +40,7 @@ class FakeClient:
 class CreateCatalogFields(unittest.TestCase):
     def setUp(self):
         self.fields = []
+        self.client = FakeClient()
 
         def record(**kwargs):
             self.fields.append(kwargs)
@@ -46,7 +52,7 @@ class CreateCatalogFields(unittest.TestCase):
                 "get_organization",
                 lambda org: {"proyecto_bigquery": "p", "dataset_catalogos": "d"},
             ),
-            mock.patch.object(mod.bigquery_service, "client", FakeClient()),
+            mock.patch.object(mod.bigquery_service, "client", self.client),
             mock.patch.object(catalog_service, "create_catalog_field", record),
             # La carpeta FTP de imagenes se prueba en test_catalog_image_folders.py; aqui solo importan los campos.
             mock.patch.object(
@@ -74,6 +80,25 @@ class CreateCatalogFields(unittest.TestCase):
 
     def summary(self):
         return [(f["nombre_campo"], f["tipo"], f["orden"]) for f in self.fields]
+
+    def test_la_fila_de_control_nace_con_el_catalogo_y_antes_de_su_fila_principal(self):
+        result = self.create(permite_imagenes=False)
+        heads = [sql.split(" (")[0] for sql, _ in self.client.calls if sql.startswith("INSERT INTO")]
+
+        self.assertEqual(len(heads), 2)
+        self.assertTrue(heads[0].endswith(".catalog_field_structure_control`"), "primero la fila de control (nunca perezosa en la primera alta de campos)")
+        self.assertTrue(heads[1].endswith(".catalogos`"))
+
+        control_sql, control_params = next(call for call in self.client.calls if call[0].startswith("INSERT INTO") and "catalog_field_structure_control" in call[0])
+
+        self.assertIn("VALUES (@catalogo_id, 0, CURRENT_TIMESTAMP())", control_sql)
+        self.assertEqual(control_params["catalogo_id"], result["catalogo_id"])
+
+    def test_los_altas_internos_de_un_catalogo_recien_creado_se_marcan_fresh(self):
+        self.create(permite_imagenes=True, campo_nombre_imagen="APV_IMG")
+
+        self.assertEqual(len(self.fields), 2)
+        self.assertTrue(all(field["fresh_catalog"] is True for field in self.fields), "su id aun no es conocido por nadie mas: sin escritor concurrente")
 
     def test_con_imagenes_se_crean_el_campo_de_nombre_y_el_campo_foto(self):
         result = self.create(permite_imagenes=True, campo_nombre_imagen="apv_img")

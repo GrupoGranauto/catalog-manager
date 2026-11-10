@@ -1,16 +1,15 @@
-"""Ayuda de pruebas: BigQuery simulado, CON ESTADO, para la estructura de campos en bloque (creacion por lote y reordenamiento). Sin red.
+"""Ayuda de pruebas: BigQuery simulado, CON ESTADO, para la estructura de campos (alta individual, alta por lote y reordenamiento). Sin red.
 
-ES UNA SIMULACION: no ejecuta SQL ni demuestra el comportamiento real de BigQuery (eso esta pendiente de la prueba DEV de docs/catalog-field-batch-concurrency-dev-test.md). Lo que si hace
-es modelar, de forma explicita y verificable, las propiedades que el servicio necesita:
+ES UNA SIMULACION: no ejecuta SQL ni demuestra el comportamiento real de BigQuery. Modela, de forma explicita, lo que se MIDIO en DEV (docs/catalog-field-batch-concurrency-dev-test.md):
 
-  * Creacion por lote = TRANSACCION con instantanea (BEGIN), bloqueo de la tabla (`DELETE ... WHERE FALSE`), comprobacion, insercion y COMMIT. El doble VERIFICA que el script tenga ese
-    orden (bloqueo antes de comprobar, comprobar antes de insertar): si alguien reordena el SQL, las pruebas fallan.
-  * Bloqueo: mientras una transaccion lo tiene, otra transaccion mutante que intente tomarlo falla de inmediato (sin cola) con «Transaction is aborted due to concurrent update».
-    Tambien falla si la tabla fue modificada por una operacion mutante CONFIRMADA despues de su instantanea (aborto por actualizacion concurrente).
-  * Las lecturas de la transaccion ven su instantanea (BEGIN). Un INSERT sin transaccion (el alta individual) NO toma el bloqueo, NO cambia la version y NO es visible para una transaccion
-    ya iniciada: es el limite conocido que el doble reproduce a proposito.
-  * Rollback: las filas se preparan aparte y solo se aplican en el COMMIT; cualquier excepcion las descarta y libera el bloqueo.
-  * Reordenamiento: una sola sentencia UPDATE con guardas (misma semantica que su SQL).
+  * Alta (individual o por lote) = TRANSACCION con instantanea (BEGIN) cuyo primer paso es un UPDATE de la FILA DE CONTROL del catalogo (`catalog_field_structure_control`), luego la
+    comprobacion de nombre/orden, el INSERT y el COMMIT. El doble VERIFICA que el script tenga ese orden y que NO use el bloqueo viejo (`DELETE ... WHERE FALSE`).
+  * El UPDATE de control aborta la transaccion («concurrent update») si la tabla de control fue modificada por una transaccion CONFIRMADA despues de la instantanea (el caso critico:
+    B empieza, A confirma, B intenta tomar el control) o si otra transaccion abierta ya la esta modificando. Tambien aborta el COMMIT si la tabla de control cambio desde la instantanea
+    (gana el primero que confirma). Una fila de control ausente (@@row_count != 1) lanza FIELD_CONTROL_MISSING sin insertar nada.
+  * Las lecturas de la transaccion ven su instantanea (BEGIN). Un INSERT sin transaccion NO toca la tabla de control: solo lo hacen los altas internos de un catalogo recien creado.
+  * Rollback: las filas y la version de control se preparan aparte y solo se aplican en el COMMIT; cualquier excepcion las descarta.
+  * Reordenamiento: una sola sentencia UPDATE con guardas (misma semantica que su SQL). NO toca la tabla de control (su concurrencia contra altas es un tema aparte).
 
 Los cambios concurrentes se simulan con ganchos de un solo uso (`hooks`) que se ejecutan en puntos concretos de la transaccion.
 """
@@ -82,31 +81,34 @@ def struct_values(parameter) -> list[dict]:
     return [dict(item.struct_values) for item in parameter.values]
 
 
-# Orden que el script de la creacion por lote DEBE tener: BEGIN -> bloqueo -> comprobacion -> insercion -> verificacion de filas -> COMMIT.
-SCRIPT_ORDER = ("BEGIN TRANSACTION", "DELETE FROM", "WHERE FALSE", "SELECT COUNT(*)", "RAISE USING MESSAGE", "INSERT INTO", "@@row_count", "COMMIT TRANSACTION")
+# Orden que el script de alta DEBE tener: BEGIN -> UPDATE de control -> exigir 1 fila -> comprobacion -> insercion -> verificacion de filas -> COMMIT.
+SCRIPT_ORDER = ("BEGIN TRANSACTION", "catalog_field_structure_control", "@@row_count != 1", "FIELD_CONTROL_MISSING", "SELECT COUNT(*)", "FIELD_STRUCTURE_CONFLICT", "INSERT INTO", "@@row_count != ", "COMMIT TRANSACTION")
 
 
 class FieldsClient:
-    """Tabla `catalogos_campos` con estado, transacciones y las sentencias de estructura de campos. Registra cada llamada en `calls` como (clase, sql, parametros)."""
+    """Tablas `catalogos_campos` y `catalog_field_structure_control` con estado, transacciones y las sentencias de estructura de campos. Registra cada llamada en `calls` como (clase, sql, parametros)."""
 
-    def __init__(self, rows=None, calculo_column=True):
+    def __init__(self, rows=None, calculo_column=True, controls=None):
         self.rows = [dict(row) for row in (rows if rows is not None else base_rows())]
         self.calls: list[tuple] = []
         self.calculo_column = calculo_column
-        self.version = 0                  # sube con cada operacion MUTANTE confirmada (transaccion o UPDATE)
-        self.lock_holder = None           # transaccion que tiene el bloqueo de la tabla
-        self.log: list[str] = []          # eventos de la transaccion (begin, lock, check, insert, commit, rollback)
-        self.scripts: list[str] = []      # SQL ORIGINAL (con saltos de linea y comentarios) de cada script de lote: lo usa el procedimiento de la prueba DEV
-        # Creacion por lote (transaccion): ganchos de un solo uso, por nombre, y fallos inyectados.
-        #   before_begin | before_lock | after_lock | before_insert   -> callable(client)
+        self.version = 0                  # sube con cada operacion MUTANTE confirmada sobre catalogos_campos (transaccion o UPDATE)
+        # Tabla de control: una fila por catalogo con su version; `control_version` sube con cada transaccion CONFIRMADA que la modifica; `control_holder` = transaccion abierta que la modifico.
+        self.controls: dict = dict(controls) if controls is not None else {CAT: 0, OTHER_CAT: 0}
+        self.control_version = 0
+        self.control_holder = None
+        self.log: list[str] = []          # eventos de la transaccion (begin, control, check, insert, commit, rollback)
+        self.scripts: list[str] = []      # SQL ORIGINAL (con saltos de linea y comentarios) de cada script de alta: lo usa el procedimiento de la prueba DEV
+        # Alta (transaccion): ganchos de un solo uso, por nombre, y fallos inyectados.
+        #   before_begin | before_control | after_control | before_insert | before_commit   -> callable(client)
         self.hooks: dict = {}
-        #   lock | after_lock | insert                                  -> excepcion que se lanza en ese punto
+        #   control | after_control | insert                                                   -> excepcion que se lanza en ese punto
         self.fail_at: dict = {}
         # Reordenamiento (UPDATE): gancho previo, fallo y numero de filas informado.
         self.before_dml = None
         self.fail_with = None
         self.affected_override = None
-        self.rows_override = None         # filas que informa @@row_count del INSERT del lote (prueba de cifra inesperada)
+        self.rows_override = None         # filas que informa @@row_count del INSERT del alta (prueba de cifra inesperada)
 
     # --- cliente ---
     def get_table(self, ref):
@@ -122,7 +124,18 @@ class FieldsClient:
             self.calls.append(("script", text, params))
             self.scripts.append(sql)
 
-            return self._batch_script(text, params)
+            return self._field_script(text, params)
+
+        if text.startswith("INSERT INTO") and "catalogos_campos" in text:
+            # INSERT sin transaccion: SOLO el alta interna de un catalogo recien creado (`fresh_catalog=True`). No toca la tabla de control.
+            self.calls.append(("insert", text, params))
+            self.rows.append({
+                "campo_id": params["campo_id"].value, "catalogo_id": params["catalogo_id"].value, "nombre_campo": params["nombre_campo"].value, "etiqueta": params["etiqueta"].value,
+                "tipo": params["tipo"].value, "obligatorio": params["obligatorio"].value, "orden": params["orden"].value, "activo": True,
+                "calculo": params["calculo"].value if "calculo" in params else None,
+            })
+
+            return FakeJob(affected=1)
 
         if text.startswith("UPDATE") and "catalogos_campos" in text:
             self.calls.append(("update", text, params))
@@ -137,7 +150,7 @@ class FieldsClient:
 
         raise AssertionError(f"sentencia inesperada: {text[:100]}")
 
-    # --- creacion por lote: transaccion ---
+    # --- alta: transaccion ---
     def _hook(self, name):
         hook = self.hooks.pop(name, None)
 
@@ -156,42 +169,58 @@ class FieldsClient:
 
         for marker in SCRIPT_ORDER:
             assert marker in text, f"el script no contiene {marker!r}"
-            positions.append(text.index(marker))
+            positions.append(text.index(marker, positions[-1] if positions else 0))
 
-        assert positions == sorted(positions), "el orden del script debe ser: bloqueo -> comprobacion -> insercion -> COMMIT"
-        assert re.search(r"DELETE FROM `[^`]+\.catalogos_campos` WHERE FALSE;", text), "el bloqueo es un DELETE sin filas sobre catalogos_campos"
+        assert positions == sorted(positions), "el orden del script debe ser: control -> comprobacion -> insercion -> COMMIT"
+        assert re.search(r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id;", text), "el control es un UPDATE de la fila del catalogo"
+        assert "DELETE FROM" not in text and "WHERE FALSE" not in text, "el bloqueo viejo (DELETE ... WHERE FALSE) no protege: no debe volver"
         assert "EXCEPTION" not in text, "sin manejador: el rollback automatico no enmascara el error original"
 
-    def _batch_script(self, text, params):
+    @staticmethod
+    def _script_rows(params):
+        """Filas que inserta el script: un lote (ARRAY<STRUCT> `rows`) o el alta individual (parametros escalares)."""
+
+        if "rows" in params:
+            return struct_values(params["rows"]), params["total"].value
+
+        keys = ("campo_id", "nombre_campo", "etiqueta", "tipo", "obligatorio", "orden", "calculo")
+
+        return [{key: params[key].value for key in keys if key in params}], 1
+
+    def _field_script(self, text, params):
         self._assert_script_shape(text)
 
-        rows = struct_values(params["rows"])
+        rows, total = self._script_rows(params)
         catalogo = params["catalogo_id"].value
-        total = params["total"].value
 
         self._hook("before_begin")
 
-        # BEGIN TRANSACTION: la transaccion lee SIEMPRE su instantanea.
+        # BEGIN TRANSACTION: la transaccion lee SIEMPRE su instantanea (campos y control).
         snapshot = [dict(r) for r in self.rows]
-        started_at = self.version
+        started_control = self.control_version
         staged: list[dict] = []
+        token = object()
         self.log.append("begin")
 
         try:
-            self._hook("before_lock")
+            self._hook("before_control")
 
-            # 1) BLOQUEO (DELETE ... WHERE FALSE): falla de inmediato si otra transaccion lo tiene, o si la tabla cambio (operacion mutante confirmada) despues de la instantanea.
-            if self.lock_holder is not None or self.version != started_at:
+            # 1) CONTROL: UPDATE de la fila del catalogo. Aborta si la tabla de control cambio por una transaccion CONFIRMADA despues de la instantanea, o si otra transaccion abierta ya la modifica.
+            if self.control_holder is not None or self.control_version != started_control:
                 raise BadRequest(CONCURRENT_UPDATE)
 
-            self._fail("lock")
-            self.lock_holder = staged
-            self.log.append("lock")
+            self._fail("control")
+            self.control_holder = token
+            self.log.append("control")
 
-            self._hook("after_lock")
-            self._fail("after_lock")
+            # @@row_count != 1: sin fila de control NO se inserta nada.
+            if catalogo not in self.controls:
+                raise BadRequest("User-defined exception: FIELD_CONTROL_MISSING")
 
-            # 2) COMPROBACION (sobre la instantanea, ya con el bloqueo).
+            self._hook("after_control")
+            self._fail("after_control")
+
+            # 2) COMPROBACION (sobre la instantanea, ya con el control).
             self.log.append("check")
 
             conflict = any(
@@ -200,7 +229,7 @@ class FieldsClient:
             )
 
             if conflict:
-                raise BadRequest("User-defined exception: FIELD_BATCH_CONFLICT")
+                raise BadRequest("User-defined exception: FIELD_STRUCTURE_CONFLICT")
 
             # 3) INSERCION (preparada aparte: solo se aplica en el COMMIT).
             self._hook("before_insert")
@@ -220,20 +249,27 @@ class FieldsClient:
             if inserted != total:
                 raise BadRequest("User-defined exception: FIELD_BATCH_ROWS")
 
-            # COMMIT
+            self._hook("before_commit")
+
+            # COMMIT: gana el primero que confirma; si otra transaccion confirmo un cambio de control despues de la instantanea, esta se aborta.
+            if self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
             self.rows.extend(staged)
             self.version += 1
+            self.controls[catalogo] += 1
+            self.control_version += 1
             self.log.append("commit")
 
             return FakeJob(affected=len(staged))
         except BaseException:
-            staged.clear()                                 # ROLLBACK automatico: nada de lo preparado se aplica
+            staged.clear()                                 # ROLLBACK automatico: nada de lo preparado se aplica (ni la version de control)
             self.log.append("rollback")
 
             raise
         finally:
-            if self.lock_holder is staged:
-                self.lock_holder = None
+            if self.control_holder is token:
+                self.control_holder = None
 
     # --- reordenamiento: una sentencia UPDATE con guardas ---
     def _update(self, params):
@@ -271,12 +307,12 @@ class FieldsClient:
 
     # --- competidores concurrentes ---
     def plain_insert(self, row):
-        """INSERT sin transaccion (p. ej. el alta individual): no toma el bloqueo, no cambia la version y una transaccion ya iniciada no lo ve."""
+        """INSERT sin transaccion (solo los altas internos de un catalogo recien creado): no toca la tabla de control, no cambia la version y una transaccion ya iniciada no lo ve."""
 
         self.rows.append(dict(row))
 
     def committed_mutation(self, change):
-        """Otra operacion MUTANTE confirmada (transaccion, UPDATE, DELETE): cambia las filas y sube la version."""
+        """Otra operacion MUTANTE confirmada sobre `catalogos_campos` (UPDATE, DELETE...) que NO pasa por la tabla de control: cambia las filas y sube la version de la tabla de campos."""
 
         change(self.rows)
         self.version += 1
@@ -289,7 +325,7 @@ class FieldsClient:
         return {r["campo_id"]: r["orden"] for r in self.active(catalogo)}
 
     def writes(self):
-        return [call for call in self.calls if call[0] in ("script", "update")]
+        return [call for call in self.calls if call[0] in ("script", "update", "insert")]
 
     def snapshot(self):
         return [dict(r) for r in self.rows]

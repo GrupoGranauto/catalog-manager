@@ -411,7 +411,7 @@ class ManagedTable(ManagedBase):
 
         self.assertTrue(result["table_dropped"])
         self.assertEqual(self.bq.heads().count("DROP"), 1)
-        self.assertEqual(self.bq.heads().count("DELETE"), 2)  # catalogos_campos y catalogos
+        self.assertEqual(self.bq.heads().count("DELETE"), 3)  # catalogos_campos, fila de control y catalogos
         self.assertNotIn(REF, self.bq.tables)
 
 
@@ -464,7 +464,7 @@ class DropOfForeignTable(ManagedBase):
 
         self.assertFalse(result["table_dropped"])
         self.assertNotIn("DROP", self.bq.heads())
-        self.assertEqual(self.bq.heads().count("DELETE"), 2)
+        self.assertEqual(self.bq.heads().count("DELETE"), 3)          # campos, fila de control y catalogo
 
     def test_la_aprobacion_legitima_deja_su_auditoria_normal(self):
         self.set_table(labels=GOOD)

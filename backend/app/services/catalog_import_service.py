@@ -993,6 +993,7 @@ class CatalogImportService:
                 orden=next_orden,
                 user=user,
                 check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
+                fresh_catalog=True,            # su id aun no es conocido por nadie mas: sin escritor concurrente posible (ver create_catalog_field)
             )
 
             existing_names.add(foto_name.upper())
@@ -1012,6 +1013,7 @@ class CatalogImportService:
                 orden=next_orden,
                 user=user,
                 check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
+                fresh_catalog=True,            # su id aun no es conocido por nadie mas: sin escritor concurrente posible (ver create_catalog_field)
             )
 
             existing_names.add(name.upper())

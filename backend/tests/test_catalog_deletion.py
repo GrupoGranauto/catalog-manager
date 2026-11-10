@@ -129,6 +129,9 @@ class World:
 
             return Job(0)
 
+        if text.startswith("DELETE FROM") and "catalog_field_structure_control" in text:
+            return Job()                                  # la fila de control se retira con el catalogo (no forma parte de la secuencia observada)
+
         if text.startswith("DELETE FROM") and "catalogos_campos" in text:
             self.calls.append("delete_children")
             self.maybe_fail("delete_children")

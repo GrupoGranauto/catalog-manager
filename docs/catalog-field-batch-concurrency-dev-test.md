@@ -1,123 +1,79 @@
-# Prueba controlada en DEV: concurrencia y sintaxis real del batch de campos
+# Pruebas controladas en DEV: concurrencia de las altas de campos
 
-> **Estado: PREPARADA, NO EJECUTADA.** Nada de este documento se ha corrido contra BigQuery. Requiere **autorización expresa** del responsable antes de ejecutarse.
-> Objetivo: confirmar, en un recurso aislado de DEV, lo que hoy solo está **NOT VERIFIED**: la sintaxis del script transaccional de `POST /catalogs/{id}/fields/batch` y su comportamiento
-> concurrente real. Diseño y razonamiento: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md) §2.4 y §6.
+> **Estado: EJECUTADA (2026-11-09/10), dos rondas.** Ronda 1 **refutó** el bloqueo `DELETE ... WHERE FALSE`; ronda 2 **validó** la tabla de control `catalog_field_structure_control`. Todo en `base-maestra-gn.catalog_manager_dev`, con la identidad
+> `bdccenter@grupogranauto.mx` (verificada con `SESSION_USER` antes de cada ejecución), tablas temporales sintéticas con expiración de 1 día, ya eliminadas. Producción (`catalog_manager`) no se tocó.
+> Diseño y contrato: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md) §2.4 y §6.
 
-## 1. Qué se quiere comprobar
+Los scripts de la prueba **no forman parte del repositorio** (son desechables). El SQL probado es el **exacto** que genera el servicio: se capturó sin red con el doble de pruebas (`backend/tests/fields_world.py`, `ENVIRONMENT=test`), se sustituyeron las dos tablas por las
+temporales y se verificó por código que el script no mencionaba `catalog_manager.` (producción) antes de enviarlo. Los casos que necesitan entrelazar sentencias (instantánea antigua) ejecutan los **fragmentos exactos** del script dentro de una sesión de BigQuery.
 
-| # | Pregunta | Por qué importa |
-|---|---|---|
-| Q1 | ¿El script (`BEGIN TRANSACTION`, `DELETE ... WHERE FALSE`, `IF (SELECT ...) THEN RAISE ... END IF`, `INSERT ... SELECT ... FROM UNNEST(@rows)`, `@@row_count`, `COMMIT`) es **válido** y los parámetros `ARRAY<STRUCT<...>>` funcionan dentro de un script? | Si no compila, el endpoint falla siempre |
-| Q2 | ¿`DELETE ... WHERE FALSE` **adquiere el bloqueo** de la tabla? Dos scripts simultáneos: ¿falla uno de inmediato? | Es la base de la exclusión |
-| Q3 | ¿**Exactamente qué** error devuelve el que pierde (clase de excepción y texto)? | `_is_structure_conflict` clasifica por fragmentos del texto |
-| Q4 | Con el **mismo** nombre a la vez: ¿queda un solo campo? ¿Y con nombres **distintos**? | Es el caso que motivó el cambio |
-| Q5 | ¿El `RAISE` revierte todo (cero filas) y el mensaje contiene `FIELD_BATCH_CONFLICT` / `FIELD_BATCH_ROWS`? | Rollback automático sin manejador `EXCEPTION` |
-| Q6 | ¿Un `INSERT` suelto (el alta individual) **no** es bloqueado por la transacción? | Confirma el límite conocido |
-| Q7 | ¿Qué hace un `UPDATE` suelto (el reorden) mientras una transacción tiene el bloqueo: espera, se encola o falla? | Hoy no está documentado |
-| Q8 | ¿Cuánto tarda el script y cuántos 409 «espurios» ocurren con lotes distintos en paralelo? | Decide si hace falta un reintento controlado |
+## 1. Reglas de seguridad (siguen vigentes para repetir la prueba)
 
-## 2. Reglas de seguridad (obligatorias)
+- Solo DEV (proyecto compartido `base-maestra-gn`, dataset `catalog_manager_dev`); prohibido tocar `catalog_manager`.
+- Identidad `bdccenter@grupogranauto.mx`; si la identidad o el proyecto no coinciden, se detiene todo.
+- Tablas temporales propias (`zz_campos_ctl_<aaaammddhhmm>` y `zz_control_ctl_<aaaammddhhmm>`), esquema copiado de `catalogos_campos` sin filas, expiración ≤ 1 día, etiqueta `purpose`. Datos sintéticos (`ZZ_`), `catalogo_id` sintéticos.
+- `maximum_bytes_billed` de 100 MiB por job; sin API de Catalog Manager, sin auditoría, sin Firebase/FTP/Coolify.
+- Limpieza al final y verificación de que no queda ningún `zz_*`.
 
-- **Solo DEV.** Proyecto `base-maestra-gn` (compartido, no hay proyecto DEV), dataset **`catalog_manager_dev`**. **Prohibido** tocar `catalog_manager` (PROD) o cualquier dataset de catálogos. El procedimiento verifica por código que el script
-  resultante **no menciona** `catalog_manager.` antes de enviarlo.
-- **Identidad:** `bdccenter@grupogranauto.mx` (ADC / `gcloud auth login`). No usar cuentas personales ni claves de cuentas de servicio.
-- **Recurso aislado:** una **tabla temporal propia** `zz_campos_conc_<aaaammddhhmm>` creada con el esquema de `catalogos_campos` y **expiración automática a 1 día**. No se escribe en `catalogos_campos` real, ni siquiera de DEV.
-- **Datos sintéticos:** `campo_id` = UUID nuevos; `catalogo_id` = un UUID sintético (no corresponde a ningún catálogo); nombres con prefijo `ZZ_CONC_`. Nada de datos reales.
-- **Presupuesto:** `maximum_bytes_billed` de 100 MiB por job (tabla de pocas filas); etiqueta `purpose = field-batch-concurrency-test`.
-- **Sin efectos colaterales:** no se llama a la API de Catalog Manager, no se escribe auditoría, no se tocan Firebase, FTP ni Coolify.
-- **Limpieza al final**, aunque algo falle (`finally`), y verificación de que la tabla ya no existe.
-- **Registrar** todo resultado (clase y texto exactos de los errores, tiempos, conteos) en el informe de la prueba y en Notion.
+## 2. Ronda 1 (2026-11-09/10): bloqueo `DELETE ... WHERE FALSE` — **REFUTADO**
 
-## 3. Preparación (sin ejecutar)
-
-1. Confirmar con el responsable la autorización y la ventana.
-2. `gcloud auth list` → cuenta activa `bdccenter@grupogranauto.mx`; `gcloud config get-value project` → `base-maestra-gn`.
-3. Entorno: `ENVIRONMENT=development` (la guardia de A-21 solo admite `catalog_manager_dev` y `raw_catalogos_dev` en DEV).
-4. Crear la tabla temporal:
-
-```sql
-CREATE TABLE `base-maestra-gn.catalog_manager_dev.zz_campos_conc_202611091200`
-LIKE `base-maestra-gn.catalog_manager_dev.catalogos_campos`
-OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY),
-         labels = [("purpose", "field-batch-concurrency-test")]);
-```
-
-   Si `catalogos_campos` de DEV no tiene la columna `calculo`, la prueba usa el script sin ella (igual que el servicio).
-
-5. **Obtener el script EXACTO del servicio** (sin red, con el doble de pruebas). Así la prueba no depende de una copia del SQL:
-
-```python
-# desde la raíz del repositorio; no toca BigQuery (ENVIRONMENT=test)
-import os, sys, unittest
-os.environ["ENVIRONMENT"] = "test"
-sys.path[:0] = ["backend", "backend/tests"]
-import fields_world as fw
-
-case = unittest.TestCase()
-client = fw.install(case)
-fw.catalog_service.create_catalog_fields_batch(fw.CAT, {"fields": [
-    {"client_id": "c1", "nombre_campo": "ZZ_CONC_X", "etiqueta": "x", "tipo": "STRING"}]})
-
-SCRIPT = client.scripts[0]                              # SQL original, con saltos de línea y comentarios
-PARAMS = list(client.calls[0][2].values())              # parámetros reales del servicio (rows, catalogo_id, total)
-case.doCleanups()
-```
-
-6. Sustituir la tabla y **comprobar que no queda ninguna referencia a PROD**:
-
-```python
-PROD = "`base-maestra-gn.catalog_manager.catalogos_campos`"
-TEST = "`base-maestra-gn.catalog_manager_dev.zz_campos_conc_202611091200`"
-sql = SCRIPT.replace(PROD, TEST)
-assert ".catalog_manager.catalogos_campos" not in sql and sql.count(TEST) == 3      # DELETE, SELECT COUNT, INSERT
-```
-
-## 4. Casos de prueba
-
-Cada caso se ejecuta con `bigquery.Client(project="base-maestra-gn")` (ADC `bdccenter`) usando `QueryJobConfig(query_parameters=..., labels=..., maximum_bytes_billed=100 * 2**20)` y `client.query(sql, job_config=...).result()`.
-Para armar los lotes se reutiliza la construcción de parámetros del servicio (`rows` con `campo_id` UUID nuevos, `catalogo_id` sintético y `total` = número de filas).
-
-| Caso | Procedimiento | Resultado esperado | Si no ocurre |
-|---|---|---|---|
-| **A. Sintaxis** | Un lote de 3 filas, solo. Después `SELECT COUNT(*)` en la tabla temporal | El script termina; 3 filas; sin error | Q1 falla: corregir el SQL antes de seguir |
-| **B. Conflicto lógico** | Repetir **el mismo** lote | Error cuyo texto contiene `FIELD_BATCH_CONFLICT`; **0 filas nuevas** (rollback). Registrar clase y texto exactos | Q5/Q3: ajustar `_is_structure_conflict` |
-| **C. Mismo nombre, simultáneo** | Dos hilos (o procesos) lanzan a la vez un lote con `ZZ_CONC_X`. Repetir **20 veces** con nombres nuevos y una barrera de sincronización | En cada iteración: **exactamente un** éxito y un fallo; **un solo** `ZZ_CONC_X`. Registrar el error del perdedor (¿`concurrent update`, `FIELD_BATCH_CONFLICT`?) | Si en alguna iteración quedan **2** filas: el bloqueo no excluye; **no usar este mecanismo** (ver §6) |
-| **D. Nombres distintos, simultáneo** | Igual que C con `ZZ_CONC_A` / `ZZ_CONC_B` | Registrar cuántas veces falla uno (se espera uno de cada par) y el error | Si ambos tienen éxito siempre: documentar (mejor de lo esperado) |
-| **E. Rollback tras el INSERT** | Variante del script con `RAISE USING MESSAGE = 'x';` justo antes de `COMMIT` | 0 filas persistidas | Q5: el rollback automático no basta; considerar un manejador `EXCEPTION` |
-| **F. Cifra de filas** | Variante con `total` distinto del real (p. ej. `@total` = n+1) | `FIELD_BATCH_ROWS`, 0 filas | Ajustar la verificación |
-| **G. `INSERT` suelto vs. bloqueo** | Hilo 1: transacción que toma el bloqueo y espera (`SELECT COUNT(*) FROM UNNEST(GENERATE_ARRAY(1, 200000000))` antes del `COMMIT`). Hilo 2: `INSERT` plano de una fila durante la espera | El `INSERT` plano **no se bloquea** (confirma el límite conocido) | Si se bloquea o falla: el límite es menor del documentado; actualizar §6 |
-| **H. `UPDATE` suelto vs. bloqueo** | Igual que G, pero hilo 2 ejecuta un `UPDATE` de una fila de la tabla temporal | **Registrar**: ¿espera hasta el `COMMIT`, se encola, falla? ¿con qué error? | Cierra Q7 |
-| **I. Aborto entre BEGIN y bloqueo** | Hilo 1: transacción con una espera **antes** del `DELETE ... WHERE FALSE`. Hilo 2 confirma un lote en ese intervalo | Hilo 1 aborta con `concurrent update` aunque no haya conflicto lógico | Documentar el comportamiento real |
-| **J. Rendimiento** | Tiempo del script con 1, 10 y 100 filas; repetir 10 veces | Registrar mediana y máximo | Decide si el 409 por bloqueo molesta en uso real |
-
-Notas de implementación para los casos concurrentes: usar `threading.Barrier` para arrancar a la vez; cada hilo con su propio `bigquery.Client`; capturar `type(error).__name__` y `str(error)` del perdedor; **no reintentar** (se mide el comportamiento sin reintentos).
-
-## 5. Criterios de aceptación
-
-El mecanismo se considera **verificado** solo si, en DEV:
-
-1. A y E pasan (script válido; rollback efectivo).
-2. En C, las 20 iteraciones terminan con **exactamente una** fila por nombre y **un** perdedor con error clasificable como conflicto por `_is_structure_conflict`.
-3. B, E y F dejan **cero** filas nuevas.
-4. G, H e I están **documentados** con el comportamiento real (sean cuales sean).
-5. La tabla temporal se elimina y se verifica.
-
-## 6. Si el resultado no es el esperado
-
-| Hallazgo | Acción |
+| Caso | Resultado |
 |---|---|
-| El script no compila (Q1) | Corregir sintaxis/parámetros; repetir A |
-| C deja dos filas (el bloqueo no excluye) | **No** cerrar el endpoint batch. Alternativas a evaluar: una fila «cerrojo» en una tabla de control actualizada con `UPDATE` condicional (los `UPDATE` sí entran en conflicto), o serializar las altas de campos en la aplicación; **no** sustituir por `MERGE` sin demostrar que se serializa |
-| El error del perdedor no coincide con los fragmentos de `_is_structure_conflict` | Añadir el texto/clase real a la clasificación (con su prueba) |
-| Demasiados 409 por lotes de catálogos distintos | Evaluar un reintento controlado (una vez, retardo corto con jitter) |
-| H muestra que el `UPDATE` falla durante el bloqueo | Documentar y evaluar que el reorden reintente una vez o responda 409 |
+| Sintaxis del script (transacción, `RAISE`, `@@row_count`, parámetros `ARRAY<STRUCT>`, JSON) | **PASS** |
+| Rollback tras el bloqueo / durante el `INSERT` / antes del `COMMIT` / `@@row_count` inesperado | **PASS** (0 filas; el bloqueo se libera) |
+| Mismo nombre en paralelo (×20) | **FAIL**: 11 de 20 iteraciones confirmaron **ambas** (2 filas activas) |
+| Nombres distintos en paralelo (×10) | 7 de 10 con un aborto |
+| `INSERT` suelto durante el bloqueo | **No se bloquea**; el alta individual atravesaba el mecanismo |
+| `UPDATE` suelto durante el bloqueo | Espera hasta el `COMMIT` |
+| Otro lote confirma entre el `BEGIN` y el bloqueo | El bloqueo se obtiene **sin abortar** y la lectura de la transacción **no ve** lo confirmado (instantánea del `BEGIN`): duplicado |
+| `MERGE` de una sola sentencia que solo inserta | **FAIL**: 20 de 20 con duplicado |
 
-## 7. Limpieza y registro
+Causa: un `DELETE ... WHERE FALSE` no modifica filas, así que BigQuery no lo trata como conflicto con una transacción que ya confirmó; la comprobación posterior lee una instantánea anterior.
 
-```sql
-DROP TABLE IF EXISTS `base-maestra-gn.catalog_manager_dev.zz_campos_conc_202611091200`;
-```
+## 3. Ronda 2 (2026-11-10): fila de control — **VALIDADA**
 
-Verificar con `SELECT table_name FROM catalog_manager_dev.INFORMATION_SCHEMA.TABLES WHERE table_name LIKE 'zz_campos_conc_%'` (debe estar vacío). Guardar el informe (resultados de A–J, errores exactos, tiempos) y actualizar
-[`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md) §6 y §9 y la tarea de Notion con el resultado real: pasa de **NOT VERIFIED** a **VERIFIED (DEV, <fecha>)** o a la corrección que corresponda.
+Tablas temporales: la equivalente de `catalogos_campos` y la de control (`catalogo_id`, `version`, `updated_at`) con una fila por catálogo sintético (`...000a`, `...000b`); un tercer catálogo sintético `...000c` **sin** fila.
+
+| Caso | Procedimiento | Esperado | Resultado |
+|---|---|---|---|
+| **A** batch vs batch, mismo nombre | 2 hilos con barrera, 20 iteraciones | nunca duplicado | **0 duplicados**: 19 «aborto + éxito», 1 «éxito + `FIELD_STRUCTURE_CONFLICT`» (empezó después de la confirmación del ganador) |
+| **B** batch vs individual | 20 iteraciones | nunca duplicado | **0 duplicados**: 20 de 20 «aborto + éxito» |
+| **C** individual vs individual | 20 iteraciones | nunca duplicado | **0 duplicados**: 20 de 20 «aborto + éxito» |
+| **D** catálogos distintos | 2 `catalogo_id`, nombres distintos, 15 iteraciones | medir | **GLOBAL TABLE LOCK CONFIRMED**: 15 de 15 con un aborto aunque eran catálogos distintos; mediana ~5,5 s |
+| **E** snapshot crítico | B `BEGIN` + lectura; A (script completo) confirma; B ejecuta el `UPDATE` de control exacto, ×10 | B no continúa con la instantánea vieja | **B aborta siempre** (10 de 10): `Transaction is aborted due to concurrent update against table ...control...` |
+| **F** ambos empiezan antes | 2 sesiones `BEGIN`; ambas `UPDATE` de control; ×12 | registrar | 8 de 12 ambos toman el control; en esos 8 el segundo **aborta en el `COMMIT`**; 4 de 12 uno aborta al tomar el control; **0 duplicados** |
+| **G** rollback | error tras el control / durante el `INSERT` / antes del `COMMIT` | `version` y filas intactas, control liberado | `version` 94→94 en las tres; 0 filas; el siguiente alta funcionó (95) |
+| **H** rendimiento | 5 repeticiones | medir | individual 5,0 s (máx. 5,6); lote de 1 5,1 s; de 10 5,1 s; de 100 5,6 s; conflicto lógico ~3,6–3,9 s |
+| **I** reorden vs alta | `UPDATE` de orden confirmado entre el `BEGIN` y el control del alta, ×6 | (sin hipótesis) | **DEFECTO**: el alta continúa con la instantánea vieja y confirma: **2 campos activos con el mismo orden** (6 de 6). El reorden no toma el control |
+| **K** sin fila de control | lote e individual sobre `...000c` | no inserta nada | `FIELD_CONTROL_MISSING`, 0 filas, la fila no se crea sola |
+| **J** limpieza | `DROP` de las dos tablas | sin residuos | `residuos_zz = []` |
+
+Notas de honestidad sobre la prueba:
+
+- Dos corridas intermedias (B y C la primera vez; E la primera vez; H parcialmente) dieron resultados **no válidos por errores de la propia prueba** (se reutilizaron números de orden o nombres de rondas anteriores, que el script trata como conflicto legítimo; y un fragmento SQL mal extraído). Se corrigieron y se repitieron; solo se
+  informan los resultados de las corridas válidas.
+- En el caso F la tabla de control permite que dos transacciones lleguen a tener el `UPDATE` concedido a la vez: la protección en ese caso es el aborto en el `COMMIT`, no el bloqueo inmediato. Por eso el doble de pruebas modela las dos rutas (aborto al tomar el control y aborto en el `COMMIT`).
+- Sin reintentos automáticos en ningún caso: se midió el comportamiento crudo.
+
+## 4. Criterios de aceptación — resultado
+
+| Criterio | Resultado |
+|---|---|
+| Batch/Batch, Batch/Individual, Individual/Individual: cero duplicados | **PASS** (60 pares) |
+| Snapshot antiguo seguro | **PASS** (10 de 10) |
+| Rollback correcto (incluida la `version`) | **PASS** |
+| Fila de control consistente / ausente no inserta | **PASS** |
+| No quedan bloqueos colgados | **PASS** (el siguiente alta siempre funcionó) |
+| Impacto global entre catálogos entendido | **LIMITATION CONFIRMED** (serialización por tabla; 409 espurios posibles) |
+| Rendimiento aceptable para administración | ~5 s por alta; el Paso E debe usar el batch |
+| Auditoría de conflictos nunca como éxito | **PASS** en pruebas locales (REJECTED con `FIELD_STRUCTURE_CONFLICT`); no aplica a DEV |
+| Reorden vs alta | **FAIL / OPEN** (caso I): el reorden debe tomar el control |
+
+## 5. Cómo repetir la prueba
+
+1. Capturar el SQL exacto (sin red) con `fields_world.install(...)` y `create_catalog_fields_batch` / `create_catalog_field`, leyendo `client.scripts[0]` y los parámetros de `client.calls[0][2]`.
+2. Crear las dos tablas temporales y sembrar una fila de control por catálogo sintético.
+3. Sustituir las referencias de producción por las temporales y verificar por código que no queda ninguna referencia a `catalog_manager.`.
+4. Ejecutar los casos A–K con un `bigquery.Client` por hilo, `threading.Barrier`, `create_session=True` para los casos que entrelazan sentencias y **sin reintentos**.
+5. Eliminar las tablas y verificar con `SELECT table_name FROM catalog_manager_dev.INFORMATION_SCHEMA.TABLES WHERE table_name LIKE 'zz_%'` (vacío).
+6. Cuidado con los números de orden y los nombres: reutilizarlos entre casos produce conflictos legítimos que parecen fallos del mecanismo.

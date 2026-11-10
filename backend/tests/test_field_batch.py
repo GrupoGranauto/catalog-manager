@@ -17,7 +17,7 @@ os.environ.setdefault("FTP_USER", "user")
 os.environ.setdefault("FTP_PASSWORD", "pass")
 
 import fields_world  # noqa: E402
-from fields_world import CAT, CONCURRENT_UPDATE, field_row, install, mod, routes, struct_values  # noqa: E402
+from fields_world import CAT, CONCURRENT_UPDATE, OTHER_CAT, field_row, install, mod, routes, struct_values  # noqa: E402
 
 with mock.patch("google.cloud.bigquery.Client"):
     from fastapi import HTTPException
@@ -357,24 +357,41 @@ class CalculatedFields(Base):
             self.assertEqual(self.batch(normal("m", "MISMO", "STRING"))["count"], 1)
 
 
-# --- 4) atomicidad: transaccion, bloqueo, carreras y rollback ----------------------------------------------------------------
+# --- 4) atomicidad y concurrencia: transaccion con FILA DE CONTROL -------------------------------------------------------------
 
 OTHER = "cccccccc-3333-4333-8333-cccccccccccc"
 
 
 class Atomicity(Base):
-    """La creacion por lote es una TRANSACCION: BLOQUEO -> COMPROBACION -> INSERCION -> COMMIT. El doble (fields_world.py) es una simulacion que verifica ese orden y modela el bloqueo."""
+    """Toda alta de campos (lote o individual) es una TRANSACCION: CONTROL -> COMPROBACION -> INSERCION -> COMMIT. El doble (fields_world.py) es una simulacion que verifica ese orden y modela
+    lo MEDIDO en DEV: el UPDATE de control aborta si otra transaccion confirmo cambios de control despues de la instantanea, o si otra abierta lo esta modificando."""
 
     def competing(self, *fields):
-        """Otra solicitud (lote) que llega mientras esta: devuelve su resultado o la excepcion que provoco."""
+        """Otro LOTE que llega mientras esta: devuelve su resultado o la excepcion que provoco."""
 
         try:
             return catalog_service.create_catalog_fields_batch(CAT, {"fields": list(fields)})
         except fs.FieldStructureRejection as rejection:
             return rejection
 
+    def single(self, nombre, orden=70, catalog=CAT):
+        return catalog_service.create_catalog_field(catalog, nombre, nombre.title(), "STRING", False, orden, "u")
+
+    def competing_single(self, nombre, orden=70):
+        """Otra ALTA INDIVIDUAL que llega mientras esta."""
+
+        try:
+            return self.single(nombre, orden)
+        except fs.FieldStructureRejection as rejection:
+            return rejection
+
     def names(self, name):
         return [r for r in self.client.rows if r["catalogo_id"] == CAT and r["activo"] and r["nombre_campo"].upper() == name]
+
+    def assert_conflict(self, rejection):
+        self.assertIsInstance(rejection, fs.FieldStructureRejection)
+        self.assertEqual((rejection.code, rejection.status_code), (fs.FIELD_STRUCTURE_CONFLICT, 409))
+        self.assertEqual(rejection.detail["message"], fs.MSG_STRUCTURE_CONFLICT)
 
     def test_la_validacion_falla_y_no_hay_ninguna_escritura(self):
         rejection = self.rejected(normal("c1", "VALIDO_1"), normal("c2", "APV ID"), normal("c3", "VALIDO_2"))
@@ -382,28 +399,83 @@ class Atomicity(Base):
         self.assertEqual(rejection.code, fs.FIELD_NAME_INVALID)
         self.assertNotIn("VALIDO_1", {r["nombre_campo"] for r in self.client.rows})
 
-    def test_la_transaccion_sigue_el_orden_bloqueo_comprobacion_insercion_commit(self):
+    def test_la_transaccion_sigue_el_orden_control_comprobacion_insercion_commit(self):
         self.batch(normal("c1", "APV"))
 
-        self.assertEqual(self.client.log, ["begin", "lock", "check", "insert", "commit"])
-        self.assertIsNone(self.client.lock_holder, "el bloqueo se libera")
+        self.assertEqual(self.client.log, ["begin", "control", "check", "insert", "commit"])
+        self.assertIsNone(self.client.control_holder, "el control se libera")
+        self.assertEqual(self.client.controls[CAT], 1, "la version de control sube con cada alta confirmada")
+        self.assertEqual(self.client.controls[OTHER_CAT], 0, "la fila de otro catalogo no cambia")
 
-    # -- caso 1: dos solicitudes crean el MISMO campo --
-    def test_dos_solicitudes_simultaneas_con_el_mismo_nombre_solo_una_completa(self):
-        # B llega mientras A ya tiene el bloqueo: B falla de inmediato (sin cola); A termina.
+    def test_el_alta_individual_sigue_el_mismo_orden(self):
+        self.single("CAMPO_X")
+
+        self.assertEqual(self.client.log, ["begin", "control", "check", "insert", "commit"])
+        self.assertEqual(self.client.controls[CAT], 1)
+
+    # -- batch vs batch --
+    def test_batch_vs_batch_mismo_nombre_solo_uno_completa(self):
+        # B llega mientras A ya tiene el control: B falla de inmediato (sin cola); A termina.
         outcome = {}
 
-        self.client.hooks["after_lock"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_X")))
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_X")))
         result = self.batch(normal("a1", "CAMPO_X"))
 
         self.assertEqual(result["count"], 1)
-        self.assertIsInstance(outcome["b"], fs.FieldStructureRejection)
-        self.assertEqual((outcome["b"].code, outcome["b"].status_code), (fs.FIELD_BATCH_CONFLICT, 409))
+        self.assert_conflict(outcome["b"])
         self.assertEqual(len(self.names("CAMPO_X")), 1, "solo existe un CAMPO_X")
-        self.assertEqual(self.client.log, ["begin", "lock", "begin", "rollback", "check", "insert", "commit"])
+        self.assertEqual(self.client.log, ["begin", "control", "begin", "rollback", "check", "insert", "commit"])
+
+    # -- batch vs individual y al reves --
+    def test_batch_vs_individual_mismo_nombre_nunca_quedan_dos(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", self.competing_single("CAMPO_X"))
+        result = self.batch(normal("a1", "CAMPO_X", orden=70))
+
+        self.assertEqual(result["count"], 1)
+        self.assert_conflict(outcome["b"])
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
+
+    def test_individual_vs_batch_mismo_nombre_nunca_quedan_dos(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_X", orden=70)))
+        self.single("CAMPO_X")
+
+        self.assert_conflict(outcome["b"])
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
+
+    def test_individual_vs_individual_mismo_nombre_nunca_quedan_dos(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", self.competing_single("CAMPO_X"))
+        self.single("CAMPO_X")
+
+        self.assert_conflict(outcome["b"])
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
+
+    def test_el_alta_individual_ya_no_es_un_insert_directo(self):
+        # Regresion del hallazgo de la prueba DEV: un INSERT sin transaccion atravesaba el bloqueo del lote y dejaba dos activos.
+        self.single("CAMPO_X")
+
+        self.assertEqual([call[0] for call in self.client.writes()], ["script"])
+        self.assertNotIn("insert", [call[0] for call in self.client.calls])
+
+    def test_la_carrera_ocurre_tras_la_comprobacion_previa_del_servicio(self):
+        # La comprobacion previa (get_catalog_fields) ve el estado ANTERIOR: otro lote confirma CAMPO_X justo antes del BEGIN. La comprobacion DENTRO de la transaccion lo detecta.
+        outcome = {}
+
+        self.client.hooks["before_begin"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_X", orden=70)))
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.single("CAMPO_X")
+
+        self.assertEqual(outcome["b"]["count"], 1)
+        self.assert_conflict(caught.exception)
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
 
     def test_el_otro_lote_termino_justo_antes_de_empezar_la_transaccion_la_comprobacion_lo_ve(self):
-        # B confirma su lote DESPUES de la validacion previa de A pero ANTES del BEGIN de A: la comprobacion DENTRO de la transaccion (ya con el bloqueo) detecta CAMPO_X.
         outcome = {}
 
         self.client.hooks["before_begin"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_X")))
@@ -412,90 +484,165 @@ class Atomicity(Base):
             self.batch(normal("a1", "CAMPO_X"))
 
         self.assertEqual(outcome["b"]["count"], 1)
-        self.assertEqual((caught.exception.code, caught.exception.status_code), (fs.FIELD_BATCH_CONFLICT, 409))
+        self.assert_conflict(caught.exception)
         self.assertEqual(len(self.names("CAMPO_X")), 1)
-        self.assertEqual(self.client.log[-4:], ["begin", "lock", "check", "rollback"])
+        self.assertEqual(self.client.log[-4:], ["begin", "control", "check", "rollback"])
 
-    def test_otra_transaccion_confirma_entre_el_begin_y_el_bloqueo_esta_aborta(self):
-        # Aborto por actualizacion concurrente: la tabla cambio despues de la instantanea de A. Aunque B creo OTRO nombre, A no puede confiar en su comprobacion.
+    # -- SNAPSHOT ANTIGUO (el caso critico medido en DEV) --
+    def test_snapshot_antiguo_b_empieza_a_confirma_b_intenta_tomar_el_control(self):
+        # T0 B BEGIN; T1..T4 A (BEGIN, control, INSERT, COMMIT); T5 B intenta el control. Con el bloqueo viejo (DELETE WHERE FALSE) B continuaba con la instantanea anterior y duplicaba.
         outcome = {}
 
-        self.client.hooks["before_lock"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_B")))
+        self.client.hooks["before_control"] = lambda client: outcome.setdefault("a", self.competing(normal("a1", "CAMPO_X")))
 
         with self.assertRaises(fs.FieldStructureRejection) as caught:
-            self.batch(normal("a1", "CAMPO_A"))
+            self.batch(normal("b1", "CAMPO_X"))
 
-        self.assertEqual(outcome["b"]["count"], 1)
-        self.assertEqual(caught.exception.code, fs.FIELD_BATCH_CONFLICT)
-        self.assertEqual(len(self.names("CAMPO_B")), 1)
-        self.assertEqual(self.names("CAMPO_A"), [], "A no tenia conflicto logico, pero aborta: el cliente vuelve a cargar y reintenta")
+        self.assertEqual(outcome["a"]["count"], 1, "A confirmo")
+        self.assert_conflict(caught.exception)
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
+        self.assertEqual(self.client.log, ["begin", "begin", "control", "check", "insert", "commit", "rollback"])
+        self.assertNotIn("check", self.client.log[self.client.log.index("commit") + 1:], "B nunca llego a comprobar con la instantanea vieja")
 
-    # -- caso 2: dos lotes DISTINTOS --
+    def test_snapshot_antiguo_tambien_aborta_aunque_los_nombres_sean_distintos(self):
+        # B no tiene conflicto logico, pero su instantanea es anterior al cambio de A: no puede confiar en ella (p. ej. el ORDEN que va a usar). Aborta; el cliente recarga y reintenta.
+        outcome = {}
+
+        self.client.hooks["before_control"] = lambda client: outcome.setdefault("a", self.competing(normal("a1", "CAMPO_A", orden=70)))
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.batch(normal("b1", "CAMPO_B", orden=71))
+
+        self.assert_conflict(caught.exception)
+        self.assertEqual(self.names("CAMPO_B"), [])
+        self.assertEqual(self.batch(normal("b1", "CAMPO_B", orden=71))["count"], 1, "reintentado con estado nuevo, funciona")
+
+    def test_snapshot_antiguo_con_alta_individual(self):
+        outcome = {}
+
+        self.client.hooks["before_control"] = lambda client: outcome.setdefault("a", self.competing(normal("a1", "CAMPO_X", orden=70)))
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.single("CAMPO_X", orden=71)
+
+        self.assert_conflict(caught.exception)
+        self.assertEqual(len(self.names("CAMPO_X")), 1)
+
+    def test_un_cambio_de_control_confirmado_antes_del_commit_aborta_el_commit(self):
+        # Gana el primero que confirma: si la tabla de control cambio desde la instantanea, el COMMIT se aborta y nada de lo preparado se aplica.
+        self.client.hooks["before_commit"] = lambda client: setattr(client, "control_version", client.control_version + 1)
+        before = self.client.snapshot()
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.batch(normal("c1", "APV"))
+
+        self.assert_conflict(caught.exception)
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.controls[CAT], 0, "la version de control tambien se revierte")
+
+    # -- fila de control faltante --
+    def test_sin_fila_de_control_el_lote_no_inserta_nada(self):
+        del self.client.controls[CAT]
+        before = self.client.snapshot()
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.batch(normal("c1", "APV"))
+
+        self.assertEqual((caught.exception.code, caught.exception.status_code), (fs.FIELD_STRUCTURE_CONTROL_MISSING, 500))
+        self.assertEqual(caught.exception.detail["message"], fs.MSG_STRUCTURE_CONTROL_MISSING)
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.log, ["begin", "control", "rollback"], "nunca llega a comprobar ni insertar")
+        self.assertIsNone(self.client.control_holder)
+
+    def test_sin_fila_de_control_el_alta_individual_tampoco_inserta(self):
+        del self.client.controls[CAT]
+        before = self.client.snapshot()
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.single("CAMPO_X")
+
+        self.assertEqual(caught.exception.code, fs.FIELD_STRUCTURE_CONTROL_MISSING)
+        self.assertEqual(self.client.snapshot(), before)
+
+    def test_la_fila_de_control_no_se_crea_de_forma_perezosa(self):
+        del self.client.controls[CAT]
+
+        with self.assertRaises(fs.FieldStructureRejection):
+            self.batch(normal("c1", "APV"))
+
+        self.assertNotIn(CAT, self.client.controls, "reparar el control es una operacion explicita, no un efecto del alta")
+
+    # -- dos lotes distintos / dos catalogos --
     def test_dos_lotes_distintos_a_la_vez_el_segundo_falla_con_409_y_se_puede_reintentar(self):
         outcome = {}
 
-        self.client.hooks["after_lock"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_B")))
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", self.competing(normal("b1", "CAMPO_B")))
 
         self.assertEqual(self.batch(normal("a1", "CAMPO_A"))["count"], 1)
-        # Comportamiento esperado del bloqueo por tabla: B falla aunque no haya conflicto logico (el cliente vuelve a cargar y reintenta).
-        self.assertEqual((outcome["b"].code, outcome["b"].status_code), (fs.FIELD_BATCH_CONFLICT, 409))
+        # B falla aunque no haya conflicto logico (el cliente vuelve a cargar y reintenta).
+        self.assert_conflict(outcome["b"])
         self.assertEqual(self.names("CAMPO_B"), [])
         self.assertEqual(self.batch(normal("b1", "CAMPO_B"))["count"], 1, "reintentado en solitario, funciona")
         self.assertEqual(len(self.names("CAMPO_A")) + len(self.names("CAMPO_B")), 2)
 
-    def test_lotes_secuenciales_distintos_no_interfieren(self):
+    def test_altas_secuenciales_distintas_no_interfieren(self):
         self.assertEqual(self.batch(normal("a1", "CAMPO_A"))["count"], 1)
         self.assertEqual(self.batch(normal("b1", "CAMPO_B"))["count"], 1)
-        self.assertEqual(self.client.log.count("commit"), 2)
+        self.single("CAMPO_C", orden=90)
+        self.assertEqual(self.client.log.count("commit"), 3)
+        self.assertEqual(self.client.controls[CAT], 3)
 
-    # -- caso 3: conflicto al adquirir el bloqueo --
-    def test_conflicto_al_adquirir_el_bloqueo_rollback_cero_estado_parcial_y_error_estable(self):
-        self.client.fail_at["lock"] = BadRequest(CONCURRENT_UPDATE)
+    # -- conflicto al tomar el control --
+    def test_conflicto_al_tomar_el_control_rollback_cero_estado_parcial_y_error_estable(self):
+        self.client.fail_at["control"] = BadRequest(CONCURRENT_UPDATE)
         before = self.client.snapshot()
 
         with self.assertRaises(fs.FieldStructureRejection) as caught:
             self.batch(normal("c1", "APV"), normal("c2", "AGENCIA"))
 
-        self.assertEqual((caught.exception.code, caught.exception.status_code), (fs.FIELD_BATCH_CONFLICT, 409))
-        self.assertEqual(caught.exception.detail["message"], fs.MSG_BATCH_CONFLICT)
+        self.assert_conflict(caught.exception)
         self.assertEqual(self.client.snapshot(), before)
-        self.assertIsNone(self.client.lock_holder)
+        self.assertIsNone(self.client.control_holder)
         self.assertEqual(self.client.log[-1], "rollback")
 
     def test_la_cola_de_dml_saturada_tambien_es_un_conflicto_409(self):
-        self.client.fail_at["lock"] = BadRequest("Resources exceeded: Too many DML statements outstanding against table catalogos_campos, limit is 20")
+        self.client.fail_at["control"] = BadRequest("Resources exceeded: Too many DML statements outstanding against table catalog_field_structure_control, limit is 20")
 
         with self.assertRaises(fs.FieldStructureRejection) as caught:
             self.batch(normal("c1", "APV"))
 
-        self.assertEqual((caught.exception.code, caught.exception.status_code), (fs.FIELD_BATCH_CONFLICT, 409))
+        self.assert_conflict(caught.exception)
 
     def test_otros_errores_de_bigquery_no_se_disfrazan_de_conflicto(self):
         for error in (Forbidden("permiso insuficiente"), BadRequest("Syntax error: Unexpected keyword"), RuntimeError("boom")):
-            with self.subTest(error=type(error).__name__):
-                client = install(self)
-                client.fail_at["lock"] = error
+            for operation in ("lote", "individual"):
+                with self.subTest(error=type(error).__name__, operacion=operation):
+                    client = install(self)
+                    client.fail_at["control"] = error
 
-                with self.assertRaises(type(error)):
-                    catalog_service.create_catalog_fields_batch(CAT, {"fields": [normal("c1", "APV")]})
+                    with self.assertRaises(type(error)):
+                        if operation == "lote":
+                            catalog_service.create_catalog_fields_batch(CAT, {"fields": [normal("c1", "APV")]})
+                        else:
+                            self.single("APV")
 
-                self.assertEqual([r for r in client.rows if r["nombre_campo"] == "APV"], [])
+                    self.assertEqual([r for r in client.rows if r["nombre_campo"] == "APV"], [])
 
-    # -- caso 4: error despues del bloqueo y antes del INSERT --
-    def test_error_despues_del_bloqueo_y_antes_del_insert_rollback_y_cero_escritura(self):
-        self.client.fail_at["after_lock"] = RuntimeError("fallo interno secreto")
+    # -- rollback --
+    def test_error_despues_del_control_y_antes_del_insert_revierte_control_y_metadata(self):
+        self.client.fail_at["after_control"] = RuntimeError("fallo interno secreto")
         before = self.client.snapshot()
 
         with self.assertRaises(RuntimeError):
             self.batch(normal("c1", "APV"), normal("c2", "AGENCIA"))
 
         self.assertEqual(self.client.snapshot(), before)
-        self.assertIsNone(self.client.lock_holder, "el bloqueo se libera tras el rollback")
-        self.assertEqual(self.client.log, ["begin", "lock", "rollback"])
+        self.assertEqual(self.client.controls[CAT], 0, "la version de control se revierte")
+        self.assertIsNone(self.client.control_holder, "el control se libera tras el rollback")
+        self.assertEqual(self.client.log, ["begin", "control", "rollback"])
         self.assertEqual(self.batch(normal("c1", "APV"))["count"], 1, "una solicitud posterior no queda bloqueada")
 
-    # -- caso 5: error durante el INSERT --
-    def test_error_durante_el_insert_rollback_completo(self):
+    def test_error_durante_el_insert_revierte_todo(self):
         self.client.fail_at["insert"] = RuntimeError("fallo a mitad del insert")
         before = self.client.snapshot()
 
@@ -503,7 +650,19 @@ class Atomicity(Base):
             self.batch(normal("c1", "APV"), normal("c2", "AGENCIA"), normal("c3", "ZONA"))
 
         self.assertEqual(self.client.snapshot(), before, "ni la primera fila preparada queda")
-        self.assertEqual(self.client.log, ["begin", "lock", "check", "insert", "rollback"])
+        self.assertEqual(self.client.controls[CAT], 0)
+        self.assertEqual(self.client.log, ["begin", "control", "check", "insert", "rollback"])
+
+    def test_error_tras_modificar_el_control_en_el_alta_individual_revierte_todo(self):
+        self.client.fail_at["after_control"] = RuntimeError("x")
+        before = self.client.snapshot()
+
+        with self.assertRaises(RuntimeError):
+            self.single("CAMPO_X")
+
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.controls[CAT], 0)
+        self.assertEqual(self.single("CAMPO_X")["status"], "ok", "el control quedo libre")
 
     def test_filas_insertadas_inesperadas_revierten_todo_y_se_registra(self):
         for inserted in (0, 1, 3):
@@ -516,7 +675,7 @@ class Atomicity(Base):
                     with self.assertRaises(fs.FieldStructureRejection) as caught:
                         catalog_service.create_catalog_fields_batch(CAT, {"fields": [normal("c1", "APV"), normal("c2", "AGENCIA")]})
 
-                self.assertEqual(caught.exception.code, fs.FIELD_BATCH_CONFLICT)
+                self.assertEqual(caught.exception.code, fs.FIELD_STRUCTURE_CONFLICT)
                 self.assertIn("numero de filas inesperado", logs.output[0])
                 self.assertEqual(client.snapshot(), before)
 
@@ -525,15 +684,14 @@ class Atomicity(Base):
 
         self.assertEqual(self.batch(normal("c1", "APV"))["count"], 1)
 
-    # -- limite conocido --
-    def test_limite_conocido_un_insert_individual_concurrente_no_queda_excluido(self):
-        # El alta individual (INSERT sin transaccion) no toma el bloqueo: BigQuery no hace que un INSERT entre en conflicto con una transaccion. Esta prueba DOCUMENTA el limite;
-        # no es un comportamiento deseado. Cerrarlo exige pasar tambien el alta individual por el mismo bloqueo (ver docs/catalog-field-batch-and-reorder.md).
-        self.client.hooks["after_lock"] = lambda client: client.plain_insert(field_row("individual", "CAMPO_X", "STRING", 70))
+    # -- altas internas de un catalogo recien creado --
+    def test_el_alta_interna_de_un_catalogo_recien_creado_no_usa_transaccion(self):
+        # Documentado: su catalogo_id aun no es conocido por nadie mas (sin escritor concurrente posible) y una transaccion por campo costaria ~5 s cada una al crear/importar.
+        catalog_service.create_catalog_field(CAT, "CAMPO_NUEVO", "Campo", "STRING", False, 70, "u", check_physical=False, fresh_catalog=True)
 
-        self.batch(normal("a1", "CAMPO_X", orden=80))
-
-        self.assertEqual(len(self.names("CAMPO_X")), 2, "LIMITE: ambos existen")
+        self.assertEqual([call[0] for call in self.client.writes()], ["insert"])
+        self.assertEqual(self.client.controls[CAT], 0, "no toca la tabla de control")
+        self.assertEqual(len(self.names("CAMPO_NUEVO")), 1)
 
     def test_solo_hay_una_operacion_de_escritura_aunque_el_lote_sea_grande(self):
         self.batch(*[normal(f"c{i}", f"CAMPO_{i}") for i in range(40)])
@@ -597,32 +755,53 @@ class SqlShape(Base):
 
         return " ".join(sql.split()), params
 
-    def test_el_script_es_una_transaccion_con_bloqueo_comprobacion_insercion_y_commit(self):
+    def test_el_script_es_una_transaccion_con_control_comprobacion_insercion_y_commit(self):
         sql, params = self.script(normal("fecha", "FECHA_ALTA", "DATE"), calculated("edad", "ANTIGUEDAD", age_of_client("fecha")))
 
-        order = [sql.index(marker) for marker in fields_world.SCRIPT_ORDER]
+        order = []
 
-        self.assertEqual(order, sorted(order), "BEGIN -> bloqueo -> comprobacion -> insercion -> verificacion de filas -> COMMIT")
+        for marker in fields_world.SCRIPT_ORDER:
+            order.append(sql.index(marker, order[-1] if order else 0))           # cada marcador aparece DESPUES del anterior
+
+        self.assertEqual(order, sorted(order), "BEGIN -> control -> exigir 1 fila -> comprobacion -> insercion -> verificacion de filas -> COMMIT")
         self.assertEqual(sql.count("BEGIN TRANSACTION"), 1)
         self.assertEqual(sql.count("COMMIT TRANSACTION"), 1)
         self.assertEqual(sql.count("INSERT INTO"), 1)
         self.assertTrue(sql.startswith("BEGIN TRANSACTION;"))
         self.assertTrue(sql.endswith("COMMIT TRANSACTION;"))
 
-    def test_el_bloqueo_es_un_delete_sin_filas_que_no_borra_nada(self):
+    def test_el_control_es_un_update_de_una_fila_real_y_no_queda_el_bloqueo_viejo(self):
+        sql, params = self.script(normal("c1", "APV"))
+
+        self.assertRegex(sql, r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id;")
+        self.assertIn("IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_CONTROL_MISSING'; END IF;", sql)
+        self.assertNotIn("DELETE FROM", sql, "`DELETE ... WHERE FALSE` no protege (prueba DEV): no debe volver")
+        self.assertNotIn("WHERE FALSE", sql)
+        self.assertEqual(params["catalogo_id"].value, CAT)
+
+    def test_la_comprobacion_va_despues_del_control_y_usa_los_campos_activos(self):
         sql, _ = self.script(normal("c1", "APV"))
 
-        self.assertRegex(sql, r"DELETE FROM `[^`]+\.catalogos_campos` WHERE FALSE;")
-        self.assertEqual(sql.count("DELETE FROM"), 1)
-
-    def test_la_comprobacion_va_despues_del_bloqueo_y_usa_los_campos_activos(self):
-        sql, _ = self.script(normal("c1", "APV"))
-
-        self.assertGreater(sql.index("SELECT COUNT(*)"), sql.index("WHERE FALSE;"))
+        self.assertGreater(sql.index("SELECT COUNT(*)"), sql.index("FIELD_CONTROL_MISSING"))
         self.assertIn("c.catalogo_id = @catalogo_id AND c.activo = TRUE", sql)
         self.assertIn("UPPER(c.nombre_campo) = UPPER(x.nombre_campo) OR c.orden = x.orden", sql)
         self.assertIn("UNNEST(@rows) AS x", sql)
-        self.assertIn("RAISE USING MESSAGE = 'FIELD_BATCH_CONFLICT'", sql)
+        self.assertIn("RAISE USING MESSAGE = 'FIELD_STRUCTURE_CONFLICT'", sql)
+
+    def test_el_alta_individual_usa_el_mismo_control_y_parametros_escalares(self):
+        catalog_service.create_catalog_field(CAT, "CAMPO_X", "Campo X", "STRING", False, 70, "u")
+
+        kind, sql, params = self.client.writes()[0]
+        sql = " ".join(sql.split())
+
+        self.assertEqual(kind, "script")
+        self.assertRegex(sql, r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1")
+        self.assertIn("UPPER(c.nombre_campo) = UPPER(@nombre_campo) OR c.orden = @orden", sql)
+        self.assertIn("RAISE USING MESSAGE = 'FIELD_STRUCTURE_CONFLICT'", sql)
+        self.assertIn("IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_BATCH_ROWS'; END IF;", sql)
+        self.assertEqual(sql.count("INSERT INTO"), 1)
+        self.assertNotIn("CAMPO_X", sql, "el nombre viaja como parametro")
+        self.assertEqual(params["nombre_campo"].value, "CAMPO_X")
 
     def test_se_verifica_el_numero_de_filas_y_no_hay_manejador_que_enmascare_errores(self):
         sql, _ = self.script(normal("c1", "APV"))
@@ -771,21 +950,21 @@ class Route(unittest.TestCase):
         self.assertEqual(self.client.writes(), [])
 
     def test_un_conflicto_concurrente_se_audita_como_rechazo(self):
-        self.client.fail_at["lock"] = BadRequest(CONCURRENT_UPDATE)
+        self.client.fail_at["control"] = BadRequest(CONCURRENT_UPDATE)
 
         with self.assertRaises(fs.FieldStructureRejection):
             self.call(normal("c1", "APV"))
 
         self.assertEqual((self.audit[0]["outcome"], self.audit[0]["status_code"]), (Outcome.REJECTED, 409))
-        self.assertEqual(self.audit[0]["metadata"]["reason"], fs.FIELD_BATCH_CONFLICT)
+        self.assertEqual(self.audit[0]["metadata"]["reason"], fs.FIELD_STRUCTURE_CONFLICT)
 
     def test_una_transaccion_abortada_nunca_se_audita_como_creacion_exitosa(self):
         # Todas las formas en que la transaccion termina SIN crear nada: un solo evento REJECTED/FAILURE y ningun evento de exito.
         scenarios = {
-            "aborto por actualizacion concurrente": lambda c: c.fail_at.__setitem__("lock", BadRequest(CONCURRENT_UPDATE)),
+            "aborto por actualizacion concurrente": lambda c: c.fail_at.__setitem__("control", BadRequest(CONCURRENT_UPDATE)),
             "conflicto detectado despues del bloqueo": lambda c: c.hooks.__setitem__("before_begin", lambda cl: cl.committed_mutation(lambda rows: rows.append(field_row("otro", "APV", "STRING", 50)))),
             "filas inesperadas": lambda c: setattr(c, "rows_override", 0),
-            "fallo inesperado despues del bloqueo": lambda c: c.fail_at.__setitem__("after_lock", RuntimeError("x")),
+            "fallo inesperado despues del bloqueo": lambda c: c.fail_at.__setitem__("after_control", RuntimeError("x")),
             "fallo durante el insert": lambda c: c.fail_at.__setitem__("insert", RuntimeError("x")),
         }
 
@@ -804,7 +983,7 @@ class Route(unittest.TestCase):
                 self.assertEqual([r for r in self.client.rows if r["nombre_campo"] == "APV" and r["campo_id"] != "otro"], [])
 
     def test_un_fallo_inesperado_se_audita_como_failure_sin_el_mensaje(self):
-        self.client.fail_at["after_lock"] = RuntimeError("detalle interno secreto")
+        self.client.fail_at["after_control"] = RuntimeError("detalle interno secreto")
 
         with self.assertRaises(RuntimeError):
             self.call(normal("c1", "APV"))

@@ -41,12 +41,14 @@ FIELD_CALCULATION_INVALID = "FIELD_CALCULATION_INVALID"
 FIELD_CALCULATION_DISABLED = "FIELD_CALCULATION_DISABLED"
 FIELD_CALCULATION_LIMIT = "FIELD_CALCULATION_LIMIT"
 FIELD_COLUMN_CONFLICT = "FIELD_COLUMN_CONFLICT"
-FIELD_BATCH_CONFLICT = "FIELD_BATCH_CONFLICT"
+FIELD_STRUCTURE_CONFLICT = "FIELD_STRUCTURE_CONFLICT"
+FIELD_STRUCTURE_CONTROL_MISSING = "FIELD_STRUCTURE_CONTROL_MISSING"
 FIELD_NOT_FOUND = "FIELD_NOT_FOUND"
 FIELD_CATALOG_MISMATCH = "FIELD_CATALOG_MISMATCH"
 
 MSG_ORDER_CONFLICT = "La estructura de campos cambió desde que fue cargada. Vuelve a cargar los campos e inténtalo de nuevo."
-MSG_BATCH_CONFLICT = "La estructura de campos del catálogo cambió, o hay otra operación concurrente modificándolos. No se creó ningún campo; vuelve a cargar los campos e inténtalo de nuevo."
+MSG_STRUCTURE_CONFLICT = "La estructura de campos está siendo modificada o cambió desde que se inició la operación. Vuelve a cargar los campos e inténtalo de nuevo."
+MSG_STRUCTURE_CONTROL_MISSING = "El catálogo no tiene su registro de control de estructura. No se creó ningún campo; contacta a un administrador."
 
 
 @dataclass(frozen=True)

@@ -1,11 +1,13 @@
 # Creación de campos por lote y reordenamiento en bloque
 
-> **Estado: IMPLEMENTADO en el backend (Fase 2, Paso D) y probado con BigQuery simulado. El frontend todavía NO los usa** (Paso E). No se ejecutó nada contra BigQuery real:
-> el SQL se validó con pruebas de estructura y con el razonamiento de este documento, y su comportamiento real sigue **NOT VERIFIED** (ver §6).
+> **Estado: IMPLEMENTADO en el backend (Fase 2, Paso D) y probado con BigQuery simulado y en DEV. El frontend todavía NO usa el batch ni el reorden** (Paso E).
 >
-> **Revisión de concurrencia del batch (cerrada en código, pendiente de prueba en DEV):** la primera versión usaba `INSERT ... WHERE NOT EXISTS`, que **no** impide que dos altas simultáneas pasen la guarda
-> (BigQuery no hace que dos `INSERT` entren en conflicto). El batch ahora es una **transacción con bloqueo de tabla** (§2.4 y §6). Procedimiento de prueba real, preparado y **no ejecutado**:
-> [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md).
+> **Historia de la concurrencia (importa para no repetir errores):**
+> 1. `INSERT ... WHERE NOT EXISTS`: insuficiente (BigQuery no hace que dos `INSERT` entren en conflicto).
+> 2. Transacción con bloqueo `DELETE ... WHERE FALSE`: **la prueba DEV la refutó** (11 de 20 pares de lotes confirmaron el mismo nombre; un `INSERT` suelto la atravesaba; una transacción con instantánea anterior obtenía el bloqueo y seguía con datos viejos). `MERGE` solo-insert tampoco (20 de 20 duplicados).
+> 3. **Vigente: transacción cuyo primer paso es un `UPDATE` de una FILA REAL de control** (`catalog_field_structure_control`), usada por el batch **y** por el alta individual (§2.4). Validada en DEV (§6).
+>
+> Procedimiento y resultados de DEV: [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md).
 >
 > Código: `backend/app/services/field_structure.py` (análisis y validación, sin BigQuery), `catalog_service.py` (`create_catalog_fields_batch`, `reorder_catalog_fields`) y `routes/catalogs.py`.
 > Pruebas: `backend/tests/test_field_batch.py`, `test_field_reorder.py` y el doble con estado `fields_world.py`.
@@ -16,7 +18,7 @@ Relacionado: [`nombres-campos-seguros.md`](nombres-campos-seguros.md) (A-29), [`
 
 | Problema anterior | Cómo lo resuelve |
 |---|---|
-| El constructor guardaba un `POST /fields` por campo y se detenía en el primer error: quedaban creados los anteriores (estado parcial) | `POST /fields/batch`: se valida el lote **completo** y se escribe en **una transacción** con bloqueo de tabla: todo el lote o nada |
+| El constructor guardaba un `POST /fields` por campo y se detenía en el primer error: quedaban creados los anteriores (estado parcial) | `POST /fields/batch`: se valida el lote **completo** y se escribe en **una transacción** con fila de control (§2.4): todo el lote o nada |
 | `orden` es único por catálogo y se validaba contra el estado actual campo por campo: intercambiar A=1, B=2 con dos `PUT` daba 409 | `PUT /fields/order` valida el **estado final** y lo escribe como **conjunto** |
 | Un calculado solo podía usar campos ya creados | Referencias **tipadas** a campos del mismo lote, resueltas antes de compilar |
 
@@ -85,54 +87,42 @@ Se evalúa **todo** y se devuelven **todos** los problemas detectables (no solo 
 
 Si hay **un** problema no se escribe **ninguna** fila (ni siquiera se envía la sentencia).
 
-### 2.4 Escritura: transacción con bloqueo de tabla
+### 2.4 Escritura: transacción con fila de control (batch **e** individual)
 
-**Por qué `INSERT ... WHERE NOT EXISTS` no basta.** La guarda de una sentencia `INSERT` solo mira lo que **ya estaba confirmado** cuando empieza. Según la documentación de BigQuery, los `INSERT` **no entran en
-conflicto entre sí**, así que dos solicitudes que crean `CAMPO_X` a la vez evalúan ambas el estado anterior, ambas pasan la guarda y ambas insertan: nombre duplicado. La carrera exacta está entre la lectura
-de la guarda y la confirmación del `INSERT`, y nada la serializa.
-
-**Mecanismo final.** Un *script* de BigQuery con una transacción multi-sentencia (un solo job). El orden es obligatorio: **BLOQUEAR → COMPROBAR → INSERTAR → COMMIT**.
+Toda alta de campos en un catálogo existente — el lote **y** `POST /catalogs/{id}/fields` — ejecuta el mismo patrón en un script de BigQuery (un solo job, ver `_control_step`, `_run_structure_transaction`, `_insert_field_serialized` y `create_catalog_fields_batch`):
 
 ```sql
 BEGIN TRANSACTION;
 
--- 1) BLOQUEO. No borra nada: convierte la transacción en mutante y toma el bloqueo a nivel de tabla.
-DELETE FROM `<proyecto>.<dataset>.catalogos_campos` WHERE FALSE;
+-- 1) CONTROL: UPDATE de la fila REAL del catálogo; si no afecta exactamente una fila, no se inserta nada.
+UPDATE `<proyecto>.<dataset>.catalog_field_structure_control`
+SET version = version + 1, updated_at = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id;
+IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_CONTROL_MISSING'; END IF;
 
--- 2) COMPROBACIÓN, ya con el bloqueo: ningún campo ACTIVO del catálogo con el mismo nombre u orden.
-IF (
-  SELECT COUNT(*) FROM `…catalogos_campos` c, UNNEST(@rows) AS x
-  WHERE c.catalogo_id = @catalogo_id AND c.activo = TRUE
-    AND (UPPER(c.nombre_campo) = UPPER(x.nombre_campo) OR c.orden = x.orden)
-) > 0 THEN
-  RAISE USING MESSAGE = 'FIELD_BATCH_CONFLICT';
+-- 2) COMPROBACIÓN, ya con el control: ningún campo ACTIVO del catálogo con el mismo nombre u orden.
+IF (SELECT COUNT(*) FROM `<proyecto>.<dataset>.catalogos_campos` c, UNNEST(@rows) AS x
+    WHERE c.catalogo_id = @catalogo_id AND c.activo = TRUE
+      AND (UPPER(c.nombre_campo) = UPPER(x.nombre_campo) OR c.orden = x.orden)) > 0 THEN
+  RAISE USING MESSAGE = 'FIELD_STRUCTURE_CONFLICT';
 END IF;
 
--- 3) INSERCIÓN de todo el lote.
-INSERT INTO `…catalogos_campos` (campo_id, catalogo_id, nombre_campo, etiqueta, tipo, obligatorio, orden, activo, fecha_creacion, fecha_actualizacion[, calculo])
-SELECT r.campo_id, @catalogo_id, r.nombre_campo, r.etiqueta, r.tipo, r.obligatorio, r.orden, TRUE, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()[, IF(r.calculo IS NULL, NULL, PARSE_JSON(r.calculo))]
-FROM UNNEST(@rows) AS r;
-
+-- 3) INSERCIÓN (lote: SELECT ... FROM UNNEST(@rows); individual: VALUES con parámetros escalares) y verificación de filas.
+INSERT INTO `<proyecto>.<dataset>.catalogos_campos` (...) SELECT ... FROM UNNEST(@rows) AS r;
 IF @@row_count != @total THEN RAISE USING MESSAGE = 'FIELD_BATCH_ROWS'; END IF;
 
 COMMIT TRANSACTION;
 ```
 
-- **El bloqueo.** La documentación de BigQuery indica que una transacción que actualiza o elimina filas toma un **bloqueo a nivel de tabla**, que solo puede haber **una transacción mutante por tabla**, que una transacción
-  en conflicto **no se encola: falla de inmediato** al intentar modificar la tabla bloqueada (`Transaction is aborted due to concurrent update against table …`), y que un `DELETE ... WHERE FALSE` adquiere el bloqueo
-  aunque no modifique filas. El `DELETE ... WHERE FALSE` **no borra datos**; solo existe para tomar el bloqueo antes de comprobar.
-- **La comprobación va después del bloqueo.** Comprobar antes de `BEGIN` (o antes del bloqueo) dejaría la misma ventana abierta. La comprobación previa que hace el servicio (`plan_batch`, fuera de la transacción) solo sirve para dar errores
-  claros y rápidos; **no es la protección**.
-- **Rollback.** Cualquier fallo (el bloqueo, el `RAISE`, el `INSERT`) hace que BigQuery **revierta la transacción automáticamente**; no queda ningún lote parcial. No se usa un manejador `EXCEPTION ... ROLLBACK` para no
-  enmascarar el error original (el servicio lo necesita para clasificarlo).
-- **Sin reintentos.** Un conflicto **no se reintenta**: se responde `FIELD_BATCH_CONFLICT` (409) y el cliente vuelve a cargar y decide. Un reintento ciego duplicaría la intención, ocultaría la carrera y alargaría la latencia. Un reintento
-  controlado (una vez, con retardo corto) puede evaluarse después con datos reales de la prueba DEV.
-- **Parámetros** (`@rows`, `@catalogo_id`, `@total`) viajan como parámetros de la consulta: nada se concatena al SQL. El job lleva la etiqueta `operation = field-batch-create` y el presupuesto de DML.
-- **Cifra de filas.** `@@row_count` debe ser exactamente `n`; si no, se revierte todo (`FIELD_BATCH_ROWS`, que el servicio informa como `FIELD_BATCH_CONFLICT` y registra en el log).
+**Por qué una fila real de control y no `DELETE ... WHERE FALSE`.** Medido en DEV: BigQuery aborta una transacción cuando una fila que **ella intenta actualizar** cambió por otra transacción confirmada después de su instantánea (o la está modificando otra abierta). Un `DELETE ... WHERE FALSE` no modifica ninguna fila, así que no detecta nada: la transacción obtenía el bloqueo con una instantánea anterior y duplicaba el campo. El `UPDATE` de la fila de control sí detecta ese caso (`Transaction is aborted due to concurrent update`).
 
-**Cómo se mapea cada error de BigQuery** (`_is_structure_conflict`): el mensaje de nuestro `RAISE`, `concurrent update against table`, `Transaction is aborted` y `Too many DML statements outstanding` (cola de DML saturada) → **`FIELD_BATCH_CONFLICT`, 409**,
-con el mensaje «La estructura de campos del catálogo cambió, o hay otra operación concurrente modificándolos. No se creó ningún campo; vuelve a cargar los campos e inténtalo de nuevo.». Cualquier otro error (permisos, sintaxis, fallo interno) **no se
-disfraza de conflicto**: se propaga (500 genérico y auditoría `FAILURE`).
+- **Tabla de control.** `catalog_field_structure_control(catalogo_id STRING NOT NULL, version INT64 NOT NULL, updated_at TIMESTAMP NOT NULL)`, una fila por catálogo. No hay columnas decorativas: `version` y `updated_at` existen solo porque el `UPDATE` necesita modificar algo real.
+- **Inicialización.** La fila nace **con el catálogo** (`create_catalog` la inserta *antes* de la fila principal) y los catálogos existentes se rellenan con `scripts/migrate_field_structure_control.py` (idempotente, dry-run por defecto, DEV/PROD explícitos). Nunca se crea de forma perezosa en la primera alta de campos (reintroduciría una carrera de creación). La fila se retira al borrar el catálogo.
+- **Fila ausente.** `@@row_count != 1` → `RAISE FIELD_CONTROL_MISSING` → se revierte todo → el servicio responde **500** `FIELD_STRUCTURE_CONTROL_MISSING` (estado de reparación: ejecutar la migración) y no inserta nada.
+- **La comprobación va después del control** y lee la instantánea de la transacción: si alguien confirmó entre el `BEGIN` y el control, el `UPDATE` ya abortó; si confirmó antes del `BEGIN`, la comprobación lo ve.
+- **Primer confirmador gana.** Si dos transacciones llegan a tomar el control a la vez (ambas `UPDATE` OK), la segunda **aborta en el `COMMIT`** (medido en DEV, 8 de 8).
+- **Rollback.** Cualquier fallo (el control, el `RAISE`, el `INSERT`) revierte la transacción automáticamente, incluida la `version` de control. No se usa un manejador `EXCEPTION`.
+- **Sin reintentos.** Un conflicto se responde **409 `FIELD_STRUCTURE_CONFLICT`** ("La estructura de campos está siendo modificada o cambió desde que se inició la operación. Vuelve a cargar los campos e inténtalo de nuevo.") y el cliente decide. El mismo código sirve al batch y al alta individual. Se mapean a 409: nuestro `RAISE` de conflicto, `FIELD_BATCH_ROWS` (además se registra en el log), `concurrent update against table`, `Transaction is aborted` y la cola de DML saturada (`_is_structure_conflict`).
+- **Altas internas de un catálogo recién creado** (`create_catalog` y la importación pasan `fresh_catalog=True`) siguen usando un `INSERT` simple: su `catalogo_id` es nuevo y aún no lo conoce nadie más, y una transacción por campo costaría ~5 s cada una. Ver §6.
 
 ### 2.5 Vista `__calc`
 
@@ -237,7 +227,8 @@ El código, el mensaje y el contexto del **primer** problema van en `detail`; **
 | `FIELD_CALCULATION_DISABLED` | 400 | campos calculados deshabilitados (`CALCULATED_FIELDS_ENABLED`) |
 | `FIELD_CALCULATION_LIMIT` | 400 | se superaría el máximo de 20 calculados por catálogo |
 | `FIELD_COLUMN_CONFLICT` | 409 | la tabla física ya tiene una columna con ese nombre (otro tipo, o un calculado) |
-| `FIELD_BATCH_CONFLICT` | 409 | la transacción detectó un nombre u orden concurrente, otra transacción tenía el bloqueo de la tabla, o el `INSERT` no insertó lo esperado: **transacción revertida, no se creó ningún campo** |
+| `FIELD_STRUCTURE_CONFLICT` | 409 | otra alta de campos modificó la estructura o la está modificando (control tomado por otra transacción, instantánea anterior, nombre u orden ya activos, o el `INSERT` no insertó lo esperado): **transacción revertida, no se creó ningún campo**. Lo comparten el batch y el `POST /fields` individual |
+| `FIELD_STRUCTURE_CONTROL_MISSING` | 500 | el catálogo no tiene fila de control: **no se insertó nada**; ejecutar `scripts/migrate_field_structure_control.py` |
 | `FIELD_NOT_FOUND` | 404 | un `campo_id` no existe o está inactivo en este catálogo |
 | `FIELD_CATALOG_MISMATCH` | 400 | un `campo_id` pertenece a otro catálogo |
 
@@ -260,44 +251,39 @@ No se registra un evento de éxito si la operación falla. Las listas se acotan 
 | Nivel | Garantía |
 |---|---|
 | Validación previa | Solo lecturas y cálculo en memoria: si falla, **no queda nada** |
-| Creación por lote | **Transacción multi-sentencia** con bloqueo de tabla (§2.4): confirma el lote completo o lo revierte |
-| Reordenamiento | **Una sola sentencia `UPDATE`** con guardas dentro de la propia operación (§3.2) |
+| Alta por lote / individual | **Transacción multi-sentencia** con fila de control (§2.4): confirma todo o lo revierte |
+| Reordenamiento | **Una sola sentencia `UPDATE`** con guardas dentro de la propia operación (§3.2). **No toma el control** (ver §6.2) |
 | Vista `__calc` | DDL, fuera de la transacción: si falla, metadata conservada y `view.status = "pending"` |
 | Tabla física | No forma parte de estos endpoints (los campos nuevos quedan pendientes de columna, como hoy) |
 
-**Qué se afirma y con qué base.** Lo siguiente sale de la **documentación de BigQuery**, no de una prueba contra BigQuery real (**NOT VERIFIED**; ver la prueba DEV preparada):
+### 6.1 Resultados medidos en DEV (tabla de control, SQL exacto del servicio)
 
-- Una transacción que actualiza o elimina filas toma un bloqueo a nivel de tabla; solo una transacción mutante por tabla; las demás no se encolan y fallan de inmediato; un `DELETE ... WHERE FALSE` adquiere el bloqueo.
-- Los `INSERT` no entran en conflicto entre sí ni con otras sentencias DML.
-- Un `UPDATE`/`DELETE`/`MERGE` que corre solo (sin transacción) entra en conflicto con otro mutante concurrente sobre la misma partición y BigQuery lo reintenta hasta 3 veces; hay una cola por tabla de 20 sentencias.
+Proyecto `base-maestra-gn`, dataset `catalog_manager_dev` (nunca producción), identidad `bdccenter@grupogranauto.mx`, tablas temporales sintéticas con expiración de 1 día, ya eliminadas. Detalle: [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md).
 
-### Comportamiento concurrente del batch (según el diseño y el doble)
-
-| Escenario | Resultado esperado |
+| Escenario | Resultado |
 |---|---|
-| Dos solicitudes crean el **mismo** campo a la vez | Una completa; la otra falla **de inmediato** con 409 al intentar tomar el bloqueo. Solo existe un `CAMPO_X` |
-| La otra confirma **antes** del `BEGIN` de esta, después de su validación previa | La comprobación dentro de la transacción (ya con el bloqueo) ve el campo → `RAISE` → revertida → 409 |
-| La otra confirma **entre** el `BEGIN` y el bloqueo | Aborto por actualización concurrente → 409, **aunque no haya conflicto lógico** (el cliente recarga y reintenta) |
-| Dos lotes **distintos** a la vez (`CAMPO_A` y `CAMPO_B`) | Uno completa; el otro falla con 409 (bloqueo por tabla, no por catálogo). Reintentado en solitario, funciona. **Es el comportamiento esperado del bloqueo**, con un costo: las altas por lote de catálogos distintos también se serializan |
-| Fallo al tomar el bloqueo | Revertida, 409 si es de concurrencia; cualquier otro error se propaga |
-| Error después del bloqueo y antes del `INSERT`, o durante el `INSERT` | Revertida; cero escritura; el bloqueo se libera (la siguiente solicitud no queda bloqueada) |
-| `@@row_count` distinto del esperado | Revertida; 409 y registro en el log |
-| Un `INSERT` individual (alta de un campo con `POST /fields`) mientras el lote tiene el bloqueo | **No queda excluido** (ver límites) |
+| Batch vs batch, mismo nombre (×20) | **0 duplicados**; en cada iteración un éxito y un perdedor (aborto por actualización concurrente, o `FIELD_STRUCTURE_CONFLICT` si empezó después de la confirmación del ganador) |
+| Batch vs individual, mismo nombre (×20) | **0 duplicados**: 20 de 20 «un éxito + un aborto» |
+| Individual vs individual, mismo nombre (×20) | **0 duplicados**: 20 de 20 «un éxito + un aborto» |
+| Snapshot antiguo: B empieza, A confirma, B toma el control (×10, SQL exacto en sesión) | **B aborta siempre** al tomar el control (10 de 10); nunca continúa con la instantánea vieja |
+| Ambos empiezan antes y ambos toman el control (8 casos de 12) | El segundo **aborta en el `COMMIT`** (8 de 8); 0 filas duplicadas |
+| Rollback tras el control / durante el `INSERT` / antes del `COMMIT` | La `version` de control y las filas **no cambian**; el control se libera y el siguiente alta funciona |
+| Catálogo sin fila de control (lote e individual) | `FIELD_CONTROL_MISSING`, 0 filas insertadas, la fila no se crea sola |
+| **Catálogos distintos en paralelo (×15)** | **GLOBAL TABLE LOCK CONFIRMED**: en las 15 iteraciones uno de los dos recibió aborto, aunque eran catálogos distintos |
+| Rendimiento (mediana, 5 repeticiones) | individual ~5,0 s; lote de 1 ~5,1 s; de 10 ~5,1 s; de 100 ~5,6 s; con conflicto lógico ~3,6–3,9 s (el `INSERT` suelto anterior ~1,8–2 s; el bloqueo `DELETE WHERE FALSE` anterior 6,7–7,6 s) |
 
-### Límites conocidos y riesgos residuales del batch
+**LIMITATION CONFIRMED (serialización global).** Aunque la fila de control es por catálogo, BigQuery bloquea a nivel de **tabla**: dos altas de campos en catálogos distintos que coinciden en el tiempo se excluyen y una recibe 409. Es una limitación aceptada para una operación administrativa poco frecuente; no se resolvió con tablas por catálogo, Redis, Firestore, Cloud SQL ni un servicio externo (decisión arquitectónica separada).
 
-1. **El alta individual no toma el bloqueo.** `POST /fields` (y la creación de campos de `POST /catalogs` y de la importación) usan un `INSERT` sin transacción. Como los `INSERT` no entran en conflicto con una transacción, un alta individual del mismo nombre que
-   coincida en el tiempo con un lote puede crear un duplicado. Hay una prueba que **documenta** este límite. Cerrarlo exige pasar **todas** las altas de campos por el mismo bloqueo; no se hizo porque el contrato individual no debía cambiar en este paso.
-2. **Serialización por tabla.** Todas las transacciones del batch compiten por el mismo bloqueo de `catalogos_campos`: dos organizaciones distintas que crean campos por lote a la vez pueden recibir 409. Es poco probable (alta administrativa, poco frecuente) pero real.
-3. **Un `UPDATE` suelto (el reorden) contra el bloqueo de una transacción:** la documentación no precisa si espera, se encola o falla. **NOT VERIFIED**; la prueba DEV lo mide. En cualquier caso el reorden conserva sus guardas y nunca aplica un estado parcial.
-4. **Instantánea de la transacción.** La comprobación lee la instantánea de la transacción. Los conflictos de operaciones *mutantes* confirmadas después de ella abortan la transacción; un `INSERT` sin transacción confirmado después no se ve (mismo límite que el punto 1).
-5. **Sin reintentos automáticos.** El cliente recibe 409 y decide. Si la prueba DEV muestra que los 409 espurios por serialización son frecuentes, se evaluará un reintento controlado.
-6. **Sintaxis y semántica no verificadas contra BigQuery real:** script con `BEGIN TRANSACTION`, `RAISE`, `@@row_count` y parámetros `ARRAY<STRUCT<...>>` dentro de un script, y la forma exacta del error (clase y texto) que usa el servicio para clasificar. Todo eso lo cubre la prueba DEV.
+**Costo de latencia.** Cada alta individual pasó de ~2 s a ~5 s. Un constructor que crea N campos con N `POST` secuenciales tarda ~5 s × N; por eso el Paso E debe usar el batch (una sola transacción de ~5 s para hasta 100 campos).
 
-### Reordenamiento: ¿comparte la vulnerabilidad?
+### 6.2 Límites conocidos y riesgos residuales
 
-**No exactamente, y no se modificó.** El reorden es un `UPDATE` (DML mutante), que BigQuery sí hace entrar en conflicto con otros mutantes sobre la misma tabla, y su guarda va dentro de la sentencia (§3.2): un estado distinto del esperado nunca se
-sobrescribe. Lo que **no** cubre es un `INSERT` (alta de un campo) confirmado después de su instantánea: aparecería como un campo adicional y el siguiente reordenamiento recibiría `FIELD_ORDER_CONFLICT`. Riesgo bajo (el alta usa el siguiente orden libre).
+1. **El reorden NO toma el control — defecto medido en DEV.** Un `UPDATE` de orden sobre `catalogos_campos` confirmado entre el `BEGIN` y el control de un alta **no** aborta el alta: continuó con la instantánea vieja y confirmó, dejando **dos campos activos con el mismo orden** (6 de 6). Los nombres no se duplican (el reorden no los toca), pero el orden sí. Pendiente: hacer que el reorden tome el mismo control (misma transacción). **No se modificó el reorden en este bloque** (decisión del usuario: solo con evidencia concreta; ahora existe) y queda **OPEN**.
+2. **Serialización global** (§6.1): 409 espurios entre catálogos distintos.
+3. **Altas internas de un catálogo recién creado** sin transacción (`fresh_catalog=True`): no hay escritor concurrente posible porque el `catalogo_id` aún no es conocido; el único riesgo teórico es un `POST /fields` sobre ese id durante los milisegundos de la creación (no medido).
+4. **Otros procesos que escriban `catalogos_campos` fuera del servicio** (scripts manuales, importaciones externas) no pasan por el control.
+5. **Sin reintentos automáticos.** El cliente recibe 409 y decide. Dado el costo (~5 s) y los 409 entre catálogos, el frontend debe tratar `FIELD_STRUCTURE_CONFLICT` como «recargar y reintentar», con un mensaje claro.
+6. **La reparación de la fila de control es manual** (`scripts/migrate_field_structure_control.py`); no hay autorreparación a propósito.
 
 ## 7. Decisiones cerradas
 
@@ -310,16 +296,16 @@ sobrescribe. Lo que **no** cubre es un `INSERT` (alta de un campo) confirmado de
 | Éxito | Batch **201**; reorder **200** |
 | Auditoría | `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CATALOG_FIELDS`, un evento por operación |
 | Errores | Código de máquina, mensaje, `client_id` / `field` / `campo_id` y lista `errors`, sobre la forma `detail` objeto ya usada por la autorización |
-| Concurrencia del batch | **Transacción con bloqueo de tabla** (`DELETE ... WHERE FALSE`), comprobación **después** del bloqueo, rollback automático, **sin reintentos** (409). `MERGE` **no** se usa: un `MERGE` que solo inserta no está demostrado que se serialice |
+| Concurrencia de las altas de campos (batch **e** individual) | **Transacción cuyo primer paso es un `UPDATE` de la fila de control del catálogo** (`catalog_field_structure_control`), comprobación **después** del control, rollback automático, **sin reintentos** (409 `FIELD_STRUCTURE_CONFLICT`). `DELETE ... WHERE FALSE`, `INSERT ... WHERE NOT EXISTS` y `MERGE` solo-insert **fueron refutados en DEV** |
 
 Diferencias con el borrador de diseño anterior: la referencia `client:<id>` pasó a ser un objeto tipado; el tope pasó de 50 a 100; el reorden exige `expected` (antes era opcional); el orden de un campo del lote es opcional (si falta, se asigna el siguiente libre);
 los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CATALOG_FIELDS`; se agregaron los códigos `FIELD_BATCH_INVALID`, `FIELD_CLIENT_ID_INVALID`, `FIELD_LABEL_INVALID`, `FIELD_CALCULATION_DISABLED`, `FIELD_CALCULATION_LIMIT`,
-`FIELD_COLUMN_CONFLICT` y `FIELD_BATCH_CONFLICT`.
+`FIELD_COLUMN_CONFLICT` y `FIELD_STRUCTURE_CONFLICT` (compartido por el alta individual; antes `FIELD_BATCH_CONFLICT`) más `FIELD_STRUCTURE_CONTROL_MISSING`.
 
 ## 8. Compatibilidad
 
-- `POST /fields`, `PUT /fields/{campo_id}` y `DELETE /fields/{campo_id}` no se modificaron; coexisten con los nuevos. El `PUT` individual sigue validando `orden` único.
-- No hay cambios de esquema en BigQuery ni nuevas dependencias. El job del batch se etiqueta `operation = field-batch-create` (`OP_FIELD_BATCH`).
+- `POST /fields` **conserva endpoint, payload y códigos HTTP**; solo cambia por dentro: ahora se serializa con la fila de control. Cambio observable: bajo una carrera responde 409 con `detail` objeto `{code: "FIELD_STRUCTURE_CONFLICT", message}` (los 409 de nombre/orden duplicado detectados por la comprobación previa siguen siendo texto), y cada alta tarda ~5 s en lugar de ~2 s. `PUT /fields/{campo_id}` y `DELETE /fields/{campo_id}` no se modificaron; el `PUT` sigue validando `orden` único.
+- **Cambio de esquema aditivo:** tabla nueva `catalog_field_structure_control` (migración `scripts/migrate_field_structure_control.py`, **debe aplicarse antes de desplegar**: sin la tabla y la fila de cada catálogo, las altas de campos fallan de forma segura). Sin nuevas dependencias. Los jobs de alta se etiquetan `operation = field-batch-create` (`OP_FIELD_BATCH`).
 - El frontend actual sigue funcionando sin cambios (guardado secuencial). Para adoptar los endpoints (Paso E): el constructor enviará un lote (`client_id` = id del borrador) y mapeará `detail.errors` por `client_id`; el arrastre enviará `expected` y `fields`.
 - Los endpoints nuevos están en el manifiesto de rutas de `test_route_auth.py` (`MANAGE_FIELDS`: ADMIN y SUPER_ADMIN).
 
@@ -327,12 +313,16 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 
 | Riesgo | Estado |
 |---|---|
-| Sintaxis y comportamiento real de la transacción, del bloqueo, de `RAISE`, de `@@row_count` y de los parámetros en un script | **NOT VERIFIED**: solo probado con un doble que modela la transacción y verifica el orden del script. Prueba DEV preparada y **no ejecutada**: [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md) |
-| Forma exacta del error de concurrencia (clase y texto) | **NOT VERIFIED**: la clasificación usa fragmentos del texto; la prueba DEV captura el real |
-| Alta individual concurrente con un lote | Límite conocido (§6.1): no queda excluida; cerrar pasando todas las altas por el mismo bloqueo |
-| 409 espurios por serialización de lotes de catálogos distintos | Esperado (§6.2); medir en DEV y decidir si hace falta un reintento controlado |
-| `UPDATE` (reorden) frente al bloqueo de una transacción | **NOT VERIFIED** (§6.3) |
-| Alta concurrente durante un reorden | Residual; se detecta en el siguiente reordenamiento |
+| Sintaxis, rollback, `@@row_count` y `RAISE` en un script con parámetros `ARRAY<STRUCT>` | **VERIFIED en DEV** (SQL exacto del servicio) |
+| Unicidad bajo concurrencia: batch/batch, batch/individual, individual/individual | **VERIFIED en DEV** (0 duplicados en 60 pares) |
+| Snapshot antiguo (B empieza, A confirma, B toma el control) | **VERIFIED en DEV**: B aborta siempre |
+| Dos transacciones que toman el control a la vez | **VERIFIED en DEV**: la segunda aborta en el `COMMIT` |
+| Serialización global entre catálogos distintos | **LIMITATION CONFIRMED** (§6.1); aceptada, 409 espurios posibles |
+| Latencia ~5 s por alta (individual y lote) | **VERIFIED**; el Paso E debe usar el batch |
+| **Reorden vs alta: dos campos activos con el mismo orden** | **OPEN, defecto verificado en DEV** (§6.2.1); el reorden debe tomar el control |
+| Reorden: concurrencia real contra otro reorden | **NOT VERIFIED** (tema independiente) |
+| Tabla/fila de control ausente en un entorno | Falla segura (`FIELD_STRUCTURE_CONTROL_MISSING`); requiere la migración antes del despliegue |
+| Escritores externos a `catalogos_campos` | **OPEN** (no pasan por el control) |
 | Vista `__calc` pendiente tras confirmar la metadata | Informado en `view.status`; se repara con «Actualizar tabla» |
 | Divergencia entre las reglas del frontend y las del backend | El backend manda; el frontend repite la regla solo para feedback inmediato y tiene pruebas que comparan ambos |
-| Asociación de errores por texto en el `POST` individual | No aplica a los endpoints nuevos (códigos estables); el `POST` individual sigue dependiendo del texto |
+| Asociación de errores por texto en el `POST` individual | No aplica a los endpoints nuevos (códigos estables); el `POST` individual sigue dependiendo del texto salvo `FIELD_STRUCTURE_CONFLICT` |

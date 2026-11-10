@@ -136,8 +136,11 @@ class DeleteInProgressError(HTTPException):
 
 # --- Campos calculados (fase 2: metadata y CRUD de campos; el motor de formulas vive en calculated_fields.py) ---
 
-FIELD_BATCH_CONFLICT_MARK = "FIELD_BATCH_CONFLICT"   # mensaje del RAISE de la transaccion del lote (conflicto detectado DESPUES del bloqueo)
-FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"             # el INSERT no inserto el numero esperado de filas
+# Serializacion de las altas de campos: TODA transaccion que inserta en `catalogos_campos` empieza con un UPDATE de la fila de control del catalogo. Contrato: docs/catalog-field-batch-and-reorder.md
+FIELD_CONTROL_TABLE = "catalog_field_structure_control"
+FIELD_STRUCTURE_CONFLICT_MARK = "FIELD_STRUCTURE_CONFLICT"   # mensaje del RAISE: nombre u orden ya activos (comprobado DESPUES de tomar el control)
+FIELD_CONTROL_MISSING_MARK = "FIELD_CONTROL_MISSING"         # el UPDATE de control no afecto exactamente una fila: el catalogo no tiene fila de control
+FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"                   # el INSERT no inserto el numero esperado de filas
 MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
 MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
 MSG_CALCULATED_CONVERSION = (
@@ -990,6 +993,7 @@ class CatalogService:
 
         # Misma regla que A-28: los campos primero y la fila principal AL FINAL (mientras exista, un reintento puede localizar el catalogo).
         bigquery_service.client.query(f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id", job_config=params).result()
+        bigquery_service.client.query(f"DELETE FROM `{base}.{FIELD_CONTROL_TABLE}` WHERE catalogo_id = @catalog_id", job_config=params).result()
         bigquery_service.client.query(f"DELETE FROM `{base}.catalogos` WHERE catalogo_id = @catalog_id AND activo = TRUE", job_config=params).result()
 
         return {
@@ -2046,6 +2050,13 @@ class CatalogService:
         )
 
         try:
+            # La fila de control se crea CON el catalogo y ANTES de su fila principal: nunca se crea de forma perezosa en la primera modificacion de campos (eso reintroduciria una carrera de
+            # creacion). Una fila de control huerfana (si el INSERT del catalogo falla) es inofensiva; un catalogo sin fila de control no puede recibir campos.
+            bigquery_service.client.query(
+                f"INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.{FIELD_CONTROL_TABLE}` (catalogo_id, version, updated_at) VALUES (@catalogo_id, 0, CURRENT_TIMESTAMP())",
+                job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id)]),
+            ).result()
+
             bigquery_service.client.query(
                 query,
                 job_config=job_config,
@@ -2071,6 +2082,7 @@ class CatalogService:
                 orden=next_orden,
                 user=user,
                 check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
+                fresh_catalog=True,            # su id aun no es conocido por nadie mas: sin escritor concurrente posible (ver create_catalog_field)
             )
 
             campo_nombre_imagen_creado = True
@@ -2091,6 +2103,7 @@ class CatalogService:
                 obligatorio=False,
                 orden=next_orden,
                 user=user,
+                fresh_catalog=True,            # catalogo recien creado: sin escritor concurrente posible (ver create_catalog_field)
             )
 
             campo_imagen_creado = True
@@ -2136,6 +2149,9 @@ class CatalogService:
         check_physical: bool = True,
         # Formula de un campo CALCULADO (None = campo normal, comportamiento de siempre). El tipo lo fija la formula; `obligatorio` se fuerza a False.
         calculo: dict | None = None,
+        # True SOLO en los alta internos de un catalogo recien creado (creacion e importacion): su id aun no es conocido por nadie mas, asi que no hay escritor concurrente posible y se evita la
+        # transaccion (~5 s por campo). Cualquier otro alta (el endpoint publico) se serializa con la fila de control.
+        fresh_catalog: bool = False,
     ):
         catalog = self.get_catalog(catalog_id)
 
@@ -2269,12 +2285,10 @@ class CatalogService:
             # La formula ya normalizada por el motor viaja como PARAMETRO (texto) y BigQuery la convierte con PARSE_JSON: nunca se concatena al SQL.
             query_parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", formula_json))
 
-        job_config = bigquery.QueryJobConfig(query_parameters=query_parameters)
-
-        bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        ).result()
+        if fresh_catalog:
+            bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters)).result()
+        else:
+            self._insert_field_serialized(catalog_id, query, query_parameters, calculo_column, calculo_value)
 
         result = {
             "status": "ok",
@@ -2289,6 +2303,70 @@ class CatalogService:
         return result
 
     # --- Estructura de campos en bloque (Fase 2, Paso D): creacion por lote y reordenamiento. Contrato y limites: docs/catalog-field-batch-and-reorder.md ---
+
+    @staticmethod
+    def _control_step(base: str) -> str:
+        """Primer paso de TODA transaccion que inserta campos: un UPDATE de la fila de control del catalogo (una fila REAL; `DELETE ... WHERE FALSE` o un INSERT no sirven porque no modifican filas
+        existentes y BigQuery no los detecta como conflicto). Si otra transaccion modifico la tabla de control despues de que esta empezara, o la esta modificando ahora, BigQuery aborta ESTA
+        transaccion (409): una transaccion con una instantanea anterior nunca puede continuar en silencio. Si la fila no existe (@@row_count != 1) NO se inserta nada: estado de reparacion."""
+
+        return f"""
+          UPDATE `{base}.{FIELD_CONTROL_TABLE}` SET version = version + 1, updated_at = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id;
+
+          IF @@row_count != 1 THEN
+            RAISE USING MESSAGE = '{FIELD_CONTROL_MISSING_MARK}';
+          END IF;
+"""
+
+    def _run_structure_transaction(self, query: str, query_parameters: list, catalog_id: str) -> None:
+        """Ejecuta un script de alta de campos (transaccion con fila de control). Sin reintentos: un conflicto se informa como 409 FIELD_STRUCTURE_CONFLICT con la transaccion ya revertida, y una
+        fila de control ausente como FIELD_STRUCTURE_CONTROL_MISSING (500, nada escrito). Cualquier otro error de BigQuery se propaga tal cual."""
+
+        try:
+            bigquery_service.client.query(
+                query,
+                job_config=build_job_config(OP_FIELD_BATCH, query_parameters=query_parameters, kind="dml", catalog_id=catalog_id),
+            ).result()
+        except GoogleAPICallError as error:
+            if FIELD_CONTROL_MISSING_MARK.lower() in str(error).lower():
+                logging.getLogger(__name__).error("Catalogo sin fila de control de estructura de campos: no se inserto nada")
+
+                raise field_structure.FieldStructureRejection([
+                    field_structure.FieldIssue(field_structure.FIELD_STRUCTURE_CONTROL_MISSING, field_structure.MSG_STRUCTURE_CONTROL_MISSING, status=500),
+                ]) from error
+
+            if self._is_structure_conflict(error):
+                raise field_structure.FieldStructureRejection([
+                    field_structure.FieldIssue(field_structure.FIELD_STRUCTURE_CONFLICT, field_structure.MSG_STRUCTURE_CONFLICT, status=409),
+                ]) from error
+
+            raise
+
+    def _insert_field_serialized(self, catalog_id: str, insert_sql: str, insert_parameters: list, calculo_column: str, calculo_value: str) -> None:
+        """Alta INDIVIDUAL de un campo con la misma exclusion que el lote: CONTROL -> COMPROBAR (nombre/orden activos, ya con el control) -> INSERT -> COMMIT."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        script = f"""
+          BEGIN TRANSACTION;
+{self._control_step(base)}
+          IF (
+            SELECT COUNT(*) FROM `{base}.catalogos_campos` c
+            WHERE c.catalogo_id = @catalogo_id AND c.activo = TRUE
+              AND (UPPER(c.nombre_campo) = UPPER(@nombre_campo) OR c.orden = @orden)
+          ) > 0 THEN
+            RAISE USING MESSAGE = '{FIELD_STRUCTURE_CONFLICT_MARK}';
+          END IF;
+
+          {insert_sql.strip()};
+
+          IF @@row_count != 1 THEN
+            RAISE USING MESSAGE = '{FIELD_BATCH_ROWS_MARK}';
+          END IF;
+
+          COMMIT TRANSACTION;
+        """
+
+        self._run_structure_transaction(script, insert_parameters, catalog_id)
 
     @staticmethod
     def _view_status(vista: dict | None, calculated_involved: bool) -> dict:
@@ -2320,7 +2398,7 @@ class CatalogService:
 
             return True
 
-        return any(marker in text for marker in (FIELD_BATCH_CONFLICT_MARK.lower(), "concurrent update against table", "transaction is aborted", "too many dml statements outstanding"))
+        return any(marker in text for marker in (FIELD_STRUCTURE_CONFLICT_MARK.lower(), "concurrent update against table", "transaction is aborted", "too many dml statements outstanding"))
 
     def _batch_physical_issues(self, catalog: dict, planned: list) -> list:
         """Choques con la tabla fisica (una sola lectura): una columna existente con otro tipo (campo normal) o con ese nombre (campo calculado). Mismas reglas que el alta individual."""
@@ -2354,10 +2432,10 @@ class CatalogService:
     @invalidates_metadata
     def create_catalog_fields_batch(self, catalog_id: str, body) -> dict:
         """Crea varios campos en UNA operacion: todo el lote o nada. Se valida el lote completo (y se devuelven todos los problemas) ANTES de escribir. La escritura es una transaccion
-        multi-sentencia de BigQuery que primero BLOQUEA la tabla (`DELETE ... WHERE FALSE`), luego vuelve a COMPROBAR conflictos de nombre u orden y por ultimo INSERTA el lote completo: un
-        `INSERT ... WHERE NOT EXISTS` aislado no basta porque BigQuery no hace que dos INSERT concurrentes entren en conflicto. Si otra transaccion mutante tiene la tabla, esta falla de
-        inmediato; no se reintenta: se responde FIELD_BATCH_CONFLICT (409) con la transaccion ya revertida. La vista `__calc` no forma parte de la transaccion: si falla, la metadata se
-        conserva y la respuesta indica `view.status = "pending"`. Limite conocido: un INSERT sin transaccion (el alta individual) no entra en conflicto con el bloqueo."""
+        multi-sentencia de BigQuery que primero modifica la FILA DE CONTROL del catalogo (`catalog_field_structure_control`), luego vuelve a COMPROBAR conflictos de nombre u orden y por
+        ultimo INSERTA el lote completo. El alta individual usa EXACTAMENTE la misma exclusion. Si otra transaccion modifica o modifico la tabla de control, esta se aborta; no se reintenta:
+        se responde FIELD_STRUCTURE_CONFLICT (409) con la transaccion ya revertida. La vista `__calc` no forma parte de la transaccion: si falla, la metadata se conserva y la respuesta
+        indica `view.status = "pending"`."""
 
         catalog = self.get_catalog(catalog_id)
         existing_fields = self.get_catalog_fields(catalog_id)
@@ -2376,18 +2454,17 @@ class CatalogService:
         calculo_column = ", calculo" if with_calculo else ""
         calculo_value = ", IF(r.calculo IS NULL, NULL, PARSE_JSON(r.calculo))" if with_calculo else ""
 
-        # TRANSACCION multi-sentencia (un solo job de script). Un `INSERT ... WHERE NOT EXISTS` NO basta: BigQuery no hace que dos INSERT concurrentes entren en conflicto, asi que dos
-        # lotes con el mismo nombre pasarian ambos la guarda. Una transaccion que modifica una tabla toma un bloqueo a nivel de tabla y otra transaccion mutante concurrente falla de
-        # inmediato. Orden OBLIGATORIO: BLOQUEAR -> COMPROBAR -> INSERTAR -> COMMIT (la comprobacion va DESPUES del bloqueo). Un `DELETE ... WHERE FALSE` no borra nada: solo convierte la
-        # transaccion en mutante para adquirir el bloqueo. Cualquier fallo (incluidos los RAISE) hace que BigQuery revierta la transaccion automaticamente: no se usa un manejador
-        # EXCEPTION para no enmascarar el error original.
+        # TRANSACCION multi-sentencia (un solo job de script). Un `INSERT ... WHERE NOT EXISTS` NO basta (los INSERT concurrentes no entran en conflicto) y tampoco `DELETE ... WHERE FALSE`
+        # (no modifica filas: la prueba DEV mostro que dos lotes confirmaban el mismo nombre). Orden OBLIGATORIO: CONTROL -> COMPROBAR -> INSERTAR -> COMMIT. El UPDATE de una fila REAL de
+        # `catalog_field_structure_control` aborta la transaccion si otra modifico esa tabla despues de que esta empezara (instantanea antigua) o la esta modificando ahora. Cualquier fallo
+        # (incluidos los RAISE) revierte la transaccion automaticamente: no se usa un manejador EXCEPTION para no enmascarar el error original.
         query = f"""
           BEGIN TRANSACTION;
 
-          -- 1) BLOQUEO de la tabla (no borra nada).
-          DELETE FROM `{base}.catalogos_campos` WHERE FALSE;
+          -- 1) CONTROL: UPDATE de la fila del catalogo (exige exactamente una fila).
+          {self._control_step(base).strip()}
 
-          -- 2) COMPROBACION, ya con el bloqueo: ningun campo ACTIVO con el mismo nombre u orden.
+          -- 2) COMPROBACION, ya con el control: ningun campo ACTIVO con el mismo nombre u orden.
           IF (
             SELECT COUNT(*)
             FROM `{base}.catalogos_campos` c, UNNEST(@rows) AS x
@@ -2395,7 +2472,7 @@ class CatalogService:
               AND c.activo = TRUE
               AND (UPPER(c.nombre_campo) = UPPER(x.nombre_campo) OR c.orden = x.orden)
           ) > 0 THEN
-            RAISE USING MESSAGE = '{FIELD_BATCH_CONFLICT_MARK}';
+            RAISE USING MESSAGE = '{FIELD_STRUCTURE_CONFLICT_MARK}';
           END IF;
 
           -- 3) INSERCION de todo el lote.
@@ -2431,29 +2508,16 @@ class CatalogService:
 
             return bigquery.StructQueryParameter(None, *parameters)
 
-        try:
-            job = bigquery_service.client.query(
-                query,
-                job_config=build_job_config(
-                    OP_FIELD_BATCH,
-                    query_parameters=[
-                        bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
-                        bigquery.ScalarQueryParameter("total", "INT64", len(planned)),
-                        bigquery.ArrayQueryParameter("rows", "STRUCT", [row_parameter(item) for item in planned]),
-                    ],
-                    kind="dml",
-                    catalog_id=catalog_id,
-                ),
-            )
-            job.result()
-        except GoogleAPICallError as error:
-            # Un conflicto NO se oculta ni se reintenta a ciegas: la transaccion ya se revirtio (no se creo ningun campo) y el cliente recibe un 409 estable.
-            if self._is_structure_conflict(error):
-                raise field_structure.FieldStructureRejection([
-                    field_structure.FieldIssue(field_structure.FIELD_BATCH_CONFLICT, field_structure.MSG_BATCH_CONFLICT, status=409),
-                ]) from error
-
-            raise
+        # Un conflicto NO se oculta ni se reintenta a ciegas: la transaccion ya se revirtio (no se creo ningun campo) y el cliente recibe un 409 estable (FIELD_STRUCTURE_CONFLICT).
+        self._run_structure_transaction(
+            query,
+            [
+                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+                bigquery.ScalarQueryParameter("total", "INT64", len(planned)),
+                bigquery.ArrayQueryParameter("rows", "STRUCT", [row_parameter(item) for item in planned]),
+            ],
+            catalog_id,
+        )
 
         vista = self._auto_sync_view(catalog_id) if with_calculo else None
 
@@ -3592,6 +3656,10 @@ class CatalogService:
         step("eliminar_campos")
         bigquery_service.client.query(
             f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id", job_config=params
+        ).result()
+
+        bigquery_service.client.query(
+            f"DELETE FROM `{base}.{FIELD_CONTROL_TABLE}` WHERE catalogo_id = @catalog_id", job_config=params
         ).result()
 
         # La fila principal, AL FINAL: mientras exista, un reintento puede localizar y validar lo que falte.
