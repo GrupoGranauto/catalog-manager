@@ -117,3 +117,9 @@ de código fuente contra `detail=str(error)`.
 - Una clave faltante en un cuerpo JSON de una ruta con `Body(dict)` (`data["nombre"]`) termina
   en 500 genérico en lugar de 422: no filtra nada; mejorarlo requiere modelos Pydantic.
 - Política 403/404 y enumeración de recursos: sin cambios.
+
+## Errores estables de la estructura de campos (Fase 2, Paso D)
+
+Los endpoints `POST /catalogs/{id}/fields/batch` y `PUT /catalogs/{id}/fields/order` devuelven rechazos de validación con **código de máquina estable**: `detail` es un objeto
+`{"code", "message", "client_id"?, "field"?, "campo_id"?, "errors": [...]}` (la forma de objeto ya la usa la autorización, `{"code", "message"}`). El primer problema va en `detail`
+y todos en `detail.errors`. No incluyen SQL, tablas ni valores internos. Códigos y estados: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md).

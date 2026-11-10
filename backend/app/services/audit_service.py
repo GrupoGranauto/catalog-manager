@@ -81,6 +81,9 @@ class AuditAction(str, Enum):
     CREATE_FIELD = "CREATE_FIELD"
     UPDATE_FIELD = "UPDATE_FIELD"
     DELETE_FIELD = "DELETE_FIELD"
+    # Estructura de campos en bloque: un evento por lote creado y uno por reordenamiento (docs/catalog-field-batch-and-reorder.md).
+    CREATE_CATALOG_FIELDS_BATCH = "CREATE_CATALOG_FIELDS_BATCH"
+    REORDER_CATALOG_FIELDS = "REORDER_CATALOG_FIELDS"
     # Registros
     CREATE_RECORD = "CREATE_RECORD"
     UPDATE_RECORD = "UPDATE_RECORD"

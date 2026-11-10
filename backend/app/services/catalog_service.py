@@ -4,11 +4,11 @@ import re
 import uuid
 
 from fastapi import HTTPException
-from google.api_core.exceptions import BadRequest, Conflict, NotFound
+from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import calculated_fields, calculated_view, image_integrity
+from app.services import calculated_fields, calculated_view, field_structure, image_integrity
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -19,6 +19,7 @@ from app.services.bq_policy import (
     OP_DETAIL,
     OP_DISTINCT,
     OP_EXPORT,
+    OP_FIELD_BATCH,
     OP_LIST,
     OP_RECORD_DELETE,
     OP_RECORD_INSERT,
@@ -135,6 +136,8 @@ class DeleteInProgressError(HTTPException):
 
 # --- Campos calculados (fase 2: metadata y CRUD de campos; el motor de formulas vive en calculated_fields.py) ---
 
+FIELD_BATCH_CONFLICT_MARK = "FIELD_BATCH_CONFLICT"   # mensaje del RAISE de la transaccion del lote (conflicto detectado DESPUES del bloqueo)
+FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"             # el INSERT no inserto el numero esperado de filas
 MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
 MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
 MSG_CALCULATED_CONVERSION = (
@@ -2282,6 +2285,302 @@ class CatalogService:
         if compiled is not None:
             result.update(self._calculated_summary(compiled, existing_fields))
             result["vista"] = self._auto_sync_view(catalog_id)
+
+        return result
+
+    # --- Estructura de campos en bloque (Fase 2, Paso D): creacion por lote y reordenamiento. Contrato y limites: docs/catalog-field-batch-and-reorder.md ---
+
+    @staticmethod
+    def _view_status(vista: dict | None, calculated_involved: bool) -> dict:
+        """Estado de la vista `__calc` para la respuesta, a partir de lo que devuelve `_auto_sync_view`. `pending` = la metadata ya esta confirmada pero la vista no esta al dia
+        (sin tabla fisica todavia, o la sincronizacion fallo): las lecturas responden 409 hasta 'Actualizar tabla', el mecanismo de siempre."""
+
+        if not calculated_involved or vista is None:
+            return {"status": "not_required"}
+
+        action = vista.get("action")
+
+        if action == "pending":
+            return {"status": "pending", "reason": vista.get("reason") or "table_missing"}
+
+        if action == "failed":
+            return {"status": "pending", "reason": "sync_failed"}
+
+        return {"status": "ready"}
+
+    @staticmethod
+    def _is_structure_conflict(error: Exception) -> bool:
+        """Error de BigQuery que significa «otra operacion modifico la estructura / esta modificando la tabla»: nuestro propio RAISE (conflicto o filas inesperadas), el aborto por
+        actualizacion concurrente de una transaccion o la cola de DML saturada. Todos dejan la transaccion revertida (nada escrito) y se informan como 409."""
+
+        text = str(error).lower()
+
+        if FIELD_BATCH_ROWS_MARK.lower() in text:
+            logging.getLogger(__name__).error("Insercion de campos por lote con un numero de filas inesperado (transaccion revertida)")
+
+            return True
+
+        return any(marker in text for marker in (FIELD_BATCH_CONFLICT_MARK.lower(), "concurrent update against table", "transaction is aborted", "too many dml statements outstanding"))
+
+    def _batch_physical_issues(self, catalog: dict, planned: list) -> list:
+        """Choques con la tabla fisica (una sola lectura): una columna existente con otro tipo (campo normal) o con ese nombre (campo calculado). Mismas reglas que el alta individual."""
+
+        bq_table = self._fetch_table(self._table_ref(catalog))
+
+        if bq_table is None or not self._is_managed(bq_table, catalog):
+            return []
+
+        physical = self._physical_types(bq_table)
+        issues = []
+
+        for item in planned:
+            actual = physical.get(item.nombre_campo.upper())
+
+            if actual is None:
+                continue
+
+            if item.calculado:
+                issues.append(field_structure.FieldIssue(
+                    field_structure.FIELD_COLUMN_CONFLICT, "La tabla fisica ya tiene una columna con ese nombre: elija otro nombre para el campo calculado.",
+                    status=409, client_id=item.client_id, field="nombre_campo",
+                ))
+            elif actual != sql_type(item.tipo):
+                issues.append(field_structure.FieldIssue(
+                    field_structure.FIELD_COLUMN_CONFLICT, MSG_TYPE_CLASH, status=409, client_id=item.client_id, field="nombre_campo",
+                ))
+
+        return issues
+
+    @invalidates_metadata
+    def create_catalog_fields_batch(self, catalog_id: str, body) -> dict:
+        """Crea varios campos en UNA operacion: todo el lote o nada. Se valida el lote completo (y se devuelven todos los problemas) ANTES de escribir. La escritura es una transaccion
+        multi-sentencia de BigQuery que primero BLOQUEA la tabla (`DELETE ... WHERE FALSE`), luego vuelve a COMPROBAR conflictos de nombre u orden y por ultimo INSERTA el lote completo: un
+        `INSERT ... WHERE NOT EXISTS` aislado no basta porque BigQuery no hace que dos INSERT concurrentes entren en conflicto. Si otra transaccion mutante tiene la tabla, esta falla de
+        inmediato; no se reintenta: se responde FIELD_BATCH_CONFLICT (409) con la transaccion ya revertida. La vista `__calc` no forma parte de la transaccion: si falla, la metadata se
+        conserva y la respuesta indica `view.status = "pending"`. Limite conocido: un INSERT sin transaccion (el alta individual) no entra en conflicto con el bloqueo."""
+
+        catalog = self.get_catalog(catalog_id)
+        existing_fields = self.get_catalog_fields(catalog_id)
+
+        planned = field_structure.plan_batch(
+            body, existing_fields, calculated_enabled=calculated_fields_enabled(), max_calculated=MAX_CALCULATED_FIELDS,
+        )
+
+        physical_issues = self._batch_physical_issues(catalog, planned)
+
+        if physical_issues:
+            raise field_structure.FieldStructureRejection(physical_issues)
+
+        with_calculo = any(item.calculado for item in planned)
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        calculo_column = ", calculo" if with_calculo else ""
+        calculo_value = ", IF(r.calculo IS NULL, NULL, PARSE_JSON(r.calculo))" if with_calculo else ""
+
+        # TRANSACCION multi-sentencia (un solo job de script). Un `INSERT ... WHERE NOT EXISTS` NO basta: BigQuery no hace que dos INSERT concurrentes entren en conflicto, asi que dos
+        # lotes con el mismo nombre pasarian ambos la guarda. Una transaccion que modifica una tabla toma un bloqueo a nivel de tabla y otra transaccion mutante concurrente falla de
+        # inmediato. Orden OBLIGATORIO: BLOQUEAR -> COMPROBAR -> INSERTAR -> COMMIT (la comprobacion va DESPUES del bloqueo). Un `DELETE ... WHERE FALSE` no borra nada: solo convierte la
+        # transaccion en mutante para adquirir el bloqueo. Cualquier fallo (incluidos los RAISE) hace que BigQuery revierta la transaccion automaticamente: no se usa un manejador
+        # EXCEPTION para no enmascarar el error original.
+        query = f"""
+          BEGIN TRANSACTION;
+
+          -- 1) BLOQUEO de la tabla (no borra nada).
+          DELETE FROM `{base}.catalogos_campos` WHERE FALSE;
+
+          -- 2) COMPROBACION, ya con el bloqueo: ningun campo ACTIVO con el mismo nombre u orden.
+          IF (
+            SELECT COUNT(*)
+            FROM `{base}.catalogos_campos` c, UNNEST(@rows) AS x
+            WHERE c.catalogo_id = @catalogo_id
+              AND c.activo = TRUE
+              AND (UPPER(c.nombre_campo) = UPPER(x.nombre_campo) OR c.orden = x.orden)
+          ) > 0 THEN
+            RAISE USING MESSAGE = '{FIELD_BATCH_CONFLICT_MARK}';
+          END IF;
+
+          -- 3) INSERCION de todo el lote.
+          INSERT INTO `{base}.catalogos_campos`
+          (
+            campo_id, catalogo_id, nombre_campo, etiqueta, tipo, obligatorio, orden, activo,
+            fecha_creacion, fecha_actualizacion{calculo_column}
+          )
+          SELECT
+            r.campo_id, @catalogo_id, r.nombre_campo, r.etiqueta, r.tipo, r.obligatorio, r.orden, TRUE,
+            CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(){calculo_value}
+          FROM UNNEST(@rows) AS r;
+
+          IF @@row_count != @total THEN
+            RAISE USING MESSAGE = '{FIELD_BATCH_ROWS_MARK}';
+          END IF;
+
+          COMMIT TRANSACTION;
+        """
+
+        def row_parameter(item) -> bigquery.StructQueryParameter:
+            parameters = [
+                bigquery.ScalarQueryParameter("campo_id", "STRING", item.campo_id),
+                bigquery.ScalarQueryParameter("nombre_campo", "STRING", item.nombre_campo),
+                bigquery.ScalarQueryParameter("etiqueta", "STRING", item.etiqueta),
+                bigquery.ScalarQueryParameter("tipo", "STRING", item.tipo),
+                bigquery.ScalarQueryParameter("obligatorio", "BOOL", item.obligatorio),
+                bigquery.ScalarQueryParameter("orden", "INT64", item.orden),
+            ]
+
+            if with_calculo:
+                parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", item.calculo_json))
+
+            return bigquery.StructQueryParameter(None, *parameters)
+
+        try:
+            job = bigquery_service.client.query(
+                query,
+                job_config=build_job_config(
+                    OP_FIELD_BATCH,
+                    query_parameters=[
+                        bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+                        bigquery.ScalarQueryParameter("total", "INT64", len(planned)),
+                        bigquery.ArrayQueryParameter("rows", "STRUCT", [row_parameter(item) for item in planned]),
+                    ],
+                    kind="dml",
+                    catalog_id=catalog_id,
+                ),
+            )
+            job.result()
+        except GoogleAPICallError as error:
+            # Un conflicto NO se oculta ni se reintenta a ciegas: la transaccion ya se revirtio (no se creo ningun campo) y el cliente recibe un 409 estable.
+            if self._is_structure_conflict(error):
+                raise field_structure.FieldStructureRejection([
+                    field_structure.FieldIssue(field_structure.FIELD_BATCH_CONFLICT, field_structure.MSG_BATCH_CONFLICT, status=409),
+                ]) from error
+
+            raise
+
+        vista = self._auto_sync_view(catalog_id) if with_calculo else None
+
+        return {
+            "status": "created",
+            "batch_id": str(uuid.uuid4()),
+            "count": len(planned),
+            "fields": [
+                {
+                    "client_id": item.client_id, "campo_id": item.campo_id, "nombre_campo": item.nombre_campo, "orden": item.orden,
+                    "tipo": item.tipo, "calculado": item.calculado, "status": "created",
+                }
+                for item in planned
+            ],
+            "view": self._view_status(vista, with_calculo),
+        }
+
+    def _classify_unknown_fields(self, catalog_id: str, unknown: list[str]) -> list:
+        """Un campo que no esta entre los ACTIVOS del catalogo: pertenece a OTRO catalogo (FIELD_CATALOG_MISMATCH, 400) o no existe / esta inactivo aqui (FIELD_NOT_FOUND, 404)."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        rows = bigquery_service.client.query(
+            f"SELECT campo_id, catalogo_id FROM `{base}.catalogos_campos` WHERE campo_id IN UNNEST(@ids)",
+            job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("ids", "STRING", unknown)]),
+        ).result()
+        owner = {str(row["campo_id"]): str(row["catalogo_id"]) for row in (dict(item.items()) for item in rows)}
+        issues = []
+
+        for campo_id in unknown:
+            if campo_id in owner and owner[campo_id] != str(catalog_id):
+                issues.append(field_structure.FieldIssue(
+                    field_structure.FIELD_CATALOG_MISMATCH, "El campo no pertenece a este catalogo.", status=400, field="fields", campo_id=campo_id,
+                ))
+            else:
+                issues.append(field_structure.FieldIssue(
+                    field_structure.FIELD_NOT_FOUND, "El campo no existe o esta inactivo en este catalogo.", status=404, field="fields", campo_id=campo_id,
+                ))
+
+        return issues
+
+    @invalidates_metadata
+    def reorder_catalog_fields(self, catalog_id: str, body) -> dict:
+        """Aplica un orden nuevo a TODOS los campos activos del catalogo, como conjunto y con control de concurrencia optimista: `expected` es el orden que el cliente vio y debe
+        coincidir con el actual; `fields` es el orden que quiere guardar (permutacion exacta 1..n). La comprobacion previa da errores claros y la escritura se defiende sola: una unica
+        sentencia UPDATE cuya guarda exige, en la misma instantanea que lee, que el conjunto activo y sus ordenes sean exactamente los esperados; si no, no actualiza NINGUNA fila
+        (FIELD_ORDER_CONFLICT). Sin swaps ni PUT individuales: el estado final se escribe de una vez."""
+
+        request = field_structure.parse_reorder(body)
+        self.get_catalog(catalog_id)
+        active = self.get_catalog_fields(catalog_id)
+
+        unknown = field_structure.check_order_against_catalog(request, active)
+
+        if unknown:
+            raise field_structure.FieldStructureRejection(self._classify_unknown_fields(catalog_id, unknown))
+
+        current = {str(item["campo_id"]): item["orden"] for item in active}
+        moved = sorted((campo_id for campo_id, orden in request.new.items() if current[campo_id] != orden), key=lambda campo_id: current[campo_id])
+        result = {
+            "status": "ok",
+            "count": len(request.new),
+            "moved": len(moved),
+            "fields": [{"campo_id": campo_id, "orden": orden} for campo_id, orden in sorted(request.new.items(), key=lambda pair: pair[1])],
+            # Solo para la auditoria (la ruta lo retira de la respuesta): que campos cambiaron de posicion, de donde y a donde.
+            "audit": {"moved_ids": moved, "from_positions": [current[campo_id] for campo_id in moved], "to_positions": [request.new[campo_id] for campo_id in moved]},
+        }
+
+        if not moved:
+            # Mismo orden que ya tiene: idempotente, no se escribe nada.
+            result["view"] = self._view_status(None, False)
+
+            return result
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        query = f"""
+        UPDATE `{base}.catalogos_campos` t
+        SET orden = m.orden_nuevo, fecha_actualizacion = CURRENT_TIMESTAMP()
+        FROM UNNEST(@pairs) AS m
+        WHERE t.catalogo_id = @catalogo_id
+          AND t.activo = TRUE
+          AND t.campo_id = m.campo_id
+          AND t.orden <> m.orden_nuevo
+          AND (
+            SELECT COUNT(*) FROM `{base}.catalogos_campos` a
+            WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE
+          ) = @total
+          AND (
+            SELECT COUNT(*) FROM `{base}.catalogos_campos` a
+            JOIN UNNEST(@pairs) AS p ON p.campo_id = a.campo_id
+            WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE AND a.orden = p.orden_esperado
+          ) = @total
+        """
+        pairs = [
+            bigquery.StructQueryParameter(
+                None,
+                bigquery.ScalarQueryParameter("campo_id", "STRING", campo_id),
+                bigquery.ScalarQueryParameter("orden_esperado", "INT64", request.expected[campo_id]),
+                bigquery.ScalarQueryParameter("orden_nuevo", "INT64", orden),
+            )
+            for campo_id, orden in request.new.items()
+        ]
+
+        job = bigquery_service.client.query(
+            query,
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+                bigquery.ScalarQueryParameter("total", "INT64", len(request.new)),
+                bigquery.ArrayQueryParameter("pairs", "STRUCT", pairs),
+            ]),
+        )
+        job.result()
+
+        # Solo se actualizan los campos que cambian de posicion (`t.orden <> m.orden_nuevo`): asi la cifra esperada es exacta sea cual sea la forma en que BigQuery cuente las
+        # filas "actualizadas" sin cambio de valor. 0 = la guarda detecto un cambio concurrente y no actualizo nada.
+        if job.num_dml_affected_rows != len(moved):
+            if job.num_dml_affected_rows:
+                logging.getLogger(__name__).error(
+                    "Reordenamiento con filas inesperadas (esperadas=%s, afectadas=%s)", len(moved), job.num_dml_affected_rows,
+                )
+
+            raise field_structure.FieldStructureRejection([
+                field_structure.FieldIssue(field_structure.FIELD_ORDER_CONFLICT, field_structure.MSG_ORDER_CONFLICT, status=409),
+            ])
+
+        sync: dict = {}
+        self._sync_view_after_normal_field_change(catalog_id, active, sync)
+        result["view"] = self._view_status(sync.get("vista"), any(is_calculated(f) for f in active))
 
         return result
 

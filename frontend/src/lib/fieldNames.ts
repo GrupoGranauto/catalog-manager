@@ -18,7 +18,7 @@ const FIELD_NAME = new RegExp(`^(?:${FIELD_NAME_SOURCE})$`);
 // Columnas fisicas que Catalog Manager crea en TODA tabla de catalogo y pseudocolumnas de BigQuery. En mayusculas (la comparacion es sin distinguir mayusculas).
 export const INTERNAL_COLUMNS = ["REGISTRO_ID", "FECHA_CREACION", "FECHA_ACTUALIZACION", "CREADO_POR", "ACTUALIZADO_POR"] as const;
 
-export const BIGQUERY_PSEUDOCOLUMNS = [
+export const PSEUDOCOLUMNS = [
   "_PARTITIONTIME",
   "_PARTITIONDATE",
   "_TABLE_SUFFIX",
@@ -29,7 +29,7 @@ export const BIGQUERY_PSEUDOCOLUMNS = [
   "_CHANGE_TIMESTAMP",
 ] as const;
 
-const RESERVED: ReadonlySet<string> = new Set([...INTERNAL_COLUMNS, ...BIGQUERY_PSEUDOCOLUMNS]);
+const RESERVED: ReadonlySet<string> = new Set([...INTERNAL_COLUMNS, ...PSEUDOCOLUMNS]);
 
 export const MSG_NAME_REQUIRED = "Escribe el nombre del campo.";
 export const MSG_NAME_SPACES = "El nombre interno no puede contener espacios.";

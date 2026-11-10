@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -296,6 +297,105 @@ def get_catalog_table_status(
     organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
 
     return catalog_service.table_sync_status(catalog_id)
+
+
+AUDIT_LIST_LIMIT = 30      # identificadores por evento: la metadata de auditoria se acota (2000 caracteres); `count` conserva el total
+
+
+def _structure_error_metadata(error) -> dict:
+    """Metadata (solo codigos y conteos) de un rechazo de la estructura de campos; nunca valores de formulas, nombres ni SQL."""
+
+    issues = getattr(error, "issues", None)
+
+    if not issues:
+        return {}
+
+    return {
+        "reason": getattr(error, "code", None),
+        "error_count": len(issues),
+        "error_codes": sorted({issue.code for issue in issues})[:10],
+    }
+
+
+def _audit_structure_failure(current_user, action, error, organization_id, catalog_id):
+    audit_operation_error(
+        current_user, action, error,
+        organization_id=organization_id, catalog_id=catalog_id, metadata=_structure_error_metadata(error) or None,
+    )
+
+
+# IMPORTANTE: `/fields/batch` (POST) y `/fields/order` (PUT) van ANTES de `/fields/{campo_id}`: una ruta con parametro tambien coincidiria con "order".
+@router.post("/{catalog_id}/fields/batch", status_code=201)
+def create_catalog_fields_batch(
+    catalog_id: str,
+    data: Any = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Crea varios campos en una operacion: todo el lote o nada (ver `catalog_service.create_catalog_fields_batch`). Errores con codigo estable en `detail`."""
+
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
+
+    try:
+        result = catalog_service.create_catalog_fields_batch(catalog_id, data)
+    except Exception as error:
+        _audit_structure_failure(current_user, AuditAction.CREATE_CATALOG_FIELDS_BATCH, error, organization_id, catalog_id)
+        raise
+
+    created = [item["campo_id"] for item in result["fields"]]
+
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_CATALOG_FIELDS_BATCH,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        metadata={
+            "batch_id": result["batch_id"],
+            "count": result["count"],
+            "calculated_count": sum(1 for item in result["fields"] if item["calculado"]),
+            "field_ids": created[:AUDIT_LIST_LIMIT],
+            "field_ids_truncated": len(created) > AUDIT_LIST_LIMIT,
+            "view_status": result["view"]["status"],
+        },
+    )
+
+    return result
+
+
+@router.put("/{catalog_id}/fields/order")
+def reorder_catalog_fields(
+    catalog_id: str,
+    data: Any = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Reordena TODOS los campos activos de una vez, con control de concurrencia optimista (`expected`). Ver `catalog_service.reorder_catalog_fields`."""
+
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
+
+    try:
+        result = catalog_service.reorder_catalog_fields(catalog_id, data)
+    except Exception as error:
+        _audit_structure_failure(current_user, AuditAction.REORDER_CATALOG_FIELDS, error, organization_id, catalog_id)
+        raise
+
+    changes = result.pop("audit")
+
+    audit_service.event(
+        current_user,
+        AuditAction.REORDER_CATALOG_FIELDS,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        metadata={
+            "count": result["count"],
+            "moved": result["moved"],
+            "moved_field_ids": changes["moved_ids"][:AUDIT_LIST_LIMIT],
+            "from_positions": changes["from_positions"][:AUDIT_LIST_LIMIT],
+            "to_positions": changes["to_positions"][:AUDIT_LIST_LIMIT],
+            "moved_truncated": len(changes["moved_ids"]) > AUDIT_LIST_LIMIT,
+            "view_status": result["view"]["status"],
+        },
+    )
+
+    return result
 
 
 @router.put("/{catalog_id}/fields/{campo_id}")

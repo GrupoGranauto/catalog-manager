@@ -1,0 +1,518 @@
+"""Fase 2, Paso D: reordenamiento en bloque (`PUT /catalogs/{id}/fields/order`) con control de concurrencia optimista. Sin red: BigQuery simulado con estado (fields_world.py).
+
+El estado final se aplica como CONJUNTO (permutacion exacta 1..n) con una sola sentencia cuya guarda exige que el conjunto activo y sus ordenes sean los esperados.
+
+    python -m unittest discover -s tests -p "test_field_reorder.py" -v
+"""
+
+import json
+import os
+import unittest
+from unittest import mock
+
+os.environ.setdefault("FTP_HOST", "ftp.test")
+os.environ.setdefault("FTP_USER", "user")
+os.environ.setdefault("FTP_PASSWORD", "pass")
+
+from fields_world import CAT, OTHER_CAT, field_row, install, routes, struct_values  # noqa: E402
+
+with mock.patch("google.cloud.bigquery.Client"):
+    from fastapi import HTTPException
+    from starlette.routing import Match
+
+    from app.services import field_structure as fs
+    from app.services.audit_service import AuditAction, Outcome
+    from app.services.catalog_service import catalog_service
+    from app.utils.authorization import Permission
+
+USER = {"usuario_id": "u-admin", "email": "admin@example.invalid", "is_super_admin": False, "roles": []}
+
+# Catalogo de 4 campos activos (A..D en 1..4), uno inactivo (X) y uno de otro catalogo (Z).
+ROWS = [
+    field_row("A", "CAMPO_A", "STRING", 1),
+    field_row("B", "CAMPO_B", "STRING", 2),
+    field_row("C", "CAMPO_C", "INT64", 3),
+    field_row("D", "CAMPO_D", "DATE", 4),
+    field_row("X", "CAMPO_X", "STRING", 5, activo=False),
+    field_row("Z", "CAMPO_Z", "STRING", 1, catalogo_id=OTHER_CAT),
+]
+
+
+def pairs(**orders):
+    return [{"campo_id": campo_id, "orden": orden} for campo_id, orden in orders.items()]
+
+
+def body(expected, new):
+    return {"expected": pairs(**expected), "fields": pairs(**new)}
+
+
+CURRENT = {"A": 1, "B": 2, "C": 3, "D": 4}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.client = install(self, rows=ROWS)
+
+    def reorder(self, data):
+        return catalog_service.reorder_catalog_fields(CAT, data)
+
+    def rejected(self, data):
+        before = self.client.snapshot()
+
+        with self.assertRaises(fs.FieldStructureRejection) as caught:
+            self.reorder(data)
+
+        return caught.exception, before
+
+
+# --- 1) reordenamientos validos ------------------------------------------------------------------------------------------------
+
+class ValidReorders(Base):
+    def test_reorden_valido(self):
+        result = self.reorder(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(self.client.orders(), {"B": 1, "A": 2, "C": 3, "D": 4})
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["count"], 4)
+        self.assertEqual(result["moved"], 2)
+        self.assertEqual(result["fields"], [{"campo_id": "B", "orden": 1}, {"campo_id": "A", "orden": 2}, {"campo_id": "C", "orden": 3}, {"campo_id": "D", "orden": 4}])
+        self.assertEqual(result["view"], {"status": "not_required"})
+
+    def test_intercambio_de_dos_en_una_sola_sentencia_sin_estado_intermedio(self):
+        self.reorder(body({"A": 1, "B": 2, "C": 3, "D": 4}, {"A": 2, "B": 1, "C": 3, "D": 4}))
+
+        self.assertEqual([call[0] for call in self.client.writes()], ["update"], "no son dos PUT: es UN conjunto")
+        self.assertEqual(self.client.orders(), {"A": 2, "B": 1, "C": 3, "D": 4})
+
+    def test_reorden_completo_de_varios(self):
+        self.reorder(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual(self.client.orders(), {"D": 1, "C": 2, "B": 3, "A": 4})
+        self.assertEqual(sorted(self.client.orders().values()), [1, 2, 3, 4], "permutacion exacta, sin huecos ni repetidos")
+
+    def test_el_estado_esperado_puede_tener_huecos_el_nuevo_los_elimina(self):
+        client = install(self, rows=[field_row("A", "A", "STRING", 2), field_row("B", "B", "STRING", 5), field_row("C", "C", "STRING", 9)])
+
+        catalog_service.reorder_catalog_fields(CAT, body({"A": 2, "B": 5, "C": 9}, {"C": 1, "A": 2, "B": 3}))
+
+        self.assertEqual(client.orders(), {"C": 1, "A": 2, "B": 3})
+
+    def test_un_catalogo_con_un_solo_campo(self):
+        client = install(self, rows=[field_row("A", "A", "STRING", 4)])
+
+        result = catalog_service.reorder_catalog_fields(CAT, body({"A": 4}, {"A": 1}))
+
+        self.assertEqual(client.orders(), {"A": 1})
+        self.assertEqual(result["moved"], 1)
+
+    def test_el_mismo_orden_es_idempotente_y_no_escribe(self):
+        result = self.reorder(body(CURRENT, CURRENT))
+
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(self.client.writes(), [])
+        self.assertEqual(self.client.orders(), CURRENT)
+
+    def test_los_campos_inactivos_y_ajenos_no_se_tocan(self):
+        before = {r["campo_id"]: r["orden"] for r in self.client.rows if r["campo_id"] in ("X", "Z")}
+
+        self.reorder(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual({r["campo_id"]: r["orden"] for r in self.client.rows if r["campo_id"] in ("X", "Z")}, before)
+
+
+# --- 2) validacion de la peticion -------------------------------------------------------------------------------------------
+
+class Validation(Base):
+    def assert_invalid(self, data, code=fs.FIELD_ORDER_INVALID):
+        rejection, before = self.rejected(data)
+
+        self.assertEqual(rejection.code, code)
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.writes(), [])
+
+        return rejection
+
+    def test_campo_id_duplicado(self):
+        self.assert_invalid({"expected": pairs(A=1, B=2, C=3, D=4), "fields": [{"campo_id": "A", "orden": 1}, {"campo_id": "A", "orden": 2}, {"campo_id": "C", "orden": 3}, {"campo_id": "D", "orden": 4}]})
+        self.assert_invalid({"expected": [{"campo_id": "A", "orden": 1}, {"campo_id": "A", "orden": 2}], "fields": pairs(A=1, B=2)})
+
+    def test_orden_duplicado(self):
+        self.assert_invalid(body(CURRENT, {"A": 1, "B": 1, "C": 2, "D": 3}))
+        self.assert_invalid(body({"A": 1, "B": 1, "C": 3, "D": 4}, {"A": 1, "B": 2, "C": 3, "D": 4}))
+
+    def test_hueco_o_no_permutacion_exacta(self):
+        for new in ({"A": 1, "B": 2, "C": 4, "D": 5}, {"A": 2, "B": 3, "C": 4, "D": 5}, {"A": 1, "B": 2, "C": 3, "D": 5}, {"A": 0, "B": 1, "C": 2, "D": 3}):
+            with self.subTest(orden=new):
+                self.assert_invalid(body(CURRENT, new))
+
+    def test_orden_que_no_es_entero_positivo(self):
+        for bad in (0, -1, True, 1.0, "1", None):
+            with self.subTest(orden=bad):
+                self.assert_invalid({"expected": pairs(A=1, B=2, C=3, D=4), "fields": [{"campo_id": "A", "orden": bad}, *pairs(B=2, C=3, D=4)]})
+
+    def test_expected_y_fields_deben_tener_los_mismos_campos(self):
+        self.assert_invalid({"expected": pairs(A=1, B=2, C=3), "fields": pairs(A=1, B=2, C=3, D=4)})
+
+    def test_forma_del_cuerpo(self):
+        for data in (None, [], "x", {}, {"fields": []}, {"expected": []}, {"expected": [], "fields": []}, {"expected": "x", "fields": "y"},
+                     {"expected": pairs(A=1), "fields": pairs(A=1), "extra": 1}, {"expected": [{"campo_id": "A"}], "fields": [{"campo_id": "A", "orden": 1}]},
+                     {"expected": [{"campo_id": "A", "orden": 1, "x": 1}], "fields": pairs(A=1)}, {"expected": [{"campo_id": 5, "orden": 1}], "fields": pairs(A=1)}):
+            with self.subTest(body=data):
+                self.assert_invalid(data)
+
+    def test_falta_un_campo_activo_es_un_conflicto_de_estructura(self):
+        # El cliente no conocia D (alguien lo agrego): su vista esta desactualizada.
+        rejection, before = self.rejected(body({"A": 1, "B": 2, "C": 3}, {"C": 1, "B": 2, "A": 3}))
+
+        self.assertEqual((rejection.code, rejection.status_code), (fs.FIELD_ORDER_CONFLICT, 409))
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.writes(), [])
+
+    def test_campo_de_otro_catalogo(self):
+        rejection, before = self.rejected(body({**CURRENT, "Z": 5}, {"A": 1, "B": 2, "C": 3, "D": 4, "Z": 5}))
+
+        self.assertEqual((rejection.code, rejection.status_code), (fs.FIELD_CATALOG_MISMATCH, 400))
+        self.assertEqual(rejection.issues[0].campo_id, "Z")
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.writes(), [])
+
+    def test_campo_inactivo_o_inexistente(self):
+        inactive, before = self.rejected(body({**CURRENT, "X": 5}, {"A": 1, "B": 2, "C": 3, "D": 4, "X": 5}))
+
+        self.assertEqual((inactive.code, inactive.status_code), (fs.FIELD_NOT_FOUND, 404))
+
+        missing, _ = self.rejected(body({**CURRENT, "no-existe": 5}, {"A": 1, "B": 2, "C": 3, "D": 4, "no-existe": 5}))
+
+        self.assertEqual((missing.code, missing.status_code), (fs.FIELD_NOT_FOUND, 404))
+        self.assertEqual(self.client.snapshot(), before)
+
+    def test_todos_los_desconocidos_se_reportan(self):
+        rejection, _ = self.rejected(body({**CURRENT, "X": 5, "Z": 6}, {"A": 1, "B": 2, "C": 3, "D": 4, "X": 5, "Z": 6}))
+
+        self.assertEqual(sorted((i.campo_id, i.code) for i in rejection.issues), [("X", fs.FIELD_NOT_FOUND), ("Z", fs.FIELD_CATALOG_MISMATCH)])
+
+    def test_el_error_es_estable(self):
+        rejection, _ = self.rejected(body(CURRENT, {"A": 1, "B": 1, "C": 3, "D": 4}))
+
+        self.assertEqual(set(rejection.detail) - {"errors"}, {"code", "message", "field"})
+        self.assertEqual(rejection.detail["code"], "FIELD_ORDER_INVALID")
+
+        for forbidden in ("SELECT", "UPDATE", "catalogos_campos"):
+            self.assertNotIn(forbidden, json.dumps(rejection.detail))
+
+
+# --- 3) concurrencia optimista y carreras -----------------------------------------------------------------------------------
+
+class Concurrency(Base):
+    def conflict(self, data):
+        rejection, before = self.rejected(data)
+
+        self.assertEqual((rejection.code, rejection.status_code), (fs.FIELD_ORDER_CONFLICT, 409))
+        self.assertEqual(rejection.detail["message"], fs.MSG_ORDER_CONFLICT)
+
+        return before
+
+    def test_el_estado_esperado_esta_desactualizado_y_no_se_envia_nada(self):
+        # El cliente vio A=2, B=1, pero otra persona ya cambio el orden: ahora A=1, B=2.
+        before = self.conflict(body({"A": 2, "B": 1, "C": 3, "D": 4}, {"A": 1, "B": 2, "C": 4, "D": 3}))
+
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.writes(), [], "la comprobacion previa corta: ni siquiera se envia el UPDATE")
+
+    def test_carrera_otra_persona_reordena_entre_la_lectura_y_la_escritura(self):
+        def concurrent_reorder(client):
+            for row in client.rows:
+                if row["campo_id"] in ("A", "B"):
+                    row["orden"] = 3 - row["orden"]            # A=2, B=1
+
+        self.client.before_dml = concurrent_reorder
+
+        self.conflict(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual(self.client.orders(), {"A": 2, "B": 1, "C": 3, "D": 4}, "queda lo que hizo la otra persona: NO se sobrescribe")
+        self.assertEqual(len(self.client.writes()), 1, "la sentencia se envio y su guarda no actualizo ninguna fila")
+
+    def test_carrera_se_agrega_un_campo(self):
+        self.client.before_dml = lambda client: client.rows.append(field_row("N", "NUEVO", "STRING", 5))
+        before = self.client.snapshot()
+
+        self.conflict(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual(self.client.snapshot(), before + [field_row("N", "NUEVO", "STRING", 5)])
+        self.assertEqual(self.client.orders(), {**CURRENT, "N": 5})
+
+    def test_carrera_se_desactiva_un_campo(self):
+        def deactivate(client):
+            next(r for r in client.rows if r["campo_id"] == "C")["activo"] = False
+
+        self.client.before_dml = deactivate
+
+        self.conflict(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual(self.client.orders(), {"A": 1, "B": 2, "D": 4})
+
+    def test_cero_estado_parcial_en_cualquier_conflicto(self):
+        # Aunque la guarda falle por un solo campo, ningun otro cambia.
+        def concurrent(client):
+            next(r for r in client.rows if r["campo_id"] == "D")["orden"] = 9
+
+        self.client.before_dml = concurrent
+
+        self.conflict(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(self.client.orders(), {"A": 1, "B": 2, "C": 3, "D": 9}, "A y B no se movieron aunque eran validos")
+
+    def test_filas_afectadas_inesperadas(self):
+        for affected in (0, 1, 3):
+            with self.subTest(afectadas=affected):
+                client = install(self, rows=ROWS)
+                client.affected_override = affected
+
+                with self.assertLogs(level="ERROR") if affected else mock.MagicMock() as logs:
+                    with self.assertRaises(fs.FieldStructureRejection) as caught:
+                        catalog_service.reorder_catalog_fields(CAT, body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+                self.assertEqual(caught.exception.code, fs.FIELD_ORDER_CONFLICT)
+
+                if affected:
+                    self.assertIn("filas inesperadas", logs.output[0])
+
+    def test_un_fallo_de_bigquery_no_cambia_nada_y_se_propaga(self):
+        self.client.fail_with = RuntimeError("boom con detalles internos")
+        before = self.client.snapshot()
+
+        with self.assertRaises(RuntimeError):
+            self.reorder(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(self.client.snapshot(), before)
+
+    def test_dos_reordenamientos_con_el_mismo_estado_esperado_solo_aplica_el_primero(self):
+        self.reorder(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        # El segundo cliente cargo la pantalla ANTES del primero: su `expected` ya no es el actual.
+        self.conflict(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+
+        self.assertEqual(self.client.orders(), {"B": 1, "A": 2, "C": 3, "D": 4})
+
+
+# --- 4) vista __calc -----------------------------------------------------------------------------------------------------------
+
+class CalculatedView(unittest.TestCase):
+    def setUp(self):
+        formula = {"v": 1, "op": "AGE", "args": [{"field": "D"}], "timezone": "America/Hermosillo"}
+        rows = [*ROWS[:3], field_row("D", "CAMPO_D", "DATE", 4), field_row("E", "EDAD", "INT64", 5, calculo=formula)]
+
+        self.client = install(self, rows=rows)
+        self.current = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5}
+        self.new = {"E": 1, "D": 2, "C": 3, "B": 4, "A": 5}
+
+    def test_con_calculados_la_vista_se_regenera_una_vez(self):
+        with mock.patch.object(catalog_service, "_auto_sync_view", mock.Mock(return_value={"action": "replaced"})) as sync:
+            result = catalog_service.reorder_catalog_fields(CAT, body(self.current, self.new))
+
+        sync.assert_called_once_with(CAT)
+        self.assertEqual(result["view"], {"status": "ready"})
+
+    def test_si_falla_la_vista_el_orden_se_conserva_y_se_informa_pendiente(self):
+        with mock.patch.object(catalog_service, "_fetch_table", lambda ref: object()), \
+             mock.patch.object(catalog_service, "sync_calculated_view", mock.Mock(side_effect=RuntimeError("DDL fallo"))):
+            with self.assertLogs(level="ERROR"):
+                result = catalog_service.reorder_catalog_fields(CAT, body(self.current, self.new))
+
+        self.assertEqual(self.client.orders(), self.new, "la metadata no se revierte")
+        self.assertEqual(result["view"], {"status": "pending", "reason": "sync_failed"})
+
+    def test_sin_tabla_fisica_queda_pendiente(self):
+        self.assertEqual(catalog_service.reorder_catalog_fields(CAT, body(self.current, self.new))["view"], {"status": "pending", "reason": "table_missing"})
+
+    def test_un_reorden_sin_cambios_no_toca_la_vista(self):
+        with mock.patch.object(catalog_service, "_auto_sync_view", mock.Mock()) as sync:
+            catalog_service.reorder_catalog_fields(CAT, body(self.current, self.current))
+
+        sync.assert_not_called()
+
+
+# --- 5) SQL: estructura y parametros -------------------------------------------------------------------------------------------
+
+class SqlShape(Base):
+    def test_un_update_con_from_unnest_y_las_dos_guardas(self):
+        self.reorder(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
+        kind, sql, params = self.client.writes()[0]
+
+        self.assertEqual(kind, "update")
+        self.assertEqual(sql.count("UPDATE"), 1)
+        self.assertIn("SET orden = m.orden_nuevo", sql)
+        self.assertIn("FROM UNNEST(@pairs) AS m", sql)
+        self.assertIn("t.campo_id = m.campo_id", sql)
+        self.assertIn("t.activo = TRUE", sql)
+        self.assertIn("t.orden <> m.orden_nuevo", sql)
+        # Guarda 1: el conjunto activo tiene exactamente `total` campos. Guarda 2: todos conservan el orden esperado.
+        self.assertIn("a.activo = TRUE ) = @total", sql)
+        self.assertIn("JOIN UNNEST(@pairs) AS p ON p.campo_id = a.campo_id", sql)
+        self.assertIn("a.orden = p.orden_esperado ) = @total", sql)
+        self.assertEqual(sql.count("= @total"), 2)
+
+        for value in ("CAMPO_A", "'A'", "orden = 1"):
+            self.assertNotIn(value, sql, "los valores viajan como parametros")
+
+    def test_parametros_tipados(self):
+        self.reorder(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+        _, _, params = self.client.writes()[0]
+
+        self.assertEqual(params["pairs"].array_type, "STRUCT")
+        self.assertEqual(
+            sorted(struct_values(params["pairs"]), key=lambda p: p["campo_id"]),
+            [{"campo_id": "A", "orden_esperado": 1, "orden_nuevo": 2}, {"campo_id": "B", "orden_esperado": 2, "orden_nuevo": 1},
+             {"campo_id": "C", "orden_esperado": 3, "orden_nuevo": 3}, {"campo_id": "D", "orden_esperado": 4, "orden_nuevo": 4}],
+        )
+        self.assertEqual((params["total"].type_, params["total"].value), ("INT64", 4))
+        self.assertEqual(params["catalogo_id"].value, CAT)
+
+    def test_no_hay_swaps_ni_valores_temporales(self):
+        self.reorder(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(len(self.client.writes()), 1)
+
+        for order in self.client.orders().values():
+            self.assertIn(order, (1, 2, 3, 4))
+
+
+# --- 6) ruta: estado, auditoria y permisos -------------------------------------------------------------------------------------
+
+class Route(unittest.TestCase):
+    def setUp(self):
+        self.client = install(self, rows=ROWS)
+        self.audit = []
+        self.authorized = []
+
+        def authorize(user, catalog_id, permission, **kw):
+            self.authorized.append((catalog_id, permission))
+
+            return mock.Mock(organization_id="orgA")
+
+        for patcher in (
+            mock.patch.object(routes, "authorize_catalog", authorize),
+            mock.patch.object(routes.audit_service, "event", lambda actor, action, **kw: self.audit.append({"accion": action.value, "actor": actor, **kw})),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def call(self, data):
+        return routes.reorder_catalog_fields(catalog_id=CAT, data=data, current_user=USER)
+
+    def test_el_exito_es_200(self):
+        route = next(r for r in routes.router.routes if r.path == "/catalogs/{catalog_id}/fields/order" and "PUT" in r.methods)
+
+        self.assertIn(route.status_code, (None, 200))
+
+    def test_order_se_resuelve_a_la_ruta_de_reorden_y_no_a_la_de_un_campo(self):
+        scope = {"type": "http", "method": "PUT", "path": f"/catalogs/{CAT}/fields/order", "root_path": "", "query_string": b"", "headers": []}
+        first = next(r for r in routes.router.routes if r.matches(scope)[0] == Match.FULL)
+
+        self.assertIs(first.endpoint, routes.reorder_catalog_fields)
+
+        other = {**scope, "path": f"/catalogs/{CAT}/fields/un-campo-id"}
+        generic = next(r for r in routes.router.routes if r.matches(other)[0] == Match.FULL)
+
+        self.assertIs(generic.endpoint, routes.update_catalog_field)
+
+    def test_la_respuesta_no_incluye_datos_solo_de_auditoria(self):
+        result = self.call(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertNotIn("audit", result)
+        self.assertEqual(set(result), {"status", "count", "moved", "fields", "view"})
+
+    def test_requiere_manage_fields_sobre_el_catalogo_real(self):
+        self.call(body(CURRENT, CURRENT))
+
+        self.assertEqual(self.authorized, [(CAT, Permission.MANAGE_FIELDS)])
+
+    def test_sin_permiso_no_se_valida_ni_se_escribe_ni_se_audita(self):
+        def deny(user, catalog_id, permission, **kw):
+            raise HTTPException(status_code=403, detail="sin permiso")
+
+        before = self.client.snapshot()
+
+        with mock.patch.object(routes, "authorize_catalog", deny), mock.patch.object(catalog_service, "reorder_catalog_fields", mock.Mock()) as service:
+            with self.assertRaises(HTTPException) as caught:
+                self.call(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(caught.exception.status_code, 403)
+        service.assert_not_called()
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.audit, [])
+
+    def test_auditoria_de_un_reordenamiento(self):
+        self.call(body(CURRENT, {"D": 1, "A": 2, "B": 3, "C": 4}))
+
+        self.assertEqual([a["accion"] for a in self.audit], [AuditAction.REORDER_CATALOG_FIELDS.value])
+
+        event = self.audit[0]
+
+        self.assertEqual(event["actor"]["usuario_id"], "u-admin")
+        self.assertEqual((event["organization_id"], event["catalog_id"]), ("orgA", CAT))
+        self.assertNotIn("outcome", event)
+
+        metadata = event["metadata"]
+
+        self.assertEqual((metadata["count"], metadata["moved"]), (4, 4))
+        self.assertEqual(metadata["moved_field_ids"], ["A", "B", "C", "D"])
+        self.assertEqual(metadata["from_positions"], [1, 2, 3, 4])
+        self.assertEqual(metadata["to_positions"], [2, 3, 4, 1])
+        self.assertFalse(metadata["moved_truncated"])
+        self.assertEqual(metadata["view_status"], "not_required")
+
+    def test_solo_los_campos_que_se_mueven_van_a_la_auditoria(self):
+        self.call(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        metadata = self.audit[0]["metadata"]
+
+        self.assertEqual(metadata["moved_field_ids"], ["A", "B"])
+        self.assertEqual((metadata["from_positions"], metadata["to_positions"]), ([1, 2], [2, 1]))
+
+    def test_un_rechazo_se_audita_como_rejected_sin_evento_de_exito(self):
+        with self.assertRaises(fs.FieldStructureRejection):
+            self.call(body(CURRENT, {"A": 1, "B": 1, "C": 3, "D": 4}))
+
+        self.assertEqual(len(self.audit), 1)
+
+        event = self.audit[0]
+
+        self.assertEqual(event["accion"], "REORDER_CATALOG_FIELDS")
+        self.assertEqual((event["outcome"], event["status_code"]), (Outcome.REJECTED, 400))
+        self.assertEqual(event["metadata"]["reason"], fs.FIELD_ORDER_INVALID)
+        self.assertNotIn("moved", event["metadata"])
+
+    def test_un_conflicto_de_concurrencia_se_audita_como_rechazo_409(self):
+        with self.assertRaises(fs.FieldStructureRejection):
+            self.call(body({"A": 2, "B": 1, "C": 3, "D": 4}, {"A": 1, "B": 2, "C": 3, "D": 4}))
+
+        self.assertEqual((self.audit[0]["outcome"], self.audit[0]["status_code"]), (Outcome.REJECTED, 409))
+        self.assertEqual(self.audit[0]["metadata"]["reason"], fs.FIELD_ORDER_CONFLICT)
+
+    def test_un_fallo_inesperado_se_audita_como_failure_sin_el_mensaje(self):
+        self.client.fail_with = RuntimeError("detalle interno secreto")
+
+        with self.assertRaises(RuntimeError):
+            self.call(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        event = self.audit[0]
+
+        self.assertEqual((event["outcome"], event["status_code"]), (Outcome.FAILURE, 500))
+        self.assertNotIn("secreto", json.dumps(event, default=str))
+
+    def test_catalogo_inexistente_es_404(self):
+        with mock.patch.object(catalog_service, "get_catalog", mock.Mock(side_effect=HTTPException(status_code=404, detail="Catalogo no encontrado"))):
+            with self.assertRaises(HTTPException) as caught:
+                self.call(body(CURRENT, CURRENT))
+
+        self.assertEqual(caught.exception.status_code, 404)
+
+    def test_la_edicion_individual_conserva_su_contrato(self):
+        route = next(r for r in routes.router.routes if r.path == "/catalogs/{catalog_id}/fields/{campo_id}" and "PUT" in r.methods)
+
+        self.assertEqual(route.endpoint.__name__, "update_catalog_field")
+
+
+if __name__ == "__main__":
+    unittest.main()

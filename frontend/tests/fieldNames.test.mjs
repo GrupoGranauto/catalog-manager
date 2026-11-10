@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  BIGQUERY_PSEUDOCOLUMNS,
+  PSEUDOCOLUMNS,
   FIELD_NAME_MAX_LENGTH,
   FIELD_NAME_SOURCE,
   INTERNAL_COLUMNS,
@@ -38,7 +38,7 @@ test("la expresion del nombre es la misma que FIELD_NAME del backend", () => {
 
 test("los nombres reservados son los mismos que los del backend (columnas internas y pseudocolumnas de BigQuery)", () => {
   assert.deepEqual([...INTERNAL_COLUMNS].sort(), tupleOf("INTERNAL_COLUMNS").sort());
-  assert.deepEqual([...BIGQUERY_PSEUDOCOLUMNS].sort(), tupleOf("BIGQUERY_PSEUDOCOLUMNS").sort());
+  assert.deepEqual([...PSEUDOCOLUMNS].sort(), tupleOf("BIGQUERY_PSEUDOCOLUMNS").sort());
 });
 
 test("la comparacion de reservados y duplicados no distingue mayusculas ni espacios en los extremos", () => {

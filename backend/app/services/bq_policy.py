@@ -100,6 +100,7 @@ OP_RECORD_UPDATE = "record-update"
 OP_RECORD_DELETE = "record-delete"
 OP_IMPORT_INSERT = "import-insert"
 OP_IMPORT_UPDATE = "import-update"
+OP_FIELD_BATCH = "field-batch-create"     # transaccion de la creacion de campos por lote
 OP_DML = "dml"
 OP_DDL = "ddl"
 
