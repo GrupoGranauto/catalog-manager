@@ -71,6 +71,7 @@ class World:
         self.fail = {}
         self.users = {}              # usuario_id -> email (tabla `usuarios`)
         self.requests = []           # sentencias de solicitud de borrado ejecutadas
+        self.hooks = {}              # callbacks de un solo uso para intercalar otra accion en mitad de una operacion (carreras)
 
     def display(self, row, text):
         """La fila tal como la devuelve el SQL de lectura: con el JOIN a `usuarios` y COALESCE(u.email, c.borrado_solicitado_por), el email si hay usuario y, si no, el valor almacenado."""
@@ -102,6 +103,11 @@ class World:
     def delete_table(self, ref, not_found_ok=False):
         self.calls.append("delete_table")
         self.maybe_fail("delete_table")
+
+        hook = self.hooks.pop("delete_table", None)
+
+        if hook:
+            hook()                                    # otra accion ocurre mientras la aprobacion esta borrando la tabla
 
         if ref not in self.tables:
             raise NotFound(ref)
@@ -140,6 +146,9 @@ class World:
             if self.row["activo"]:
                 return Job(0)
 
+            if "borrado_estado IS NULL" in text and self.row.get("borrado_estado"):
+                return Job(0)                                     # el doble respeta el predicado de estado si la sentencia lo declara
+
             self.calls.append("reactivate")
             self.row["activo"] = True
 
@@ -160,6 +169,12 @@ class World:
             return Job(1)
 
         if text.startswith("UPDATE") and "borrado_solicitado = FALSE," in text:
+            if "borrado_solicitado = TRUE" in text and not self.row.get("borrado_solicitado"):
+                return Job(0)                                     # WHERE borrado_solicitado = TRUE: sin solicitud no hay filas afectadas
+
+            if "borrado_estado IS NULL" in text and self.row.get("borrado_estado"):
+                return Job(0)                                     # el doble respeta el predicado de estado si la sentencia lo declara
+
             self.calls.append("reject")
             self.row["borrado_solicitado"] = False
             self.row["borrado_solicitado_por"] = None
@@ -1227,6 +1242,249 @@ class Migration(unittest.TestCase):
         self.assertIn("require_environment", source)
         self.assertEqual(self.mig.ACCOUNT, "bdccenter@grupogranauto.mx")
         self.assertEqual(self.mig.PROJECT, "base-maestra-gn")
+
+
+# ---------------------------------------------------------------------------
+# 8) Seguridad de la eliminacion de extremo a extremo (pendiente / rechazada / reactivada), auditoria real y carreras
+# ---------------------------------------------------------------------------
+class Forbidden:
+    """Doble que falla ante CUALQUIER acceso: demuestra que un flujo no toca imagenes, FTP ni hosting."""
+
+    def __init__(self, name):
+        self._name = name
+
+    def __getattr__(self, attr):
+        if attr.startswith("_"):
+            raise AttributeError(attr)
+
+        raise AssertionError(f"acceso prohibido a {self._name}.{attr}")
+
+
+def forbidden_call(*args, **kwargs):
+    raise AssertionError("conexion FTP prohibida en este flujo")
+
+
+class SafeDeletionEndToEnd(Base):
+    DESTRUCTIVE = ("delete_table", "delete_children", "delete_parent", "set_state:DELETING", "set_state:TABLE_DELETED")
+
+    def setUp(self):
+        super().setUp()
+        self.w.row.update(activo=False, borrado_solicitado=False, borrado_solicitado_por=None, borrado_estado=None)
+
+        ftp_module = importlib.import_module("app.services.ftp_service")
+
+        for patcher in (
+            mock.patch.object(routes, "authorize_catalog", lambda user, cid, permission, **kw: mock.Mock(organization_id="orgA")),
+            mock.patch.object(routes, "image_cleanup_service", Forbidden("image_cleanup_service")),
+            mock.patch.object(routes, "ftp_service", Forbidden("ftp_service")),
+            mock.patch.object(mod, "catalog_folder_service", Forbidden("catalog_folder_service")),
+            mock.patch.object(ftp_module, "FTP_TLS", forbidden_call),
+            mock.patch.object(ftp_module, "FTP", forbidden_call),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def snapshot(self):
+        return {
+            "tables": {ref: dict(table.labels) for ref, table in self.w.tables.items()},
+            "campos": [dict(c) for c in self.w.campos],
+            "row": dict(self.w.row) if self.w.row else None,
+        }
+
+    def assert_nothing_destroyed(self, before):
+        for call in self.DESTRUCTIVE:
+            self.assertNotIn(call, self.w.calls, call)
+
+        after = self.snapshot()
+
+        self.assertEqual(after["tables"], before["tables"], "la tabla fisica sigue intacta")
+        self.assertEqual(after["campos"], before["campos"], "los campos siguen intactos")
+        self.assertIsNotNone(after["row"], "la fila de metadata sigue presente")
+
+    # --- 1) pendiente ---
+    def test_solicitud_pendiente_no_borra_nada_de_extremo_a_extremo(self):
+        before = self.snapshot()
+
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+
+        self.assertEqual(self.w.calls, ["request"])
+        self.assert_nothing_destroyed(before)
+        self.assertTrue(self.w.row["borrado_solicitado"], "la solicitud quedo pendiente")
+        self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-A")
+        self.assertIsNone(self.w.row["borrado_estado"], "no hay eliminacion en curso")
+        self.assertFalse(self.w.row["activo"])
+
+        changed = {k for k in before["row"] if before["row"][k] != self.w.row[k]}
+
+        self.assertEqual(changed, {"borrado_solicitado", "borrado_solicitado_por"})
+        self.assertEqual([a["accion"] for a in self.audit], ["REQUEST_DELETE_CATALOG"])
+
+    # --- 2) rechazada ---
+    def test_aprobar_tras_rechazo_no_borra_nada(self):
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+        routes.reject_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        before = self.snapshot()
+        calls_before = list(self.w.calls)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True}, current_user=USER_B)
+
+        self.assertIn(caught.exception.status_code, (400, 409), f"contrato real observado: {caught.exception.status_code}")
+        self.assertEqual(self.w.calls, calls_before, "la aprobacion rechazada no ejecuto ninguna operacion")
+        self.assert_nothing_destroyed(before)
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+    # --- 3) reactivada ---
+    def test_aprobar_tras_reactivar_no_borra_nada(self):
+        routes.request_catalog_deletion(catalog_id=CAT, current_user=USER_A)
+        routes.reactivate_catalog(catalog_id=CAT, current_user=USER_A)
+
+        before = self.snapshot()
+        calls_before = list(self.w.calls)
+
+        with self.assertRaises(HTTPException) as caught:
+            routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True}, current_user=USER_B)
+
+        self.assertIn(caught.exception.status_code, (400, 409), f"contrato real observado: {caught.exception.status_code}")
+        self.assertEqual(self.w.calls, calls_before)
+        self.assert_nothing_destroyed(before)
+        self.assertTrue(self.w.row["activo"])
+        self.assertFalse(self.w.row["borrado_solicitado"])
+        self.assertIsNone(self.w.row["borrado_solicitado_por"])
+
+        # La solicitud antigua no se reutiliza: al desactivar de nuevo sigue sin haber solicitud hasta que alguien pida una nueva.
+        catalog_service.deactivate_catalog(CAT)
+        calls_before = list(self.w.calls)
+
+        with self.assertRaises(HTTPException) as again:
+            routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True}, current_user=USER_B)
+
+        self.assertIn(again.exception.status_code, (400, 409))
+        self.assertEqual(self.w.calls, calls_before)
+        self.assert_nothing_destroyed(before)
+
+    # --- 4) auditoria real ---
+    def test_la_ruta_audita_el_rechazo_y_la_reactivacion_ejecutandolas(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-A")
+
+        routes.reject_catalog_deletion(catalog_id=CAT, current_user=USER_B)
+
+        self.assertEqual([a["accion"] for a in self.audit], ["REJECT_DELETE_CATALOG"])
+        self.assertEqual(self.audit[0]["actor"]["usuario_id"], "uuid-B")
+        self.assertEqual(self.audit[0]["catalog_id"], CAT)
+
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-A")
+
+        routes.reactivate_catalog(catalog_id=CAT, current_user=USER_A)
+
+        self.assertEqual([a["accion"] for a in self.audit], ["REJECT_DELETE_CATALOG", "REACTIVATE_CATALOG"])
+        self.assertEqual(self.audit[1]["actor"]["usuario_id"], "uuid-A")
+        self.assertEqual(self.audit[1]["catalog_id"], CAT)
+        self.assertEqual(self.audit[1]["organization_id"], "orgA")
+        self.assertEqual(self.audit.count(self.audit[0]), 1)
+
+    # --- 5) carrera: el rechazo ocurre MIENTRAS la aprobacion esta borrando la tabla ---
+    def test_rechazar_en_carrera_con_aprobacion_no_deja_estado_parcial(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-A")
+
+        def reject_with_stale_read():
+            # El rechazo ya paso su lectura de `_assert_not_deleting` (antes de que la aprobacion marcara DELETING) y ejecuta su UPDATE ahora.
+            with mock.patch.object(catalog_service, "_assert_not_deleting", lambda cid: None):
+                catalog_service.reject_permanent_deletion(CAT)
+
+        self.w.hooks["delete_table"] = reject_with_stale_read
+
+        try:
+            routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True}, current_user=USER_B)
+        except Exception:
+            pass                                                 # el resultado visible no importa: importa el estado final
+
+        table_gone = REF not in self.w.tables
+        row = self.w.row
+
+        partial = table_gone and row is not None and not row["borrado_solicitado"]
+
+        self.assertFalse(
+            partial,
+            f"ESTADO PARCIAL: tabla borrada={table_gone}, fila presente={row is not None}, solicitud={row and row['borrado_solicitado']}, "
+            f"estado={row and row['borrado_estado']}, campos={len(self.w.campos)}",
+        )
+
+    def test_rechazar_y_reactivar_no_pisan_una_eliminacion_ya_marcada_deleting(self):
+        original = catalog_service._assert_not_deleting
+
+        def after_check(catalog_id):
+            original(catalog_id)                                                  # la lectura pasa: aun no hay eliminacion en curso...
+            self.w.row["borrado_estado"] = DELETE_STATE_DELETING                  # ...y la aprobacion la marca justo despues
+
+        operations = {"rechazar": catalog_service.reject_permanent_deletion, "reactivar": catalog_service.reactivate_catalog}
+
+        for name, operation in operations.items():
+            with self.subTest(operacion=name):
+                self.w.row.update(activo=False, borrado_solicitado=True, borrado_solicitado_por="uuid-A", borrado_estado=None)
+
+                with mock.patch.object(catalog_service, "_assert_not_deleting", after_check):
+                    with self.assertRaises(DeleteInProgressError) as caught:      # 0 filas afectadas -> se relee -> 409 de eliminacion en curso
+                        operation(CAT)
+
+                self.assertEqual(caught.exception.status_code, 409)
+
+                self.assertEqual(self.w.row["borrado_estado"], DELETE_STATE_DELETING)
+                self.assertTrue(self.w.row["borrado_solicitado"], "una eliminacion en curso conserva su solicitud")
+                self.assertEqual(self.w.row["borrado_solicitado_por"], "uuid-A")
+                self.assertFalse(self.w.row["activo"], "una eliminacion en curso no se reactiva")
+
+    def test_una_operacion_bloqueada_por_deleting_en_carrera_no_se_audita_como_exitosa(self):
+        original = catalog_service._assert_not_deleting
+
+        def after_check(catalog_id):
+            original(catalog_id)
+            self.w.row["borrado_estado"] = DELETE_STATE_DELETING
+
+        for route, user, action in ((routes.reject_catalog_deletion, USER_B, "REJECT_DELETE_CATALOG"), (routes.reactivate_catalog, USER_A, "REACTIVATE_CATALOG")):
+            with self.subTest(accion=action):
+                self.w.row.update(activo=False, borrado_solicitado=True, borrado_solicitado_por="uuid-A", borrado_estado=None)
+                self.audit.clear()
+
+                with mock.patch.object(catalog_service, "_assert_not_deleting", after_check):
+                    with self.assertRaises(DeleteInProgressError):
+                        route(catalog_id=CAT, current_user=user)
+
+                self.assertNotIn(action, [a["accion"] for a in self.audit])
+
+    def test_con_la_solicitud_ausente_o_el_catalogo_activo_se_mantienen_los_404(self):
+        self.w.row.update(activo=False, borrado_solicitado=False, borrado_solicitado_por=None, borrado_estado=None)
+
+        with self.assertRaises(HTTPException) as no_request:
+            catalog_service.reject_permanent_deletion(CAT)
+
+        self.assertEqual(no_request.exception.status_code, 404)
+
+        self.w.row.update(activo=True)
+
+        with self.assertRaises(HTTPException) as already_active:
+            catalog_service.reactivate_catalog(CAT)
+
+        self.assertEqual(already_active.exception.status_code, 404)
+
+    def test_los_update_de_rechazar_y_reactivar_condicionan_el_estado(self):
+        for function in (mod.CatalogService.reject_permanent_deletion, mod.CatalogService.reactivate_catalog):
+            source = " ".join(inspect.getsource(function).split())
+
+            self.assertIn("AND borrado_estado IS NULL", source, function.__name__)
+            self.assertIn("self._assert_not_deleting(catalog_id)", source, function.__name__)           # el precheck se conserva
+
+    # --- 6) imagenes / hosting ---
+    def test_aprobar_no_toca_imagenes_ni_hosting(self):
+        self.w.row.update(borrado_solicitado=True, borrado_solicitado_por="uuid-A")
+
+        result = routes.approve_catalog_deletion(catalog_id=CAT, data={"delete_physical_table": True}, current_user=USER_B)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNone(self.w.row)
+        self.assertNotIn(REF, self.w.tables)
 
 
 class Documentation(unittest.TestCase):

@@ -2940,6 +2940,7 @@ class CatalogService:
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE catalogo_id = @catalogo_id
           AND activo = FALSE
+          AND borrado_estado IS NULL
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -2960,6 +2961,9 @@ class CatalogService:
         job.result()
 
         if job.num_dml_affected_rows == 0:
+            # 0 filas puede ser que una aprobacion marcara la eliminacion en curso entre el precheck y este UPDATE (el WHERE ya no coincide): se vuelve a leer.
+            self._assert_not_deleting(catalog_id)
+
             raise HTTPException(
                 status_code=404,
                 detail="Catalogo no encontrado o ya esta activo",
@@ -3095,6 +3099,7 @@ class CatalogService:
             fecha_actualizacion = CURRENT_TIMESTAMP()
         WHERE catalogo_id = @catalog_id
           AND borrado_solicitado = TRUE
+          AND borrado_estado IS NULL
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -3112,6 +3117,9 @@ class CatalogService:
         job.result()
 
         if job.num_dml_affected_rows == 0:
+            # 0 filas puede ser que una aprobacion marcara la eliminacion en curso entre el precheck y este UPDATE (el WHERE ya no coincide): se vuelve a leer.
+            self._assert_not_deleting(catalog_id)
+
             raise HTTPException(
                 status_code=404,
                 detail="No hay solicitud de borrado pendiente para este catalogo",
