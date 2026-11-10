@@ -198,6 +198,28 @@ body {
   font-family: var(--font-maven), ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Loader institucional (AutoInsightsLoader): las seis teselas del isotipo se encienden en secuencia. Solo opacidad y una escala muy ligera; el retraso de cada tesela es en linea. */
+@keyframes ai-loader-tile {
+  0%,
+  55%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.94);
+  }
+
+  20% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ai-loader-tile {
+  opacity: 0.25;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ai-loader-tile 1.8s ease-in-out infinite;
+}
+
 /* Con prefers-reduced-motion los estados cambian de inmediato. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -205,5 +227,12 @@ body {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+
+  /* El loader no parpadea: queda el isotipo completo, fijo y visible (el texto sigue comunicando el proceso). */
+  .ai-loader-tile {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
   }
 }
