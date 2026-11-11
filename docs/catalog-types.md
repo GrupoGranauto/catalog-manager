@@ -1,6 +1,6 @@
 # Tipo de catálogo: normal y objetivos
 
-> **Estado: Paso A IMPLEMENTADO (solo backend, script y documentación). Los Pasos B/C/D/E siguen PENDIENTES.**
+> **Estado: Paso A IMPLEMENTADO (metadata y contrato) y Paso B IMPLEMENTADO como módulo puro (`objective_integrity`), todavía NO cableado a ninguna ruta. Los Pasos C/D/E siguen PENDIENTES.**
 > Tarea de Notion: *Soporte para catálogos normales y de objetivos*. Decisiones D1–D6 aprobadas el 2026-11-11.
 
 ## 1. Qué existe en el Paso A (implementado)
@@ -32,14 +32,51 @@
 - **Dataset (D5).** Sin cambios: `organización.dataset_catalogos` → `catalogo.dataset_bigquery`. La selección por catálogo y su allowlist son un bloque separado (no se modificó `environments.py`).
 - **Importación desde archivo (D6).** Solo catálogo `normal`. `POST /catalogs/import-file` acepta un `tipo_catalogo` opcional **solo** para rechazar explícitamente `objetivos` (no se ignora en silencio); `catalog_import_service.import_from_file` fija `tipo_catalogo = normal` de forma explícita al llamar a `create_catalog`. El proceso de importación no cambió.
 
-## 3. Lo que NO existe todavía (no asumir que está implementado)
+## 3. Requisitos de objetivos: `objective_integrity` (Paso B, módulo puro)
 
-Pertenece a los Pasos B/C/D/E y **no** está en el código:
+`backend/app/services/objective_integrity.py` centraliza las reglas estructurales de un catálogo de objetivos. Es un módulo **puro** (solo biblioteca estándar: sin FastAPI, BigQuery, HTTP, rutas ni transacciones) y **todavía no está cableado**: ninguna ruta lo llama.
 
-- Requisitos mínimos de un catálogo de objetivos: **≥ 1 STRING, ≥ 1 DATE, ≥ 1 NUMERIC** activos (`NUMERIC` es el tipo numérico requerido; no se usa `FLOAT64` y `INT64` no lo sustituye).
-- `objective_integrity.py` y su cableado: bloqueo de eliminar o cambiar el tipo del último campo requerido, y bloqueo de crear/actualizar la tabla física mientras falte algún requisito (errores previstos: `OBJECTIVE_REQUIRED_FIELD`, `OBJECTIVE_REQUIREMENTS_UNMET`).
-- Transacción con la fila de `catalog_field_structure_control` para `DELETE` y cambio de tipo en objetivos.
-- Interfaz: selector Normal | Objetivos, indicador de campos mínimos y protección visual.
+### Regla
+
+Un catálogo de objetivos cumple si tiene, entre sus campos:
+
+- **≥ 1 STRING normal y activo**
+- **≥ 1 DATE normal y activo**
+- **≥ 1 NUMERIC normal y activo**
+
+Un campo **cuenta** si y solo si está activo, **no** es calculado y su tipo es STRING, DATE o NUMERIC. **No cuentan** los calculados, los inactivos, INT64 (no sustituye a NUMERIC), FLOAT64, BOOL, DATETIME, TIMESTAMP, IMAGEN ni ningún otro tipo. Los nombres, el orden y los identificadores no influyen.
+
+**Calculated fields do not satisfy objective catalog minimum-field requirements.** Un campo calculado no tiene columna física (su valor solo existe en la vista `__calc`), no admite captura manual, no es importable y nunca es DATE: contarlo podría dar por válido un catálogo que no tiene la columna necesaria en la tabla física.
+
+### API (resultados estructurados, sin excepciones de negocio ni códigos HTTP)
+
+| Función | Qué responde |
+|---|---|
+| `evaluate_objective_requirements(fields)` | `ObjectiveRequirementsResult`: `counts` por tipo, `missing_types` (orden STRING, DATE, NUMERIC) e `is_valid`. |
+| `evaluate_batch(current, new)` | Cumplimiento **final** de los campos actuales más los borradores de un lote (soporta catálogo vacío). |
+| `check_field_removal(fields, field_id)` | `ObjectiveOperationResult` de eliminar (o desactivar) un campo. |
+| `check_type_change(fields, field_id, new_type, new_calculated=None)` | Idem para cambiar el tipo (el tipo anterior sale del propio estado). `new_calculated` modela pasar a calculado/normal. |
+| `check_active_change(fields, field_id, active)` | Idem para activar o desactivar sin eliminar. |
+| `protected_fields(fields)` | `{id: tipo_requerido}` de los campos que hoy son el único contable de su tipo. |
+
+`ObjectiveOperationResult` expone `allowed`, `requirements` (estado resultante), `missing_types`, `is_valid_after`, `required_type` (el tipo que se perdería), `lost_types` y `reason` (`last_required_field` | `field_not_found`).
+
+El estado de los campos puede ser `ObjectiveField(tipo, activo, calculado, id)` o un mapeo con `tipo` y, opcionalmente, `activo` (omisión: activo), `calculado` (o una fórmula `calculo` dict) e identificador (`campo_id`, `client_id` o `id`): sirve para campos persistidos y para borradores. Nunca muta lo que recibe.
+
+### Protección dinámica
+
+Ningún campo es protegido por sí mismo. Una operación se rechaza **solo si dejaría sin ningún campo contable a un tipo requerido que hoy tiene alguno** (el "último" STRING/DATE/NUMERIC). Con dos DATE se puede quitar uno; después el restante pasa a ser estructuralmente necesario. Un catálogo todavía incompleto (D3: se configura poco a poco) sigue siendo editable: una operación nunca se rechaza por un requisito que **ya faltaba**, solo por uno que perdería. La validez **final** (`is_valid`) es lo que decidirá si se puede crear la tabla física.
+
+El sistema actual **no permite** convertir un campo de normal a calculado ni al revés (`PUT` responde 409); `check_type_change(..., new_calculated=...)` lo cubre solo como defensa genérica, no porque exista ese flujo.
+
+### Lo que todavía falta cablear (Paso C, NO implementado)
+
+- Crear/actualizar la tabla física exigiendo `is_valid` (`OBJECTIVE_REQUIREMENTS_UNMET`, previsto).
+- `DELETE` y `PUT` de campo (eliminar, cambiar tipo, desactivar) rechazando con `OBJECTIVE_REQUIRED_FIELD` (previsto).
+- Cancelar cambios pendientes y el lote donde corresponda.
+- Ejecutar esas comprobaciones **dentro** de la transacción con la fila de `catalog_field_structure_control` (`DELETE` y cambio de tipo hoy no la toman).
+- Decidir, por el tipo efectivo del catálogo (`catalog_type.is_objectives`), cuándo aplicar la regla: este módulo asume que el catálogo ya es de objetivos.
+- Interfaz (Pasos D/E): selector Normal | Objetivos, indicador de campos mínimos y protección visual.
 - Etiqueta `catalog_type` en las tablas de BigQuery.
 
 Mientras tanto, **un catálogo de objetivos se comporta como uno normal** en campos, tabla y registros.
@@ -71,5 +108,5 @@ python scripts/migrate_catalog_type.py --environment production --allow-producti
 ## 5. Riesgos conocidos
 
 - Desplegar antes de migrar rompe las lecturas de catálogo (mitigación: orden de migraciones arriba; no se añadió una lectura tolerante a la columna ausente para no esconder una migración pendiente).
-- Hasta el Paso B/C un catálogo de objetivos puede crear su tabla física sin STRING/DATE/NUMERIC.
+- Hasta el Paso C un catálogo de objetivos puede crear su tabla física sin STRING/DATE/NUMERIC (el módulo existe pero no está cableado).
 - Las pruebas de visibilidad existentes fijan las claves funcionales de un catálogo; añadir `tipo_catalogo` obligó a actualizar sus datos de prueba (contrato nuevo, no un cambio de comportamiento).
