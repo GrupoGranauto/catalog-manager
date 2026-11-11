@@ -5,7 +5,7 @@
   * Compatibilidad: un catalogo SIN valor (columna NULL, o metadata anterior a la migracion) es `normal`. `effective_catalog_type` es el unico lugar donde se aplica ese valor por defecto
     en Python; las consultas SQL hacen lo mismo con COALESCE(tipo_catalogo, 'normal').
   * Un catalogo de objetivos no permite imagenes (D4).
-  * Los requisitos minimos de un catalogo de objetivos (STRING + DATE + NUMERIC) NO se validan aqui ni en este paso: pertenecen al Paso B/C.
+  * Los requisitos minimos de un catalogo de objetivos NO se deciden aqui: viven en objective_integrity (regla) y objective_rules (decisiones de servicio).
 
 Los rechazos usan `detail = {"code", "message"}` (codigo estable de maquina + mensaje para el usuario), como la estructura de campos.
 """

@@ -1,6 +1,6 @@
 # Tipo de catálogo: normal y objetivos
 
-> **Estado: Paso A IMPLEMENTADO (metadata y contrato) y Paso B IMPLEMENTADO como módulo puro (`objective_integrity`), todavía NO cableado a ninguna ruta. Los Pasos C/D/E siguen PENDIENTES.**
+> **Estado: Paso A (metadata y contrato), Paso B (módulo puro `objective_integrity`) y Paso C (cableado al backend: create-table, DELETE, PUT de tipo y cancelar pendientes, bajo `catalog_field_structure_control`) IMPLEMENTADOS. Los Pasos D (interfaz) y E (cierre) siguen PENDIENTES.**
 > Tarea de Notion: *Soporte para catálogos normales y de objetivos*. Decisiones D1–D6 aprobadas el 2026-11-11.
 
 ## 1. Qué existe en el Paso A (implementado)
@@ -34,7 +34,7 @@
 
 ## 3. Requisitos de objetivos: `objective_integrity` (Paso B, módulo puro)
 
-`backend/app/services/objective_integrity.py` centraliza las reglas estructurales de un catálogo de objetivos. Es un módulo **puro** (solo biblioteca estándar: sin FastAPI, BigQuery, HTTP, rutas ni transacciones) y **todavía no está cableado**: ninguna ruta lo llama.
+`backend/app/services/objective_integrity.py` centraliza las reglas estructurales de un catálogo de objetivos. Es un módulo **puro** (solo biblioteca estándar: sin FastAPI, BigQuery, HTTP, rutas ni transacciones); las rutas lo usan a través de `services/objective_rules.py` (ver §3b).
 
 ### Regla
 
@@ -69,17 +69,57 @@ Ningún campo es protegido por sí mismo. Una operación se rechaza **solo si de
 
 El sistema actual **no permite** convertir un campo de normal a calculado ni al revés (`PUT` responde 409); `check_type_change(..., new_calculated=...)` lo cubre solo como defensa genérica, no porque exista ese flujo.
 
-### Lo que todavía falta cablear (Paso C, NO implementado)
+## 3b. Cableado al backend (Paso C, implementado)
 
-- Crear/actualizar la tabla física exigiendo `is_valid` (`OBJECTIVE_REQUIREMENTS_UNMET`, previsto).
-- `DELETE` y `PUT` de campo (eliminar, cambiar tipo, desactivar) rechazando con `OBJECTIVE_REQUIRED_FIELD` (previsto).
-- Cancelar cambios pendientes y el lote donde corresponda.
-- Ejecutar esas comprobaciones **dentro** de la transacción con la fila de `catalog_field_structure_control` (`DELETE` y cambio de tipo hoy no la toman).
-- Decidir, por el tipo efectivo del catálogo (`catalog_type.is_objectives`), cuándo aplicar la regla: este módulo asume que el catálogo ya es de objetivos.
-- Interfaz (Pasos D/E): selector Normal | Objetivos, indicador de campos mínimos y protección visual.
+**Un catálogo `normal` no cambia en nada**: sigue con la sentencia simple de siempre (sin lectura de control, sin transacción, sin reglas de objetivos); hay pruebas que lo vigilan. Todo lo siguiente aplica solo cuando `tipo_catalogo = objetivos`. La regla vive solo en `objective_integrity`; `services/objective_rules.py` adapta las filas de metadata y traduce el resultado a errores estables (sin duplicar la regla).
+
+| Operación | Comportamiento en un catálogo de objetivos |
+|---|---|
+| `POST /catalogs/{id}/create-table` (crear **y** actualizar la tabla) | Se valida **antes de cualquier DDL**: sin ≥ 1 STRING, DATE y NUMERIC normales y activos → **409 `OBJECTIVE_REQUIREMENTS_UNMET`** con `missing_types` y no se crea nada. **No toma el control**: un DDL no cabe en una transacción de BigQuery y, una vez cumplida la estructura, ninguna operación protegida puede volver a incumplirla. |
+| `DELETE /catalogs/{id}/fields/{campo_id}` | Si es el último STRING/DATE/NUMERIC contable → **409 `OBJECTIVE_REQUIRED_FIELD`** (`required_type`, `campo_id`). Si se permite, la baja se hace **dentro de la transacción con la fila de control**. Un campo **calculado** se elimina como siempre (no cuenta ni puede volverse normal). |
+| `PUT /catalogs/{id}/fields/{campo_id}` | Un cambio de **tipo** de un campo normal se evalúa con la misma regla (**409 `OBJECTIVE_REQUIRED_FIELD`**) y, si se permite, toma el control (una sola transacción aunque cambien orden y tipo a la vez). Etiqueta, obligatorio y mismo tipo siguen siendo la sentencia simple. Convertir normal ↔ calculado sigue rechazado (409 `calculated_conversion`); no se amplió esa capacidad. |
+| `POST /catalogs/{id}/cancel-pending` | Con tabla física, descartar campos pendientes se evalúa como quitarlos uno a uno (p. ej. el único DATE activo es un campo nuevo sin columna) y se ejecuta bajo el control. Sin tabla física cancela la **creación del catálogo completo** (no deja un catálogo con la estructura rota): no se protege. |
+| `POST /catalogs/{id}/fields/batch` | **Sin bloqueo**: solo agrega, así que no puede empeorar nada, y D3 permite construir el catálogo de forma incremental (STRING, luego DATE, luego NUMERIC). Para objetivos la respuesta añade `objective_requirements` (`is_valid`, `missing_types`, `counts`), informativo. Un catálogo normal no recibe esa clave. |
+
+### Semántica «no empeorar» (D3)
+
+Un catálogo de objetivos puede existir incompleto mientras se configura. Una operación estructural se rechaza **solo** si hace desaparecer un requisito que hoy está satisfecho (el último STRING/DATE/NUMERIC), nunca por un requisito que ya faltaba. La estructura **completa** solo se exige para crear o actualizar la tabla física.
+
+### Transacción y concurrencia (misma fila de control, sin una segunda estrategia)
+
+Para las mutaciones protegidas (DELETE, PUT de tipo, descarte de pendientes) la secuencia es:
+
+1. leer la **versión** de `catalog_field_structure_control` (sin cache; sin fila → `FIELD_STRUCTURE_CONTROL_MISSING`, 500, no se crea de forma perezosa);
+2. leer los campos activos **sin cache**;
+3. evaluar con `objective_integrity` (si rompe un requisito → `OBJECTIVE_REQUIRED_FIELD`, **nada se escribe**);
+4. transacción: `UPDATE` de la fila de control **comparando la versión leída** (`... AND version = @expected_version`) → si otra operación estructural confirmó entretanto, `FIELD_STRUCTURE_CONFLICT` (409) con la transacción revertida → mutación → `COMMIT`.
+
+Así la decisión nunca se toma sobre un estado que otra operación cambió (sin TOCTOU), y dos `DELETE` simultáneos de los únicos dos DATE no pueden dejar DATE = 0: gana uno y el otro recibe `FIELD_STRUCTURE_CONFLICT`; al reintentar ya ve un solo DATE y recibe `OBJECTIVE_REQUIRED_FIELD`. Alta, batch, reorden y `PUT` con cambio de orden ya tomaban la misma fila. Se separan tres cosas: infraestructura (`FIELD_STRUCTURE_CONFLICT`), regla funcional (`OBJECTIVE_REQUIRED_FIELD`) y estructura incompleta (`OBJECTIVE_REQUIREMENTS_UNMET`). El mensaje «Could not serialize access to table … due to concurrent update» de BigQuery (visto en DEV) también se reconoce como conflicto de estructura.
+
+### Errores estables (409, `detail = {"code", "message", ...}`)
+
+| Código | Cuándo | Contexto |
+|---|---|---|
+| `OBJECTIVE_REQUIRED_FIELD` | eliminar, cambiar el tipo o descartar el último campo contable de un tipo requerido | `required_type`, `campo_id` |
+| `OBJECTIVE_REQUIREMENTS_UNMET` | crear o actualizar la tabla sin la estructura mínima | `missing_types` |
+| `FIELD_STRUCTURE_CONFLICT` | otra operación estructural confirmó entretanto (nada escrito) | — |
+| `FIELD_STRUCTURE_CONTROL_MISSING` (500) | el catálogo no tiene fila de control | — |
+
+Los rechazos se auditan como `REJECTED` con el código del motivo (`DELETE_FIELD`, `UPDATE_FIELD`, `CANCEL_PENDING_FIELDS`, `CREATE_OR_UPDATE_TABLE`), sin nombres de campo ni mensajes.
+
+### Impacto de latencia y límites conocidos
+
+- En un catálogo de objetivos, `DELETE` y el `PUT` que cambia el tipo pagan una lectura extra de la versión y una transacción (~5–12 s en DEV); el `PUT` de etiqueta y la edición de un calculado no. Un catálogo normal no paga nada.
+- El **GLOBAL TABLE LOCK** aceptado de `catalog_field_structure_control` también aplica a estas transacciones.
+- **OPEN EXTERNAL RISK**: un escritor externo directo a `catalogos_campos` no participa en el control y podría saltarse estas reglas.
+- Crear la tabla no toma el control (ver arriba); el alta individual de un campo (`POST /fields`) no cambia.
+- No hay todavía interfaz: el frontend recibirá estos códigos en el Paso D.
+
+### Lo que sigue pendiente (Pasos D/E, NO implementado)
+
+- Interfaz: selector Normal | Objetivos, indicador de campos mínimos, protección visual dinámica y manejo de los errores estables.
 - Etiqueta `catalog_type` en las tablas de BigQuery.
-
-Mientras tanto, **un catálogo de objetivos se comporta como uno normal** en campos, tabla y registros.
+- Dataset configurable por catálogo (bloque separado).
 
 ## 4. Migración (`scripts/migrate_catalog_type.py`)
 
@@ -108,5 +148,5 @@ python scripts/migrate_catalog_type.py --environment production --allow-producti
 ## 5. Riesgos conocidos
 
 - Desplegar antes de migrar rompe las lecturas de catálogo (mitigación: orden de migraciones arriba; no se añadió una lectura tolerante a la columna ausente para no esconder una migración pendiente).
-- Hasta el Paso C un catálogo de objetivos puede crear su tabla física sin STRING/DATE/NUMERIC (el módulo existe pero no está cableado).
+- Un catálogo de objetivos ya no puede crear su tabla física ni perder su estructura mínima por la API, salvo escritores externos al control (OPEN EXTERNAL RISK).
 - Las pruebas de visibilidad existentes fijan las claves funcionales de un catálogo; añadir `tipo_catalogo` obligó a actualizar sus datos de prueba (contrato nuevo, no un cambio de comportamiento).

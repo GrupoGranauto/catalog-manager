@@ -389,15 +389,19 @@ class Immutable(unittest.TestCase):
         self.assertNotIn("tipo_catalogo", inspect.signature(cs_mod.CatalogService.update_catalog_field).parameters)
 
 
-# --- lo que NO existe todavia (Paso B/C) --------------------------------------------------------------------------------------------------
+# --- la regla de requisitos vive en objective_integrity, no en catalog_type ---------------------------------------------------------------------
 
-class NotYetEnforced(unittest.TestCase):
-    def test_no_hay_requisitos_minimos_ni_proteccion_en_este_paso(self):
+class SingleSourceOfTruth(unittest.TestCase):
+    def test_catalog_type_no_decide_requisitos(self):
+        self.assertFalse(hasattr(ct, "check_field_removal"))
+        self.assertNotIn("REQUIRED_TYPES", inspect.getsource(ct))
+
+    def test_el_servicio_usa_la_integridad_de_objetivos_solo_a_traves_de_objective_rules(self):
         source = inspect.getsource(cs_mod)
 
-        self.assertNotIn("objective_integrity", source)
-        self.assertNotIn("OBJECTIVE_REQUIRED_FIELD", source)
-        self.assertFalse(hasattr(ct, "check_field_removal"))
+        self.assertIn("objective_rules", source)
+        self.assertNotRegex(source, r"import[^\n]*objective_integrity", "la regla no se duplica en el servicio: se usa objective_rules (que llama a objective_integrity)")
+        self.assertNotIn("objective_integrity.", source)
 
 
 if __name__ == "__main__":

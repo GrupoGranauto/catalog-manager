@@ -11,6 +11,9 @@ ES UNA SIMULACION: no ejecuta SQL ni demuestra el comportamiento real de BigQuer
   * Rollback: las filas y la version de control se preparan aparte y solo se aplican en el COMMIT; cualquier excepcion las descarta.
   * Reordenamiento: una sola sentencia UPDATE con guardas (misma semantica que su SQL). NO toca la tabla de control (su concurrencia contra altas es un tema aparte).
 
+  * Paso C (catalogos de OBJETIVOS): el control puede ser CONDICIONADO a la version leida antes de evaluar `objective_integrity` (`... AND version = @expected_version`): si la version de la fila de
+    control cambio, la transaccion lanza FIELD_STRUCTURE_CONFLICT; sin fila, FIELD_CONTROL_MISSING. Aplica al PUT con cambio de tipo, a la baja de un campo y al descarte de pendientes.
+
 Los cambios concurrentes se simulan con ganchos de un solo uso (`hooks`) que se ejecutan en puntos concretos de la transaccion.
 """
 
@@ -37,6 +40,8 @@ CATALOG = {
     "catalogo_id": CAT, "organizacion_id": "orgA", "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t",
     "permite_imagenes": False, "campo_nombre_imagen": None,
 }
+
+CONTROL_RE = re.compile(r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id( AND version = @expected_version)?;")
 
 CONCURRENT_UPDATE = "Transaction is aborted due to concurrent update against table base-maestra-gn.catalog_manager.catalogos_campos"
 
@@ -73,6 +78,9 @@ class Row:
 
     def items(self):
         return self.data.items()
+
+    def __getitem__(self, key):                        # como `bigquery.Row`: acceso por nombre
+        return self.data[key]
 
 
 def struct_values(parameter) -> list[dict]:
@@ -119,6 +127,37 @@ class FieldsClient:
     def query(self, sql, job_config=None):
         text = " ".join(sql.split())
         params = {p.name: p for p in (job_config.query_parameters if job_config else [])}
+
+        if text.startswith("SELECT version FROM") and "catalog_field_structure_control" in text:
+            self.calls.append(("control_version", text, params))
+            catalogo = params["catalogo_id"].value
+
+            return FakeJob(rows=[Row({"version": self.controls[catalogo]})] if catalogo in self.controls else [])
+
+        if text.startswith("BEGIN TRANSACTION;") and "SET activo = FALSE" in text:
+            self.calls.append(("delete", text, params))
+            self.scripts.append(sql)
+
+            return self._delete_script(text, params)
+
+        if text.startswith("BEGIN TRANSACTION;") and "campo_id IN UNNEST(@campo_ids)" in text and "DELETE FROM" in text:
+            self.calls.append(("discard", text, params))
+            self.scripts.append(sql)
+
+            return self._discard_script(text, params)
+
+        if text.startswith("UPDATE") and "SET activo = FALSE" in text:
+            # Baja de un campo SIN transaccion (catalogo normal): una sentencia simple, sin fila de control.
+            self.calls.append(("plain_delete", text, params))
+            row = next((r for r in self.rows if r["campo_id"] == params["campo_id"].value and r["catalogo_id"] == params["catalogo_id"].value), None)
+
+            if row is None:
+                return FakeJob(affected=0)
+
+            row["activo"] = False
+            self.version += 1
+
+            return FakeJob(affected=1)
 
         if text.startswith("BEGIN TRANSACTION;") and "SET etiqueta" in text:
             self.calls.append(("put", text, params))
@@ -403,7 +442,7 @@ class FieldsClient:
             positions.append(text.index(marker, positions[-1] if positions else 0))
 
         assert positions == sorted(positions), "el orden del PUT debe ser: control -> comprobar orden -> UPDATE -> exigir 1 fila -> COMMIT"
-        assert re.search(r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id;", text)
+        assert CONTROL_RE.search(text)
         assert "DELETE FROM" not in text and "WHERE FALSE" not in text
 
     def _put_script(self, text, params):
@@ -417,6 +456,7 @@ class FieldsClient:
 
         snapshot = [dict(r) for r in self.rows]
         started_control = self.control_version
+        started_versions = dict(self.controls)
         token = object()
         self.log.append("begin")
 
@@ -429,9 +469,7 @@ class FieldsClient:
             self._fail("control")
             self.control_holder = token
             self.log.append("control")
-
-            if catalogo not in self.controls:
-                raise BadRequest("User-defined exception: FIELD_CONTROL_MISSING")
+            self._guard_version(text, params, catalogo, started_versions)
 
             self._hook("after_control")
             self._fail("after_control")
@@ -471,6 +509,101 @@ class FieldsClient:
             if self.control_holder is token:
                 self.control_holder = None
 
+    # --- Paso C: control condicionado a la version, baja de un campo y descarte de pendientes ---
+    @staticmethod
+    def _guard_version(text, params, catalogo, started_versions):
+        """Equivalente del primer paso del script: el UPDATE de control, con o sin `AND version = @expected_version`. Sin fila -> FIELD_CONTROL_MISSING; con otra version -> FIELD_STRUCTURE_CONFLICT."""
+
+        guarded = "AND version = @expected_version" in text
+
+        if catalogo not in started_versions:
+            raise BadRequest("User-defined exception: FIELD_CONTROL_MISSING")
+
+        if guarded and started_versions[catalogo] != params["expected_version"].value:
+            raise BadRequest("User-defined exception: FIELD_STRUCTURE_CONFLICT")
+
+    def _protected_transaction(self, text, params, work, shape):
+        """Plantilla de una transaccion protegida (control condicionado -> trabajo -> COMMIT): misma semantica de instantanea, ganchos y rollback que las demas."""
+
+        assert shape in text
+        assert CONTROL_RE.search(text) and "AND version = @expected_version" in text, "la mutacion protegida exige la version leida antes de evaluar la integridad"
+        assert "WHERE FALSE" not in text and "EXCEPTION" not in text
+
+        catalogo = params["catalogo_id"].value
+
+        self._hook("before_begin")
+
+        snapshot = [dict(r) for r in self.rows]
+        started_control = self.control_version
+        started_versions = dict(self.controls)
+        token = object()
+        self.log.append("begin")
+
+        try:
+            self._hook("before_control")
+
+            if self.control_holder is not None or self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
+            self._fail("control")
+            self.control_holder = token
+            self.log.append("control")
+            self._guard_version(text, params, catalogo, started_versions)
+
+            self._hook("after_control")
+            self._fail("after_control")
+
+            staged = work(snapshot, catalogo)
+            self.log.append("write")
+
+            self._hook("before_commit")
+
+            if self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
+            for row in self.rows:
+                if row["catalogo_id"] == catalogo and row["campo_id"] in staged:
+                    row["activo"] = False
+
+            self.version += 1
+            self.controls[catalogo] += 1
+            self.control_version += 1
+            self.log.append("commit")
+
+            return FakeJob(affected=len(staged))
+        except BaseException:
+            self.log.append("rollback")
+
+            raise
+        finally:
+            if self.control_holder is token:
+                self.control_holder = None
+
+    def _delete_script(self, text, params):
+        """Baja de UN campo (objetivos): control condicionado -> UPDATE ... SET activo = FALSE -> exigir 1 fila -> COMMIT."""
+
+        campo_id = params["campo_id"].value
+
+        def work(snapshot, catalogo):
+            target = next((r for r in snapshot if r["campo_id"] == campo_id and r["catalogo_id"] == catalogo), None)
+
+            if target is None:
+                raise BadRequest("User-defined exception: FIELD_PUT_MISSING")
+
+            return {campo_id}
+
+        return self._protected_transaction(text, params, work, "SET activo = FALSE")
+
+    def _discard_script(self, text, params):
+        """Descarte de pendientes (objetivos): control condicionado -> DELETE de los campos pendientes -> COMMIT. El doble los marca inactivos en vez de borrarlos."""
+
+        ids = set(params["campo_ids"].values)
+
+        def work(snapshot, catalogo):
+            return {r["campo_id"] for r in snapshot if r["catalogo_id"] == catalogo and r["activo"] and r["campo_id"] in ids}
+
+        return self._protected_transaction(text, params, work, "campo_id IN UNNEST(@campo_ids)")
+
     # --- competidores concurrentes ---
     def plain_insert(self, row):
         """INSERT sin transaccion (solo los altas internos de un catalogo recien creado): no toca la tabla de control, no cambia la version y una transaccion ya iniciada no lo ve."""
@@ -491,7 +624,7 @@ class FieldsClient:
         return {r["campo_id"]: r["orden"] for r in self.active(catalogo)}
 
     def writes(self):
-        return [call for call in self.calls if call[0] in ("script", "reorder", "insert", "put", "update")]
+        return [call for call in self.calls if call[0] in ("script", "reorder", "insert", "put", "update", "delete", "discard", "plain_delete")]
 
     def snapshot(self):
         return [dict(r) for r in self.rows]

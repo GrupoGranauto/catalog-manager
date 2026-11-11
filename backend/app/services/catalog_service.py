@@ -8,7 +8,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import calculated_fields, calculated_view, catalog_type, field_structure, image_integrity
+from app.services import calculated_fields, calculated_view, catalog_type, field_structure, image_integrity, objective_rules
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -200,6 +200,14 @@ class CatalogIntegrityRejection(HTTPException):
     def __init__(self, status_code: int, detail: str, code: str):
         super().__init__(status_code=status_code, detail=detail)
         self.code = code
+
+
+class ObjectiveRejection(CatalogIntegrityRejection):
+    """Rechazo de la integridad de un catalogo de OBJETIVOS (Paso C). Es un `CatalogIntegrityRejection` (las rutas ya lo auditan con su `code`) pero su `detail` es estable:
+    `{code, message, ...}` (required_type, missing_types, campo_id). Nunca se usa para un conflicto de infraestructura (FIELD_STRUCTURE_CONFLICT)."""
+
+    def __init__(self, problem: "objective_rules.ObjectiveProblem"):
+        super().__init__(problem.status, problem.detail, problem.code)
 
 
 MSG_SELF_APPROVAL = "Quien solicitó la eliminación no puede aprobarla. Otro SUPER_ADMIN debe aprobar esta solicitud."
@@ -794,13 +802,23 @@ class CatalogService:
 
     def _create_or_update_table(self, catalog_id: str):
         catalog = self.get_catalog(catalog_id)
-        fields = self.get_catalog_fields(catalog_id)
+        objective = objective_rules.applies(catalog)
+        # Objetivos: los campos que deciden el esquema se leen sin cache (la decision de materializar la tabla no puede basarse en una lectura de hasta 30 s).
+        fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
 
         # Misma validacion que protege eliminar/desactivar campos: un catalogo ya inconsistente se informa con un error claro (nunca se repara solo).
         image_problem = image_integrity.validate_image_configuration(catalog, fields)
 
         if image_problem is not None:
             raise CatalogIntegrityRejection(400, image_problem.message, image_problem.code)
+
+        # Objetivos (D3): el catalogo puede existir incompleto, pero NO se crea ni se actualiza su tabla fisica hasta cumplir >= 1 STRING, DATE y NUMERIC normales y activos. Se valida ANTES de
+        # cualquier DDL. No toma el control estructural: un DDL no puede ir dentro de una transaccion de BigQuery y, una vez cumplido, ninguna operacion protegida puede volver a incumplirlo.
+        if objective:
+            readiness = objective_rules.table_readiness_problem(fields)
+
+            if readiness is not None:
+                raise ObjectiveRejection(readiness)
 
         project = self.validate_identifier(
             catalog["proyecto_bigquery"]
@@ -943,7 +961,10 @@ class CatalogService:
         catalog = self.get_catalog(catalog_id)
         self._assert_not_deleting(catalog_id)
 
-        fields = self.get_catalog_fields(catalog_id)
+        # Objetivos: version de control ANTES de los campos (leidos sin cache); descartar campos pendientes se hace bajo el control si puede afectar los requisitos.
+        objective = objective_rules.applies(catalog)
+        expected_version = self._control_version(catalog_id) if objective else None
+        fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
         bq_table = self._fetch_table(self._table_ref(catalog))          # siempre fresco: sin cache
 
         if bq_table is None:
@@ -960,6 +981,13 @@ class CatalogService:
 
         self._assert_pending_fields_removable(catalog, fields, pending)
 
+        # Objetivos: descartar los pendientes no puede dejar sin campos contables a un tipo requerido que aun cumple (p. ej. el unico DATE activo es uno pendiente tras desactivar el anterior).
+        if objective:
+            discard_problem = objective_rules.pending_discard_problem(fields, [field["campo_id"] for field in pending])
+
+            if discard_problem is not None:
+                raise ObjectiveRejection(discard_problem)
+
         # Ultima comprobacion antes de borrar: si otro proceso creo la columna entretanto, ese campo ya no es pendiente.
         fresh = self._fetch_table(self._table_ref(catalog))
 
@@ -969,13 +997,16 @@ class CatalogService:
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
         ids = [field["campo_id"] for field in pending]
 
-        bigquery_service.client.query(
-            f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id AND campo_id IN UNNEST(@campo_ids) AND activo = TRUE",
-            job_config=bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
-                bigquery.ArrayQueryParameter("campo_ids", "STRING", ids),
-            ]),
-        ).result()
+        if objective:
+            self._discard_pending_guarded(catalog_id, ids, expected_version)
+        else:
+            bigquery_service.client.query(
+                f"DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalog_id AND campo_id IN UNNEST(@campo_ids) AND activo = TRUE",
+                job_config=bigquery.QueryJobConfig(query_parameters=[
+                    bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
+                    bigquery.ArrayQueryParameter("campo_ids", "STRING", ids),
+                ]),
+            ).result()
 
         return {
             "status": "ok",
@@ -984,6 +1015,33 @@ class CatalogService:
             "removed_field_ids": ids,
             "message": "Campos pendientes descartados",
         }
+
+    def _discard_pending_guarded(self, catalog_id: str, ids: list[str], expected_version: int) -> None:
+        """Descarta los campos pendientes de un catalogo de OBJETIVOS en la transaccion con la fila de control (version comparada). La baja de TODA la creacion del catalogo
+        (`_cancel_catalog_creation`) no pasa por aqui: elimina el catalogo entero, no deja un catalogo con requisitos rotos."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        script = f"""
+          BEGIN TRANSACTION;
+
+          -- 1) CONTROL: UPDATE de la fila del catalogo comparando la version leida antes de decidir.
+          {self._guarded_control_step(base).strip()}
+
+          -- 2) DESCARTE de los campos pendientes.
+          DELETE FROM `{base}.catalogos_campos` WHERE catalogo_id = @catalogo_id AND campo_id IN UNNEST(@campo_ids) AND activo = TRUE;
+
+          COMMIT TRANSACTION;
+        """
+
+        self._run_structure_transaction(
+            script,
+            [
+                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+                bigquery.ArrayQueryParameter("campo_ids", "STRING", ids),
+                bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version),
+            ],
+            catalog_id,
+        )
 
     def _cancel_catalog_creation(self, catalog: dict, fields: list[dict]) -> dict:
         if not fields:
@@ -2323,6 +2381,52 @@ class CatalogService:
     # --- Estructura de campos en bloque (Fase 2, Paso D): creacion por lote y reordenamiento. Contrato y limites: docs/catalog-field-batch-and-reorder.md ---
 
     @staticmethod
+    def _guarded_control_step(base: str) -> str:
+        """Primer paso de una mutacion PROTEGIDA de un catalogo de objetivos: igual que `_control_step` pero el UPDATE solo afecta la fila si su `version` sigue siendo la que se leyo ANTES
+        de evaluar `objective_integrity` (`@expected_version`). Si cambio, otra operacion estructural confirmo entretanto: la decision ya no vale y se responde FIELD_STRUCTURE_CONFLICT (409,
+        nada escrito); si la fila ni siquiera existe, FIELD_CONTROL_MISSING. Es la MISMA fila de control (no hay una segunda estrategia de bloqueo): solo agrega la comparacion de version."""
+
+        return f"""
+          UPDATE `{base}.{FIELD_CONTROL_TABLE}` SET version = version + 1, updated_at = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id AND version = @expected_version;
+
+          IF @@row_count != 1 THEN
+            IF EXISTS (SELECT 1 FROM `{base}.{FIELD_CONTROL_TABLE}` WHERE catalogo_id = @catalogo_id) THEN
+              RAISE USING MESSAGE = '{FIELD_STRUCTURE_CONFLICT_MARK}';
+            END IF;
+
+            RAISE USING MESSAGE = '{FIELD_CONTROL_MISSING_MARK}';
+          END IF;
+"""
+
+    def _control_version(self, catalog_id: str) -> int:
+        """Version actual de la fila de control del catalogo (lectura SIN cache). Se lee ANTES de leer los campos y de evaluar la integridad: la mutacion posterior exige que siga igual
+        (`_guarded_control_step`). Sin fila de control: FIELD_STRUCTURE_CONTROL_MISSING (500), igual que las altas; no se crea de forma perezosa."""
+
+        rows = list(
+            bigquery_service.client.query(
+                f"SELECT version FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.{FIELD_CONTROL_TABLE}` WHERE catalogo_id = @catalogo_id LIMIT 1",
+                job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id)]),
+            ).result()
+        )
+
+        if not rows:
+            logging.getLogger(__name__).error("Catalogo sin fila de control de estructura de campos: no se modifico nada")
+
+            raise field_structure.FieldStructureRejection([
+                field_structure.FieldIssue(field_structure.FIELD_STRUCTURE_CONTROL_MISSING, field_structure.MSG_STRUCTURE_CONTROL_MISSING, status=500),
+            ])
+
+        return int(rows[0]["version"])
+
+    def _fields_fresh(self, catalog_id: str) -> list[dict]:
+        """Campos ACTIVOS leidos de BigQuery SIN pasar por el cache de metadatos (la decision de integridad no puede basarse en una lectura de hasta 30 s)."""
+
+        method = self.get_catalog_fields
+        raw = getattr(getattr(method, "__func__", None), "__wrapped__", None)
+
+        return raw(self, catalog_id) if raw is not None else method(catalog_id)
+
+    @staticmethod
     def _control_step(base: str) -> str:
         """Primer paso de TODA transaccion que inserta campos: un UPDATE de la fila de control del catalogo (una fila REAL; `DELETE ... WHERE FALSE` o un INSERT no sirven porque no modifican filas
         existentes y BigQuery no los detecta como conflicto). Si otra transaccion modifico la tabla de control despues de que esta empezara, o la esta modificando ahora, BigQuery aborta ESTA
@@ -2427,7 +2531,7 @@ class CatalogService:
 
             return True
 
-        return any(marker in text for marker in (FIELD_STRUCTURE_CONFLICT_MARK.lower(), "concurrent update against table", "transaction is aborted", "too many dml statements outstanding"))
+        return any(marker in text for marker in (FIELD_STRUCTURE_CONFLICT_MARK.lower(), "concurrent update against table", "could not serialize access to table", "transaction is aborted", "too many dml statements outstanding"))
 
     def _batch_physical_issues(self, catalog: dict, planned: list) -> list:
         """Choques con la tabla fisica (una sola lectura): una columna existente con otro tipo (campo normal) o con ese nombre (campo calculado). Mismas reglas que el alta individual."""
@@ -2562,7 +2666,20 @@ class CatalogService:
                 for item in planned
             ],
             "view": self._view_status(vista, with_calculo),
+            **self._batch_objective_requirements(catalog, existing_fields, planned),
         }
+
+    @staticmethod
+    def _batch_objective_requirements(catalog: dict, existing_fields: list[dict], planned: list) -> dict:
+        """Solo catalogos de OBJETIVOS: estado FINAL de los requisitos (existentes + lote), informativo. Un lote solo agrega campos: nunca empeora los requisitos ni se rechaza porque el
+        catalogo siga incompleto (D3: se configura de forma incremental); la validacion fuerte ocurre al crear o actualizar la tabla. Un catalogo normal no agrega ninguna clave."""
+
+        if not objective_rules.applies(catalog):
+            return {}
+
+        created = [{"campo_id": item.campo_id, "tipo": item.tipo, "calculado": item.calculado, "activo": True} for item in planned]
+
+        return {"objective_requirements": objective_rules.summary(list(existing_fields) + created)}
 
     def _classify_unknown_fields(self, catalog_id: str, unknown: list[str]) -> list:
         """Un campo que no esta entre los ACTIVOS del catalogo: pertenece a OTRO catalogo (FIELD_CATALOG_MISMATCH, 400) o no existe / esta inactivo aqui (FIELD_NOT_FOUND, 404)."""
@@ -2973,7 +3090,11 @@ class CatalogService:
     ):
         catalog = self.get_catalog(catalog_id)
 
-        existing_fields = self.get_catalog_fields(catalog_id)
+        # Catalogo de OBJETIVOS: la version de la fila de control se lee ANTES de los campos y estos se leen sin cache; si el PUT cambia el tipo de un campo normal, la escritura exige que esa
+        # version siga igual (`_guarded_control_step`), de modo que la decision de `objective_integrity` se toma sobre un estado que nadie cambio entretanto. Catalogo normal: sin cambios.
+        objective = objective_rules.applies(catalog)
+        expected_version = self._control_version(catalog_id) if objective else None
+        existing_fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
         current = next((item for item in existing_fields if item["campo_id"] == campo_id), None)
         current_calculated = current is not None and is_calculated(current)
 
@@ -3015,6 +3136,13 @@ class CatalogService:
             if image_problem is not None:
                 raise CatalogIntegrityRejection(409, image_problem.message, image_problem.code)
 
+            # Objetivos: el cambio de tipo no puede hacer desaparecer el ultimo STRING / DATE / NUMERIC normal y activo (misma regla que eliminarlo; D3: un requisito que ya faltaba no bloquea).
+            if objective:
+                objective_problem = objective_rules.type_change_problem(existing_fields, campo_id, field_type)
+
+                if objective_problem is not None:
+                    raise ObjectiveRejection(objective_problem)
+
             # Si una formula usa este campo, el nuevo tipo no puede dejarla invalida ni cambiar su tipo de salida (409; nada se invalida en silencio).
             self._assert_dependents_accept_type(existing_fields, current, field_type)
             self._assert_type_change_allowed(catalog, current, field_type)
@@ -3040,8 +3168,14 @@ class CatalogService:
             bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
         ]
 
-        # Solo un cambio REAL de `orden` toma el control (y paga ~5 s de transaccion); etiqueta/obligatorio/tipo con el mismo orden siguen siendo una sentencia simple.
-        self._execute_field_update(catalog_id, campo_id, query, query_parameters, orden, current is not None and current["orden"] != orden)
+        # Solo un cambio REAL de `orden` toma el control (y paga ~5 s de transaccion); etiqueta/obligatorio/tipo con el mismo orden siguen siendo una sentencia simple. EXCEPCION: en un catalogo
+        # de objetivos un cambio de TIPO tambien toma el control (con la comprobacion de version): una sola transaccion aunque cambien orden y tipo a la vez.
+        type_changed = current is not None and field_type != str(current["tipo"]).upper()
+
+        self._execute_field_update(
+            catalog_id, campo_id, query, query_parameters, orden, current is not None and current["orden"] != orden,
+            expected_version=expected_version if (objective and type_changed) else None,
+        )
 
         result = {
             "status": "ok",
@@ -3053,12 +3187,13 @@ class CatalogService:
 
         return result
 
-    def _execute_field_update(self, catalog_id: str, campo_id: str, query: str, query_parameters: list, orden: int, order_changed: bool) -> None:
+    def _execute_field_update(self, catalog_id: str, campo_id: str, query: str, query_parameters: list, orden: int, order_changed: bool, expected_version: int | None = None) -> None:
         """Ejecuta el UPDATE de UN campo (PUT). Sin cambio de `orden` el flujo es el de siempre (una sentencia, sin transaccion: nombre y orden no cambian, la invariancia no esta en juego).
         Con cambio de `orden` TODO el UPDATE (etiqueta, tipo, obligatorio, orden, formula) va en una transaccion con la MISMA fila de control que las altas y el reorden: CONTROL -> comprobar
         que el orden no es de otro campo activo (ya con el control) -> UPDATE -> exigir 1 fila -> COMMIT. Se confirma todo junto o se revierte todo junto."""
 
-        if not order_changed:
+        # `expected_version` (solo objetivos con cambio de tipo): la misma transaccion con la fila de control, con el control COMPARADO contra la version leida antes de evaluar la integridad.
+        if not order_changed and expected_version is None:
             job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters))
             job.result()
 
@@ -3068,11 +3203,16 @@ class CatalogService:
             return
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        control = self._control_step(base) if expected_version is None else self._guarded_control_step(base)
+
+        if expected_version is not None:
+            query_parameters = query_parameters + [bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version)]
+
         script = f"""
           BEGIN TRANSACTION;
 
           -- 1) CONTROL: UPDATE de la fila del catalogo (exige exactamente una fila).
-          {self._control_step(base).strip()}
+          {control.strip()}
 
           -- 2) COMPROBACION, ya con el control: el nuevo orden no pertenece a OTRO campo activo del catalogo.
           IF (
@@ -3195,6 +3335,34 @@ class CatalogService:
         if actual is not None and actual != sql_type(field_type):
             raise HTTPException(status_code=409, detail=MSG_TYPE_CLASH)
 
+    def _deactivate_field_guarded(self, catalog_id: str, campo_id: str, update_sql: str, query_parameters: list, expected_version: int) -> None:
+        """Baja de UN campo de un catalogo de objetivos dentro de la transaccion con la fila de control: CONTROL (comparando la version leida antes de evaluar la integridad) -> UPDATE ->
+        exigir 1 fila -> COMMIT. Un conflicto es FIELD_STRUCTURE_CONFLICT (409, nada escrito); un campo inexistente, 404."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        script = f"""
+          BEGIN TRANSACTION;
+
+          -- 1) CONTROL: UPDATE de la fila del catalogo comparando la version leida antes de decidir.
+          {self._guarded_control_step(base).strip()}
+
+          -- 2) BAJA del campo.
+          {update_sql.strip()};
+
+          IF @@row_count != 1 THEN
+            RAISE USING MESSAGE = '{FIELD_PUT_MISSING_MARK}';
+          END IF;
+
+          COMMIT TRANSACTION;
+        """
+
+        self._run_structure_transaction(
+            script,
+            list(query_parameters) + [bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version)],
+            catalog_id,
+            marks={FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado")},
+        )
+
     @invalidates_metadata
     def deactivate_catalog_field(
         self,
@@ -3205,8 +3373,25 @@ class CatalogService:
 
         summary = {}
 
+        # Catalogo de OBJETIVOS: version de control ANTES de los campos (que se leen sin cache). Catalogo normal: lectura de siempre, sin transaccion y sin cambios.
+        objective = objective_rules.applies(catalog)
+        expected_version = self._control_version(catalog_id) if objective else None
+
         # Siempre se leen los campos: con la funcion apagada y campos calculados existentes esta lectura responde 409 (no se elimina una dependencia a ciegas).
-        fields = self.get_catalog_fields(catalog_id)
+        fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
+
+        # Objetivos: no se elimina ni desactiva el ultimo STRING / DATE / NUMERIC normal y activo (un requisito que ya faltaba no bloquea; los calculados y los demas tipos no cuentan).
+        guarded = False
+
+        if objective:
+            objective_problem = objective_rules.removal_problem(fields, campo_id)
+
+            if objective_problem is not None:
+                raise ObjectiveRejection(objective_problem)
+
+            target_field = next((field for field in fields if field["campo_id"] == campo_id), None)
+            # Un calculado no cuenta ni puede volverse normal: su baja no puede afectar los requisitos y no necesita el control. Todo campo NORMAL de un objetivo se da de baja bajo el control.
+            guarded = target_field is not None and not is_calculated(target_field)
 
         # Un catalogo con imagenes no se queda sin campo IMAGEN activo ni sin su campo de nombre de imagen (409; sin imagenes no cambia nada).
         image_problem = image_integrity.check_field_removal(catalog, fields, campo_id)
@@ -3258,18 +3443,21 @@ class CatalogService:
             ]
         )
 
-        job = bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        )
-
-        job.result()
-
-        if job.num_dml_affected_rows == 0:
-            raise HTTPException(
-                status_code=404,
-                detail="Campo no encontrado",
+        if guarded:
+            self._deactivate_field_guarded(catalog_id, campo_id, query, job_config.query_parameters, expected_version)
+        else:
+            job = bigquery_service.client.query(
+                query,
+                job_config=job_config,
             )
+
+            job.result()
+
+            if job.num_dml_affected_rows == 0:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Campo no encontrado",
+                )
 
         result = {
             "status": "ok",

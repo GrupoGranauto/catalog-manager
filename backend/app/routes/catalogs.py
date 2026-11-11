@@ -244,6 +244,10 @@ def create_catalog_table(
             catalog_id=catalog_id,
         )
         raise
+    except CatalogIntegrityRejection as rejection:
+        # Configuracion de imagenes invalida o catalogo de objetivos sin su estructura minima: constancia REJECTED con el codigo estable del motivo.
+        audit_integrity_rejection(current_user, AuditAction.CREATE_OR_UPDATE_TABLE, rejection, organization_id, catalog_id, None)
+        raise
 
     audit_service.event(
         current_user,
