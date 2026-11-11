@@ -120,6 +120,18 @@ class FieldsClient:
         text = " ".join(sql.split())
         params = {p.name: p for p in (job_config.query_parameters if job_config else [])}
 
+        if text.startswith("BEGIN TRANSACTION;") and "SET etiqueta" in text:
+            self.calls.append(("put", text, params))
+            self.scripts.append(sql)
+
+            return self._put_script(text, params)
+
+        if text.startswith("UPDATE") and "SET etiqueta" in text:
+            # PUT de un campo SIN cambio de orden: una sentencia simple, sin transaccion ni fila de control.
+            self.calls.append(("update", text, params))
+
+            return self._plain_put(params)
+
         if text.startswith("BEGIN TRANSACTION;") and "@pairs" in text:
             self.calls.append(("reorder", text, params))
             self.scripts.append(sql)
@@ -363,6 +375,102 @@ class FieldsClient:
             if self.control_holder is token:
                 self.control_holder = None
 
+    # --- PUT de un campo ---
+    @staticmethod
+    def _apply_put(row, params):
+        row["etiqueta"] = params["etiqueta"].value
+        row["tipo"] = params["tipo"].value if "tipo" in params else row["tipo"]
+        row["obligatorio"] = params["obligatorio"].value if "obligatorio" in params else row["obligatorio"]
+        row["orden"] = params["orden"].value
+
+    def _plain_put(self, params):
+        row = next((r for r in self.rows if r["campo_id"] == params["campo_id"].value and r["catalogo_id"] == params["catalogo_id"].value), None)
+
+        if row is None:
+            return FakeJob(affected=0)
+
+        self._apply_put(row, params)
+        self.version += 1
+
+        return FakeJob(affected=1)
+
+    @staticmethod
+    def _assert_put_shape(text):
+        positions = []
+
+        for marker in ("BEGIN TRANSACTION", "catalog_field_structure_control", "@@row_count != 1", "FIELD_CONTROL_MISSING", "SELECT COUNT(*)", "FIELD_ORDER_TAKEN", "UPDATE `", "SET etiqueta", "@@row_count != 1", "FIELD_PUT_MISSING", "COMMIT TRANSACTION"):
+            assert marker in text, f"el script del PUT no contiene {marker!r}"
+            positions.append(text.index(marker, positions[-1] if positions else 0))
+
+        assert positions == sorted(positions), "el orden del PUT debe ser: control -> comprobar orden -> UPDATE -> exigir 1 fila -> COMMIT"
+        assert re.search(r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id;", text)
+        assert "DELETE FROM" not in text and "WHERE FALSE" not in text
+
+    def _put_script(self, text, params):
+        self._assert_put_shape(text)
+
+        catalogo = params["catalogo_id"].value
+        campo_id = params["campo_id"].value
+        orden = params["orden"].value
+
+        self._hook("before_begin")
+
+        snapshot = [dict(r) for r in self.rows]
+        started_control = self.control_version
+        token = object()
+        self.log.append("begin")
+
+        try:
+            self._hook("before_control")
+
+            if self.control_holder is not None or self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
+            self._fail("control")
+            self.control_holder = token
+            self.log.append("control")
+
+            if catalogo not in self.controls:
+                raise BadRequest("User-defined exception: FIELD_CONTROL_MISSING")
+
+            self._hook("after_control")
+            self._fail("after_control")
+            self.log.append("check")
+
+            if any(r["catalogo_id"] == catalogo and r["activo"] and r["orden"] == orden and r["campo_id"] != campo_id for r in snapshot):
+                raise BadRequest("User-defined exception: FIELD_ORDER_TAKEN")
+
+            self.log.append("update")
+            target = next((r for r in snapshot if r["campo_id"] == campo_id and r["catalogo_id"] == catalogo), None)
+
+            if target is not None and self.fail_with is not None:
+                raise self.fail_with
+
+            if target is None:
+                raise BadRequest("User-defined exception: FIELD_PUT_MISSING")
+
+            self._hook("before_commit")
+
+            if self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
+            live = next(r for r in self.rows if r["campo_id"] == campo_id and r["catalogo_id"] == catalogo)
+
+            self._apply_put(live, params)
+            self.version += 1
+            self.controls[catalogo] += 1
+            self.control_version += 1
+            self.log.append("commit")
+
+            return FakeJob(affected=1)
+        except BaseException:
+            self.log.append("rollback")
+
+            raise
+        finally:
+            if self.control_holder is token:
+                self.control_holder = None
+
     # --- competidores concurrentes ---
     def plain_insert(self, row):
         """INSERT sin transaccion (solo los altas internos de un catalogo recien creado): no toca la tabla de control, no cambia la version y una transaccion ya iniciada no lo ve."""
@@ -383,7 +491,7 @@ class FieldsClient:
         return {r["campo_id"]: r["orden"] for r in self.active(catalogo)}
 
     def writes(self):
-        return [call for call in self.calls if call[0] in ("script", "reorder", "insert")]
+        return [call for call in self.calls if call[0] in ("script", "reorder", "insert", "put", "update")]
 
     def snapshot(self):
         return [dict(r) for r in self.rows]

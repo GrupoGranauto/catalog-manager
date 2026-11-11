@@ -1,6 +1,6 @@
 # Pruebas controladas en DEV: concurrencia de las altas de campos
 
-> **Estado: EJECUTADA (2026-11-09/10), tres rondas.** Ronda 1 **refutó** el bloqueo `DELETE ... WHERE FALSE`; ronda 2 **validó** la tabla de control `catalog_field_structure_control` para las altas y destapó que el reorden no la usaba; ronda 3 **validó** el reorden con la misma fila de control. Todo en `base-maestra-gn.catalog_manager_dev`, con la identidad
+> **Estado: EJECUTADA (2026-11-09/10), cuatro rondas.** Ronda 1 **refutó** el bloqueo `DELETE ... WHERE FALSE`; ronda 2 **validó** la tabla de control `catalog_field_structure_control` para las altas y destapó que el reorden no la usaba; ronda 3 **validó** el reorden con la misma fila de control; ronda 4 **validó** el `PUT` de un campo cuando cambia su orden. Todo en `base-maestra-gn.catalog_manager_dev`, con la identidad
 > `bdccenter@grupogranauto.mx` (verificada con `SESSION_USER` antes de cada ejecución), tablas temporales sintéticas con expiración de 1 día, ya eliminadas. Producción (`catalog_manager`) no se tocó.
 > Diseño y contrato: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md) §2.4 y §6.
 
@@ -75,6 +75,23 @@ SQL exacto del servicio capturado sin red (`reorder_catalog_fields`). Las tablas
 | **P** rendimiento (5 repeticiones) | medir | reorden normal ~6,0 s (5,3–9,1); con conflicto ~5,7 s (5,4–10,4) |
 | **J** limpieza | sin residuos | `residuos_zz = []` |
 
+## 3c. Ronda 4 (2026-11-11): `PUT` de un campo con cambio de orden — **VALIDADA**
+
+SQL exacto capturado sin red (`update_catalog_field`, con y sin cambio de orden). Catálogo sintético con huecos (A1, B2, C3, D6) para los casos B–D: el orden 4 está libre para el `PUT` y para la otra operación.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| **A** `PUT` vs `PUT` (mismo orden destino) ×20 | 0 duplicados | **0**: 20/20 con exactamente un campo en el orden disputado (11 / 9) |
+| **B** `PUT` vs reorden ×20 | 0 duplicados | **0** (15 / 5) |
+| **C** `PUT` vs batch ×20 | 0 duplicados | **0** (14 / 6) |
+| **D** `PUT` vs alta individual ×20 | 0 duplicados | **0** (16 / 4) |
+| **E1** snapshot: el `PUT` empieza, un alta confirma ×10 | el `PUT` aborta | **10/10** |
+| **E2** snapshot: la alta empieza, un `PUT` confirma ×10 | la alta aborta | **10/10** |
+| **F** rollback (tras el control / durante el `UPDATE` / antes del `COMMIT`) | todo intacto | versión 0→0, órdenes y etiqueta iguales en las tres; el siguiente `PUT` funcionó |
+| **G** mismo orden | evita la transacción | validado **localmente** (no requiere BigQuery real) |
+| **H** rendimiento | medir | sin cambio de orden ~1,9 s; con cambio ~6,3 s; orden ocupado ~3,7 s |
+| **J** limpieza | sin residuos | `residuos_zz = []` |
+
 ## 4. Criterios de aceptación — resultado
 
 | Criterio | Resultado |
@@ -88,6 +105,7 @@ SQL exacto del servicio capturado sin red (`reorder_catalog_fields`). Las tablas
 | Rendimiento aceptable para administración | ~5 s por alta; el Paso E debe usar el batch |
 | Auditoría de conflictos nunca como éxito | **PASS** en pruebas locales (REJECTED con `FIELD_STRUCTURE_CONFLICT`); no aplica a DEV |
 | Reorden vs alta / batch / reorden | **PASS** (ronda 3) tras hacer que el reorden tome la fila de control |
+| `PUT` con cambio de orden vs alta / batch / reorden / `PUT` | **PASS** (ronda 4) |
 
 ## 5. Cómo repetir la prueba
 

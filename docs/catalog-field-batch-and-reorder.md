@@ -5,7 +5,7 @@
 > **Historia de la concurrencia (importa para no repetir errores):**
 > 1. `INSERT ... WHERE NOT EXISTS`: insuficiente (BigQuery no hace que dos `INSERT` entren en conflicto).
 > 2. Transacción con bloqueo `DELETE ... WHERE FALSE`: **la prueba DEV la refutó** (11 de 20 pares de lotes confirmaron el mismo nombre; un `INSERT` suelto la atravesaba; una transacción con instantánea anterior obtenía el bloqueo y seguía con datos viejos). `MERGE` solo-insert tampoco (20 de 20 duplicados).
-> 3. **Vigente: transacción cuyo primer paso es un `UPDATE` de una FILA REAL de control** (`catalog_field_structure_control`), usada por el batch, el alta individual **y el reorden** (§2.4 y §3.2). Validada en DEV (§6).
+> 3. **Vigente: transacción cuyo primer paso es un `UPDATE` de una FILA REAL de control** (`catalog_field_structure_control`), usada por el batch, el alta individual, el reorden **y el `PUT` de un campo cuando cambia su `orden`** (§2.4, §3.2 y §3.4). Validada en DEV (§6).
 >
 > Procedimiento y resultados de DEV: [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md).
 >
@@ -214,6 +214,42 @@ Con calculados activos el orden cambia el `SELECT` de la vista `__calc`: se rege
   "view": { "status": "not_required" } }
 ```
 
+### 3.4 `PUT /catalogs/{id}/fields/{campo_id}` con cambio de `orden`
+
+Qué puede cambiar hoy el endpoint (inspección del código, `update_catalog_field` y `_update_calculated_field`):
+
+| Campo modificable | ¿Puede romper nombre/orden? | ¿Requiere control? |
+|---|---:|---:|
+| `etiqueta` | no | no |
+| `obligatorio` | no | no |
+| `tipo` (con sus propias guardas: columna física, imagen, dependencias) | no | no |
+| `calculo` (fórmula de un calculado; la vista `__calc` se regenera fuera) | no | no |
+| `orden` | **sí** (el orden debe ser único entre los campos activos) | **sí, solo si cambia** |
+| `nombre_campo` | no es modificable por este endpoint | – |
+| `activo` | no es modificable por este endpoint (lo hace `DELETE`) | – |
+
+**Regla.** Un `PUT` cuyo `orden` es igual al actual (o que no es de un campo existente) conserva el flujo de siempre: **una sentencia `UPDATE` simple, sin transacción** (~2 s en DEV). Solo un cambio **real** de `orden` pasa a una transacción (~6 s):
+
+```sql
+BEGIN TRANSACTION;
+-- 1) CONTROL (igual que las altas y el reorden)
+UPDATE `…catalog_field_structure_control` SET version = version + 1, updated_at = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id;
+IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_CONTROL_MISSING'; END IF;
+-- 2) COMPROBACIÓN, ya con el control: el nuevo orden no es de OTRO campo activo
+IF (SELECT COUNT(*) FROM `…catalogos_campos` c WHERE c.catalogo_id = @catalogo_id AND c.activo = TRUE AND c.orden = @orden AND c.campo_id != @campo_id) > 0 THEN
+  RAISE USING MESSAGE = 'FIELD_ORDER_TAKEN';
+END IF;
+-- 3) UPDATE del campo (etiqueta, tipo, obligatorio, orden y, si es calculado, la fórmula: TODO junto)
+UPDATE `…catalogos_campos` SET etiqueta = @etiqueta, tipo = @tipo, obligatorio = @obligatorio, orden = @orden, fecha_actualizacion = CURRENT_TIMESTAMP() WHERE campo_id = @campo_id AND catalogo_id = @catalogo_id;
+IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_PUT_MISSING'; END IF;
+COMMIT TRANSACTION;
+```
+
+- **Los cambios mixtos van juntos:** si cambia el orden, la etiqueta, `obligatorio` y el tipo se escriben en el mismo `UPDATE` de la misma transacción; se confirma todo o se revierte todo (incluida la `version` de control).
+- **Errores.** Control tomado por otra transacción, instantánea anterior o aborto en el `COMMIT` → **409 `FIELD_STRUCTURE_CONFLICT`**. Orden ya ocupado (conflicto **lógico**, detectado con el control) → **409** con el mismo mensaje de siempre («Ya existe un campo con el orden N en este catálogo»), que NO se convierte en conflicto de infraestructura. Fila de control ausente → **500 `FIELD_STRUCTURE_CONTROL_MISSING`** sin escribir (un `PUT` sin cambio de orden sigue funcionando sin fila de control). Campo inexistente → 404.
+- **Calculados.** La vista `__calc` se regenera **después** y fuera de la transacción (patrón existente): si falla, la metadata se conserva y la vista queda pendiente.
+- La comprobación previa de orden (lectura en memoria) se conserva para dar el error claro sin abrir transacción; la protección real es la de la transacción.
+
 ## 4. Errores estables
 
 Los endpoints nuevos **no** dependen solo de `{"detail": "..."}`. Reutilizan la forma que ya usa la autorización (`detail` como objeto con `code` y `message`) y la amplían:
@@ -303,23 +339,37 @@ Proyecto `base-maestra-gn`, dataset `catalog_manager_dev` (nunca producción), i
 | Rendimiento (mediana) | reorden normal ~6,0 s; reorden con conflicto ~5,7 s |
 
 
+**`PUT` con cambio de orden y la fila de control (ronda 4, SQL exacto, tablas temporales ya eliminadas):**
+
+| Escenario | Resultado |
+|---|---|
+| `PUT` vs `PUT`, mismo orden destino (×20) | **0 duplicados**; en las 20 exactamente un campo con el orden en disputa (11 «aborta + OK», 9 «OK + aborta») |
+| `PUT` vs reorden (×20, catálogo con huecos) | **0 órdenes duplicados** (15 / 5) |
+| `PUT` vs batch (×20) | **0 órdenes duplicados** (14 / 6) |
+| `PUT` vs alta individual (×20) | **0 órdenes duplicados** (16 / 4) |
+| Snapshot: el `PUT` empieza, un alta confirma, el `PUT` toma el control (×10) | **El `PUT` aborta siempre** |
+| Snapshot: el alta empieza, un `PUT` confirma, el alta toma el control (×10) | **La alta aborta siempre** |
+| Rollback tras el control / durante el `UPDATE` / antes del `COMMIT` | `version`, `orden` **y etiqueta** sin cambios; el control queda libre y el siguiente `PUT` funciona |
+| Rendimiento (mediana, 5 repeticiones) | `PUT` sin cambio de orden **~1,9 s** (sentencia simple); con cambio de orden **~6,3 s**; orden ocupado (`RAISE`) ~3,7 s: solo el cambio estructural paga la transacción |
+| `PUT` con el mismo orden / sin orden / control ausente | Validado en pruebas locales: sin transacción, sin tocar el control, y un `PUT` sin cambio de orden funciona incluso sin fila de control |
+
 **LIMITATION CONFIRMED (serialización global).** Aunque la fila de control es por catálogo, BigQuery bloquea a nivel de **tabla**: dos altas de campos en catálogos distintos que coinciden en el tiempo se excluyen y una recibe 409. Es una limitación aceptada para una operación administrativa poco frecuente; no se resolvió con tablas por catálogo, Redis, Firestore, Cloud SQL ni un servicio externo (decisión arquitectónica separada).
 
 **Costo de latencia.** Cada alta individual pasó de ~2 s a ~5 s. Un constructor que crea N campos con N `POST` secuenciales tarda ~5 s × N; por eso el Paso E debe usar el batch (una sola transacción de ~5 s para hasta 100 campos).
 
 ### 6.2 Límites conocidos y riesgos residuales
 
-1. **Mutaciones estructurales que aún NO toman el control (clasificadas, no ampliadas):**
+1. **Clasificación final de mutaciones estructurales:**
 
-   | Mutación | ¿Puede romper la invariancia? | ¿Debe usar el control? |
+   | Mutación | ¿Puede romper la invariancia? | Control |
    |---|---|---|
-   | `POST /fields`, `POST /fields/batch`, `PUT /fields/order` | sí | **ya lo usan** |
-   | `PUT /fields/{campo_id}` con `orden` distinto | **sí**: valida `orden` único con la lectura previa y hace un `UPDATE` suelto; concurrente con un alta o un reorden podría repetir un orden | **sí, pendiente** (decisión aparte) |
-   | `PUT /fields/{campo_id}` solo etiqueta/obligatorio/tipo | no afecta nombre ni orden (el cambio de tipo tiene sus propias guardas) | no |
-   | `DELETE /fields/{campo_id}` (`activo = FALSE`) | no crea duplicados (libera nombre/orden); un reorden con instantánea vieja podría escribir un orden en un campo recién desactivado (no duplica, deja un hueco) | no es urgente |
-   | Altas internas de catálogo recién creado | no (id nuevo) | no |
-
-   El `PUT` individual con `orden` queda **OPEN**: no se amplió el alcance en este bloque.
+   | `POST /fields` (alta individual) | sí | **Sí** |
+   | `POST /fields/batch` | sí | **Sí** |
+   | `PUT /fields/order` (reorden) | sí | **Sí** |
+   | `PUT /fields/{campo_id}` **con cambio de `orden`** | sí | **Sí** (§3.4) |
+   | `PUT /fields/{campo_id}` sin cambio de `orden` | no | No |
+   | `DELETE /fields/{campo_id}` (`activo = FALSE`) | no crea duplicados (libera nombre/orden); un reorden con instantánea vieja podría escribir un orden en un campo recién desactivado (no duplica, deja un hueco) | No, salvo nueva evidencia |
+   | Altas internas de catálogo recién creado (`fresh_catalog=True`) | no (id nuevo) | No (documentado) |
 2. **Serialización global** (§6.1): 409 espurios entre catálogos distintos.
 3. **Altas internas de un catálogo recién creado** sin transacción (`fresh_catalog=True`): no hay escritor concurrente posible porque el `catalogo_id` aún no es conocido; el único riesgo teórico es un `POST /fields` sobre ese id durante los milisegundos de la creación (no medido).
 4. **Otros procesos que escriban `catalogos_campos` fuera del servicio** (scripts manuales, importaciones externas) no pasan por el control.
@@ -345,7 +395,7 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 
 ## 8. Compatibilidad
 
-- `POST /fields` **conserva endpoint, payload y códigos HTTP**; solo cambia por dentro: ahora se serializa con la fila de control. Cambio observable: bajo una carrera responde 409 con `detail` objeto `{code: "FIELD_STRUCTURE_CONFLICT", message}` (los 409 de nombre/orden duplicado detectados por la comprobación previa siguen siendo texto), y cada alta tarda ~5 s en lugar de ~2 s. `PUT /fields/{campo_id}` y `DELETE /fields/{campo_id}` no se modificaron; el `PUT` sigue validando `orden` único.
+- `POST /fields` **conserva endpoint, payload y códigos HTTP**; solo cambia por dentro: ahora se serializa con la fila de control. Cambio observable: bajo una carrera responde 409 con `detail` objeto `{code: "FIELD_STRUCTURE_CONFLICT", message}` (los 409 de nombre/orden duplicado detectados por la comprobación previa siguen siendo texto), y cada alta tarda ~5 s en lugar de ~2 s. `PUT /fields/{campo_id}` conserva endpoint, payload y códigos; solo un cambio real de `orden` pasa por la transacción con control (~6 s en lugar de ~2 s, y puede responder 409 `FIELD_STRUCTURE_CONFLICT` bajo una carrera). `DELETE /fields/{campo_id}` no se modificó.
 - **Cambio de esquema aditivo:** tabla nueva `catalog_field_structure_control` (migración `scripts/migrate_field_structure_control.py`, **debe aplicarse antes de desplegar**: sin la tabla y la fila de cada catálogo, las altas de campos fallan de forma segura). Sin nuevas dependencias. Los jobs de alta se etiquetan `operation = field-batch-create` (`OP_FIELD_BATCH`).
 - El frontend actual sigue funcionando sin cambios (guardado secuencial). Para adoptar los endpoints (Paso E): el constructor enviará un lote (`client_id` = id del borrador) y mapeará `detail.errors` por `client_id`; el arrastre enviará `expected` y `fields`.
 - Los endpoints nuevos están en el manifiesto de rutas de `test_route_auth.py` (`MANAGE_FIELDS`: ADMIN y SUPER_ADMIN).
@@ -364,7 +414,9 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 | Reorden vs reorden | **VERIFIED en DEV** (20 de 20: un estado íntegro, sin mezcla parcial) |
 | Tabla/fila de control ausente en un entorno | Falla segura (`FIELD_STRUCTURE_CONTROL_MISSING`); requiere la migración antes del despliegue |
 | Escritores externos a `catalogos_campos` | **OPEN** (no pasan por el control) |
-| `PUT /fields/{campo_id}` con `orden` distinto no toma el control | **OPEN** (§6.2.1); candidato a un bloque aparte |
+| `PUT /fields/{campo_id}` con cambio de `orden` vs alta, batch, reorden y otro `PUT` | **RESOLVED y VERIFIED en DEV** (80 pares con 0 órdenes duplicados; snapshot seguro en 20 de 20; §3.4 y §6.1) |
+| Bloqueo global de tabla entre catálogos distintos | **ACCEPTED LIMITATION** |
+| Despliegue sin la tabla/filas de control | **DEPLOY PREREQUISITE**: ejecutar y validar `scripts/migrate_field_structure_control.py` (en DEV ya probada; la ejecución productiva NO se ha hecho) |
 | Vista `__calc` pendiente tras confirmar la metadata | Informado en `view.status`; se repara con «Actualizar tabla» |
 | Divergencia entre las reglas del frontend y las del backend | El backend manda; el frontend repite la regla solo para feedback inmediato y tiene pruebas que comparan ambos |
 | Asociación de errores por texto en el `POST` individual | No aplica a los endpoints nuevos (códigos estables); el `POST` individual sigue dependiendo del texto salvo `FIELD_STRUCTURE_CONFLICT` |

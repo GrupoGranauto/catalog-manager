@@ -141,6 +141,8 @@ FIELD_CONTROL_TABLE = "catalog_field_structure_control"
 FIELD_STRUCTURE_CONFLICT_MARK = "FIELD_STRUCTURE_CONFLICT"   # mensaje del RAISE: nombre u orden ya activos (comprobado DESPUES de tomar el control)
 FIELD_CONTROL_MISSING_MARK = "FIELD_CONTROL_MISSING"         # el UPDATE de control no afecto exactamente una fila: el catalogo no tiene fila de control
 FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"                   # el INSERT no inserto el numero esperado de filas
+FIELD_ORDER_TAKEN_MARK = "FIELD_ORDER_TAKEN"                 # PUT de un campo: el nuevo `orden` ya es de OTRO campo activo (comprobado DESPUES de tomar el control)
+FIELD_PUT_MISSING_MARK = "FIELD_PUT_MISSING"                 # PUT de un campo: el UPDATE no afecto exactamente una fila (el campo no existe en este catalogo)
 FIELD_ORDER_CONFLICT_MARK = "FIELD_ORDER_CONFLICT"           # el UPDATE del reorden no afecto lo esperado: `expected` ya no coincide con el estado actual
 MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
 MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
@@ -2319,7 +2321,7 @@ class CatalogService:
           END IF;
 """
 
-    def _run_structure_transaction(self, query: str, query_parameters: list, catalog_id: str) -> None:
+    def _run_structure_transaction(self, query: str, query_parameters: list, catalog_id: str, marks: dict | None = None) -> None:
         """Ejecuta un script de alta de campos (transaccion con fila de control). Sin reintentos: un conflicto se informa como 409 FIELD_STRUCTURE_CONFLICT con la transaccion ya revertida, y una
         fila de control ausente como FIELD_STRUCTURE_CONTROL_MISSING (500, nada escrito). Cualquier otro error de BigQuery se propaga tal cual."""
 
@@ -2329,6 +2331,11 @@ class CatalogService:
                 job_config=build_job_config(OP_FIELD_BATCH, query_parameters=query_parameters, kind="dml", catalog_id=catalog_id),
             ).result()
         except GoogleAPICallError as error:
+            # Marcas propias de quien llama (p. ej. el PUT de un campo): un conflicto LOGICO (orden ocupado, campo inexistente) no es un conflicto de infraestructura.
+            for mark, build in (marks or {}).items():
+                if mark.lower() in str(error).lower():
+                    raise build() from error
+
             if FIELD_ORDER_CONFLICT_MARK.lower() in str(error).lower():
                 # Solo el script del reorden puede producirlo: `expected` quedo desactualizado (la guarda del UPDATE no actualizo lo esperado). Nada se escribio.
                 raise field_structure.FieldStructureRejection([
@@ -3009,53 +3016,17 @@ class CatalogService:
           AND catalogo_id = @catalogo_id
         """
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "etiqueta",
-                    "STRING",
-                    etiqueta,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "tipo",
-                    "STRING",
-                    field_type,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "obligatorio",
-                    "BOOL",
-                    obligatorio,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "orden",
-                    "INT64",
-                    orden,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "campo_id",
-                    "STRING",
-                    campo_id,
-                ),
-                bigquery.ScalarQueryParameter(
-                    "catalogo_id",
-                    "STRING",
-                    catalog_id,
-                ),
-            ]
-        )
+        query_parameters = [
+            bigquery.ScalarQueryParameter("etiqueta", "STRING", etiqueta),
+            bigquery.ScalarQueryParameter("tipo", "STRING", field_type),
+            bigquery.ScalarQueryParameter("obligatorio", "BOOL", obligatorio),
+            bigquery.ScalarQueryParameter("orden", "INT64", orden),
+            bigquery.ScalarQueryParameter("campo_id", "STRING", campo_id),
+            bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+        ]
 
-        job = bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        )
-
-        job.result()
-
-        if job.num_dml_affected_rows == 0:
-            raise HTTPException(
-                status_code=404,
-                detail="Campo no encontrado",
-            )
+        # Solo un cambio REAL de `orden` toma el control (y paga ~5 s de transaccion); etiqueta/obligatorio/tipo con el mismo orden siguen siendo una sentencia simple.
+        self._execute_field_update(catalog_id, campo_id, query, query_parameters, orden, current is not None and current["orden"] != orden)
 
         result = {
             "status": "ok",
@@ -3066,6 +3037,55 @@ class CatalogService:
         self._sync_view_after_normal_field_change(catalog_id, existing_fields, result)
 
         return result
+
+    def _execute_field_update(self, catalog_id: str, campo_id: str, query: str, query_parameters: list, orden: int, order_changed: bool) -> None:
+        """Ejecuta el UPDATE de UN campo (PUT). Sin cambio de `orden` el flujo es el de siempre (una sentencia, sin transaccion: nombre y orden no cambian, la invariancia no esta en juego).
+        Con cambio de `orden` TODO el UPDATE (etiqueta, tipo, obligatorio, orden, formula) va en una transaccion con la MISMA fila de control que las altas y el reorden: CONTROL -> comprobar
+        que el orden no es de otro campo activo (ya con el control) -> UPDATE -> exigir 1 fila -> COMMIT. Se confirma todo junto o se revierte todo junto."""
+
+        if not order_changed:
+            job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters))
+            job.result()
+
+            if job.num_dml_affected_rows == 0:
+                raise HTTPException(status_code=404, detail="Campo no encontrado")
+
+            return
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        script = f"""
+          BEGIN TRANSACTION;
+
+          -- 1) CONTROL: UPDATE de la fila del catalogo (exige exactamente una fila).
+          {self._control_step(base).strip()}
+
+          -- 2) COMPROBACION, ya con el control: el nuevo orden no pertenece a OTRO campo activo del catalogo.
+          IF (
+            SELECT COUNT(*) FROM `{base}.catalogos_campos` c
+            WHERE c.catalogo_id = @catalogo_id AND c.activo = TRUE AND c.orden = @orden AND c.campo_id != @campo_id
+          ) > 0 THEN
+            RAISE USING MESSAGE = '{FIELD_ORDER_TAKEN_MARK}';
+          END IF;
+
+          -- 3) ACTUALIZACION del campo (todos sus atributos juntos).
+          {query.strip()};
+
+          IF @@row_count != 1 THEN
+            RAISE USING MESSAGE = '{FIELD_PUT_MISSING_MARK}';
+          END IF;
+
+          COMMIT TRANSACTION;
+        """
+
+        self._run_structure_transaction(
+            script,
+            query_parameters,
+            catalog_id,
+            marks={
+                FIELD_ORDER_TAKEN_MARK: lambda: HTTPException(status_code=409, detail=f"Ya existe un campo con el orden {orden} en este catalogo"),
+                FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado"),
+            },
+        )
 
     def _sync_view_after_normal_field_change(self, catalog_id: str, fields: list[dict], result: dict) -> None:
         """Cambiar el orden o desactivar un campo NORMAL de un catalogo con calculados modifica el SELECT de la vista `__calc`. `_auto_sync_view` decide por la firma si hay algo que
@@ -3117,13 +3137,9 @@ class CatalogService:
         if formula_json is not None:
             query_parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", formula_json))
 
-        job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters))
+        self._execute_field_update(catalog_id, campo_id, query, query_parameters, orden, current["orden"] != orden)
 
-        job.result()
-
-        if job.num_dml_affected_rows == 0:
-            raise HTTPException(status_code=404, detail="Campo no encontrado")
-
+        # La vista `__calc` (DDL) queda FUERA de la transaccion, como en el resto de operaciones: si falla, la metadata se conserva y la vista queda pendiente.
         result = {"status": "ok", "message": "Campo actualizado correctamente", "campo_id": campo_id}
         result.update(self._calculated_summary(compiled, existing_fields))
         result["vista"] = self._auto_sync_view(catalog_id)
