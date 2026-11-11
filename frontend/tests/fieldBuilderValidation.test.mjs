@@ -17,7 +17,7 @@ const names = await loadTsx("@/lib/fieldNames");
 const { default: CatalogFieldEditor } = await loadTsx("@/components/CatalogFieldEditor");
 const { default: CatalogFieldList } = await loadTsx("@/components/CatalogFieldList");
 
-const { applyChanges, emptyRow, firstInvalidRow, firstProblemControl, saveRows, validateRows } = builder;
+const { applyChanges, emptyRow, firstInvalidRow, firstProblemControl, submitBatch, validateRows } = builder;
 
 const count = (text, needle) => text.split(needle).length - 1;
 const field = (campo_id, tipo, extra = {}) => ({ campo_id, nombre_campo: campo_id.toUpperCase(), etiqueta: campo_id, tipo, activo: true, ...extra });
@@ -25,20 +25,14 @@ const FIELDS = [field("nac", "DATE"), field("nom", "STRING")];
 const named = (id, orden, nombre, etiqueta = nombre, extra = {}) => ({ ...emptyRow(id, orden), nombre_campo: nombre, etiqueta, ...extra });
 
 const failResponse = (detail, status = 400) => ({ ok: false, status, json: async () => ({ detail }) });
+const issueOf = (code, field, message, extra = {}) => ({ code, message, client_id: "c1", field, ...extra });
+const rejectionOf = (issue, status = 400) => failResponse({ ...issue, errors: [issue] }, status);
 
-function recorder(rows) {
-  const state = new Map(rows.map((row) => [row.id, { ...row }]));
-
-  return { state, onStatus: (id, changes) => state.set(id, { ...state.get(id), ...changes }) };
-}
-
+// Resultado del unico borrador "A" tras un rechazo del lote.
 const outcomeOf = async (response) => {
-  const rows = [named(1, 1, "A")];
-  const recorded = recorder(rows);
+  const result = await submitBatch([named(1, 1, "A")], FIELDS, async () => response);
 
-  await saveRows(rows, FIELDS, async () => response, recorded.onStatus);
-
-  return recorded.state.get(1);
+  return result.rows[0];
 };
 
 const editor = (row, props = {}) => renderToStaticMarkup(createElement(CatalogFieldEditor, { row, position: 1, fields: FIELDS, calculatedEnabled: true, onChange: () => {}, ...props }));
@@ -106,43 +100,57 @@ test("con un problema en cualquier campo no se envia nada: el formulario se deti
 
 // --- errores del servidor junto al control -------------------------------------------------------------------------------
 
-test("un 409 de nombre duplicado se asocia al nombre y marca el campo con error", async () => {
-  const row = await outcomeOf(failResponse("Ya existe un campo con el nombre 'A' en este catalogo", 409));
+test("un 409 de nombre duplicado se asocia al nombre por su CODIGO y marca el campo con error", async () => {
+  const row = await outcomeOf(rejectionOf(issueOf("FIELD_NAME_DUPLICATE", "nombre_campo", "Ya existe un campo con el nombre 'A' en este catalogo"), 409));
 
   assert.equal(row.status, "error");
   assert.equal(row.errorField, "nombre");
   assert.equal(row.error, "Ya existe un campo con el nombre 'A' en este catalogo", "se conserva el mensaje real del backend");
 });
 
-test("un 400 de formato o de nombre reservado se asocia al nombre; uno de tipo, al tipo", async () => {
-  assert.equal((await outcomeOf(failResponse("El nombre del campo no es válido: use solo letras, números y guion bajo, empiece con una letra y no pase de 64 caracteres.", 400))).errorField, "nombre");
-  assert.equal((await outcomeOf(failResponse("El nombre del campo está reservado.", 400))).errorField, "nombre");
-  assert.equal((await outcomeOf(failResponse("La tabla física ya tiene una columna con ese nombre y otro tipo de dato. Usa el mismo tipo de la columna o elige otro nombre.", 409))).errorField, "nombre");
-  assert.equal((await outcomeOf(failResponse("Tipo no soportado: RARO", 400))).errorField, "tipo");
+test("formato, reservado y columna fisica se asocian al nombre; tipo, al tipo; etiqueta y formula, a los suyos (por codigo, no por texto)", async () => {
+  for (const [code, field, control] of [
+    ["FIELD_NAME_INVALID", "nombre_campo", "nombre"],
+    ["FIELD_NAME_RESERVED", "nombre_campo", "nombre"],
+    ["FIELD_COLUMN_CONFLICT", "nombre_campo", "nombre"],
+    ["FIELD_TYPE_UNSUPPORTED", "tipo", "tipo"],
+    ["FIELD_LABEL_INVALID", "etiqueta", "etiqueta"],
+    ["FIELD_CALCULATION_INVALID", "calculo", "formula"],
+    ["FIELD_REFERENCE_INVALID", "calculo", "formula"],
+  ]) {
+    const row = await outcomeOf(rejectionOf(issueOf(code, field, `mensaje de ${code}`)));
+
+    assert.equal(row.errorField, control, code);
+    assert.equal(row.issues[control], `mensaje de ${code}`);
+  }
 });
 
-test("lo que no se puede asociar a un control se muestra completo como error del campo", async () => {
-  for (const [detail, status] of [["Ya existe un campo con el orden 3 en este catalogo", 409], ["Algo inesperado", 400], ["Ya existe un campo con el nombre 'A' en este catalogo", 500]]) {
-    const row = await outcomeOf(failResponse(detail, status));
+test("lo que no se puede asociar a un control se muestra completo como error general del campo", async () => {
+  for (const issue of [issueOf("FIELD_ORDER_INVALID", "orden", "Ya existe un campo con ese orden."), issueOf("FIELD_BATCH_INVALID", undefined, "Algo inesperado")]) {
+    const row = await outcomeOf(rejectionOf(issue, 409));
 
     assert.equal(row.status, "error");
-    assert.equal(row.errorField, undefined, `${status} ${detail}`);
-    assert.equal(row.error, detail);
+    assert.equal(row.errorField, undefined);
+    assert.equal(row.error, issue.message);
+    assert.equal(row.issues.general, issue.message);
   }
 });
 
 test("un detalle que no es texto nunca se muestra como [object Object]", async () => {
-  const withMessage = await outcomeOf(failResponse({ code: "x", message: "No tienes permiso para esta acción" }, 403));
+  const withMessage = await submitBatch([named(1, 1, "A")], FIELDS, async () => failResponse({ message: "No tienes permiso para esta acción" }, 403));
 
-  assert.equal(withMessage.error, "No tienes permiso para esta acción");
-  assert.equal(withMessage.errorField, undefined);
-  assert.equal((await outcomeOf(failResponse({ raro: true }, 400))).error, builder.MSG_CREATE_FAILED);
+  assert.equal(withMessage.failure.message, "No tienes permiso para esta acción");
+
+  const weird = await submitBatch([named(1, 1, "A")], FIELDS, async () => failResponse({ raro: true }, 400));
+
+  assert.equal(weird.failure.message, "No se pudo completar la operación");
+  assert.doesNotMatch(JSON.stringify(weird.failure), /object Object/);
 });
 
-test("el error del servidor del nombre o del tipo se retira al editar ese control; el general no", () => {
+test("el error del servidor de un control se retira al editar ESE control; los demas y el general no", () => {
   const nameError = { ...named(1, 1, "A"), status: "error", error: "Ya existe un campo con el nombre 'A'", errorField: "nombre" };
 
-  assert.deepEqual(applyChanges(nameError, { nombre_campo: "B" }), { nombre_campo: "B", status: "idle", error: undefined, errorField: undefined });
+  assert.deepEqual(applyChanges(nameError, { nombre_campo: "B" }), { nombre_campo: "B", status: "idle", error: undefined, errorField: undefined, issues: undefined });
   assert.deepEqual(applyChanges(nameError, { etiqueta: "x" }), { etiqueta: "x" });
 
   const typeError = { ...nameError, errorField: "tipo" };
@@ -154,6 +162,17 @@ test("el error del servidor del nombre o del tipo se retira al editar ese contro
 
   assert.deepEqual(applyChanges(general, { nombre_campo: "B" }), { nombre_campo: "B" });
   assert.deepEqual(applyChanges({ ...named(1, 1, "A"), status: "idle" }, { nombre_campo: "B" }), { nombre_campo: "B" });
+});
+
+test("con varios errores en el campo, editar un control retira solo el suyo y deja el resto", () => {
+  const several = { ...named(1, 1, "A"), status: "error", error: "dup", errorField: "nombre", issues: { nombre: "dup", etiqueta: "falta" } };
+  const afterName = applyChanges(several, { nombre_campo: "B" });
+
+  assert.equal(afterName.status, undefined, "sigue en error: queda la etiqueta");
+  assert.deepEqual(afterName.issues, { etiqueta: "falta" });
+  assert.equal(afterName.errorField, "etiqueta");
+  assert.equal(applyChanges({ ...several, ...afterName }, { etiqueta: "ok" }).status, "idle");
+  assert.equal(applyChanges({ ...several, issues: { formula: "mal" }, errorField: "formula" }, { draft: {} }).status, "idle");
 });
 
 test("el editor muestra el error del servidor del nombre junto al control, sin duplicarlo arriba", () => {
@@ -205,7 +224,7 @@ test("el formulario avisa en vivo solo del nombre con algo escrito, lleva el foc
   assert.match(form, /return hasName\(row\) && all\.nombre \? \{ nombre: all\.nombre \} : \{\};/);
   assert.match(form, /document\.getElementById\(`\$\{focusRequest\.control\}-\$\{focusRequest\.id\}`\)\?\.focus\(\)/);
   assert.match(form, /requestFocus\(invalid\.row\.id, invalid\.control\)/);
-  assert.match(form, /requestFocus\(result\.failedId, failed\.control\)/);
+  assert.match(form, /requestFocus\(result\.firstErrorId, result\.firstErrorControl\)/);
   assert.match(form, /onChange=\{\(changes\) => changeRow\(selected\.id, applyChanges\(selected, changes\)\)\}/);
   assert.match(form, /invalidIds=\{invalidIds\}/);
 });

@@ -1,4 +1,4 @@
-// Fase 2, Paso B: constructor de campos maestro-detalle (lista + editor) y guardado secuencial (`npm test`).
+// Fase 2, Pasos B y E: constructor de campos maestro-detalle (lista + editor) y guardado por lote (`npm test`).
 // Logica pura de lib/fieldBuilder.ts, HTML renderizado de la lista y el editor, y la conexion del formulario.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,7 +19,7 @@ const names = await loadTsx("@/lib/fieldNames");
 const { default: CatalogFieldList } = await loadTsx("@/components/CatalogFieldList");
 const { default: CatalogFieldEditor } = await loadTsx("@/components/CatalogFieldEditor");
 
-const { addRow, buildPayload, canRemoveRow, emptyRow, firstInvalidRow, removeRow, rowProblems, rowSummary, saveRows, updateRow, withKind } = builder;
+const { addRow, canRemoveRow, emptyRow, firstInvalidRow, removeRow, rowProblems, rowSummary, updateRow, withKind } = builder;
 
 const html = (element) => renderToStaticMarkup(element);
 const count = (text, needle) => text.split(needle).length - 1;
@@ -137,19 +137,6 @@ test("pasar a calculado fuerza obligatorio = false y volver a normal conserva la
   assert.equal(withKind(row, "normal").obligatorio, true, "normal no toca obligatorio");
 });
 
-test("el payload de un campo calculado no manda tipo y nunca es obligatorio", () => {
-  const row = { ...named(1, 3, " edad ", "Edad"), kind: "calculated", obligatorio: true, tipo: "STRING", draft: { ...emptyDraft("AGE"), source: "nac" } };
-  const payload = buildPayload(row);
-
-  assert.equal(payload.nombre_campo, "EDAD");
-  assert.equal(payload.obligatorio, false);
-  assert.equal(payload.orden, 3);
-  assert.deepEqual(payload.calculo, { v: 1, op: "AGE", args: [{ field: "nac" }] });
-  assert.equal("tipo" in payload, false);
-});
-
-// --- validacion previa ---------------------------------------------------------------------------------------------------
-
 test("sin nombre ni etiqueta, o con un nombre invalido, el campo tiene problemas", () => {
   assert.deepEqual(Object.keys(rowProblems(emptyRow(1, 1), FIELDS)).sort(), ["etiqueta", "nombre"]);
   assert.equal(rowProblems(named(1, 1, "campo espacio", "x"), FIELDS).nombre, names.MSG_NAME_SPACES);
@@ -184,127 +171,246 @@ test("se revisan todas las filas pendientes (no solo la visible) y se salta lo y
   assert.equal(firstInvalidRow([{ ...emptyRow(1, 1), status: "done" }], FIELDS), null);
 });
 
-// --- guardado secuencial -------------------------------------------------------------------------------------------------
+// --- guardado por lote ---------------------------------------------------------------------------------------------------
 
-const okResponse = { ok: true, json: async () => ({}) };
-const failResponse = (detail, status = 400) => ({ ok: false, status, json: async () => (detail ? { detail } : {}) });
+const { buildBatchField, buildBatchPayload, submitBatch, referenceFields, draftFieldsOf, clientIdOf, moveRow, dropRow, viewNotice } = builder;
 
-function recorder(rows) {
-  const state = new Map(rows.map((row) => [row.id, { ...row }]));
+const okBody = (rows, view = { status: "not_required" }) => ({ ok: true, status: 201, json: async () => ({ status: "created", count: rows.length, fields: rows.map((row) => ({ client_id: clientIdOf(row), campo_id: `real-${row.id}` })), view }) });
+const failBody = (detail, status = 400) => ({ ok: false, status, json: async () => ({ detail }) });
+const issue = (code, client_id, field, message = code, extra = {}) => ({ code, message, client_id, field, ...extra });
+const rejection = (issues, status = 400) => failBody({ ...issues[0], errors: issues }, status);
 
-  return {
-    state,
-    onStatus: (id, changes) => state.set(id, { ...state.get(id), ...changes }),
-    rows: () => [...state.values()],
-  };
-}
+test("se envia UNA sola solicitud con todos los borradores, en el orden de la lista y con su client_id", async () => {
+  const rows = [named(1, 1, "A"), named(2, 2, "B", "b", { tipo: "INT64", obligatorio: true }), named(3, 3, "C")];
+  const calls = [];
 
-test("guarda un POST por campo, en el orden de la lista, esperando a que termine el anterior", async () => {
-  const rows = [named(1, 1, "A"), named(2, 2, "B"), named(3, 3, "C")];
-  const log = [];
-  const { onStatus, state } = recorder(rows);
+  const result = await submitBatch(rows, FIELDS, async (payload) => {
+    calls.push(payload);
 
-  const result = await saveRows(
-    rows,
-    FIELDS,
-    async (payload) => {
-      log.push(`start:${payload.nombre_campo}`);
-      await new Promise((resolve) => setImmediate(resolve));
-      log.push(`end:${payload.nombre_campo}`);
+    return okBody(rows);
+  });
 
-      return okResponse;
-    },
-    onStatus,
+  assert.equal(calls.length, 1, "un solo POST, no uno por campo");
+  assert.deepEqual(
+    calls[0].fields.map((item) => [item.client_id, item.nombre_campo]),
+    [["c1", "A"], ["c2", "B"], ["c3", "C"]],
   );
-
-  assert.deepEqual(result, { outcome: "completed" });
-  assert.deepEqual(log, ["start:A", "end:A", "start:B", "end:B", "start:C", "end:C"]);
-  assert.ok([...state.values()].every((row) => row.status === "done"));
+  assert.equal(result.outcome, "created");
 });
 
-test("se detiene en el primer error: el resto no se envia y el campo queda con el detalle del servidor", async () => {
-  const rows = [named(1, 1, "A"), named(2, 2, "B"), named(3, 3, "C")];
-  const posted = [];
-  const { onStatus, state } = recorder(rows);
+test("el client_id sale del id interno del borrador: estable y valido para el backend", () => {
+  const row = named(7, 1, "A");
 
-  const result = await saveRows(
-    rows,
-    FIELDS,
-    async (payload) => {
-      posted.push(payload.nombre_campo);
-
-      return payload.nombre_campo === "B" ? failResponse("Ya existe un campo con el nombre 'B' en este catalogo") : okResponse;
-    },
-    onStatus,
-  );
-
-  assert.deepEqual(result, { outcome: "stopped", failedId: 2 });
-  assert.deepEqual(posted, ["A", "B"]);
-  assert.equal(state.get(1).status, "done");
-  assert.equal(state.get(2).status, "error");
-  assert.match(state.get(2).error, /Ya existe un campo/);
-  assert.equal(state.get(3).status, "idle");
+  assert.equal(clientIdOf(row), "c7");
+  assert.equal(clientIdOf(row), clientIdOf({ ...row, nombre_campo: "OTRO", etiqueta: "x" }), "no cambia al editar");
+  assert.match(clientIdOf(row), /^[A-Za-z0-9_-]{1,64}$/);
 });
 
-test("los campos ya creados no se reenvian al reintentar", async () => {
-  const rows = [named(1, 1, "A"), named(2, 2, "B"), named(3, 3, "C")];
-  const posted = [];
-  let failB = true;
-  const recorded = recorder(rows);
-  const post = async (payload) => {
-    posted.push(payload.nombre_campo);
+test("campo normal: tipo y obligatorio, sin orden (el servidor lo asigna en el orden del lote)", () => {
+  const field = buildBatchField({ ...named(1, 9, " num_empleado ", "Num Empleado"), tipo: "INT64", obligatorio: true });
 
-    return payload.nombre_campo === "B" && failB ? failResponse("boom") : okResponse;
+  assert.deepEqual(field, { client_id: "c1", nombre_campo: "NUM_EMPLEADO", etiqueta: "Num Empleado", tipo: "INT64", obligatorio: true });
+  assert.equal("orden" in field, false);
+});
+
+test("campo calculado: sin tipo, nunca obligatorio y referencias TIPADAS (existente o del lote)", () => {
+  const nacimiento = { ...named(1, 1, "FECHA_ALTA", "Alta"), tipo: "DATE" };
+  const edadDelLote = { ...named(2, 2, "EDAD", "Edad"), kind: "calculated", obligatorio: true, tipo: "STRING", draft: { ...emptyDraft("AGE"), source: "client:c1" } };
+  const edadExistente = { ...named(3, 3, "EDAD2", "Edad 2"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "nac" } };
+
+  assert.deepEqual(buildBatchField(edadDelLote), {
+    client_id: "c2", nombre_campo: "EDAD", etiqueta: "Edad", obligatorio: false, calculo: { v: 1, op: "AGE", args: [{ field: { kind: "client", id: "c1" } }] },
+  });
+  assert.deepEqual(buildBatchField(edadExistente).calculo.args, [{ field: { kind: "field", id: "nac" } }]);
+  assert.equal("tipo" in buildBatchField(edadDelLote), false);
+  assert.deepEqual(buildBatchPayload([nacimiento, edadDelLote]).fields.map((item) => item.client_id), ["c1", "c2"]);
+});
+
+test("las formulas con varios operandos y separadores conservan su forma y solo tipan los campos", () => {
+  const concat = {
+    ...named(5, 5, "NOMBRE_COMPLETO"), kind: "calculated",
+    draft: { ...emptyDraft("CONCAT"), parts: [{ kind: "field", campoId: "client:c1" }, { kind: "sep", sep: " " }, { kind: "field", campoId: "nom" }] },
   };
 
-  await saveRows(recorded.rows(), FIELDS, post, recorded.onStatus);
-  failB = false;
-  const retry = await saveRows(recorded.rows(), FIELDS, post, recorded.onStatus);
+  assert.deepEqual(buildBatchField(concat).calculo.args, [{ field: { kind: "client", id: "c1" } }, { sep: " " }, { field: { kind: "field", id: "nom" } }]);
+});
 
-  assert.deepEqual(posted, ["A", "B", "B", "C"], "A no se vuelve a enviar");
-  assert.deepEqual(retry, { outcome: "completed" });
+test("un calculado puede usar los campos NORMALES del lote, pero no a si mismo ni a otro calculado", () => {
+  const fecha = { ...named(1, 1, "FECHA_ALTA", "Alta"), tipo: "DATE" };
+  const calc = { ...named(2, 2, "EDAD", "Edad"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "client:c1" } };
+  const other = { ...named(3, 3, "OTRA", "Otra"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "client:c2" } };
+  const rows = [fecha, calc, other];
+
+  assert.deepEqual(draftFieldsOf(rows).map((item) => item.campo_id), ["client:c1"]);
+  assert.deepEqual(draftFieldsOf(rows, 1).map((item) => item.campo_id), [], "no se ofrece a si mismo");
+  assert.deepEqual(referenceFields(rows, FIELDS).map((item) => item.campo_id), ["nac", "nom", "client:c1"]);
+  assert.equal(rowProblems(calc, FIELDS, rows).formula, undefined, "origen = campo del lote: valido");
+  assert.match(rowProblems(other, FIELDS, rows).formula, /Campo origen/, "un calculado no es origen de otro");
+  assert.equal(firstInvalidRow([fecha, calc], FIELDS), null);
+});
+
+test("quitar el borrador que usa un calculado deja la formula con un problema, sin enviar nada", async () => {
+  const calc = { ...named(2, 2, "EDAD", "Edad"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "client:c1" } };
+  let calls = 0;
+
+  const result = await submitBatch([calc], FIELDS, async () => (calls += 1) && okBody([calc]));
+
+  assert.equal(result.outcome, "invalid");
+  assert.equal(calls, 0);
+});
+
+test("exito: cada borrador queda creado con el campo_id del servidor (client_id -> campo_id)", async () => {
+  const rows = [named(1, 1, "A"), named(2, 2, "B")];
+  const result = await submitBatch(rows, FIELDS, async () => okBody(rows));
+
+  assert.equal(result.outcome, "created");
+  assert.deepEqual(result.rows.map((row) => [row.status, row.campoId]), [["done", "real-1"], ["done", "real-2"]]);
+  assert.deepEqual(result.view, { status: "not_required" });
+  assert.equal(viewNotice(result.view), null);
+});
+
+test("view.status = pending se informa: no es un exito completo y no navega solo", async () => {
+  const rows = [named(1, 1, "A")];
+  const pending = await submitBatch(rows, FIELDS, async () => okBody(rows, { status: "pending", reason: "sync_failed" }));
+
+  assert.equal(pending.view.status, "pending");
+  assert.equal(viewNotice(pending.view).tone, "warning");
+  assert.match(viewNotice(pending.view).text, /Actualizar tabla/);
+  assert.equal(viewNotice({ status: "pending", reason: "table_missing" }).tone, "info");
+  assert.equal(viewNotice({ status: "ready" }), null);
+});
+
+test("errores por campo: el codigo estable decide el control y el client_id decide el borrador; ninguno se creo", async () => {
+  const rows = [named(1, 1, "A"), named(2, 2, "B"), named(3, 3, "C")];
+  const result = await submitBatch(rows, FIELDS, async () =>
+    rejection([
+      issue("FIELD_NAME_DUPLICATE", "c2", "nombre_campo", "Ya existe un campo con el nombre 'B' en este catalogo", { status: 409 }),
+      issue("FIELD_LABEL_INVALID", "c2", "etiqueta", "La etiqueta es obligatoria."),
+      issue("FIELD_TYPE_UNSUPPORTED", "c3", "tipo", "Tipo no soportado: RARO"),
+    ]),
+  );
+
+  assert.equal(result.outcome, "failed");
+  assert.equal(result.failure.kind, "issues");
+  assert.deepEqual(result.rows.map((row) => row.status), ["idle", "error", "error"], "el sin errores vuelve a idle: el lote es atomico");
+  assert.deepEqual(result.rows[1].issues, { nombre: "Ya existe un campo con el nombre 'B' en este catalogo", etiqueta: "La etiqueta es obligatoria." });
+  assert.equal(result.rows[1].errorField, "nombre", "el primero");
+  assert.equal(result.rows[2].errorField, "tipo");
+  assert.equal(result.firstErrorId, 2);
+  assert.equal(result.firstErrorControl, "nombre");
+});
+
+test("los errores de formula y de referencia van al control de la formula", async () => {
+  const rows = [{ ...named(1, 1, "EDAD", "Edad"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "nac" } }];
+  const result = await submitBatch(rows, FIELDS, async () => rejection([issue("FIELD_REFERENCE_INVALID", "c1", "calculo", "La referencia apunta a un client_id que no esta en el lote.")]));
+
+  assert.equal(result.rows[0].errorField, "formula");
+  assert.match(result.rows[0].issues.formula, /client_id/);
+});
+
+test("un problema sin borrador asociado se muestra como general, sin perder el detalle", async () => {
+  const rows = [named(1, 1, "A")];
+  const result = await submitBatch(rows, FIELDS, async () =>
+    rejection([issue("FIELD_CALCULATION_LIMIT", undefined, "calculo", "Un catalogo admite como maximo 20 campos calculados."), issue("FIELD_ORDER_INVALID", "c1", "orden", "Ya existe un campo con ese orden.")], 409),
+  );
+
+  assert.deepEqual(result.general, ["Un catalogo admite como maximo 20 campos calculados."]);
+  assert.equal(result.rows[0].issues.general, "Ya existe un campo con ese orden.");
+  assert.equal(result.rows[0].errorField, undefined);
+});
+
+test("FIELD_STRUCTURE_CONFLICT: se informa, los borradores se conservan, NO se reintenta ni se vuelve a POST individuales", async () => {
+  const rows = [named(1, 1, "A"), named(2, 2, "B")];
+  let calls = 0;
+
+  const result = await submitBatch(rows, FIELDS, async () => {
+    calls += 1;
+
+    return failBody({ code: "FIELD_STRUCTURE_CONFLICT", message: "La estructura esta siendo modificada.", errors: [{ code: "FIELD_STRUCTURE_CONFLICT", message: "La estructura esta siendo modificada." }] }, 409);
+  });
+
+  assert.equal(calls, 1, "ni retry automatico ni fallback secuencial");
+  assert.equal(result.outcome, "failed");
+  assert.equal(result.failure.kind, "structure-conflict");
+  assert.deepEqual(result.rows.map((row) => [row.status, row.nombre_campo]), [["idle", "A"], ["idle", "B"]], "borradores intactos y de nuevo editables");
+});
+
+test("FIELD_ORDER_CONFLICT se distingue del conflicto estructural", async () => {
+  const rows = [named(1, 1, "A")];
+  const result = await submitBatch(rows, FIELDS, async () => failBody({ code: "FIELD_ORDER_CONFLICT", message: "El orden cambio." }, 409));
+
+  assert.equal(result.failure.kind, "order-conflict");
+  assert.equal(result.rows[0].status, "idle");
+});
+
+test("fila de control ausente, permisos y errores sin detalle se muestran tal cual", async () => {
+  const rows = [named(1, 1, "A")];
+  const missing = await submitBatch(rows, FIELDS, async () => failBody({ code: "FIELD_STRUCTURE_CONTROL_MISSING", message: "Sin control." }, 500));
+
+  assert.equal(missing.failure.kind, "control-missing");
+  assert.equal(missing.failure.message, "Sin control.");
+
+  const text = await submitBatch(rows, FIELDS, async () => failBody("No tienes permiso", 403));
+
+  assert.deepEqual(text.failure, { kind: "global", message: "No tienes permiso", status: 403 });
+
+  const empty = await submitBatch(rows, FIELDS, async () => ({ ok: false, status: 500, json: async () => ({}) }));
+
+  assert.equal(empty.failure.message, "No se pudo completar la operación");
+  assert.equal(empty.rows[0].status, "idle");
+});
+
+test("un fallo de red o una excepcion rara muestran un mensaje y liberan los borradores", async () => {
+  const rows = [named(1, 1, "A")];
+  const network = await submitBatch(rows, FIELDS, async () => { throw new Error("Failed to fetch"); });
+
+  assert.deepEqual(network.failure, { kind: "global", message: "Failed to fetch" });
+  assert.equal(network.rows[0].status, "idle");
+
+  const weird = await submitBatch(rows, FIELDS, async () => { throw "x"; });
+
+  assert.equal(weird.failure.message, builder.MSG_UNEXPECTED);
 });
 
 test("si todo esta creado no hay nada que guardar", async () => {
-  const rows = [{ ...named(1, 1, "A"), status: "done" }];
   let calls = 0;
-
-  const result = await saveRows(rows, FIELDS, async () => (calls += 1) && okResponse, () => {});
+  const result = await submitBatch([{ ...named(1, 1, "A"), status: "done" }], FIELDS, async () => (calls += 1) && okBody([]));
 
   assert.deepEqual(result, { outcome: "nothing-to-save" });
   assert.equal(calls, 0);
 });
 
-test("errores sin detalle o de red muestran un mensaje y detienen el guardado", async () => {
-  const rows = [named(1, 1, "A"), named(2, 2, "B")];
+test("una formula incompleta o un nombre invalido nunca llegan al servidor", async () => {
+  let calls = 0;
+  const incomplete = [{ ...named(1, 1, "EDAD", "Edad"), kind: "calculated", draft: emptyDraft("AGE") }];
+  const invalid = [named(1, 1, "APV ID", "x")];
 
-  const noDetail = recorder(rows);
+  for (const rows of [incomplete, invalid]) {
+    const result = await submitBatch(rows, FIELDS, async () => (calls += 1) && okBody(rows));
 
-  await saveRows(rows, FIELDS, async () => failResponse(), noDetail.onStatus);
-  assert.equal(noDetail.state.get(1).error, builder.MSG_CREATE_FAILED);
-  assert.equal(noDetail.state.get(2).status, "idle");
+    assert.equal(result.outcome, "invalid");
+    assert.equal(result.firstInvalidId, 1);
+  }
 
-  const network = recorder(rows);
-
-  await saveRows(rows, FIELDS, async () => { throw new Error("Failed to fetch"); }, network.onStatus);
-  assert.equal(network.state.get(1).error, "Failed to fetch");
-
-  const weird = recorder(rows);
-
-  await saveRows(rows, FIELDS, async () => { throw "x"; }, weird.onStatus);
-  assert.equal(weird.state.get(1).error, builder.MSG_UNEXPECTED);
+  assert.equal(calls, 0);
 });
 
-test("una formula incompleta nunca llega al servidor", async () => {
-  const rows = [{ ...named(1, 1, "EDAD", "Edad"), kind: "calculated", draft: emptyDraft("AGE") }];
-  let calls = 0;
-  const { onStatus, state } = recorder(rows);
+// --- orden de la lista ---------------------------------------------------------------------------------------------------
 
-  const result = await saveRows(rows, FIELDS, async () => (calls += 1) && okResponse, onStatus);
+test("subir, bajar y soltar reordenan solo el estado local; el orden del lote sigue a la lista", async () => {
+  const rows = [named(1, 1, "A"), named(2, 2, "B"), named(3, 3, "C")];
 
-  assert.deepEqual(result, { outcome: "stopped", failedId: 1 });
-  assert.equal(calls, 0);
-  assert.match(state.get(1).error, /Campo origen/);
+  assert.deepEqual(moveRow(rows, 3, -1).map((row) => row.id), [1, 3, 2]);
+  assert.deepEqual(moveRow(rows, 1, -1).map((row) => row.id), [1, 2, 3], "en el borde no hace nada");
+  assert.deepEqual(moveRow(rows, 3, 1).map((row) => row.id), [1, 2, 3]);
+  assert.deepEqual(dropRow(rows, 3, 1).map((row) => row.id), [3, 1, 2]);
+  assert.deepEqual(dropRow(rows, 1, 3).map((row) => row.id), [2, 3, 1]);
+
+  const calls = [];
+
+  await submitBatch(moveRow(rows, 3, -1), FIELDS, async (payload) => { calls.push(payload); return okBody(rows); });
+
+  assert.deepEqual(calls[0].fields.map((item) => item.nombre_campo), ["A", "C", "B"], "se crean en el orden mostrado");
 });
 
 // --- lista (HTML) --------------------------------------------------------------------------------------------------------
@@ -324,13 +430,61 @@ test("la lista muestra el total y cada campo con etiqueta, tipo y modalidad", ()
   assert.match(markup, /Agregar campo/);
 });
 
-test("solo el campo seleccionado esta marcado como actual y no hay asa de arrastre (el reordenamiento aun no existe)", () => {
+test("solo el campo seleccionado esta marcado como actual y, sin reordenamiento, no hay asa ni botones de orden", () => {
   const markup = html(list());
 
   assert.equal(count(markup, 'aria-current="true"'), 1);
-  assert.match(markup, /<li class="flex items-stretch bg-primary-soft"><button[^>]*aria-current="true"/);
-  assert.equal(count(markup, "lucide-grip-vertical"), 0, "nada sugiere que se pueda arrastrar");
-  assert.doesNotMatch(markup, /draggable/);
+  assert.match(markup, /<li[^>]*class="flex items-stretch bg-primary-soft[^"]*"[^>]*><button[^>]*aria-current="true"/);
+  assert.equal(count(markup, "lucide-grip-vertical"), 0);
+  assert.doesNotMatch(markup, /draggable|Mover /);
+});
+
+function reorderProps(extra = {}) {
+  return { reorder: { dragId: null, overId: null, move: () => {}, dragProps: (id) => ({ draggable: true, "data-drag": id }), ...extra } };
+}
+
+test("con reordenamiento: asa de arrastre, posicion y botones de subir y bajar accesibles por campo", () => {
+  const markup = html(list(reorderProps()));
+
+  assert.equal(count(markup, "lucide-grip-vertical"), 3);
+  assert.equal(count(markup, 'draggable="true"'), 3);
+  assert.match(markup, /Se crean en este orden\. Arrastra un campo o usa las flechas para cambiarlo\./);
+  assert.match(markup, /<button[^>]*disabled=""[^>]*aria-label="Mover Num Empleado arriba"/, "el primero no sube");
+  assert.match(markup, /aria-label="Mover Num Empleado abajo"/);
+  assert.match(markup, /<button[^>]*disabled=""[^>]*aria-label="Mover Edad abajo"/, "el ultimo no baja");
+  assert.equal(count(markup, "data-move-id="), 6, "dos botones por campo");
+  assert.match(markup, />1\.<\/span>Num Empleado</);
+});
+
+test("los botones de orden avisan al contenedor con el id y la direccion; no hay solicitud por movimiento", () => {
+  const moves = [];
+  const tree = list(reorderProps({ move: (id, direction) => moves.push([id, direction]) }));
+  const groups = collect(tree, (node) => node.props && typeof node.props.onMove === "function" && node.props.label !== undefined);
+
+  assert.equal(groups.length, 3, "un par de botones por campo");
+  assert.deepEqual(groups.map((node) => node.props.label), ["Num Empleado", "Fecha Nacimiento", "Edad"]);
+  groups[1].props.onMove(2, -1);
+  groups[1].props.onMove(2, 1);
+  assert.deepEqual(moves, [[2, -1], [2, 1]]);
+});
+
+test("mientras se guarda o con un campo ya creado, el orden no se puede cambiar", () => {
+  const saving = html(list({ ...reorderProps(), disabled: true }));
+  const moveButtons = saving.match(/<button[^>]*data-move-id[^>]*>/g) ?? [];
+
+  assert.equal(moveButtons.length, 6);
+  assert.ok(moveButtons.every((button) => /\sdisabled=""/.test(button)));
+
+  const done = html(list({ ...reorderProps(), rows: [{ ...listRows[0], status: "done" }, listRows[1]] }));
+
+  assert.ok((done.match(/<button[^>]*data-move-id[^>]*>/g) ?? []).every((button) => /\sdisabled=""/.test(button)));
+});
+
+test("el arrastre resalta el campo origen y el destino", () => {
+  const markup = html(list(reorderProps({ dragId: 1, overId: 3 })));
+
+  assert.match(markup, /<li[^>]*data-row-id="1"[^>]*class="[^"]*opacity-50/);
+  assert.match(markup, /<li[^>]*data-row-id="3"[^>]*class="[^"]*ring-primary/);
 });
 
 test("la lista marca los campos con algo que revisar aunque no esten seleccionados", () => {
@@ -501,30 +655,62 @@ test("cambios del editor llegan al contenedor como cambios parciales del campo",
 
 // --- formulario ----------------------------------------------------------------------------------------------------------
 
-test("el formulario conecta lista, editor, guardado y boton de carga sin temporizadores", () => {
+test("el formulario guarda por LOTE: una solicitud al endpoint batch, sin POST secuenciales ni fallback, y con boton de carga sin temporizadores", () => {
   const form = source("components/NewCatalogFieldForm.tsx");
 
   assert.match(form, /<CatalogFieldList/);
   assert.match(form, /<CatalogFieldEditor/);
-  assert.match(form, /<LoadingButton type="submit" loading=\{submitting\} loadingLabel="Guardando campos\.\.\."/);
+  assert.match(form, /<LoadingButton type="submit" loading=\{submitting\} loadingLabel="Creando campos\.\.\."/);
+  assert.match(form, /<LoadingOverlay active=\{submitting\} label="Creando campos\.\.\."/);
   assert.match(form, /Crear campos/);
-  assert.match(form, /await saveRows\(/);
+  assert.match(form, /await submitBatch\(/);
+  assert.match(form, /`\$\{API_URL\}\/catalogs\/\$\{catalogId\}\/fields\/batch`/);
+  assert.doesNotMatch(form, /\/fields`,\s*\{/, "ya no se publica en el endpoint individual");
+  assert.doesNotMatch(form, /saveRows|buildPayload/);
   assert.doesNotMatch(form, /setTimeout|setInterval/);
   // Un segundo envio (Enter repetido, doble clic antes de pintar) no arranca otro guardado.
-  assert.match(form, /if \(saving\.current\) \{\s*return;\s*\}/);
+  assert.match(form, /if \(saving\.current \|\| createdNotice\) \{\s*return;\s*\}/);
   assert.match(form, /saving\.current = true;[\s\S]*?finally \{\s*saving\.current = false;\s*setSubmitting\(false\);/);
   // Se valida todo antes de enviar nada.
-  assert.ok(form.indexOf("firstInvalidRow(rows, fields)") < form.indexOf("await saveRows("));
+  assert.ok(form.indexOf("firstInvalidRow(rows, fields)") < form.indexOf("await submitBatch("));
   assert.match(form, /invalidIds=\{invalidIds\}/);
   assert.match(form, /noValidate/);
+});
+
+test("los conflictos recargan la estructura, conservan los borradores y nunca reintentan solos", () => {
+  const form = source("components/NewCatalogFieldForm.tsx");
+  const conflict = form.match(/if \(failure\.kind === "structure-conflict"[\s\S]*?return;\s*\}/)[0];
+
+  assert.match(conflict, /router\.refresh\(\)/);
+  assert.match(conflict, /setNotice\(/);
+  assert.doesNotMatch(conflict, /submitBatch|handleSubmit|setRows\(\[/);
+  assert.equal(count(form, "await submitBatch("), 1, "un solo envio por accion del usuario");
+  assert.match(form, /no se creó ningún campo/);
+});
+
+test("si la vista de calculados queda pendiente no se navega solo y se avisa", () => {
+  const form = source("components/NewCatalogFieldForm.tsx");
+
+  assert.match(form, /const pending = viewNotice\(result\.view\);\s*if \(pending\) \{\s*setCreatedNotice\(pending\);\s*return;\s*\}\s*router\.push\(fieldsPath\);/);
+  assert.match(form, /Campos creados correctamente\./);
+  assert.match(form, /Ir a los campos/);
+});
+
+test("la lista del constructor recibe el reordenamiento local (sin solicitudes por movimiento)", () => {
+  const form = source("components/NewCatalogFieldForm.tsx");
+
+  assert.match(form, /useListReorder<number>\(/);
+  assert.match(form, /reorder=\{reorder\}/);
+  assert.match(form, /setRows\(\(current\) => moveRow\(current, id, direction\)\)/);
+  assert.match(form, /setRows\(\(current\) => dropRow\(current, fromId, toId\)\)/);
 });
 
 test("Cancelar y las acciones de la lista se deshabilitan mientras se guarda", () => {
   const form = source("components/NewCatalogFieldForm.tsx");
 
   assert.match(form, /disabled=\{submitting\}\s*\n\s*className=\{btnSecondary\}/);
-  assert.match(form, /<CatalogFieldList[\s\S]*?disabled=\{submitting\}/);
-  assert.match(form, /<CatalogFieldEditor[\s\S]*?disabled=\{submitting\}/);
+  assert.match(form, /<CatalogFieldList[\s\S]*?disabled=\{locked\}/);
+  assert.match(form, /<CatalogFieldEditor[\s\S]*?disabled=\{locked\}/);
 });
 
 test("dos columnas en pantallas anchas y apiladas (lista primero) en las angostas", () => {

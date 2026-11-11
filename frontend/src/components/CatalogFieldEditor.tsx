@@ -29,8 +29,12 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
   const calculated = row.kind === "calculated";
   const kindLabelId = `kind-label-${row.id}`;
   // Validacion previa (en el navegador) o, si no hay, el error del servidor asociado a ese control.
-  const nameError = problems.nombre ?? (row.errorField === "nombre" ? row.error : undefined);
-  const typeError = row.errorField === "tipo" ? row.error : undefined;
+  const serverError = (control: "nombre" | "tipo" | "etiqueta" | "formula") => row.issues?.[control] ?? (row.errorField === control ? row.error : undefined);
+  const nameError = problems.nombre ?? serverError("nombre");
+  const labelError = problems.etiqueta ?? serverError("etiqueta");
+  const typeError = serverError("tipo");
+  const formulaError = problems.formula ?? serverError("formula");
+  const generalError = row.issues ? row.issues.general : row.error && !row.errorField ? row.error : undefined;
 
   return (
     <Card className="space-y-6">
@@ -42,9 +46,9 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
       </div>
 
       {/* Un error del servidor asociado al nombre o al tipo sale junto a ese control; el que no se puede asociar, aqui, completo. */}
-      {row.error && !row.errorField && (
+      {generalError && (
         <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
-          {row.error}
+          {generalError}
         </p>
       )}
 
@@ -81,7 +85,7 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
           />
         </FormField>
 
-        <FormField label="Etiqueta visible" htmlFor={`etiqueta-${row.id}`} required error={problems.etiqueta}>
+        <FormField label="Etiqueta visible" htmlFor={`etiqueta-${row.id}`} required error={labelError}>
           <input
             id={`etiqueta-${row.id}`}
             type="text"
@@ -89,7 +93,7 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
             disabled={locked}
             placeholder="Num Empleado"
             value={row.etiqueta}
-            aria-invalid={problems.etiqueta ? true : undefined}
+            aria-invalid={labelError ? true : undefined}
             onChange={(event) => onChange({ etiqueta: event.target.value })}
             className={inputClass}
           />
@@ -140,13 +144,13 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
 
       {calculated && (
         <div className="space-y-2 border-t border-line pt-5">
-          <p className="text-xs text-muted">Solo puede usar campos ya creados en este catálogo.</p>
+          <p className="text-xs text-muted">Puede usar los campos ya creados en este catálogo y los campos normales de esta lista.</p>
 
           <CalculatedFormulaEditor fields={fields} draft={row.draft} onChange={(draft) => onChange({ draft })} disabled={locked} idPrefix={`calc-${row.id}`} />
 
-          {problems.formula && (
+          {formulaError && (
             <p role="alert" className="text-xs text-danger">
-              {problems.formula}
+              {formulaError}
             </p>
           )}
         </div>

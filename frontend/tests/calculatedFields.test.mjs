@@ -136,11 +136,11 @@ test("la interfaz de creacion depende de la bandera y los campos normales no", a
   assert.match(form, /const calculatedEnabled = calculatedFieldsEnabled\(\);/);
   assert.match(form, /calculatedEnabled=\{calculatedEnabled\}/);
   assert.match(editor, /\{calculatedEnabled && \(\s*<div className="space-y-2">[\s\S]*?<SegmentedControl/);
-  // El payload de un campo normal sigue siendo exactamente el de siempre (mismas claves y valores).
-  const { buildPayload, emptyRow } = await loadTsx("@/lib/fieldBuilder");
+  // Paso E: un campo normal viaja en el lote con las mismas claves de siempre mas su client_id (y sin `orden`: el servidor lo asigna en el orden de la lista).
+  const { buildBatchField, emptyRow } = await loadTsx("@/lib/fieldBuilder");
   const row = { ...emptyRow(1, 7), nombre_campo: " num_empleado ", etiqueta: "Num Empleado", tipo: "INT64", obligatorio: true };
 
-  assert.deepEqual(buildPayload(row), { nombre_campo: "NUM_EMPLEADO", etiqueta: "Num Empleado", tipo: "INT64", obligatorio: true, orden: 7 });
+  assert.deepEqual(buildBatchField(row), { client_id: "c1", nombre_campo: "NUM_EMPLEADO", etiqueta: "Num Empleado", tipo: "INT64", obligatorio: true });
   assert.equal(emptyRow(1, 1).kind, "normal");
 });
 
@@ -533,11 +533,11 @@ test("una formula incompleta nunca se envia: el formulario valida antes de manda
   const create = source("components/NewCatalogFieldForm.tsx");
   const edit = source("components/EditCatalogFieldForm.tsx");
 
-  // Paso B: el guardado secuencial vive en lib/fieldBuilder.ts (saveRows); el formulario solo aporta la solicitud real.
+  // Paso E: el guardado por lote vive en lib/fieldBuilder.ts (submitBatch); valida TODO antes de enviar y el formulario solo aporta la solicitud real.
   const builder = source("lib/fieldBuilder.ts");
 
-  assert.ok(builder.indexOf("validateDraft(row.draft, fields)") < builder.indexOf("await post(buildPayload(row))"));
-  assert.match(builder, /if \(problems\.length > 0\) \{\s*onStatus\(row\.id, \{ status: "error", error: problems\[0\] \}\);\s*return \{ outcome: "stopped", failedId: row\.id \};/);
+  assert.ok(builder.indexOf("firstInvalidRow(rows, fields)") < builder.indexOf("await post(buildBatchPayload(rows))"));
+  assert.match(builder, /if \(invalid\) \{\s*return \{ outcome: "invalid", rows: \[\.\.\.rows\], firstInvalidId: invalid\.row\.id \};/);
   assert.match(create, /body: JSON\.stringify\(payload\)/);
   assert.match(edit, /if \(problems\.length > 0\) \{\s*setError\(problems\[0\]\);\s*setSaving\(false\);\s*return;/);
   assert.match(source("components/CalculatedFormulaEditor.tsx"), /onChange\(transitionDraft\(draft, op, fields\)\)/);

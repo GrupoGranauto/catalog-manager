@@ -1,24 +1,28 @@
-// Constructor de campos (pantalla "Nuevo campo"): borradores, seleccion, validacion previa y guardado secuencial. Modulo puro (sin React) para probarlo con `npm test`.
+// Constructor de campos (pantalla "Nuevo campo"): borradores, seleccion, orden, validacion previa y guardado por LOTE. Modulo puro (sin React) para probarlo con `npm test`.
 //
-// Conserva el comportamiento de siempre: un POST por campo, en el orden de la lista, deteniendose en el primer error; los campos ya creados no se reenvian. El BACKEND es la
-// autoridad: la validacion de aqui solo da feedback inmediato (formato, reservados y duplicados) y evita viajes con datos obviamente incompletos; un 400/409 del servidor se
-// muestra junto al control que lo causa. El valor de `orden` sigue siendo el de siempre (el siguiente libre al agregar la fila): el reordenamiento visual llega despues.
+// Paso E: el guardado es UNA solicitud `POST /catalogs/{id}/fields/batch` con todos los borradores (antes: un POST por campo). El lote es atomico: o se crean todos o ninguno. El BACKEND
+// es la autoridad: la validacion de aqui solo da feedback inmediato (formato, reservados y duplicados) y evita viajes con datos obviamente incompletos; los errores estables del servidor
+// (codigo + client_id + campo) se muestran junto al control que los causa. El orden de creacion es el de la lista: no se envia `orden` y el servidor asigna el siguiente libre a cada
+// campo EN EL ORDEN DEL LOTE, asi que reordenar la lista cambia el orden de los campos creados.
 import { buildFormula, emptyDraft, resultTypeOf, validateDraft, type CalculableField, type FormulaDraft } from "@/lib/calculatedFields";
 import {
   MSG_NAME_DUPLICATE_DRAFT,
   MSG_NAME_DUPLICATE_EXISTING,
   MSG_NAME_REQUIRED,
   canonicalName,
-  mapServerError,
   nameProblem,
   type ServerErrorField,
 } from "@/lib/fieldNames";
+import { dropOn, moveById, type MoveDirection } from "@/lib/fieldOrder";
 import { fieldTypeShort } from "@/lib/fieldTypes";
+import { parseStructureFailure, type StructureFailure, type StructureIssue } from "@/lib/structureErrors";
 
 export { MSG_NAME_REQUIRED };
 
 export type FieldKind = "normal" | "calculated";
 export type RowStatus = "idle" | "saving" | "done" | "error";
+// Control al que se asocia un error del servidor.
+export type RowErrorField = ServerErrorField | "etiqueta" | "formula";
 
 export interface FieldRow {
   id: number;
@@ -32,12 +36,16 @@ export interface FieldRow {
   status: RowStatus;
   // Error del servidor o de la formula. Con `errorField` se muestra junto a ese control; sin el, como error del campo.
   error?: string;
-  errorField?: ServerErrorField;
+  errorField?: RowErrorField;
+  // TODOS los errores del servidor de este campo, por control ("general" = no asociable). `error`/`errorField` conservan el primero.
+  issues?: Partial<Record<RowErrorField | "general", string>>;
+  // campo_id definitivo, asignado por el servidor al crearlo.
+  campoId?: string;
 }
 
 export const MSG_LABEL_REQUIRED = "Escribe la etiqueta visible.";
 export const MSG_FIX_FIELDS = "Revisa los campos marcados antes de crearlos.";
-export const MSG_CREATE_FAILED = "No se pudo crear el campo";
+export const MSG_CREATE_FAILED = "No se pudo crear los campos";
 export const MSG_UNEXPECTED = "Ocurrió un error inesperado";
 
 export function emptyRow(id: number, orden: number): FieldRow {
@@ -95,17 +103,56 @@ export function updateRow(rows: readonly FieldRow[], id: number, changes: Partia
   return rows.map((row) => (row.id === id ? { ...row, ...changes } : row));
 }
 
-// Un error del servidor asociado al nombre o al tipo se retira en cuanto se edita ESE control (el siguiente envio lo vuelve a comprobar). Un error general se conserva hasta reenviar.
-export function applyChanges(row: FieldRow, changes: Partial<FieldRow>): Partial<FieldRow> {
-  const clears =
-    row.status === "error" && ((row.errorField === "nombre" && "nombre_campo" in changes) || (row.errorField === "tipo" && "tipo" in changes));
+// Control que edita cada cambio parcial de la fila.
+const CONTROL_OF_CHANGE: Partial<Record<keyof FieldRow, RowErrorField>> = { nombre_campo: "nombre", etiqueta: "etiqueta", tipo: "tipo", draft: "formula" };
 
-  return clears ? { ...changes, status: "idle", error: undefined, errorField: undefined } : changes;
+// Un error del servidor asociado a un control se retira en cuanto se edita ESE control (el siguiente envio lo vuelve a comprobar). Un error general se conserva hasta reenviar.
+export function applyChanges(row: FieldRow, changes: Partial<FieldRow>): Partial<FieldRow> {
+  if (row.status !== "error") {
+    return changes;
+  }
+
+  const issues = { ...(row.issues ?? (row.errorField && row.error ? { [row.errorField]: row.error } : {})) };
+  let touched = false;
+
+  for (const key of Object.keys(changes) as (keyof FieldRow)[]) {
+    const control = CONTROL_OF_CHANGE[key];
+
+    if (control && control in issues) {
+      delete issues[control];
+      touched = true;
+    }
+  }
+
+  if (!touched) {
+    return changes;
+  }
+
+  const remaining = Object.entries(issues) as [RowErrorField | "general", string][];
+
+  if (remaining.length === 0) {
+    return { ...changes, status: "idle", error: undefined, errorField: undefined, issues: undefined };
+  }
+
+  const [first, message] = remaining[0];
+
+  return { ...changes, issues, error: message, errorField: first === "general" ? undefined : first };
 }
 
 // Cambiar a calculado fuerza obligatorio = false (un calculado no se captura). El borrador de la formula se conserva al volver a normal.
 export function withKind(row: FieldRow, kind: FieldKind): FieldRow {
   return kind === "calculated" ? { ...row, kind, obligatorio: false } : { ...row, kind };
+}
+
+// Reordenar los borradores (el orden de la lista es el orden de creacion). Solo estado local: ninguna solicitud.
+const rowsInOrder = (rows: readonly FieldRow[], ids: readonly number[]): FieldRow[] => ids.map((id) => rows.find((row) => row.id === id) as FieldRow);
+
+export function moveRow(rows: readonly FieldRow[], id: number, direction: MoveDirection): FieldRow[] {
+  return rowsInOrder(rows, moveById(rows.map((row) => row.id), id, direction));
+}
+
+export function dropRow(rows: readonly FieldRow[], fromId: number, toId: number): FieldRow[] {
+  return rowsInOrder(rows, dropOn(rows.map((row) => row.id), fromId, toId));
 }
 
 export const KIND_LABEL: Record<FieldKind, string> = { normal: "Normal", calculated: "Calculado" };
@@ -134,7 +181,7 @@ export interface RowProblems {
 export type ProblemControl = "nombre" | "etiqueta" | "formula";
 
 // Problemas propios del campo, sin mirar a los demas: formato, reservado, etiqueta y formula.
-export function rowProblems(row: FieldRow, fields: readonly CalculableField[]): RowProblems {
+export function rowProblems(row: FieldRow, fields: readonly CalculableField[], rows: readonly FieldRow[] = []): RowProblems {
   const problems: RowProblems = {};
   const name = nameProblem(row.nombre_campo);
 
@@ -147,7 +194,7 @@ export function rowProblems(row: FieldRow, fields: readonly CalculableField[]): 
   }
 
   if (row.kind === "calculated") {
-    const formula = validateDraft(row.draft, fields);
+    const formula = validateDraft(row.draft, referenceFields(rows, fields, row.id));
 
     if (formula.length > 0) {
       problems.formula = formula[0];
@@ -178,7 +225,7 @@ export function validateRows(rows: readonly FieldRow[], fields: readonly Calcula
       continue;
     }
 
-    const problems = rowProblems(row, fields);
+    const problems = rowProblems(row, fields, rows);
 
     if (!problems.nombre) {
       const duplicate = duplicateProblem(row, rows, fields);
@@ -221,86 +268,235 @@ export function firstInvalidRow(
   return null;
 }
 
-// --- payload -------------------------------------------------------------------------------------------------------------
+// --- referencias entre campos del mismo lote ---------------------------------------------------------------------------------
 
-// Normal: el mismo cuerpo de siempre. Calculado: sin tipo (lo decide la formula) y nunca obligatorio.
-export function buildPayload(row: FieldRow): Record<string, unknown> {
-  const base = { nombre_campo: row.nombre_campo.trim().toUpperCase(), etiqueta: row.etiqueta };
+// Un campo calculado puede usar los campos normales YA creados y los campos normales de ESTE lote. En el editor los del lote aparecen como campos con un campo_id con este prefijo; al
+// enviar, cada referencia se convierte al formato tipado del backend: `{kind: "client", id}` (campo del lote) o `{kind: "field", id}` (campo existente). Nunca cadenas sueltas.
+export const CLIENT_REF_PREFIX = "client:";
 
-  if (row.kind === "calculated") {
-    return { ...base, obligatorio: false, orden: row.orden, calculo: buildFormula(row.draft) };
-  }
+// Identificador de un borrador en el lote. Estable durante toda la edicion (sale del id interno de la fila) y valido para el backend (letras, numeros, guion y guion bajo, 1 a 64).
+export const clientIdOf = (row: { id: number }): string => `c${row.id}`;
 
-  return { ...base, tipo: row.tipo, obligatorio: row.obligatorio, orden: row.orden };
+// Los campos NORMALES del lote, vistos como campos para el editor de formulas. Un borrador ya creado usa su campo_id real. Se excluye la fila indicada (un campo no se usa a si mismo).
+export function draftFieldsOf(rows: readonly FieldRow[], exceptId?: number): CalculableField[] {
+  return rows
+    .filter((row) => row.kind === "normal" && row.id !== exceptId && (row.status !== "done" || row.campoId))
+    .map((row) => ({
+      campo_id: row.status === "done" && row.campoId ? row.campoId : `${CLIENT_REF_PREFIX}${clientIdOf(row)}`,
+      nombre_campo: row.nombre_campo.trim().toUpperCase() || "(sin nombre)",
+      etiqueta: row.etiqueta,
+      tipo: row.tipo,
+      activo: true,
+      calculado: false,
+    }));
 }
 
-// --- guardado secuencial -------------------------------------------------------------------------------------------------
+// Campos que una formula puede usar: los del catalogo mas los normales del lote.
+export function referenceFields(rows: readonly FieldRow[], fields: readonly CalculableField[], exceptId?: number): CalculableField[] {
+  const existing = new Set(fields.map((field) => field.campo_id));
+
+  return [...fields, ...draftFieldsOf(rows, exceptId).filter((field) => !existing.has(field.campo_id))];
+}
+
+export type BatchReference = { kind: "client" | "field"; id: string };
+
+export function batchReference(campoId: string): BatchReference {
+  return campoId.startsWith(CLIENT_REF_PREFIX) ? { kind: "client", id: campoId.slice(CLIENT_REF_PREFIX.length) } : { kind: "field", id: campoId };
+}
+
+// La formula del contrato con las referencias tipadas del lote.
+export function buildBatchFormula(draft: FormulaDraft): Record<string, unknown> {
+  const formula = buildFormula(draft);
+
+  return { ...formula, args: formula.args.map((arg) => ("field" in arg ? { ...arg, field: batchReference(arg.field) } : arg)) };
+}
+
+// --- payload del lote ----------------------------------------------------------------------------------------------------------
+
+// Normal: tipo y obligatorio. Calculado: sin tipo (lo decide la formula) y nunca obligatorio. Sin `orden`: el servidor lo asigna en el orden del lote.
+export function buildBatchField(row: FieldRow): Record<string, unknown> {
+  const base = { client_id: clientIdOf(row), nombre_campo: row.nombre_campo.trim().toUpperCase(), etiqueta: row.etiqueta };
+
+  if (row.kind === "calculated") {
+    return { ...base, obligatorio: false, calculo: buildBatchFormula(row.draft) };
+  }
+
+  return { ...base, tipo: row.tipo, obligatorio: row.obligatorio };
+}
+
+export const pendingRows = (rows: readonly FieldRow[]): FieldRow[] => rows.filter((row) => row.status !== "done");
+
+export function buildBatchPayload(rows: readonly FieldRow[]): { fields: Record<string, unknown>[] } {
+  return { fields: pendingRows(rows).map(buildBatchField) };
+}
+
+// --- respuesta del lote --------------------------------------------------------------------------------------------------------
 
 export interface PostResult {
   ok: boolean;
   status?: number;
-  json: () => Promise<{ detail?: unknown }>;
+  json: () => Promise<unknown>;
 }
 
-export type SaveOutcome = { outcome: "nothing-to-save" } | { outcome: "completed" } | { outcome: "stopped"; failedId: number };
-
-// El `detail` del backend suele ser texto; en algunos rechazos de permisos es un objeto con `message`. Nunca se muestra "[object Object]".
-function detailText(detail: unknown): string {
-  if (typeof detail === "string" && detail.trim() !== "") {
-    return detail;
-  }
-
-  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
-    return (detail as { message: string }).message;
-  }
-
-  return MSG_CREATE_FAILED;
+export interface BatchView {
+  status: "ready" | "pending" | "not_required";
+  reason?: string;
 }
 
-// Guarda las filas pendientes UNA POR UNA, en el orden de la lista (las compuestas por formula necesitan los campos ya creados). Se detiene en el primer error y deja ese campo
-// en estado de error (asociado a su control cuando el backend lo permite); los campos ya creados quedan "done" y no se reenvian al reintentar. `post` y `onStatus` los pone quien
-// llama (la solicitud real y el estado de la pantalla).
-export async function saveRows(
+interface BatchCreated {
+  client_id: string;
+  campo_id: string;
+}
+
+const CONTROL_OF_FIELD: Record<string, RowErrorField> = { nombre_campo: "nombre", tipo: "tipo", etiqueta: "etiqueta", calculo: "formula" };
+
+// Exito: cada borrador queda "creado" con el campo_id que asigno el servidor (client_id -> campo_id).
+export function applyBatchSuccess(rows: readonly FieldRow[], body: unknown): { rows: FieldRow[]; view: BatchView } {
+  const created = body && typeof body === "object" && Array.isArray((body as { fields?: unknown }).fields) ? ((body as { fields: BatchCreated[] }).fields) : [];
+  const byClient = new Map(created.map((item) => [item.client_id, item.campo_id]));
+  const rawView = body && typeof body === "object" ? (body as { view?: BatchView }).view : undefined;
+  const view: BatchView = rawView && typeof rawView.status === "string" ? rawView : { status: "not_required" };
+
+  return {
+    rows: rows.map((row) =>
+      row.status === "done" ? row : { ...row, status: "done", error: undefined, errorField: undefined, issues: undefined, campoId: byClient.get(clientIdOf(row)) ?? row.campoId },
+    ),
+    view,
+  };
+}
+
+export interface BatchFailureResult {
+  rows: FieldRow[];
+  // Mensajes de problemas que no pertenecen a ningun borrador (limite del lote, limite de calculados...).
+  general: string[];
+  // Primer borrador con error (para seleccionarlo) y su primer control.
+  firstErrorId: number | null;
+  firstErrorControl: RowErrorField | null;
+}
+
+// Fallo con errores estables: cada uno va al borrador de su `client_id`, asociado a su control. Los borradores sin error vuelven a "idle" (el lote es atomico: no se creo ninguno).
+export function applyBatchFailure(rows: readonly FieldRow[], issues: readonly StructureIssue[]): BatchFailureResult {
+  const perRow = new Map<number, Partial<Record<RowErrorField | "general", string>>>();
+  const general: string[] = [];
+
+  for (const issue of issues) {
+    const target = rows.find((row) => row.status !== "done" && issue.client_id === clientIdOf(row));
+
+    if (!target) {
+      general.push(issue.message);
+      continue;
+    }
+
+    const control = (issue.field && CONTROL_OF_FIELD[issue.field]) || "general";
+    const current = perRow.get(target.id) ?? {};
+
+    if (!(control in current)) {
+      current[control] = issue.message;
+    }
+
+    perRow.set(target.id, current);
+  }
+
+  let firstErrorId: number | null = null;
+  let firstErrorControl: RowErrorField | null = null;
+
+  const next = rows.map((row): FieldRow => {
+    const found = perRow.get(row.id);
+
+    if (row.status === "done") {
+      return row;
+    }
+
+    if (!found) {
+      return { ...row, status: "idle", error: undefined, errorField: undefined, issues: undefined };
+    }
+
+    const [control, message] = Object.entries(found)[0] as [RowErrorField | "general", string];
+
+    if (firstErrorId === null) {
+      firstErrorId = row.id;
+      firstErrorControl = control === "general" ? null : control;
+    }
+
+    return { ...row, status: "error", error: message, errorField: control === "general" ? undefined : control, issues: found };
+  });
+
+  return { rows: next, general, firstErrorId, firstErrorControl };
+}
+
+// Libera los borradores tras un fallo que no es de un campo concreto (conflicto, red, permisos): se conservan tal cual y se pueden reenviar.
+export function resetRows(rows: readonly FieldRow[]): FieldRow[] {
+  return rows.map((row) => (row.status === "done" ? row : { ...row, status: "idle", error: undefined, errorField: undefined, issues: undefined }));
+}
+
+export type BatchOutcome =
+  | { outcome: "nothing-to-save" }
+  | { outcome: "invalid"; rows: FieldRow[]; firstInvalidId: number }
+  | { outcome: "created"; rows: FieldRow[]; view: BatchView }
+  | { outcome: "failed"; failure: StructureFailure; rows: FieldRow[]; general: string[]; firstErrorId: number | null; firstErrorControl: RowErrorField | null };
+
+// Envia TODOS los borradores pendientes en UNA solicitud (`post` la pone quien llama). No hay reintentos ni vuelta a POST individuales: un error normal del lote se informa tal cual.
+// Una formula o un nombre obviamente incompletos nunca llegan al servidor (el backend vuelve a validar todo).
+export async function submitBatch(
   rows: readonly FieldRow[],
   fields: readonly CalculableField[],
-  post: (payload: Record<string, unknown>) => Promise<PostResult>,
-  onStatus: (id: number, changes: Partial<FieldRow>) => void,
-): Promise<SaveOutcome> {
-  const pending = rows.filter((row) => row.status !== "done");
-
-  if (pending.length === 0) {
+  post: (payload: { fields: Record<string, unknown>[] }) => Promise<PostResult>,
+): Promise<BatchOutcome> {
+  if (pendingRows(rows).length === 0) {
     return { outcome: "nothing-to-save" };
   }
 
-  for (const row of pending) {
-    onStatus(row.id, { status: "saving", error: undefined, errorField: undefined });
+  const invalid = firstInvalidRow(rows, fields);
 
-    try {
-      if (row.kind === "calculated") {
-        // Validacion de UX (el backend vuelve a validar todo): evita un viaje con una formula incompleta.
-        const problems = validateDraft(row.draft, fields);
-
-        if (problems.length > 0) {
-          onStatus(row.id, { status: "error", error: problems[0] });
-          return { outcome: "stopped", failedId: row.id };
-        }
-      }
-
-      const response = await post(buildPayload(row));
-
-      if (!response.ok) {
-        const errorData = await response.json();
-
-        onStatus(row.id, { status: "error", ...mapServerError(response.status, detailText(errorData.detail)) });
-        return { outcome: "stopped", failedId: row.id };
-      }
-
-      onStatus(row.id, { status: "done" });
-    } catch (err) {
-      onStatus(row.id, { status: "error", error: err instanceof Error ? err.message : MSG_UNEXPECTED });
-      return { outcome: "stopped", failedId: row.id };
-    }
+  if (invalid) {
+    return { outcome: "invalid", rows: [...rows], firstInvalidId: invalid.row.id };
   }
 
-  return { outcome: "completed" };
+  let response: PostResult;
+
+  try {
+    response = await post(buildBatchPayload(rows));
+  } catch (err) {
+    const failure: StructureFailure = { kind: "global", message: err instanceof Error && err.message ? err.message : MSG_UNEXPECTED };
+
+    return { outcome: "failed", failure, rows: resetRows(rows), general: [], firstErrorId: null, firstErrorControl: null };
+  }
+
+  let body: unknown = null;
+
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (response.ok) {
+    return { outcome: "created", ...applyBatchSuccess(rows, body) };
+  }
+
+  const failure = parseStructureFailure(response.status, body);
+
+  if (failure.kind === "issues") {
+    const applied = applyBatchFailure(rows, failure.issues);
+
+    return { outcome: "failed", failure, ...applied };
+  }
+
+  return { outcome: "failed", failure, rows: resetRows(rows), general: [], firstErrorId: null, firstErrorControl: null };
+}
+
+// Aviso tras crear los campos cuando la vista de campos calculados quedo PENDIENTE (la metadata ya esta confirmada). `ready` y `not_required` no necesitan aviso.
+export function viewNotice(view: BatchView): { tone: "warning" | "info"; text: string } | null {
+  if (view.status !== "pending") {
+    return null;
+  }
+
+  if (view.reason === "sync_failed") {
+    return {
+      tone: "warning",
+      text: "La vista de los campos calculados no se pudo actualizar, así que todavía no están disponibles. Usa «Actualizar tabla» en la pantalla de campos para repararla.",
+    };
+  }
+
+  return { tone: "info", text: "La vista de los campos calculados se generará cuando se cree o actualice la tabla del catálogo." };
 }

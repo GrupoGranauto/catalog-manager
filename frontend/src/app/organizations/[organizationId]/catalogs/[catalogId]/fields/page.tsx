@@ -4,6 +4,7 @@ import Link from "next/link";
 import Can from "@/components/Can";
 import CreateTableButton from "@/components/CreateTableButton";
 import DeleteCatalogFieldButton from "@/components/DeleteCatalogFieldButton";
+import FieldOrderPanel from "@/components/FieldOrderPanel";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -119,6 +120,16 @@ export default async function CatalogFieldsPage({
           </>
         }
       />
+
+      {/* El orden de los campos existentes se administra con MANAGE_FIELDS (el backend lo exige igual). Solo tiene sentido con dos o mas campos. */}
+      {fields.length > 1 && (
+        <Can organizationId={organizationId} capability="MANAGE_FIELDS">
+          <FieldOrderPanel
+            catalogId={catalogId}
+            fields={fields.map((field) => ({ campo_id: field.campo_id, nombre_campo: field.nombre_campo, etiqueta: field.etiqueta, orden: field.orden }))}
+          />
+        </Can>
+      )}
 
       <Card padded={false} className="overflow-hidden">
         {fields.length === 0 ? (

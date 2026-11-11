@@ -1,6 +1,6 @@
 # Creación de campos por lote y reordenamiento en bloque
 
-> **Estado: IMPLEMENTADO en el backend (Fase 2, Paso D) y probado con BigQuery simulado y en DEV. El frontend todavía NO usa el batch ni el reorden** (Paso E).
+> **Estado: IMPLEMENTADO en el backend (Fase 2, Paso D) y probado con BigQuery simulado y en DEV. El frontend (Paso E) ya usa el batch y el reorden: ver §10.**
 >
 > **Historia de la concurrencia (importa para no repetir errores):**
 > 1. `INSERT ... WHERE NOT EXISTS`: insuficiente (BigQuery no hace que dos `INSERT` entren en conflicto).
@@ -397,7 +397,7 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 
 - `POST /fields` **conserva endpoint, payload y códigos HTTP**; solo cambia por dentro: ahora se serializa con la fila de control. Cambio observable: bajo una carrera responde 409 con `detail` objeto `{code: "FIELD_STRUCTURE_CONFLICT", message}` (los 409 de nombre/orden duplicado detectados por la comprobación previa siguen siendo texto), y cada alta tarda ~5 s en lugar de ~2 s. `PUT /fields/{campo_id}` conserva endpoint, payload y códigos; solo un cambio real de `orden` pasa por la transacción con control (~6 s en lugar de ~2 s, y puede responder 409 `FIELD_STRUCTURE_CONFLICT` bajo una carrera). `DELETE /fields/{campo_id}` no se modificó.
 - **Cambio de esquema aditivo:** tabla nueva `catalog_field_structure_control` (migración `scripts/migrate_field_structure_control.py`, **debe aplicarse antes de desplegar**: sin la tabla y la fila de cada catálogo, las altas de campos fallan de forma segura). Sin nuevas dependencias. Los jobs de alta se etiquetan `operation = field-batch-create` (`OP_FIELD_BATCH`).
-- El frontend actual sigue funcionando sin cambios (guardado secuencial). Para adoptar los endpoints (Paso E): el constructor enviará un lote (`client_id` = id del borrador) y mapeará `detail.errors` por `client_id`; el arrastre enviará `expected` y `fields`.
+- El frontend usa ahora el batch y el reorden (§10). El `POST /fields` individual sigue existiendo para otros usos, pero el constructor ya no lo usa.
 - Los endpoints nuevos están en el manifiesto de rutas de `test_route_auth.py` (`MANAGE_FIELDS`: ADMIN y SUPER_ADMIN).
 
 ## 9. Riesgos residuales
@@ -420,3 +420,26 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 | Vista `__calc` pendiente tras confirmar la metadata | Informado en `view.status`; se repara con «Actualizar tabla» |
 | Divergencia entre las reglas del frontend y las del backend | El backend manda; el frontend repite la regla solo para feedback inmediato y tiene pruebas que comparan ambos |
 | Asociación de errores por texto en el `POST` individual | No aplica a los endpoints nuevos (códigos estables); el `POST` individual sigue dependiendo del texto salvo `FIELD_STRUCTURE_CONFLICT` |
+
+## 10. Frontend (Paso E)
+
+Fuente de verdad: el código del backend (`field_structure.py`); el frontend lo refleja y no inventa contratos. Código: `lib/fieldBuilder.ts`, `lib/structureErrors.ts`, `lib/fieldOrder.ts`, `lib/useListReorder.ts`, `components/NewCatalogFieldForm.tsx`, `CatalogFieldList.tsx`, `FieldOrderPanel.tsx`, `ui/LoadingOverlay.tsx`, `ui/MoveButtons.tsx`. Pruebas: `fieldBuilder.test.mjs`, `fieldBuilderValidation.test.mjs`, `fieldStructureUi.test.mjs`.
+
+**Constructor (`/fields/new`).** Una sola solicitud `POST /catalogs/{id}/fields/batch` con todos los borradores (atómica). Se retiró el guardado secuencial (`saveRows`) y **no hay fallback silencioso** a `POST` individuales ni reintento automático.
+
+- `client_id` = `c<id interno del borrador>`: estable durante toda la edición (no se regenera al enviar) y válido para el backend. Se usa para llevar cada error al borrador correcto y, tras el éxito, para mapear `client_id → campo_id`.
+- No se envía `orden`: el servidor asigna el siguiente libre a cada campo **en el orden del lote**, así que el orden de la lista es el orden de creación.
+- Campos calculados: el editor ofrece los campos del catálogo **y los campos normales del lote** (como `client:<id>`); al enviar cada referencia pasa al formato tipado `{kind: "client" | "field", id}`. Un calculado no puede usar otro calculado ni a sí mismo.
+- Errores por campo (`detail.errors[]`): el **código** decide el control (`nombre_campo` → nombre, `etiqueta`, `tipo`, `calculo` → fórmula) y el `client_id` decide el borrador; se muestran junto al control, la lista marca «Error» y se selecciona el primer campo con error. Los problemas sin borrador (p. ej. el tope de calculados) se muestran como error general, sin perder el detalle. Como el lote es atómico, los borradores sin error vuelven a editables.
+- **`FIELD_STRUCTURE_CONFLICT`** (otra operación estructural en curso, snapshot antiguo o aborto en el `COMMIT`) y **`FIELD_ORDER_CONFLICT`**: se detiene el loader, se informa que **no se creó ningún campo**, se hace `router.refresh()` para recargar los campos existentes y **se conservan los borradores**. El usuario revisa y vuelve a enviar; nunca se reintenta solo. Fila de control ausente (500) y demás rechazos: se muestra el mensaje real.
+- Éxito: los borradores quedan «Creado»; si `view.status = "pending"` **no se navega solo** y se muestra el aviso (`sync_failed`: advertencia con «Actualizar tabla»; `table_missing`: informativo) con el botón «Ir a los campos». Con `ready`/`not_required` se navega a la lista.
+- Carga: `LoadingButton` + `LoadingOverlay` («Creando campos...», ~5–6 s) ligados a la solicitud real, sin temporizadores; doble envío bloqueado (`saving` ref) y lista/editor deshabilitados mientras dura.
+
+**Reordenamiento.**
+- *Borradores del constructor:* arrastre HTML5 nativo (sin dependencias) y botones subir/bajar (alternativa accesible por teclado, con el foco devuelto al mismo botón). Solo estado local; el orden resultante viaja con el batch.
+- *Campos existentes (`/fields`, panel «Orden de los campos», solo `MANAGE_FIELDS` y con 2 o más campos):* los movimientos son locales; **«Guardar orden»** envía UNA solicitud `PUT /catalogs/{id}/fields/order` con `expected` (estado cargado, con sus huecos) y `fields` (estado editado, permutación exacta 1..n). Sin cambios no se envía nada (el botón queda deshabilitado). Tras el éxito, lo confirmado pasa a ser el nuevo `expected`. «Guardando orden...» con `LoadingOverlay` solo sobre el panel (no bloquea la aplicación).
+- Conflictos del panel: `FIELD_ORDER_CONFLICT` (o un campo que ya no existe) → rollback visual al estado cargado, aviso y recarga; `FIELD_STRUCTURE_CONFLICT` → se conserva el orden local, aviso y recarga; no se aplica nada automáticamente.
+
+**Costo de latencia a tener en cuenta en la UX:** alta individual ~5 s; batch ~5–6 s incluso con 100 campos; `PUT` de orden ~6 s. Los loaders asumen varios segundos.
+
+**Límites:** el panel de orden usa los campos activos entregados por el servidor al cargar la página; si la lista cambia mientras está abierto, se reconcilia al recargar (se conserva el orden local de los campos que siguen y los nuevos van al final). La edición individual de un campo (`PUT /fields/{campo_id}`) no se modificó en este paso y conserva su formulario.

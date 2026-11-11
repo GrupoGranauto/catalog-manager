@@ -6,29 +6,36 @@ import { useEffect, useRef, useState } from "react";
 import CatalogFieldEditor from "@/components/CatalogFieldEditor";
 import CatalogFieldList from "@/components/CatalogFieldList";
 import LoadingButton from "@/components/ui/LoadingButton";
-import { btnSecondary } from "@/components/ui/buttons";
+import LoadingOverlay from "@/components/ui/LoadingOverlay";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { calculatedFieldsEnabled } from "@/lib/calculatedFields";
 import {
   MSG_FIX_FIELDS,
   addRow,
   applyChanges,
+  dropRow,
   emptyRow,
   firstInvalidRow,
+  moveRow,
+  referenceFields,
   removeRow,
-  saveRows,
+  submitBatch,
   updateRow,
   validateRows,
+  viewNotice,
   type FieldRow,
   type RowProblems,
 } from "@/lib/fieldBuilder";
+import type { MoveDirection } from "@/lib/fieldOrder";
+import { useListReorder } from "@/lib/useListReorder";
 import type { CatalogField } from "@/services/catalogSchema";
 
 interface NewCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
   nextOrden: number;
-  // Campos ya creados del catalogo: las formulas de un campo calculado los referencian por campo_id, asi que un calculado se agrega DESPUES de crear los normales.
+  // Campos ya creados del catalogo: un campo calculado puede usarlos, y se comparan para detectar nombres repetidos.
   fields?: CatalogField[];
 }
 
@@ -42,8 +49,23 @@ interface FocusRequest {
   token: number;
 }
 
-// Constructor de campos: lista a la izquierda, editor del campo seleccionado a la derecha. Todos los campos se configuran antes de crear; el guardado sigue siendo uno por campo,
-// en orden, deteniendose en el primer error (la logica vive en lib/fieldBuilder.ts). El navegador avisa de nombres invalidos, reservados y repetidos; el backend valida igual.
+type Notice = { tone: "warning" | "info"; text: string };
+
+const NOTICE_CLASS: Record<Notice["tone"], string> = {
+  warning: "border-warning-border bg-warning-soft text-warning",
+  info: "border-line bg-surface-alt text-secondary",
+};
+
+// Mensajes de la operacion de conflicto. Nunca hay reintento automatico: se recarga la estructura y se pide revisar.
+const MSG_CONFLICT_RELOADED =
+  "Otra operación modificó los campos de este catálogo mientras se creaban los nuevos, y no se creó ningún campo. Actualizamos la lista de campos existentes; revisa tus borradores y vuelve a intentarlo.";
+const MSG_ORDER_RELOADED =
+  "La estructura de campos cambió desde que abriste esta pantalla, y no se creó ningún campo. Actualizamos la lista de campos existentes; revisa tus borradores y vuelve a intentarlo.";
+const MSG_ATOMIC_REJECTED = "El servidor rechazó algunos campos y no se creó ninguno. Corrige los marcados y vuelve a intentarlo.";
+
+// Constructor de campos: lista a la izquierda, editor del campo seleccionado a la derecha. Todos los campos se configuran antes de crear y se guardan JUNTOS en una sola solicitud
+// (`POST /catalogs/{id}/fields/batch`, atomica: o se crean todos o ninguno; la logica vive en lib/fieldBuilder.ts). El orden de la lista es el orden de creacion y se cambia sin
+// tocar el servidor. El navegador avisa de nombres invalidos, reservados y repetidos; el backend valida igual y devuelve errores por campo.
 export default function NewCatalogFieldForm({
   organizationId,
   catalogId,
@@ -60,6 +82,9 @@ export default function NewCatalogFieldForm({
   const [submitting, setSubmitting] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // Campos creados pero con la vista de campos calculados pendiente: no se navega solo, para que el aviso no se pierda.
+  const [createdNotice, setCreatedNotice] = useState<Notice | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
 
   const nextId = useRef(2);
@@ -68,6 +93,14 @@ export default function NewCatalogFieldForm({
   const saving = useRef(false);
 
   const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+  const listFields = referenceFields(rows, fields);
+  const reorder = useListReorder<number>({
+    ids: rows.map((row) => row.id),
+    onMove: (id, direction) => handleMove(id, direction),
+    onDrop: (from, to) => handleReorder(from, to),
+    disabled: submitting || createdNotice !== null || rows.some((row) => row.status === "done"),
+  });
+  const fieldsPath = `/organizations/${organizationId}/catalogs/${catalogId}/fields`;
 
   // Lleva el foco al control con el problema una vez que el editor del campo seleccionado ya esta en pantalla.
   useEffect(() => {
@@ -100,14 +133,24 @@ export default function NewCatalogFieldForm({
     setSelectedId(next.selectedId);
   }
 
+  // Reordenar solo cambia el estado local: ninguna solicitud por movimiento.
+  function handleMove(id: number, direction: MoveDirection) {
+    setRows((current) => moveRow(current, id, direction));
+  }
+
+  function handleReorder(fromId: number, toId: number) {
+    setRows((current) => dropRow(current, fromId, toId));
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (saving.current) {
+    if (saving.current || createdNotice) {
       return;
     }
 
     setGeneralError(null);
+    setNotice(null);
 
     // Los campos no seleccionados no estan en pantalla: se revisan todos antes de enviar nada y se muestra el primero con problemas.
     const invalid = firstInvalidRow(rows, fields);
@@ -126,45 +169,76 @@ export default function NewCatalogFieldForm({
 
     saving.current = true;
     setSubmitting(true);
-
-    // Si el servidor rechaza un campo por su nombre o su tipo, el foco va a ese control.
-    const failed: { control: FocusRequest["control"] | null } = { control: null };
+    setRows((current) => current.map((row) => (row.status === "done" ? row : { ...row, status: "saving", error: undefined, errorField: undefined, issues: undefined })));
 
     try {
-      const result = await saveRows(
-        rows,
-        fields,
-        (payload) =>
-          authFetch(`${API_URL}/catalogs/${catalogId}/fields`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-          }),
-        (id, changes) => {
-          if (changes.errorField === "nombre" || changes.errorField === "tipo") {
-            failed.control = changes.errorField;
-          }
-
-          changeRow(id, changes);
-        },
+      const result = await submitBatch(rows, fields, (payload) =>
+        authFetch(`${API_URL}/catalogs/${catalogId}/fields/batch`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }),
       );
 
-      if (result.outcome === "stopped") {
-        setSelectedId(result.failedId);
+      if (result.outcome === "nothing-to-save") {
+        router.push(fieldsPath);
+        return;
+      }
 
-        if (failed.control) {
-          requestFocus(result.failedId, failed.control);
+      if (result.outcome === "invalid") {
+        setRows(result.rows.map((row) => (row.status === "saving" ? { ...row, status: "idle" } : row)));
+        setShowProblems(true);
+        setSelectedId(result.firstInvalidId);
+        setGeneralError(MSG_FIX_FIELDS);
+        return;
+      }
+
+      setRows(result.rows);
+
+      if (result.outcome === "created") {
+        const pending = viewNotice(result.view);
+
+        if (pending) {
+          setCreatedNotice(pending);
+          return;
+        }
+
+        router.push(fieldsPath);
+        router.refresh();
+        return;
+      }
+
+      const failure = result.failure;
+
+      if (failure.kind === "structure-conflict" || failure.kind === "order-conflict") {
+        // Otra operacion toco la estructura: se recargan los campos existentes (los borradores se conservan) y se pide revisar. NUNCA se reintenta solo.
+        setNotice({ tone: "warning", text: failure.kind === "structure-conflict" ? MSG_CONFLICT_RELOADED : MSG_ORDER_RELOADED });
+        router.refresh();
+        return;
+      }
+
+      if (failure.kind === "issues") {
+        setSelectedId(result.firstErrorId ?? selectedId);
+        // Sin ningun campo asociado (limite del lote, permisos...): solo el mensaje real del servidor. Con campos marcados: el aviso de lote atomico y, aparte, los generales.
+        setGeneralError(
+          result.firstErrorId === null && result.general.length > 0
+            ? result.general.join(" ")
+            : result.general.length > 0
+              ? `${MSG_ATOMIC_REJECTED} ${result.general.join(" ")}`
+              : MSG_ATOMIC_REJECTED,
+        );
+
+        if (result.firstErrorId !== null && (result.firstErrorControl === "nombre" || result.firstErrorControl === "etiqueta" || result.firstErrorControl === "tipo")) {
+          requestFocus(result.firstErrorId, result.firstErrorControl);
         }
 
         return;
       }
 
-      router.push(
-        `/organizations/${organizationId}/catalogs/${catalogId}/fields`
-      );
-      router.refresh();
+      // Control ausente, permisos, red u otro rechazo: el detalle real, sin ocultarlo.
+      setGeneralError(failure.message);
     } finally {
       saving.current = false;
       setSubmitting(false);
@@ -187,32 +261,42 @@ export default function NewCatalogFieldForm({
 
   const problems = problemsOf(selected);
   const invalidIds = rows.filter((row) => Object.keys(problemsOf(row)).length > 0).map((row) => row.id);
+  const locked = submitting || createdNotice !== null;
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-        <CatalogFieldList
-          rows={rows}
-          fields={fields}
-          selectedId={selected.id}
-          onSelect={setSelectedId}
-          onAdd={handleAdd}
-          onRemove={handleRemove}
-          disabled={submitting}
-          invalidIds={invalidIds}
-        />
+      <LoadingOverlay active={submitting} label="Creando campos..." description="Puede tardar varios segundos. No cierres esta página.">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+          <CatalogFieldList
+            rows={rows}
+            fields={listFields}
+            selectedId={selected.id}
+            onSelect={setSelectedId}
+            onAdd={handleAdd}
+            onRemove={handleRemove}
+            reorder={reorder}
+            disabled={locked}
+            invalidIds={invalidIds}
+          />
 
-        <CatalogFieldEditor
-          key={selected.id}
-          row={selected}
-          position={rows.indexOf(selected) + 1}
-          fields={fields}
-          calculatedEnabled={calculatedEnabled}
-          disabled={submitting}
-          problems={problems}
-          onChange={(changes) => changeRow(selected.id, applyChanges(selected, changes))}
-        />
-      </div>
+          <CatalogFieldEditor
+            key={selected.id}
+            row={selected}
+            position={rows.indexOf(selected) + 1}
+            fields={referenceFields(rows, fields, selected.id)}
+            calculatedEnabled={calculatedEnabled}
+            disabled={locked}
+            problems={problems}
+            onChange={(changes) => changeRow(selected.id, applyChanges(selected, changes))}
+          />
+        </div>
+      </LoadingOverlay>
+
+      {notice && (
+        <div role="alert" className={`rounded-lg border p-4 text-sm ${NOTICE_CLASS[notice.tone]}`}>
+          {notice.text}
+        </div>
+      )}
 
       {generalError && (
         <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
@@ -220,22 +304,42 @@ export default function NewCatalogFieldForm({
         </div>
       )}
 
-      <div className="flex justify-end gap-3">
+      {createdNotice && (
+        <div role="status" className={`space-y-3 rounded-lg border p-4 text-sm ${NOTICE_CLASS[createdNotice.tone]}`}>
+          <p className="font-medium">Campos creados correctamente.</p>
+          <p>{createdNotice.text}</p>
 
-        <button
-          type="button"
-          onClick={() => router.push(`/organizations/${organizationId}/catalogs/${catalogId}/fields`)}
-          disabled={submitting}
-          className={btnSecondary}
-        >
-          Cancelar
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              router.push(fieldsPath);
+              router.refresh();
+            }}
+            className={btnPrimary}
+          >
+            Ir a los campos
+          </button>
+        </div>
+      )}
 
-        <LoadingButton type="submit" loading={submitting} loadingLabel="Guardando campos...">
-          Crear campos
-        </LoadingButton>
+      {!createdNotice && (
+        <div className="flex justify-end gap-3">
 
-      </div>
+          <button
+            type="button"
+            onClick={() => router.push(`/organizations/${organizationId}/catalogs/${catalogId}/fields`)}
+            disabled={submitting}
+            className={btnSecondary}
+          >
+            Cancelar
+          </button>
+
+          <LoadingButton type="submit" loading={submitting} loadingLabel="Creando campos...">
+            Crear campos
+          </LoadingButton>
+
+        </div>
+      )}
     </form>
   );
 }
