@@ -18,8 +18,6 @@ import os
 import unittest
 from unittest import mock
 
-from app.services.catalog_dataset_service import catalog_dataset_service
-
 os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
 os.environ.setdefault("FTP_PASSWORD", "pass")
@@ -37,6 +35,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services import email_domains as domains_mod
     from app.services import auth_service as auth_mod
     from app.services.audit_service import audit_service
+    from app.services.catalog_dataset_service import catalog_dataset_service
     from app.utils import authorization as az
     from app.utils import rate_limit as rl
     from app.routes.access import require_access_admin

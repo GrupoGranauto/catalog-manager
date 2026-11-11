@@ -1,6 +1,6 @@
 # Dataset configurable por catálogo
 
-> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección), F-B.1 (D13: configuración BigQuery de organizaciones), F-C (frontend) y la parte de script IAM de F-D IMPLEMENTADOS. **La selección real entre varios datasets en DEV NO está verificada (bloqueada por el entorno DEV, que solo tiene un dataset destino): la tarea NO está lista para cerrar.**
+> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección), F-B.1 (D13: configuración BigQuery de organizaciones), F-C (frontend) y la parte de script IAM de F-D IMPLEMENTADOS. **La selección real entre varios datasets quedó verificada en DEV (F-D.1, REAL DEV PASS); producción sigue siendo un prerequisito de despliegue, no ejecutado.**
 > Tarea de Notion: «Dataset configurable por catálogo» (Estado: En curso).
 
 ## 1. Arquitectura y principio de seguridad
@@ -278,4 +278,74 @@ Verificado en DEV real: los eventos `CREATE_CATALOG` llevan `tipo_catalogo`, `pr
 
 ### Estado final
 
-**NO LISTO PARA CERRAR**: el criterio de selección real entre múltiples datasets queda *NOT VERIFIED / BLOCKED BY DEV ENVIRONMENT* y es obligatorio. Desbloqueo: autorización para crear `raw_catalogos_dev_b`, ampliar la barrera DEV y ejecutar el E2E multi-dataset (con el arnés local temporal de login).
+**(Resuelto en §16)** Al cierre de F-D: *NO LISTO PARA CERRAR*, porque el criterio de selección real entre múltiples datasets estaba *NOT VERIFIED / BLOCKED BY DEV ENVIRONMENT* y era obligatorio. Desbloqueo: autorización para crear `raw_catalogos_dev_b`, ampliar la barrera DEV y ejecutar el E2E multi-dataset (con el arnés local temporal de login).
+
+## 16. F-D.1 — E2E real multi-dataset en DEV
+
+Autorizado y ejecutado solo en DEV (`bdccenter`, `base-maestra-gn`, metadata `catalog_manager_dev`); nada en producción, IAM de proyecto ni terceros datasets.
+
+### Preparación
+
+- Dataset creado: `base-maestra-gn.raw_catalogos_dev_b` (US, etiquetas `environment=development` y `managed_by=catalog-manager`). Quedó utilizable con el acceso que otorga la creación (OWNER de `bdccenter`, como `raw_catalogos_dev`): **no se modificó ningún IAM**.
+- Barrera: `("base-maestra-gn", "raw_catalogos_dev_b")` añadida temporalmente a `DEV_CATALOG_DESTINATIONS` con su prueba (`raw_catalogos_dev` y `_b` permitidos, metadata prohibida, destinos de producción bloqueados en DEV, producción sin cambios, un tercer dataset no autorizado).
+- Allowlist: fila de `dev-org-demo` → `raw_catalogos_dev_b` (activa, **no** default) por SQL parametrizado con registro antes/acción/después; `raw_catalogos_dev` siguió como único default (coherencia: 1 default activo, 2 activos).
+
+### Resultados (REAL DEV)
+
+| Paso | Resultado |
+|---|---|
+| `GET /organizations/dev-org-demo/catalog-datasets` | `{project: base-maestra-gn, datasets: [raw_catalogos_dev (default), raw_catalogos_dev_b]}`, ningún técnico |
+| Selector (frontend real, arnés local de login) | Dos opciones; `raw_catalogos_dev` seleccionado por default; selector **habilitado**; proyecto de solo lectura; sin entrada libre; elegir `_b` funciona |
+| Crear Normal en A | Payload `dataset_bigquery=raw_catalogos_dev`; metadata A; tabla física en A, no en B |
+| Crear Normal en B | Payload `dataset_bigquery=raw_catalogos_dev_b`; metadata B; tabla física en B, no en A |
+| Objetivos en B | Metadata B, tipo `objetivos`, 0 campos iniciales |
+| Campo calculado (CONCAT) en B | La vista `zz_fd1_b__calc` se creó **en B**, junto a la tabla base; A sin vista |
+| Importar CSV a A / a B | Tablas `…_imp_a` en A y `…_imp_b` en B; metadata correcta; tipo Normal forzado |
+| Auditoría | `CREATE_CATALOG` distingue A y B (`project`, `dataset`, `tipo_catalogo`, actor); sin información de más |
+
+### Costo medido (aprox., sin optimizar ni caché)
+
+`GET` de opciones con 2 datasets: mediana 1.57 s (2 × `get_dataset` secuencial ≈ 0.6 s). `POST /catalogs` ≈ 8.1–8.5 s (incluye lo que ya hacía: control de estructura, nombre libre, etc.; el costo propio del dataset es ≈ 1.3 s, ver §15).
+
+### Evidencia que sigue siendo UNIT TEST / SIMULATED RESPONSE
+
+Varios sin default, doble default, sin opciones, 403, error de carga, `NOT_ALLOWED`/`NOT_FOUND`/`INVALID` al crear, dataset prohibido o inexistente: no se corrompió DEV para provocarlos. Cambio de organización con destinos reales: **NOT VERIFIED / ENVIRONMENT LIMITATION** (solo hay una organización DEV útil; la lógica está cubierta por pruebas); no bloquea el cierre.
+
+### Limpieza y estado final de DEV
+
+- Eliminados: 7 catálogos sintéticos (metadata), tablas `…_a`, `…_imp_a` en A; `…_b`, `…_b__calc` (vista), `…_imp_b` en B; fila temporal de allowlist; arnés de login y `AGENTS.md` regenerado (revertidos). **0 residuos** en metadata y en ambos datasets.
+- `raw_catalogos_dev_b` **no se eliminó**: queda vacío (0 tablas), creado por `bdccenter`, sin costo de almacenamiento y sin efecto mientras no esté en la barrera ni en una allowlist.
+- **Barrera revertida** al estado anterior (solo `raw_catalogos_dev`) y su prueba retirada: no hay una decisión de conservar `_b` como destino permanente. Para repetir el E2E: añadir de nuevo la entrada de barrera y la fila de allowlist (comandos de este apartado).
+- **Decisión aprobada**: `raw_catalogos_dev_b` se **conserva como segundo dataset DEV permanente pero INACTIVO**. Estado verificado (solo lectura): existe, `US`, etiquetas `environment=development` y `managed_by=catalog-manager`, 0 tablas y 0 vistas, **no** está en la allowlist (solo `dev-org-demo → raw_catalogos_dev`, default y activo) y **no** está en `DEV_CATALOG_DESTINATIONS` (solo `raw_catalogos_dev`). No se modificó ningún IAM ni se consultaron métricas que requieran permisos adicionales.
+
+### Procedimiento futuro para repetir el E2E A/B (manual, no automatizado)
+
+1. Habilitar temporalmente `("base-maestra-gn", "raw_catalogos_dev_b")` en `DEV_CATALOG_DESTINATIONS` (`environments.py`).
+2. Ejecutar las pruebas de barrera (`test_environments.py`; añadir la prueba de dos destinos).
+3. Insertar B en `organization_catalog_datasets` de `dev-org-demo` como activo y **no** default (SQL parametrizado, registrando antes/acción/después).
+4. Ejecutar el E2E.
+5. Limpiar catálogos, tablas y vistas sintéticos (metadata y ambos datasets).
+6. Retirar la fila de B de la allowlist.
+7. Revertir la barrera.
+8. Conservar el dataset B vacío.
+
+### Matriz final
+
+| Criterio | Estado |
+|---|---|
+| Selección real entre múltiples datasets (A/B, tabla física, `__calc` en el elegido, importación A/B) | **REAL DEV PASS** |
+| Frontend con varios datasets (default, selector habilitado, proyecto de solo lectura) | **REAL DEV PASS** |
+| Varios sin default / doble default / errores del servidor / 403 / sin opciones | UNIT TEST + SIMULATED RESPONSE |
+| Cambio de organización con destinos reales | NOT VERIFIED / ENVIRONMENT LIMITATION |
+| Todo lo demás de §15 | PASS (sin cambios) |
+| Grants reales, migraciones productivas, deploy | OUT OF SCOPE (prerequisitos de despliegue) |
+
+### Estado final
+
+**LISTO PARA CERRAR** (producción pendiente como prerequisito de despliegue). Se propone `Estado = Listo` sujeto a tu autorización; no se cambió.
+
+### Cierre de la tarea
+
+- **F-D.1 — E2E multi-dataset real DEV: CERRADO** (REAL DEV PASS).
+- Prerequisitos productivos (sin ejecutar): 1) `migrate_field_structure_control.py`, 2) `migrate_catalog_type.py`, 3) `migrate_catalog_dataset_allowlist.py`, 4) `grant_bigquery_access.py` en simulacro, 5) grants reales solo si aparecen faltantes, 6) deploy, 7) smoke test productivo. El simulacro actual da 0 faltantes, pero no sustituye una nueva revisión previa al deploy.
+- Riesgos residuales: **DEPLOY PREREQUISITE** producción sin migrar; **ACCEPTED** fallback de transición mientras existan organizaciones sin filas de allowlist; **ACCEPTED** allowlist y UPDATE de organización no transaccionales; **OPERATIONAL** un destino nuevo necesita barrera, allowlist e IAM; **DEV** `raw_catalogos_dev_b` disponible pero inactivo.
