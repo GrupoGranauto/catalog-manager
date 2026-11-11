@@ -1,6 +1,6 @@
 # Pruebas controladas en DEV: concurrencia de las altas de campos
 
-> **Estado: EJECUTADA (2026-11-09/10), dos rondas.** Ronda 1 **refutó** el bloqueo `DELETE ... WHERE FALSE`; ronda 2 **validó** la tabla de control `catalog_field_structure_control`. Todo en `base-maestra-gn.catalog_manager_dev`, con la identidad
+> **Estado: EJECUTADA (2026-11-09/10), tres rondas.** Ronda 1 **refutó** el bloqueo `DELETE ... WHERE FALSE`; ronda 2 **validó** la tabla de control `catalog_field_structure_control` para las altas y destapó que el reorden no la usaba; ronda 3 **validó** el reorden con la misma fila de control. Todo en `base-maestra-gn.catalog_manager_dev`, con la identidad
 > `bdccenter@grupogranauto.mx` (verificada con `SESSION_USER` antes de cada ejecución), tablas temporales sintéticas con expiración de 1 día, ya eliminadas. Producción (`catalog_manager`) no se tocó.
 > Diseño y contrato: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md) §2.4 y §6.
 
@@ -55,6 +55,26 @@ Notas de honestidad sobre la prueba:
 - En el caso F la tabla de control permite que dos transacciones lleguen a tener el `UPDATE` concedido a la vez: la protección en ese caso es el aborto en el `COMMIT`, no el bloqueo inmediato. Por eso el doble de pruebas modela las dos rutas (aborto al tomar el control y aborto en el `COMMIT`).
 - Sin reintentos automáticos en ningún caso: se midió el comportamiento crudo.
 
+## 3b. Ronda 3 (2026-11-10): el reorden toma la fila de control — **VALIDADA**
+
+SQL exacto del servicio capturado sin red (`reorder_catalog_fields`). Las tablas temporales (campos y control) se crearon de nuevo y se eliminaron al final. Antes de cada iteración se restablecía el catálogo sintético; los casos A y B usan un catálogo **con huecos**
+(A1, B2, C3, D6) para que el orden 4 esté libre para el alta y el reorden (permutación 1..4) lo ocupe.
+
+| Caso | Esperado | Resultado |
+|---|---|---|
+| **A** reorden vs alta individual ×20 | 0 órdenes duplicados | **0**; 11 «reorden aborta + alta OK», 9 «reorden OK + alta aborta» |
+| **B** reorden vs batch ×20 | 0 órdenes duplicados | **0**; 16 «reorden aborta + alta OK», 4 «reorden OK + alta aborta» |
+| **C** reorden vs reorden (estados finales distintos) ×20 | un estado íntegro | **0 mezclas**: 12 veces `FLIP` completo, 8 veces `REV` completo; el otro abortó |
+| **D1** snapshot: reorden empieza, alta confirma, reorden toma el control ×10 | no continúa con la instantánea vieja | **El reorden aborta (10/10)** |
+| **D2** snapshot: alta empieza, reorden confirma, alta toma el control ×10 (el defecto de la ronda 2) | no continúa | **La alta aborta (10/10)** |
+| **E** el reorden tiene el control y entra un alta ×6 | la alta no atraviesa el control | **La alta aborta (6/6)** |
+| **F** rollback (tras el control / durante el `UPDATE` / antes del `COMMIT`) | `version` y órdenes intactos, control libre | **versión 0→0 y órdenes iguales en las tres**; el siguiente reorden funcionó (versión 1) |
+| **G** script con `moved = 0` | registrar | Confirma sin cambios y **sí incrementa** la versión de control (81→82); el servicio no lo envía (no-op en memoria) |
+| **H** reorden en A vs alta en B ×10 | medir | **GLOBAL TABLE LOCK CONFIRMED**: 10/10 con un aborto; mediana ~5,6 s |
+| **I** `expected` desactualizado | 409 de orden, nada escrito | `RAISE FIELD_ORDER_CONFLICT`; versión y órdenes intactos |
+| **P** rendimiento (5 repeticiones) | medir | reorden normal ~6,0 s (5,3–9,1); con conflicto ~5,7 s (5,4–10,4) |
+| **J** limpieza | sin residuos | `residuos_zz = []` |
+
 ## 4. Criterios de aceptación — resultado
 
 | Criterio | Resultado |
@@ -67,7 +87,7 @@ Notas de honestidad sobre la prueba:
 | Impacto global entre catálogos entendido | **LIMITATION CONFIRMED** (serialización por tabla; 409 espurios posibles) |
 | Rendimiento aceptable para administración | ~5 s por alta; el Paso E debe usar el batch |
 | Auditoría de conflictos nunca como éxito | **PASS** en pruebas locales (REJECTED con `FIELD_STRUCTURE_CONFLICT`); no aplica a DEV |
-| Reorden vs alta | **FAIL / OPEN** (caso I): el reorden debe tomar el control |
+| Reorden vs alta / batch / reorden | **PASS** (ronda 3) tras hacer que el reorden tome la fila de control |
 
 ## 5. Cómo repetir la prueba
 

@@ -141,6 +141,7 @@ FIELD_CONTROL_TABLE = "catalog_field_structure_control"
 FIELD_STRUCTURE_CONFLICT_MARK = "FIELD_STRUCTURE_CONFLICT"   # mensaje del RAISE: nombre u orden ya activos (comprobado DESPUES de tomar el control)
 FIELD_CONTROL_MISSING_MARK = "FIELD_CONTROL_MISSING"         # el UPDATE de control no afecto exactamente una fila: el catalogo no tiene fila de control
 FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"                   # el INSERT no inserto el numero esperado de filas
+FIELD_ORDER_CONFLICT_MARK = "FIELD_ORDER_CONFLICT"           # el UPDATE del reorden no afecto lo esperado: `expected` ya no coincide con el estado actual
 MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
 MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
 MSG_CALCULATED_CONVERSION = (
@@ -2328,6 +2329,12 @@ class CatalogService:
                 job_config=build_job_config(OP_FIELD_BATCH, query_parameters=query_parameters, kind="dml", catalog_id=catalog_id),
             ).result()
         except GoogleAPICallError as error:
+            if FIELD_ORDER_CONFLICT_MARK.lower() in str(error).lower():
+                # Solo el script del reorden puede producirlo: `expected` quedo desactualizado (la guarda del UPDATE no actualizo lo esperado). Nada se escribio.
+                raise field_structure.FieldStructureRejection([
+                    field_structure.FieldIssue(field_structure.FIELD_ORDER_CONFLICT, field_structure.MSG_ORDER_CONFLICT, status=409),
+                ]) from error
+
             if FIELD_CONTROL_MISSING_MARK.lower() in str(error).lower():
                 logging.getLogger(__name__).error("Catalogo sin fila de control de estructura de campos: no se inserto nada")
 
@@ -2592,23 +2599,40 @@ class CatalogService:
             return result
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+
+        # TRANSACCION con la MISMA fila de control que las altas de campos: CONTROL -> UPDATE con guardas -> verificar filas -> COMMIT. Sin el control, un alta confirmada entre el BEGIN y
+        # el UPDATE no abortaba nada y podia dejar dos campos activos con el mismo `orden` (defecto medido en DEV). Las guardas del UPDATE se CONSERVAN: el control serializa las mutaciones
+        # de estructura; `expected` protege contra una pantalla desactualizada. Ambos resuelven problemas distintos.
         query = f"""
-        UPDATE `{base}.catalogos_campos` t
-        SET orden = m.orden_nuevo, fecha_actualizacion = CURRENT_TIMESTAMP()
-        FROM UNNEST(@pairs) AS m
-        WHERE t.catalogo_id = @catalogo_id
-          AND t.activo = TRUE
-          AND t.campo_id = m.campo_id
-          AND t.orden <> m.orden_nuevo
-          AND (
-            SELECT COUNT(*) FROM `{base}.catalogos_campos` a
-            WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE
-          ) = @total
-          AND (
-            SELECT COUNT(*) FROM `{base}.catalogos_campos` a
-            JOIN UNNEST(@pairs) AS p ON p.campo_id = a.campo_id
-            WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE AND a.orden = p.orden_esperado
-          ) = @total
+          BEGIN TRANSACTION;
+
+          -- 1) CONTROL: UPDATE de la fila del catalogo (exige exactamente una fila).
+          {self._control_step(base).strip()}
+
+          -- 2) REORDEN: una sola sentencia con guardas (conjunto activo y ordenes esperados), sobre la instantanea posterior al control.
+          UPDATE `{base}.catalogos_campos` t
+          SET orden = m.orden_nuevo, fecha_actualizacion = CURRENT_TIMESTAMP()
+          FROM UNNEST(@pairs) AS m
+          WHERE t.catalogo_id = @catalogo_id
+            AND t.activo = TRUE
+            AND t.campo_id = m.campo_id
+            AND t.orden <> m.orden_nuevo
+            AND (
+              SELECT COUNT(*) FROM `{base}.catalogos_campos` a
+              WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE
+            ) = @total
+            AND (
+              SELECT COUNT(*) FROM `{base}.catalogos_campos` a
+              JOIN UNNEST(@pairs) AS p ON p.campo_id = a.campo_id
+              WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE AND a.orden = p.orden_esperado
+            ) = @total;
+
+          -- 3) Solo se actualizan los campos que cambian de posicion (`t.orden <> m.orden_nuevo`): la cifra esperada es exacta. Distinta (0 = la guarda detecto un cambio) => se revierte todo.
+          IF @@row_count != @moved THEN
+            RAISE USING MESSAGE = '{FIELD_ORDER_CONFLICT_MARK}';
+          END IF;
+
+          COMMIT TRANSACTION;
         """
         pairs = [
             bigquery.StructQueryParameter(
@@ -2620,27 +2644,16 @@ class CatalogService:
             for campo_id, orden in request.new.items()
         ]
 
-        job = bigquery_service.client.query(
+        self._run_structure_transaction(
             query,
-            job_config=bigquery.QueryJobConfig(query_parameters=[
+            [
                 bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
                 bigquery.ScalarQueryParameter("total", "INT64", len(request.new)),
+                bigquery.ScalarQueryParameter("moved", "INT64", len(moved)),
                 bigquery.ArrayQueryParameter("pairs", "STRUCT", pairs),
-            ]),
+            ],
+            catalog_id,
         )
-        job.result()
-
-        # Solo se actualizan los campos que cambian de posicion (`t.orden <> m.orden_nuevo`): asi la cifra esperada es exacta sea cual sea la forma en que BigQuery cuente las
-        # filas "actualizadas" sin cambio de valor. 0 = la guarda detecto un cambio concurrente y no actualizo nada.
-        if job.num_dml_affected_rows != len(moved):
-            if job.num_dml_affected_rows:
-                logging.getLogger(__name__).error(
-                    "Reordenamiento con filas inesperadas (esperadas=%s, afectadas=%s)", len(moved), job.num_dml_affected_rows,
-                )
-
-            raise field_structure.FieldStructureRejection([
-                field_structure.FieldIssue(field_structure.FIELD_ORDER_CONFLICT, field_structure.MSG_ORDER_CONFLICT, status=409),
-            ])
 
         sync: dict = {}
         self._sync_view_after_normal_field_change(catalog_id, active, sync)

@@ -120,6 +120,12 @@ class FieldsClient:
         text = " ".join(sql.split())
         params = {p.name: p for p in (job_config.query_parameters if job_config else [])}
 
+        if text.startswith("BEGIN TRANSACTION;") and "@pairs" in text:
+            self.calls.append(("reorder", text, params))
+            self.scripts.append(sql)
+
+            return self._reorder_script(text, params)
+
         if text.startswith("BEGIN TRANSACTION;") and "catalogos_campos" in text:
             self.calls.append(("script", text, params))
             self.scripts.append(sql)
@@ -136,11 +142,6 @@ class FieldsClient:
             })
 
             return FakeJob(affected=1)
-
-        if text.startswith("UPDATE") and "catalogos_campos" in text:
-            self.calls.append(("update", text, params))
-
-            return self._update(params)
 
         if text.startswith("SELECT campo_id, catalogo_id") and "catalogos_campos" in text:
             self.calls.append(("classify", text, params))
@@ -271,39 +272,96 @@ class FieldsClient:
             if self.control_holder is token:
                 self.control_holder = None
 
-    # --- reordenamiento: una sentencia UPDATE con guardas ---
-    def _update(self, params):
+    # --- reordenamiento: TRANSACCION con la misma fila de control + una sentencia UPDATE con guardas ---
+    @staticmethod
+    def _assert_reorder_shape(text):
+        positions = []
+
+        for marker in ("BEGIN TRANSACTION", "catalog_field_structure_control", "@@row_count != 1", "FIELD_CONTROL_MISSING", "UPDATE `", "FROM UNNEST(@pairs) AS m", "@@row_count != @moved", "FIELD_ORDER_CONFLICT", "COMMIT TRANSACTION"):
+            assert marker in text, f"el script de reorden no contiene {marker!r}"
+            positions.append(text.index(marker, positions[-1] if positions else 0))
+
+        assert positions == sorted(positions), "el orden del reorden debe ser: control -> UPDATE con guardas -> filas -> COMMIT"
+        assert re.search(r"UPDATE `[^`]+\.catalog_field_structure_control` SET version = version \+ 1, updated_at = CURRENT_TIMESTAMP\(\) WHERE catalogo_id = @catalogo_id;", text), "el control es un UPDATE de la fila del catalogo"
+        assert "DELETE FROM" not in text and "WHERE FALSE" not in text
+
+    def _reorder_script(self, text, params):
+        self._assert_reorder_shape(text)
+
         pairs = struct_values(params["pairs"])
         catalogo = params["catalogo_id"].value
         total = params["total"].value
+        moved = params["moved"].value
 
-        if self.before_dml is not None:
+        self._hook("before_begin")
+
+        if self.before_dml is not None:                      # compatibilidad: un cambio concurrente confirmado ANTES de que empiece la transaccion
             hook, self.before_dml = self.before_dml, None
             hook(self)
 
-        if self.fail_with is not None:
-            raise self.fail_with
+        snapshot = [dict(r) for r in self.rows]
+        started_control = self.control_version
+        token = object()
+        self.log.append("begin")
 
-        active = {r["campo_id"]: r for r in self.rows if r["catalogo_id"] == catalogo and r["activo"]}
+        try:
+            self._hook("before_control")
 
-        # Guardas (subconsultas no correlacionadas: se evaluan UNA vez para toda la sentencia): el conjunto activo tiene exactamente `total` campos y cada uno conserva
-        # el orden esperado. Si cualquiera falla, no se actualiza ninguna fila.
-        if len(active) != total or sum(1 for p in pairs if p["campo_id"] in active and active[p["campo_id"]]["orden"] == p["orden_esperado"]) != total:
-            return FakeJob(affected=0)
+            if self.control_holder is not None or self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
 
-        updated = 0
+            self._fail("control")
+            self.control_holder = token
+            self.log.append("control")
 
-        for p in pairs:
-            row = active.get(p["campo_id"])
+            if catalogo not in self.controls:
+                raise BadRequest("User-defined exception: FIELD_CONTROL_MISSING")
 
-            if row is not None and row["orden"] != p["orden_nuevo"]:      # t.orden <> m.orden_nuevo
-                row["orden"] = p["orden_nuevo"]
-                updated += 1
+            self._hook("after_control")
+            self._fail("after_control")
 
-        if updated:
-            self.version += 1                                              # UPDATE confirmado = operacion mutante
+            if self.fail_with is not None:
+                raise self.fail_with
 
-        return FakeJob(affected=self.affected_override if self.affected_override is not None else updated)
+            # UPDATE con guardas sobre la instantanea: subconsultas no correlacionadas (se evaluan UNA vez); si cualquiera falla no se actualiza ninguna fila.
+            active = {r["campo_id"]: r for r in snapshot if r["catalogo_id"] == catalogo and r["activo"]}
+            changes: dict = {}
+
+            if len(active) == total and sum(1 for p in pairs if p["campo_id"] in active and active[p["campo_id"]]["orden"] == p["orden_esperado"]) == total:
+                for p in pairs:
+                    row = active.get(p["campo_id"])
+
+                    if row is not None and row["orden"] != p["orden_nuevo"]:            # t.orden <> m.orden_nuevo
+                        changes[p["campo_id"]] = p["orden_nuevo"]
+
+            affected = self.affected_override if self.affected_override is not None else len(changes)
+            self.log.append("reorder")
+
+            if affected != moved:
+                raise BadRequest("User-defined exception: FIELD_ORDER_CONFLICT")
+
+            self._hook("before_commit")
+
+            if self.control_version != started_control:
+                raise BadRequest(CONCURRENT_UPDATE)
+
+            for row in self.rows:
+                if row["catalogo_id"] == catalogo and row["activo"] and row["campo_id"] in changes:
+                    row["orden"] = changes[row["campo_id"]]
+
+            self.version += 1
+            self.controls[catalogo] += 1
+            self.control_version += 1
+            self.log.append("commit")
+
+            return FakeJob(affected=len(changes))
+        except BaseException:
+            self.log.append("rollback")
+
+            raise
+        finally:
+            if self.control_holder is token:
+                self.control_holder = None
 
     # --- competidores concurrentes ---
     def plain_insert(self, row):
@@ -325,7 +383,7 @@ class FieldsClient:
         return {r["campo_id"]: r["orden"] for r in self.active(catalogo)}
 
     def writes(self):
-        return [call for call in self.calls if call[0] in ("script", "update", "insert")]
+        return [call for call in self.calls if call[0] in ("script", "reorder", "insert")]
 
     def snapshot(self):
         return [dict(r) for r in self.rows]

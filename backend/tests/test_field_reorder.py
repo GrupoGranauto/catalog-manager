@@ -14,10 +14,11 @@ os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
 os.environ.setdefault("FTP_PASSWORD", "pass")
 
-from fields_world import CAT, OTHER_CAT, field_row, install, routes, struct_values  # noqa: E402
+from fields_world import CAT, CONCURRENT_UPDATE, OTHER_CAT, field_row, install, routes, struct_values  # noqa: E402
 
 with mock.patch("google.cloud.bigquery.Client"):
     from fastapi import HTTPException
+    from google.api_core.exceptions import BadRequest, Forbidden
     from starlette.routing import Match
 
     from app.services import field_structure as fs
@@ -81,7 +82,7 @@ class ValidReorders(Base):
     def test_intercambio_de_dos_en_una_sola_sentencia_sin_estado_intermedio(self):
         self.reorder(body({"A": 1, "B": 2, "C": 3, "D": 4}, {"A": 2, "B": 1, "C": 3, "D": 4}))
 
-        self.assertEqual([call[0] for call in self.client.writes()], ["update"], "no son dos PUT: es UN conjunto")
+        self.assertEqual([call[0] for call in self.client.writes()], ["reorder"], "no son dos PUT: es UN conjunto, en una sola transaccion")
         self.assertEqual(self.client.orders(), {"A": 2, "B": 1, "C": 3, "D": 4})
 
     def test_reorden_completo_de_varios(self):
@@ -268,14 +269,14 @@ class Concurrency(Base):
                 client = install(self, rows=ROWS)
                 client.affected_override = affected
 
-                with self.assertLogs(level="ERROR") if affected else mock.MagicMock() as logs:
-                    with self.assertRaises(fs.FieldStructureRejection) as caught:
-                        catalog_service.reorder_catalog_fields(CAT, body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+                before = client.snapshot()
+
+                with self.assertRaises(fs.FieldStructureRejection) as caught:
+                    catalog_service.reorder_catalog_fields(CAT, body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
 
                 self.assertEqual(caught.exception.code, fs.FIELD_ORDER_CONFLICT)
-
-                if affected:
-                    self.assertIn("filas inesperadas", logs.output[0])
+                self.assertEqual(client.snapshot(), before, "cifra inesperada: se revierte todo")
+                self.assertEqual(client.controls[CAT], 0, "tambien la version de control")
 
     def test_un_fallo_de_bigquery_no_cambia_nada_y_se_propaga(self):
         self.client.fail_with = RuntimeError("boom con detalles internos")
@@ -293,6 +294,238 @@ class Concurrency(Base):
         self.conflict(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
 
         self.assertEqual(self.client.orders(), {"B": 1, "A": 2, "C": 3, "D": 4})
+
+
+# --- 3b) el reorden comparte la fila de control con las altas ----------------------------------------------------------------
+
+# Catalogo con HUECOS (D en 6): los ordenes 4 y 5 estan libres para una alta, y un reorden (permutacion 1..4) los ocupa.
+GAP = {"A": 1, "B": 2, "C": 3, "D": 6}
+GAP_ROWS = [*ROWS[:3], field_row("D", "CAMPO_D", "DATE", 6), *ROWS[4:]]
+
+
+def alta(nombre, orden):
+    """Alta individual (via servicio) que devuelve su resultado o el rechazo."""
+
+    try:
+        return catalog_service.create_catalog_field(CAT, nombre, nombre.title(), "STRING", False, orden, "u")
+    except fs.FieldStructureRejection as rejection:
+        return rejection
+
+
+def lote(nombre, orden):
+    try:
+        return catalog_service.create_catalog_fields_batch(CAT, {"fields": [{"client_id": "c1", "nombre_campo": nombre, "etiqueta": nombre.title(), "tipo": "STRING", "orden": orden}]})
+    except fs.FieldStructureRejection as rejection:
+        return rejection
+
+
+def reorden(new, expected=None):
+    try:
+        return catalog_service.reorder_catalog_fields(CAT, body(expected or CURRENT, new))
+    except fs.FieldStructureRejection as rejection:
+        return rejection
+
+
+class ReorderControl(Base):
+    FLIP = {"B": 1, "A": 2, "C": 3, "D": 4}
+    REVERSED = {"D": 1, "C": 2, "B": 3, "A": 4}
+
+    def assert_structure_conflict(self, rejection):
+        self.assertIsInstance(rejection, fs.FieldStructureRejection)
+        self.assertEqual((rejection.code, rejection.status_code), (fs.FIELD_STRUCTURE_CONFLICT, 409))
+
+    def assert_no_duplicate_orders(self):
+        orders = [r["orden"] for r in self.client.active()]
+
+        self.assertEqual(len(orders), len(set(orders)), f"ordenes duplicados: {orders}")
+
+    def test_el_reorden_sigue_el_orden_control_update_commit(self):
+        self.reorder(body(CURRENT, self.FLIP))
+
+        self.assertEqual(self.client.log, ["begin", "control", "reorder", "commit"])
+        self.assertEqual(self.client.controls[CAT], 1)
+        self.assertIsNone(self.client.control_holder)
+
+    def test_un_reorden_sin_cambios_no_abre_transaccion_ni_toca_el_control(self):
+        self.reorder(body(CURRENT, CURRENT))
+
+        self.assertEqual(self.client.log, [])
+        self.assertEqual(self.client.controls[CAT], 0)
+
+    # -- el defecto medido en DEV: reorden vs alta --
+    def test_alta_con_instantanea_vieja_y_reorden_confirmado_entre_medias_aborta_la_alta(self):
+        # DEV: un UPDATE de orden confirmado entre el BEGIN y el control del alta no la abortaba. Con HUECOS (D en 6) el orden 4 esta libre en la comprobacion previa y el reorden
+        # (permutacion 1..4) lo ocupa: sin control quedaban dos campos activos con orden 4.
+        client = install(self, rows=GAP_ROWS)
+        outcome = {}
+
+        client.hooks["before_control"] = lambda c: outcome.setdefault("r", reorden({"A": 1, "B": 2, "C": 3, "D": 4}, expected=GAP))
+        result = alta("NUEVO", 4)
+
+        self.assertEqual(outcome["r"]["moved"], 1, "el reorden confirmo")
+        self.assert_structure_conflict(result)
+        self.assertEqual(client.orders(), {"A": 1, "B": 2, "C": 3, "D": 4})
+        self.assertNotIn("NUEVO", {r["nombre_campo"] for r in client.active()})
+        orders = [r["orden"] for r in client.active()]
+        self.assertEqual(len(orders), len(set(orders)))
+
+    def test_reorden_con_instantanea_vieja_y_alta_confirmada_entre_medias_aborta_el_reorden(self):
+        outcome = {}
+
+        self.client.hooks["before_control"] = lambda client: outcome.setdefault("a", alta("NUEVO", 5))
+        result = reorden(self.REVERSED)
+
+        self.assertEqual(outcome["a"]["status"], "ok", "el alta confirmo")
+        self.assert_structure_conflict(result)
+        self.assertEqual({r["campo_id"]: r["orden"] for r in self.client.active() if r["campo_id"] in CURRENT}, CURRENT, "el reorden no escribio nada")
+        self.assert_no_duplicate_orders()
+
+    def test_alta_individual_mientras_el_reorden_tiene_el_control(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("a", alta("NUEVO", 5))
+        self.reorder(body(CURRENT, self.FLIP))
+
+        self.assert_structure_conflict(outcome["a"])
+        self.assertEqual(self.client.orders(), self.FLIP)
+        self.assert_no_duplicate_orders()
+
+    def test_reorden_mientras_una_alta_individual_tiene_el_control(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("r", reorden(self.FLIP))
+        alta("NUEVO", 5)
+
+        self.assert_structure_conflict(outcome["r"])
+        self.assertEqual({r["orden"] for r in self.client.active()}, {1, 2, 3, 4, 5})
+        self.assert_no_duplicate_orders()
+
+    def test_batch_primero_y_reorden_despues_con_el_expected_nuevo(self):
+        self.assertEqual(lote("NUEVO", 5)["count"], 1)
+
+        # El cliente vio 4 campos: su `expected` quedo desactualizado -> 409 de orden; con el estado nuevo funciona.
+        stale = reorden(self.REVERSED)
+
+        self.assertEqual((stale.code, stale.status_code), (fs.FIELD_ORDER_CONFLICT, 409))
+
+        new_id = next(r["campo_id"] for r in self.client.active() if r["nombre_campo"] == "NUEVO")
+        done = catalog_service.reorder_catalog_fields(CAT, body({**CURRENT, new_id: 5}, {"D": 1, "C": 2, "B": 3, "A": 4, new_id: 5}))
+
+        self.assertEqual(done["moved"], 4)
+        self.assert_no_duplicate_orders()
+
+    def test_reorden_primero_y_batch_despues(self):
+        self.reorder(body(CURRENT, self.FLIP))
+
+        result = lote("NUEVO", 2)
+
+        self.assertIsInstance(result, fs.FieldStructureRejection, "el orden 2 ya lo tiene A tras el reorden: conflicto detectado por la comprobacion dentro de la transaccion")
+        self.assertEqual(lote("NUEVO", 5)["count"], 1)
+        self.assert_no_duplicate_orders()
+
+    def test_batch_y_reorden_simultaneos_solo_uno_confirma(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("r", reorden(self.FLIP))
+        result = lote("NUEVO", 5)
+
+        self.assertEqual(result["count"], 1)
+        self.assert_structure_conflict(outcome["r"])
+        self.assertEqual(self.client.orders()["A"], 1, "el reorden perdedor no escribio nada")
+        self.assert_no_duplicate_orders()
+
+    def test_batch_con_instantanea_vieja_y_reorden_confirmado(self):
+        client = install(self, rows=GAP_ROWS)
+        outcome = {}
+
+        client.hooks["before_control"] = lambda c: outcome.setdefault("r", reorden({"A": 1, "B": 2, "C": 3, "D": 4}, expected=GAP))
+        result = lote("NUEVO", 4)
+
+        self.assert_structure_conflict(result)
+        self.assertEqual(client.orders(), {"A": 1, "B": 2, "C": 3, "D": 4})
+
+    # -- reorden vs reorden --
+    def test_dos_reordenes_distintos_a_la_vez_un_solo_estado_final_integro(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", reorden(self.REVERSED))
+        self.reorder(body(CURRENT, self.FLIP))
+
+        self.assert_structure_conflict(outcome["b"])
+        self.assertEqual(self.client.orders(), self.FLIP, "el estado final es ENTERAMENTE el del primero, sin mezcla parcial")
+
+    def test_dos_reordenes_identicos_a_la_vez_el_segundo_es_conflicto_determinista(self):
+        outcome = {}
+
+        self.client.hooks["after_control"] = lambda client: outcome.setdefault("b", reorden(self.FLIP))
+        self.reorder(body(CURRENT, self.FLIP))
+
+        self.assert_structure_conflict(outcome["b"])
+        self.assertEqual(self.client.orders(), self.FLIP)
+        self.assertEqual(self.client.controls[CAT], 1, "solo uno modifico el control")
+
+    def test_dos_reordenes_identicos_en_secuencia_el_segundo_es_conflicto_de_orden(self):
+        self.reorder(body(CURRENT, self.FLIP))
+
+        second = reorden(self.FLIP)                      # su `expected` ya no es el actual
+
+        self.assertEqual((second.code, second.status_code), (fs.FIELD_ORDER_CONFLICT, 409))
+
+    def test_reorden_con_instantanea_vieja_y_otro_reorden_confirmado(self):
+        outcome = {}
+
+        self.client.hooks["before_control"] = lambda client: outcome.setdefault("a", reorden(self.FLIP))
+        result = reorden(self.REVERSED)
+
+        self.assert_structure_conflict(result)
+        self.assertEqual(self.client.orders(), self.FLIP)
+
+    # -- control faltante, rollback, expected --
+    def test_sin_fila_de_control_el_reorden_no_modifica_nada(self):
+        del self.client.controls[CAT]
+        before = self.client.snapshot()
+
+        result = reorden(self.FLIP)
+
+        self.assertEqual((result.code, result.status_code), (fs.FIELD_STRUCTURE_CONTROL_MISSING, 500))
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertNotIn(CAT, self.client.controls, "no se crea de forma perezosa")
+
+    def test_rollback_tras_el_control_revierte_la_version_y_los_ordenes(self):
+        self.client.fail_with = RuntimeError("fallo despues del control")
+        before = self.client.snapshot()
+
+        with self.assertRaises(RuntimeError):
+            self.reorder(body(CURRENT, self.FLIP))
+
+        self.assertEqual(self.client.snapshot(), before)
+        self.assertEqual(self.client.controls[CAT], 0)
+        self.assertIsNone(self.client.control_holder)
+        self.assertEqual(self.client.log[-1], "rollback")
+
+        self.client.fail_with = None
+        self.assertEqual(self.reorder(body(CURRENT, self.FLIP))["moved"], 2, "el control quedo libre")
+
+    def test_expected_desactualizado_dentro_de_la_transaccion_revierte_tambien_el_control(self):
+        self.client.before_dml = lambda client: [row.__setitem__("orden", 3 - row["orden"]) for row in client.rows if row["campo_id"] in ("A", "B")]
+
+        result = reorden(self.REVERSED)
+
+        self.assertEqual((result.code, result.status_code), (fs.FIELD_ORDER_CONFLICT, 409))
+        self.assertEqual(self.client.controls[CAT], 0, "la version de control no avanza si no se reordeno nada")
+        self.assertEqual(self.client.orders(), {"A": 2, "B": 1, "C": 3, "D": 4})
+
+    def test_fallos_al_tomar_el_control_son_409_y_no_se_disfrazan_los_demas(self):
+        self.client.fail_at["control"] = BadRequest(CONCURRENT_UPDATE)
+
+        self.assert_structure_conflict(reorden(self.FLIP))
+
+        for error in (Forbidden("permiso insuficiente"), RuntimeError("boom")):
+            client = install(self, rows=ROWS)
+            client.fail_at["control"] = error
+
+            with self.assertRaises(type(error)):
+                catalog_service.reorder_catalog_fields(CAT, body(CURRENT, self.FLIP))
 
 
 # --- 4) vista __calc -----------------------------------------------------------------------------------------------------------
@@ -339,8 +572,13 @@ class SqlShape(Base):
         self.reorder(body(CURRENT, {"D": 1, "C": 2, "B": 3, "A": 4}))
         kind, sql, params = self.client.writes()[0]
 
-        self.assertEqual(kind, "update")
-        self.assertEqual(sql.count("UPDATE"), 1)
+        self.assertEqual(kind, "reorder")
+        self.assertEqual(sql.count("UPDATE `"), 2, "el UPDATE de control y el UPDATE del reorden")
+        self.assertIn("catalog_field_structure_control", sql)
+        self.assertIn("IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_CONTROL_MISSING'; END IF;", sql)
+        self.assertIn("IF @@row_count != @moved THEN RAISE USING MESSAGE = 'FIELD_ORDER_CONFLICT'; END IF;", sql)
+        self.assertTrue(sql.startswith("BEGIN TRANSACTION;") and sql.endswith("COMMIT TRANSACTION;"))
+        self.assertGreater(sql.index("FROM UNNEST(@pairs)"), sql.index("FIELD_CONTROL_MISSING"), "el control va ANTES del UPDATE con guardas")
         self.assertIn("SET orden = m.orden_nuevo", sql)
         self.assertIn("FROM UNNEST(@pairs) AS m", sql)
         self.assertIn("t.campo_id = m.campo_id", sql)
@@ -366,6 +604,7 @@ class SqlShape(Base):
              {"campo_id": "C", "orden_esperado": 3, "orden_nuevo": 3}, {"campo_id": "D", "orden_esperado": 4, "orden_nuevo": 4}],
         )
         self.assertEqual((params["total"].type_, params["total"].value), ("INT64", 4))
+        self.assertEqual((params["moved"].type_, params["moved"].value), ("INT64", 2))
         self.assertEqual(params["catalogo_id"].value, CAT)
 
     def test_no_hay_swaps_ni_valores_temporales(self):
@@ -489,6 +728,17 @@ class Route(unittest.TestCase):
 
         self.assertEqual((self.audit[0]["outcome"], self.audit[0]["status_code"]), (Outcome.REJECTED, 409))
         self.assertEqual(self.audit[0]["metadata"]["reason"], fs.FIELD_ORDER_CONFLICT)
+
+    def test_un_conflicto_estructural_se_audita_como_rechazo_y_nunca_como_exito(self):
+        self.client.fail_at["control"] = BadRequest(CONCURRENT_UPDATE)
+
+        with self.assertRaises(fs.FieldStructureRejection):
+            self.call(body(CURRENT, {"B": 1, "A": 2, "C": 3, "D": 4}))
+
+        self.assertEqual(len(self.audit), 1)
+        self.assertEqual((self.audit[0]["outcome"], self.audit[0]["status_code"]), (Outcome.REJECTED, 409))
+        self.assertEqual(self.audit[0]["metadata"]["reason"], fs.FIELD_STRUCTURE_CONFLICT)
+        self.assertNotIn("moved", self.audit[0]["metadata"])
 
     def test_un_fallo_inesperado_se_audita_como_failure_sin_el_mensaje(self):
         self.client.fail_with = RuntimeError("detalle interno secreto")

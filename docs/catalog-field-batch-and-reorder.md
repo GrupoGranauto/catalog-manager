@@ -5,7 +5,7 @@
 > **Historia de la concurrencia (importa para no repetir errores):**
 > 1. `INSERT ... WHERE NOT EXISTS`: insuficiente (BigQuery no hace que dos `INSERT` entren en conflicto).
 > 2. Transacción con bloqueo `DELETE ... WHERE FALSE`: **la prueba DEV la refutó** (11 de 20 pares de lotes confirmaron el mismo nombre; un `INSERT` suelto la atravesaba; una transacción con instantánea anterior obtenía el bloqueo y seguía con datos viejos). `MERGE` solo-insert tampoco (20 de 20 duplicados).
-> 3. **Vigente: transacción cuyo primer paso es un `UPDATE` de una FILA REAL de control** (`catalog_field_structure_control`), usada por el batch **y** por el alta individual (§2.4). Validada en DEV (§6).
+> 3. **Vigente: transacción cuyo primer paso es un `UPDATE` de una FILA REAL de control** (`catalog_field_structure_control`), usada por el batch, el alta individual **y el reorden** (§2.4 y §3.2). Validada en DEV (§6).
 >
 > Procedimiento y resultados de DEV: [`catalog-field-batch-concurrency-dev-test.md`](catalog-field-batch-concurrency-dev-test.md).
 >
@@ -171,23 +171,38 @@ Fuera de la atomicidad DML (es DDL). Tras confirmar, si el lote trae calculados 
 | Conjunto completo | no faltan campos activos ni sobran | `FIELD_ORDER_CONFLICT` (409) |
 | Estado esperado | los órdenes actuales coinciden con `expected` | `FIELD_ORDER_CONFLICT` (409) |
 
-### 3.2 Escritura: una sentencia con guarda
+### 3.2 Escritura: transacción con la fila de control + una sentencia con guarda
+
+El reorden usa **la misma fila de control** que las altas (§2.4). Antes de este cambio no la tomaba y un alta con instantánea anterior podía confirmar un `orden` que el reorden acababa de ocupar (dos campos activos con el mismo `orden`, medido en DEV).
 
 ```sql
+BEGIN TRANSACTION;
+
+-- 1) CONTROL (igual que las altas): UPDATE de la fila del catálogo; exactamente 1 fila o RAISE 'FIELD_CONTROL_MISSING'.
+UPDATE `<proyecto>.<dataset>.catalog_field_structure_control` SET version = version + 1, updated_at = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id;
+IF @@row_count != 1 THEN RAISE USING MESSAGE = 'FIELD_CONTROL_MISSING'; END IF;
+
+-- 2) REORDEN: una sola sentencia con guardas, sobre la instantánea posterior al control.
 UPDATE `<proyecto>.<dataset>.catalogos_campos` t
 SET orden = m.orden_nuevo, fecha_actualizacion = CURRENT_TIMESTAMP()
 FROM UNNEST(@pairs) AS m                          -- ARRAY<STRUCT<campo_id, orden_esperado, orden_nuevo>>
 WHERE t.catalogo_id = @catalogo_id AND t.activo = TRUE AND t.campo_id = m.campo_id AND t.orden <> m.orden_nuevo
   AND (SELECT COUNT(*) FROM `…catalogos_campos` a WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE) = @total
   AND (SELECT COUNT(*) FROM `…catalogos_campos` a JOIN UNNEST(@pairs) AS p ON p.campo_id = a.campo_id
-       WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE AND a.orden = p.orden_esperado) = @total
+       WHERE a.catalogo_id = @catalogo_id AND a.activo = TRUE AND a.orden = p.orden_esperado) = @total;
+
+-- 3) Filas actualizadas = campos que cambian de posición; otra cifra (0 = `expected` desactualizado) => se revierte todo.
+IF @@row_count != @moved THEN RAISE USING MESSAGE = 'FIELD_ORDER_CONFLICT'; END IF;
+
+COMMIT TRANSACTION;
 ```
 
-- **Sin swaps ni `PUT` individuales:** una sola sentencia aplica el estado final como conjunto. Las colisiones de hoy venían de validar cada `PUT` contra el estado *actual*; BigQuery no tiene restricción UNIQUE que se rompa a mitad de camino.
-- Las dos subconsultas de la guarda **no están correlacionadas**: se evalúan una vez y valen igual para todas las filas. Exigen, **en la misma instantánea que lee el `UPDATE`**, que el conjunto activo tenga exactamente `n` campos y que cada uno conserve el orden esperado. Si no, **no se actualiza ninguna fila**.
-- Solo se actualizan los campos que cambian de posición (`t.orden <> m.orden_nuevo`); así la cifra esperada es exacta (`moved`) sea cual sea la forma en que BigQuery cuente filas sin cambio. Se comprueba `num_dml_affected_rows == moved`; otra cifra → `FIELD_ORDER_CONFLICT` (y se registra un error si no es 0).
-- La comprobación previa (lectura de los campos activos) solo da errores claros y evita enviar una sentencia segura de fallar; **no es la protección**: la protección es la guarda.
-- Mismo orden que el actual → `200` sin escribir (idempotente).
+- **Control y `expected` resuelven problemas distintos y se conservan los dos.** El control serializa las mutaciones de estructura (alta, lote, reorden); `expected` protege contra una pantalla desactualizada. Las guardas del `UPDATE` se mantienen.
+- **Errores:** control tomado por otra transacción, instantánea anterior o aborto en el `COMMIT` → **409 `FIELD_STRUCTURE_CONFLICT`** (mismo código que las altas); `expected` desactualizado (la guarda no actualizó lo esperado) → **409 `FIELD_ORDER_CONFLICT`**; fila de control ausente → **500 `FIELD_STRUCTURE_CONTROL_MISSING`** sin escribir nada. Cualquier fallo revierte también la `version` de control.
+- **Sin swaps ni `PUT` individuales:** una sola sentencia aplica el estado final como conjunto. Las dos subconsultas de la guarda **no están correlacionadas**: se evalúan una vez y exigen, en la instantánea de la transacción, que el conjunto activo tenga exactamente `n` campos y que cada uno conserve el orden esperado.
+- Solo se actualizan los campos que cambian de posición (`t.orden <> m.orden_nuevo`), así la cifra esperada (`moved`) es exacta. Se perdió un detalle respecto a la versión sin transacción: ya no se registra en el log la cifra inesperada de filas (un `RAISE` no puede llevar la cifra); el efecto para el cliente es el mismo.
+- La comprobación previa (lectura de los campos activos) solo da errores claros; **no es la protección**.
+- Mismo orden que el actual → `200` sin escribir **y sin abrir transacción ni tocar el control** (idempotente). Si el script llegara a ejecutarse con `moved = 0` (medido en DEV) confirma sin cambios pero sí incrementa la versión de control.
 
 ### 3.3 Efectos y respuesta (200)
 
@@ -252,7 +267,7 @@ No se registra un evento de éxito si la operación falla. Las listas se acotan 
 |---|---|
 | Validación previa | Solo lecturas y cálculo en memoria: si falla, **no queda nada** |
 | Alta por lote / individual | **Transacción multi-sentencia** con fila de control (§2.4): confirma todo o lo revierte |
-| Reordenamiento | **Una sola sentencia `UPDATE`** con guardas dentro de la propia operación (§3.2). **No toma el control** (ver §6.2) |
+| Reordenamiento | **Transacción** con la fila de control + una sola sentencia `UPDATE` con guardas (§3.2) |
 | Vista `__calc` | DDL, fuera de la transacción: si falla, metadata conservada y `view.status = "pending"` |
 | Tabla física | No forma parte de estos endpoints (los campos nuevos quedan pendientes de columna, como hoy) |
 
@@ -272,13 +287,39 @@ Proyecto `base-maestra-gn`, dataset `catalog_manager_dev` (nunca producción), i
 | **Catálogos distintos en paralelo (×15)** | **GLOBAL TABLE LOCK CONFIRMED**: en las 15 iteraciones uno de los dos recibió aborto, aunque eran catálogos distintos |
 | Rendimiento (mediana, 5 repeticiones) | individual ~5,0 s; lote de 1 ~5,1 s; de 10 ~5,1 s; de 100 ~5,6 s; con conflicto lógico ~3,6–3,9 s (el `INSERT` suelto anterior ~1,8–2 s; el bloqueo `DELETE WHERE FALSE` anterior 6,7–7,6 s) |
 
+**Reorden con la fila de control (ronda 3, SQL exacto, tablas temporales ya eliminadas):**
+
+| Escenario | Resultado |
+|---|---|
+| Reorden vs alta individual (×20, catálogo con huecos: orden 4 libre) | **0 órdenes duplicados**; 20 de 20 «un éxito + un aborto» |
+| Reorden vs batch (×20) | **0 órdenes duplicados**; 20 de 20 «un éxito + un aborto» |
+| Reorden vs reorden con estados finales distintos (×20) | **0 mezclas parciales**: 12 veces quedó exactamente el estado del primero y 8 veces el del segundo; el otro abortó |
+| Snapshot: el reorden empieza, un alta confirma, el reorden toma el control (×10) | **El reorden aborta siempre** |
+| Snapshot: el alta empieza, un reorden confirma, el alta toma el control (×10; el caso que fallaba) | **La alta aborta siempre** |
+| El reorden tiene el control y entra un alta (×6) | **La alta aborta** (aborto inmediato) |
+| Rollback tras el control / durante el `UPDATE` / antes del `COMMIT` | `version` y órdenes sin cambios; el control se libera y el siguiente reorden funciona |
+| `expected` desactualizado | `RAISE FIELD_ORDER_CONFLICT`; `version` y órdenes sin cambios |
+| Reorden en catálogo A vs alta en catálogo B (×10) | **GLOBAL TABLE LOCK CONFIRMED** (10 de 10 con un aborto) |
+| Rendimiento (mediana) | reorden normal ~6,0 s; reorden con conflicto ~5,7 s |
+
+
 **LIMITATION CONFIRMED (serialización global).** Aunque la fila de control es por catálogo, BigQuery bloquea a nivel de **tabla**: dos altas de campos en catálogos distintos que coinciden en el tiempo se excluyen y una recibe 409. Es una limitación aceptada para una operación administrativa poco frecuente; no se resolvió con tablas por catálogo, Redis, Firestore, Cloud SQL ni un servicio externo (decisión arquitectónica separada).
 
 **Costo de latencia.** Cada alta individual pasó de ~2 s a ~5 s. Un constructor que crea N campos con N `POST` secuenciales tarda ~5 s × N; por eso el Paso E debe usar el batch (una sola transacción de ~5 s para hasta 100 campos).
 
 ### 6.2 Límites conocidos y riesgos residuales
 
-1. **El reorden NO toma el control — defecto medido en DEV.** Un `UPDATE` de orden sobre `catalogos_campos` confirmado entre el `BEGIN` y el control de un alta **no** aborta el alta: continuó con la instantánea vieja y confirmó, dejando **dos campos activos con el mismo orden** (6 de 6). Los nombres no se duplican (el reorden no los toca), pero el orden sí. Pendiente: hacer que el reorden tome el mismo control (misma transacción). **No se modificó el reorden en este bloque** (decisión del usuario: solo con evidencia concreta; ahora existe) y queda **OPEN**.
+1. **Mutaciones estructurales que aún NO toman el control (clasificadas, no ampliadas):**
+
+   | Mutación | ¿Puede romper la invariancia? | ¿Debe usar el control? |
+   |---|---|---|
+   | `POST /fields`, `POST /fields/batch`, `PUT /fields/order` | sí | **ya lo usan** |
+   | `PUT /fields/{campo_id}` con `orden` distinto | **sí**: valida `orden` único con la lectura previa y hace un `UPDATE` suelto; concurrente con un alta o un reorden podría repetir un orden | **sí, pendiente** (decisión aparte) |
+   | `PUT /fields/{campo_id}` solo etiqueta/obligatorio/tipo | no afecta nombre ni orden (el cambio de tipo tiene sus propias guardas) | no |
+   | `DELETE /fields/{campo_id}` (`activo = FALSE`) | no crea duplicados (libera nombre/orden); un reorden con instantánea vieja podría escribir un orden en un campo recién desactivado (no duplica, deja un hueco) | no es urgente |
+   | Altas internas de catálogo recién creado | no (id nuevo) | no |
+
+   El `PUT` individual con `orden` queda **OPEN**: no se amplió el alcance en este bloque.
 2. **Serialización global** (§6.1): 409 espurios entre catálogos distintos.
 3. **Altas internas de un catálogo recién creado** sin transacción (`fresh_catalog=True`): no hay escritor concurrente posible porque el `catalogo_id` aún no es conocido; el único riesgo teórico es un `POST /fields` sobre ese id durante los milisegundos de la creación (no medido).
 4. **Otros procesos que escriban `catalogos_campos` fuera del servicio** (scripts manuales, importaciones externas) no pasan por el control.
@@ -319,10 +360,11 @@ los eventos de auditoría se llaman `CREATE_CATALOG_FIELDS_BATCH` y `REORDER_CAT
 | Dos transacciones que toman el control a la vez | **VERIFIED en DEV**: la segunda aborta en el `COMMIT` |
 | Serialización global entre catálogos distintos | **LIMITATION CONFIRMED** (§6.1); aceptada, 409 espurios posibles |
 | Latencia ~5 s por alta (individual y lote) | **VERIFIED**; el Paso E debe usar el batch |
-| **Reorden vs alta: dos campos activos con el mismo orden** | **OPEN, defecto verificado en DEV** (§6.2.1); el reorden debe tomar el control |
-| Reorden: concurrencia real contra otro reorden | **NOT VERIFIED** (tema independiente) |
+| Reorden vs alta / batch: dos campos activos con el mismo orden | **RESOLVED y VERIFIED en DEV** (el reorden toma la fila de control; 0 duplicados en 40 pares, snapshot seguro en 20 de 20) |
+| Reorden vs reorden | **VERIFIED en DEV** (20 de 20: un estado íntegro, sin mezcla parcial) |
 | Tabla/fila de control ausente en un entorno | Falla segura (`FIELD_STRUCTURE_CONTROL_MISSING`); requiere la migración antes del despliegue |
 | Escritores externos a `catalogos_campos` | **OPEN** (no pasan por el control) |
+| `PUT /fields/{campo_id}` con `orden` distinto no toma el control | **OPEN** (§6.2.1); candidato a un bloque aparte |
 | Vista `__calc` pendiente tras confirmar la metadata | Informado en `view.status`; se repara con «Actualizar tabla» |
 | Divergencia entre las reglas del frontend y las del backend | El backend manda; el frontend repite la regla solo para feedback inmediato y tiene pruebas que comparan ambos |
 | Asociación de errores por texto en el `POST` individual | No aplica a los endpoints nuevos (códigos estables); el `POST` individual sigue dependiendo del texto salvo `FIELD_STRUCTURE_CONFLICT` |
