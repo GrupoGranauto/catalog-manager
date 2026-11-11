@@ -163,13 +163,18 @@ test("crear: un campo calculado agrega su bloque de formula entre las dos seccio
 
 // --- editar: payload y resultados -----------------------------------------------------------------------------------------
 
-const base = { isCalculated: false, etiqueta: "Etiqueta", orden: "2", currentOrden: 2, currentTipo: "STRING", selectedTipo: "INT64", obligatorio: true, typeLock: "free", formulaChanged: false, draft: emptyDraft("AGE"), fields: [] };
+const base = { isCalculated: false, etiqueta: "Etiqueta", currentOrden: 2, currentTipo: "STRING", selectedTipo: "INT64", obligatorio: true, typeLock: "free", formulaChanged: false, draft: emptyDraft("AGE"), fields: [] };
 
-test("payload de un campo normal: etiqueta, tipo, obligatorio y orden; con el tipo bloqueado se envia el actual", () => {
+test("payload de un campo normal: etiqueta, tipo, obligatorio y el orden ACTUAL (no se captura); con el tipo bloqueado se envia el actual", () => {
   assert.deepEqual(buildEditPayload(base), { payload: { etiqueta: "Etiqueta", tipo: "INT64", obligatorio: true, orden: 2 } });
   assert.equal(buildEditPayload({ ...base, typeLock: "locked" }).payload.tipo, "STRING");
-  assert.equal(buildEditPayload({ ...base, orden: "" }).payload.orden, 2, "orden vacio = el actual");
-  assert.equal(buildEditPayload({ ...base, orden: "7" }).payload.orden, 7, "un cambio de orden sigue viajando en el mismo PUT");
+  assert.equal(buildEditPayload({ ...base, currentOrden: 7 }).payload.orden, 7, "el backend sigue recibiendo `orden`, pero siempre el que ya tiene");
+});
+
+test("editar etiqueta, obligatorio o tipo no cambia la posicion del campo", () => {
+  for (const changes of [{ etiqueta: "Otra" }, { obligatorio: false }, { selectedTipo: "DATE" }, { etiqueta: "x", obligatorio: false, selectedTipo: "BOOL" }]) {
+    assert.equal(buildEditPayload({ ...base, ...changes }).payload.orden, base.currentOrden, JSON.stringify(changes));
+  }
 });
 
 test("payload de un calculado: etiqueta y orden (y la formula solo si cambio); nunca tipo ni obligatorio", () => {
@@ -221,7 +226,7 @@ test("editar: errores con su mensaje real; 409 de estructura pide recargar y no 
 
 // --- editar: formulario ---------------------------------------------------------------------------------------------------
 
-test("el formulario de edicion repite la estructura del de creacion: Informacion, Formula (calculados) y Configuracion adicional", () => {
+test("el formulario de edicion repite la estructura del de creacion: Informacion, Formula (calculados) y Configuracion adicional, sin campo de orden", () => {
   const form = source("components/EditCatalogFieldForm.tsx");
   const info = form.indexOf('title="Información del campo"');
   const formula = form.indexOf('title="Fórmula"');
@@ -229,7 +234,7 @@ test("el formulario de edicion repite la estructura del de creacion: Informacion
 
   assert.ok(info > 0 && formula > info && extra > formula);
   assert.match(form, /<FieldAdditionalSettings/);
-  assert.ok(form.indexOf('label="Orden"') > extra, "el orden va en Configuracion adicional");
+  assert.doesNotMatch(form, /label="Orden"|name="orden"|id="orden"|type="number"|setOrden/, "el orden se administra solo desde la lista reordenable");
   assert.ok(form.indexOf('id="nombre_campo_actual"') < extra && form.indexOf('id="etiqueta"') < extra && form.indexOf('id="tipo"') < extra);
   assert.doesNotMatch(form, /type="checkbox"/, "Obligatorio ya no es un checkbox crudo");
 });
@@ -322,13 +327,21 @@ test("senal visual: candado y «Protegido» con el motivo; el aviso muestra el t
   assert.doesNotMatch(naming, /Tipo requerido/);
 });
 
-test("la pantalla de campos muestra la senal y sigue ocultando Eliminar; la edicion recibe la proteccion", () => {
+test("la lista de campos muestra la senal y sigue ocultando Eliminar; la edicion recibe la proteccion", () => {
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
+  const table = source("components/CatalogFieldsTable.tsx");
   const editPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/[campoId]/edit/page.tsx");
 
-  assert.match(page, /fieldProtection\(schema\.catalog, fields, field\)/);
-  assert.match(page, /<FieldProtectionBadge protection=\{protection\} \/>/);
-  assert.match(page, /\{!isDeleteProtected\(schema\.catalog, fields, field\) && \(\s*<DeleteCatalogFieldButton/);
+  assert.match(page, /protection: fieldProtection\(schema\.catalog, fields, field\)/);
+  assert.match(table, /<FieldProtectionBadge protection=\{field\.protection\} \/>/);
+  assert.match(table, /\{!field\.protection && <DeleteCatalogFieldButton/);
   assert.match(editPage, /protection=\{fieldProtection\(schema\.catalog,/);
   assert.doesNotMatch(source("lib/imageProtection.ts"), /fetch\(|authFetch/, "solo representacion: sin reglas ni solicitudes nuevas");
+});
+
+test("un campo protegido contra eliminacion SI se puede mover: la proteccion no es una posicion fija", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /NO es una posicion fija/);
+  assert.doesNotMatch(table, /protection\)?[^\n]*(disabled|draggable)/, "ningun control de orden depende de la proteccion");
 });

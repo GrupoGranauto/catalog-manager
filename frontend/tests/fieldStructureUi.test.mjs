@@ -1,6 +1,6 @@
 // Fase 2, Paso E: errores estables de estructura, reordenamiento (logica, panel de campos existentes) y loaders del lote (`npm test`).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { createElement } from "react";
@@ -197,56 +197,117 @@ test("MoveButtons: subir y bajar con nombre accesible, deshabilitados en los bor
   assert.match(middle, /data-move-id="a"[^>]*data-move-dir="-1"/);
 });
 
-// --- panel de orden de los campos existentes ------------------------------------------------------------------------------
+// --- lista unica de campos existentes (reordenable) -----------------------------------------------------------------------------
 
-test("el panel persiste con UN PUT a /fields/order via submitReorder: sin PUT individuales, sin swaps y sin temporizadores", () => {
-  const panel = source("components/FieldOrderPanel.tsx");
+test("el orden se administra en la MISMA lista de campos: no hay un panel de orden separado", () => {
+  const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
 
-  assert.match(panel, /await submitReorder\(expected, ids,/);
-  assert.match(panel, /`\$\{API_URL\}\/catalogs\/\$\{catalogId\}\/fields\/order`/);
-  assert.match(panel, /method: "PUT"/);
-  assert.equal(count(panel, "authFetch("), 1, "una sola solicitud");
-  assert.doesNotMatch(panel, /fields\/\$\{|setTimeout|setInterval/);
+  assert.match(page, /<CatalogFieldsTable/);
+  assert.doesNotMatch(page, /FieldOrderPanel|<table/);
+  assert.equal(existsSync(new URL("../src/components/FieldOrderPanel.tsx", import.meta.url)), false);
 });
 
-test("el panel mueve solo estado local, no guarda sin cambios y bloquea mientras guarda", () => {
-  const panel = source("components/FieldOrderPanel.tsx");
+test("la lista persiste con UN PUT a /fields/order via submitReorder: sin PUT individuales, sin swaps y sin temporizadores", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
 
-  assert.match(panel, /onMove: \(id, direction: MoveDirection\) => setIds\(\(current\) => moveById\(current, id, direction\)\)/);
-  assert.match(panel, /onDrop: \(from, to\) => setIds\(\(current\) => dropOn\(current, from, to\)\)/);
-  assert.match(panel, /if \(busy\.current \|\| !dirty\) \{\s*return;\s*\}/);
-  assert.match(panel, /<LoadingButton loading=\{saving\} loadingLabel="Guardando orden\.\.\." disabled=\{!dirty\} onClick=\{save\}>/);
-  assert.match(panel, /<LoadingOverlay active=\{saving\} label="Guardando orden\.\.\."/);
-  assert.match(panel, /disabled: saving/);
-  assert.match(panel, /disabled=\{!dirty \|\| saving\} className=\{btnSecondary\}/);
+  assert.match(table, /await submitReorder\(expected, ids,/);
+  assert.match(table, /`\$\{API_URL\}\/catalogs\/\$\{catalogId\}\/fields\/order`/);
+  assert.match(table, /method: "PUT"/);
+  assert.equal(count(table, "authFetch("), 1, "una sola solicitud");
+  assert.equal(count(table, 'method: "PUT"'), 1, "sin PUT individuales");
+  assert.doesNotMatch(table, /setTimeout|setInterval/);
 });
 
-test("en conflicto el panel recarga: descarta lo local solo si la pantalla estaba desactualizada y nunca reintenta", () => {
-  const panel = source("components/FieldOrderPanel.tsx");
-  const conflict = panel.match(/if \(result\.outcome === "conflict"\) \{[\s\S]*?return;\s*\}/)[0];
+test("mover es local: el asa arma el arrastre, hay flechas accesibles, y no se guarda sin cambios ni mientras guarda", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /data-drag-handle="true"/);
+  assert.match(table, /title="Arrastrar para cambiar el orden"/);
+  assert.match(table, /onMouseDown=\{\(\) => !saving && setArmedId\(id\)\}/);
+  assert.match(table, /draggable: armedId === id/);
+  assert.match(table, /<MoveButtons/);
+  assert.match(table, /const next = moveById\(ids, id, direction\);\s*setIds\(next\);/);
+  assert.match(table, /const next = dropOn\(ids, from, to\);\s*setIds\(next\);/);
+  assert.match(table, /if \(busy\.current \|\| !dirty\) \{\s*return;\s*\}/);
+  assert.match(table, /<LoadingButton loading=\{saving\} loadingLabel="Guardando orden\.\.\." disabled=\{!dirty\} onClick=\{save\}>/);
+  assert.match(table, /<LoadingOverlay active=\{saving\} label="Guardando orden\.\.\."/);
+  assert.match(table, /disabled: saving \|\| !canManage/);
+  assert.match(table, /disabled=\{saving\}\s*onMove/);
+  assert.match(table, /disabled=\{!dirty \|\| saving\} className=\{btnSecondary\}/);
+});
+
+test("la lista muestra la POSICION (1..n), nunca el numero guardado, y cada fila anuncia su posicion", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /<span aria-hidden="true">\{index \+ 1\}<\/span>/);
+  assert.match(table, /<span aria-hidden="true" className="mr-1\.5 text-xs font-normal text-muted sm:hidden">\s*\{index \+ 1\}\./, "en movil la posicion es un prefijo del nombre");
+  assert.match(table, /, posición \{index \+ 1\} de \{total\}/);
+  assert.doesNotMatch(table, /\{field\.orden\}/);
+  assert.match(table, /movido a la posición \$\{position\} de \$\{nextIds\.length\}\./);
+  assert.match(table, /<p role="status" aria-live="polite" className="sr-only">/);
+});
+
+test("estados del orden: sin cambios, cambios sin guardar y guardado", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /Cambios de orden sin guardar/);
+  assert.match(table, /Orden guardado/);
+  assert.match(table, /Descartar cambios/);
+  assert.match(table, /Arrastra una fila por su asa o usa las flechas para cambiar el orden\./);
+});
+
+test("FIELD_ORDER_CONFLICT: informa, recarga, descarta lo local y no sobrescribe ni reintenta", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+  const conflict = table.match(/if \(result\.outcome === "conflict"\) \{[\s\S]*?return;\s*\}/)[0];
 
   assert.match(conflict, /if \(result\.kind === "order"\) \{\s*setIds\(idsByOrder\(expected\)\);\s*\}/);
   assert.match(conflict, /router\.refresh\(\)/);
   assert.doesNotMatch(conflict, /submitReorder|save\(\)/);
-  assert.match(panel, /El orden de los campos cambió desde que abriste esta pantalla/);
-  assert.match(panel, /tus cambios de orden siguen aquí/);
+  assert.match(table, /El orden de los campos cambió mientras estabas editando\./);
 });
 
-test("tras guardar, lo confirmado es el nuevo expected y se muestra el aviso de la vista pendiente", () => {
-  const panel = source("components/FieldOrderPanel.tsx");
+test("FIELD_STRUCTURE_CONFLICT: conserva el orden local, recarga y pide reintentar (sin retry automatico)", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
 
-  assert.match(panel, /setExpected\(result\.confirmed\);\s*setIds\(idsByOrder\(result\.confirmed\)\);/);
-  assert.match(panel, /viewNotice\(result\.view as BatchView\)/);
-  assert.match(panel, /Orden guardado\./);
-  assert.match(panel, /Cambios sin guardar\./);
-  assert.match(panel, /if \(seenKey !== key\) \{/);
+  assert.match(table, /tus cambios de orden siguen aquí\. Revísalos y vuelve a guardar\./);
+  assert.equal(count(table, "await submitReorder("), 1, "un solo envio por accion del usuario");
 });
 
-test("la pagina de campos muestra el panel solo con MANAGE_FIELDS y con dos o mas campos", () => {
-  const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
+test("tras guardar, lo confirmado es el nuevo expected y se actualiza la lista", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
 
-  assert.match(page, /\{fields\.length > 1 && \(\s*<Can organizationId=\{organizationId\} capability="MANAGE_FIELDS">\s*<FieldOrderPanel/);
-  assert.ok(page.indexOf("<FieldOrderPanel") < page.indexOf("<table"));
+  assert.match(table, /setExpected\(result\.confirmed\);\s*setIds\(idsByOrder\(result\.confirmed\)\);/);
+  assert.match(table, /viewNotice\(result\.view as BatchView\)/);
+  assert.match(table, /if \(seenKey !== key\) \{/);
+});
+
+test("solo quien administra campos ve el asa, las flechas y las acciones; el resto ve la lista de solo lectura", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /const canManage = can\(useRole\(organizationId\), "MANAGE_FIELDS"\);/);
+  assert.equal(count(table, "{canManage && ("), 4, "columna del asa, celda del asa, columna Acciones y su celda... mas la barra de guardado");
+  assert.match(table, /const rowProps = canManage/);
+});
+
+test("interaccion de referencia: Campo 4 a la posicion 2 y guardar conserva ese orden como nuevo expected", async () => {
+  const loadedState = [1, 2, 3, 4].map((n) => ({ campo_id: `c${n}`, orden: n }));
+  const visible = dropOn(["c1", "c2", "c3", "c4"], "c4", "c2");
+
+  assert.deepEqual(visible, ["c1", "c4", "c2", "c3"]);
+  assert.deepEqual(buildReorderBody(loadedState, visible).fields, [{ campo_id: "c1", orden: 1 }, { campo_id: "c4", orden: 2 }, { campo_id: "c2", orden: 3 }, { campo_id: "c3", orden: 4 }]);
+
+  const result = await submitReorder(loadedState, visible, async (body) => ({ ok: true, status: 200, json: async () => ({ status: "ok", fields: body.fields }) }));
+
+  assert.equal(result.outcome, "saved");
+  assert.deepEqual(idsByOrder(result.confirmed), ["c1", "c4", "c2", "c3"], "la UI conserva el orden confirmado");
+  assert.equal(hasOrderChanges(result.confirmed, visible), false, "ya no hay cambios pendientes");
+});
+
+test("al eliminar quedan huecos en el servidor: la UI muestra 1..n y el siguiente guardado normaliza", () => {
+  const withGaps = [{ campo_id: "a", orden: 1 }, { campo_id: "b", orden: 3 }, { campo_id: "c", orden: 7 }];
+
+  assert.equal(hasOrderChanges(withGaps, ["a", "b", "c"]), false, "sin mover nada no se pide al usuario corregir numeros");
+  assert.deepEqual(buildReorderBody(withGaps, ["b", "a", "c"]).fields.map((item) => item.orden), [1, 2, 3]);
 });
 
 test("el gesto de arrastre usa HTML5 nativo (sin dependencias nuevas)", () => {

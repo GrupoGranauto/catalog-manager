@@ -199,8 +199,12 @@ test("pagina de campos: Nuevo campo, Crear tabla y la columna Acciones son de ad
 
   assert.equal((page.match(/capability="MANAGE_FIELDS">\s*<Link href=\{newFieldHref\}/g) ?? []).length, 2);
   assert.match(page, /capability="MANAGE_CATALOG">\s*<CreateTableButton/);
-  assert.match(page, /capability="MANAGE_FIELDS">\s*<th className=\{thClass\}>Acciones<\/th>/);
-  assert.match(page, /capability="MANAGE_FIELDS">\s*<td className=\{tdClass\}>[\s\S]*?DeleteCatalogFieldButton[\s\S]*?<\/Can>/);
+  // La lista (CatalogFieldsTable) muestra el asa, las flechas y la columna Acciones solo con MANAGE_FIELDS.
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /const canManage = can\(useRole\(organizationId\), "MANAGE_FIELDS"\);/);
+  assert.match(table, /\{canManage && <th className=\{`\$\{thClass\} !px-1 sm:!px-4`\}>Acciones<\/th>\}/);
+  assert.match(table, /\{canManage && \(\s*<td className=\{`\$\{CELL\} px-1 sm:px-4`\}>[\s\S]*?DeleteCatalogFieldButton/);
 });
 
 test("catalogos inactivos: tabla fisica, solicitud de eliminacion y acciones son de administradores", () => {

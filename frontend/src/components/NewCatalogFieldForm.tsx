@@ -34,7 +34,6 @@ import type { CatalogField } from "@/services/catalogSchema";
 interface NewCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
-  nextOrden: number;
   // Campos ya creados del catalogo: un campo calculado puede usarlos, y se comparan para detectar nombres repetidos.
   fields?: CatalogField[];
 }
@@ -69,7 +68,6 @@ const MSG_ATOMIC_REJECTED = "El servidor rechazó algunos campos y no se creó n
 export default function NewCatalogFieldForm({
   organizationId,
   catalogId,
-  nextOrden,
   fields = [],
 }: NewCatalogFieldFormProps) {
   const router = useRouter();
@@ -77,7 +75,7 @@ export default function NewCatalogFieldForm({
   // Solo oculta la interfaz mientras el backend no tenga la funcion habilitada; el backend decide (con su bandera apagada responde 409/400).
   const calculatedEnabled = calculatedFieldsEnabled();
 
-  const [rows, setRows] = useState<FieldRow[]>(() => [emptyRow(1, nextOrden)]);
+  const [rows, setRows] = useState<FieldRow[]>(() => [emptyRow(1)]);
   const [selectedId, setSelectedId] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
@@ -120,7 +118,7 @@ export default function NewCatalogFieldForm({
 
   function handleAdd() {
     const id = nextId.current++;
-    const next = addRow({ rows, selectedId }, nextOrden, id);
+    const next = addRow({ rows, selectedId }, id);
 
     setRows(next.rows);
     setSelectedId(next.selectedId);

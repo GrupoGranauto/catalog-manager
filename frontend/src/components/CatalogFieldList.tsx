@@ -29,6 +29,9 @@ interface CatalogFieldListProps {
   invalidIds?: readonly number[];
 }
 
+const DROP_BELOW = "shadow-[inset_0_-2px_0_0_var(--color-primary)]";
+const DROP_ABOVE = "shadow-[inset_0_2px_0_0_var(--color-primary)]";
+
 const STATUS_TEXT: Partial<Record<FieldRow["status"], string>> = { saving: "Guardando...", done: "Creado" };
 
 // Panel izquierdo: los campos configurados (todavia sin guardar o ya creados). Seleccionar un campo no cambia ningun dato. El orden de la lista es el orden en que se crean: se cambia
@@ -64,14 +67,17 @@ export default function CatalogFieldList({
           const selected = row.id === selectedId;
           const status = STATUS_TEXT[row.status];
           const dragging = dragId === row.id;
-          const over = overId === row.id && dragId !== row.id;
+          const over = overId === row.id && dragId !== null && dragId !== row.id;
+          // Linea de destino: debajo de la fila si se arrastra hacia abajo, encima si hacia arriba.
+          const dragIndex = rows.findIndex((item) => item.id === dragId);
+          const drop = over ? (dragIndex < index ? DROP_BELOW : DROP_ABOVE) : "";
 
           return (
             <li
               key={row.id}
               data-row-id={row.id}
               {...(reorder ? reorder.dragProps(row.id) : {})}
-              className={`flex items-stretch ${selected ? "bg-primary-soft" : ""} ${dragging ? "opacity-50" : ""} ${over ? "ring-2 ring-inset ring-primary" : ""}`}
+              className={`flex items-stretch ${selected ? "bg-primary-soft" : ""} transition-colors duration-100 ${dragging ? "opacity-50" : ""} ${drop}`}
             >
               {reorderable && (
                 <span

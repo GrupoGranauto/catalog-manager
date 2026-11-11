@@ -36,8 +36,6 @@ export default async function NewCatalogFieldPage({
     throw error;
   }
 
-  const nextOrden = schema.fields.length + 1;
-
   return (
     <PageContainer>
       <BreadcrumbLabel
@@ -53,7 +51,6 @@ export default async function NewCatalogFieldPage({
       <NewCatalogFieldForm
         organizationId={organizationId}
         catalogId={catalogId}
-        nextOrden={nextOrden}
         fields={schema.fields.filter((field) => field.activo)}
       />
     </PageContainer>

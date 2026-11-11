@@ -69,7 +69,6 @@ export default function EditCatalogFieldForm({
   const busy = useRef(false);
 
   const [etiqueta, setEtiqueta] = useState(field.etiqueta);
-  const [orden, setOrden] = useState(String(field.orden));
   const [tipo, setTipo] = useState(field.tipo.toUpperCase());
   const [obligatorio, setObligatorio] = useState(field.obligatorio);
 
@@ -96,7 +95,7 @@ export default function EditCatalogFieldForm({
 
     try {
       const result = await submitFieldEdit(
-        { isCalculated, etiqueta, orden, currentOrden: field.orden, currentTipo: field.tipo, selectedTipo: tipo, obligatorio, typeLock, formulaChanged, draft, fields },
+        { isCalculated, etiqueta, currentOrden: field.orden, currentTipo: field.tipo, selectedTipo: tipo, obligatorio, typeLock, formulaChanged, draft, fields },
         (payload) =>
           authFetch(`${API_URL}/catalogs/${catalogId}/fields/${field.campo_id}`, {
             method: "PUT",
@@ -124,7 +123,7 @@ export default function EditCatalogFieldForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <LoadingOverlay active={saving} label="Guardando cambios..." description="Puede tardar varios segundos si cambia el orden.">
+      <LoadingOverlay active={saving} label="Guardando cambios...">
         <div className="space-y-6">
           <SectionCard title="Información del campo">
             <div className="grid gap-5 sm:grid-cols-2">
@@ -228,27 +227,7 @@ export default function EditCatalogFieldForm({
               onObligatorioChange={setObligatorio}
               disabled={locked}
               protection={protection}
-            >
-              <FormField
-                label="Orden"
-                htmlFor="orden"
-                required
-                hint="Posición del campo en el catálogo. También puedes reordenarlos desde la lista de campos; un cambio de orden puede tardar unos segundos."
-                className="max-w-xs"
-              >
-                <input
-                  id="orden"
-                  name="orden"
-                  type="number"
-                  required
-                  min={1}
-                  disabled={locked}
-                  value={orden}
-                  onChange={(event) => setOrden(event.target.value)}
-                  className={inputClass}
-                />
-              </FormField>
-            </FieldAdditionalSettings>
+            />
           </SectionCard>
         </div>
       </LoadingOverlay>

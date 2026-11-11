@@ -48,7 +48,7 @@ export const MSG_FIX_FIELDS = "Revisa los campos marcados antes de crearlos.";
 export const MSG_CREATE_FAILED = "No se pudo crear los campos";
 export const MSG_UNEXPECTED = "Ocurrió un error inesperado";
 
-export function emptyRow(id: number, orden: number): FieldRow {
+export function emptyRow(id: number, orden = 1): FieldRow {
   return {
     id,
     kind: "normal",
@@ -69,11 +69,17 @@ export interface BuilderState {
   selectedId: number;
 }
 
-// El nuevo campo recibe el siguiente orden libre (el mayor entre las filas y los campos del catalogo, mas uno), como siempre, y queda seleccionado.
-export function addRow(state: BuilderState, nextOrden: number, id: number): BuilderState {
-  const maxOrden = state.rows.reduce((max, row) => Math.max(max, row.orden), nextOrden - 1);
+// ORDEN AUTOMATICO: el orden de un borrador es su POSICION en la lista (1..n) y se recalcula tras cada cambio (agregar, quitar, mover). Nadie escribe numeros: no hay huecos, duplicados ni
+// orden 0. Es la posicion en que se CREARAN (el lote no envia `orden`: el servidor asigna el siguiente libre a cada campo en el orden de la lista, al final del catalogo).
+export function normalizeRowOrder(rows: readonly FieldRow[]): FieldRow[] {
+  return rows.map((row, index) => (row.orden === index + 1 ? row : { ...row, orden: index + 1 }));
+}
 
-  return { rows: [...state.rows, emptyRow(id, maxOrden + 1)], selectedId: id };
+// El nuevo campo va al final de la lista (su orden es la ultima posicion) y queda seleccionado.
+export function addRow(state: BuilderState, id: number): BuilderState {
+  const rows = normalizeRowOrder([...state.rows, emptyRow(id)]);
+
+  return { rows, selectedId: id };
 }
 
 // Un borrador se puede quitar si hay mas de uno y todavia no se creo en el servidor. Nunca se elimina un campo existente desde aqui.
@@ -90,7 +96,7 @@ export function removeRow(state: BuilderState, id: number): BuilderState {
   }
 
   const index = state.rows.findIndex((row) => row.id === id);
-  const rows = state.rows.filter((row) => row.id !== id);
+  const rows = normalizeRowOrder(state.rows.filter((row) => row.id !== id));
 
   if (state.selectedId !== id) {
     return { rows, selectedId: state.selectedId };
@@ -148,11 +154,11 @@ export function withKind(row: FieldRow, kind: FieldKind): FieldRow {
 const rowsInOrder = (rows: readonly FieldRow[], ids: readonly number[]): FieldRow[] => ids.map((id) => rows.find((row) => row.id === id) as FieldRow);
 
 export function moveRow(rows: readonly FieldRow[], id: number, direction: MoveDirection): FieldRow[] {
-  return rowsInOrder(rows, moveById(rows.map((row) => row.id), id, direction));
+  return normalizeRowOrder(rowsInOrder(rows, moveById(rows.map((row) => row.id), id, direction)));
 }
 
 export function dropRow(rows: readonly FieldRow[], fromId: number, toId: number): FieldRow[] {
-  return rowsInOrder(rows, dropOn(rows.map((row) => row.id), fromId, toId));
+  return normalizeRowOrder(rowsInOrder(rows, dropOn(rows.map((row) => row.id), fromId, toId)));
 }
 
 export const KIND_LABEL: Record<FieldKind, string> = { normal: "Normal", calculated: "Calculado" };

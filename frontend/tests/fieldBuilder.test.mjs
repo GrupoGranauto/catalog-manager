@@ -19,7 +19,7 @@ const names = await loadTsx("@/lib/fieldNames");
 const { default: CatalogFieldList } = await loadTsx("@/components/CatalogFieldList");
 const { default: CatalogFieldEditor } = await loadTsx("@/components/CatalogFieldEditor");
 
-const { addRow, canRemoveRow, emptyRow, firstInvalidRow, removeRow, rowProblems, rowSummary, updateRow, withKind } = builder;
+const { addRow, canRemoveRow, dropRow, emptyRow, firstInvalidRow, moveRow, removeRow, rowProblems, rowSummary, updateRow, withKind } = builder;
 
 const html = (element) => renderToStaticMarkup(element);
 const count = (text, needle) => text.split(needle).length - 1;
@@ -46,24 +46,97 @@ function collect(node, predicate, found = []) {
 
 // --- lista y seleccion ---------------------------------------------------------------------------------------------------
 
-test("agregar un campo lo crea vacio, con el siguiente orden libre, y lo deja seleccionado", () => {
-  const first = { rows: [emptyRow(1, 4)], selectedId: 1 };
-  const second = addRow(first, 4, 2);
+test("agregar un campo lo crea vacio, al final de la lista, y lo deja seleccionado", () => {
+  const first = { rows: [emptyRow(1)], selectedId: 1 };
+  const second = addRow(first, 2);
 
   assert.equal(second.rows.length, 2);
   assert.equal(second.selectedId, 2);
-  assert.equal(second.rows[1].orden, 5);
   assert.equal(second.rows[1].kind, "normal");
   assert.equal(second.rows[1].nombre_campo, "");
-  assert.equal(addRow(second, 4, 3).rows[2].orden, 6, "el orden sigue creciendo");
   assert.equal(first.rows.length, 1, "no muta el estado anterior");
 });
 
-test("el siguiente orden parte del mayor entre las filas y los campos del catalogo (como siempre)", () => {
-  const state = { rows: [{ ...emptyRow(1, 1), orden: 9 }], selectedId: 1 };
+// --- orden AUTOMATICO: el orden es la posicion (1..n); nadie escribe numeros ----------------------------------------------
 
-  assert.equal(addRow(state, 3, 2).rows[1].orden, 10);
-  assert.equal(addRow({ rows: [{ ...emptyRow(1, 1), orden: 1 }], selectedId: 1 }, 6, 2).rows[1].orden, 6);
+const orders = (rows) => rows.map((row) => row.orden);
+const ids = (rows) => rows.map((row) => row.id);
+
+test("orden automatico: el primer campo es 1 y cada nuevo campo toma la ultima posicion", () => {
+  assert.equal(emptyRow(1).orden, 1);
+
+  let state = { rows: [emptyRow(1)], selectedId: 1 };
+
+  state = addRow(state, 2);
+  state = addRow(state, 3);
+
+  assert.deepEqual(orders(state.rows), [1, 2, 3]);
+  assert.deepEqual(ids(state.rows), [1, 2, 3]);
+});
+
+test("quitar un borrador recalcula el orden sin huecos", () => {
+  const state = { rows: builder.normalizeRowOrder([emptyRow(1), emptyRow(2), emptyRow(3), emptyRow(4)]), selectedId: 1 };
+
+  assert.deepEqual(orders(removeRow(state, 2).rows), [1, 2, 3]);
+  assert.deepEqual(ids(removeRow(state, 2).rows), [1, 3, 4]);
+});
+
+test("mover un campo recalcula el orden: posicion 1 = orden 1, posicion 2 = orden 2...", () => {
+  const rows = builder.normalizeRowOrder([named(1, 1, "NOMBRE"), named(2, 2, "AGENCIA"), named(3, 3, "TELEFONO")]);
+  const moved = dropRow(rows, 3, 2);                           // Telefono entre Nombre y Agencia
+
+  assert.deepEqual(moved.map((row) => [row.nombre_campo, row.orden]), [["NOMBRE", 1], ["TELEFONO", 2], ["AGENCIA", 3]]);
+  assert.deepEqual(orders(moveRow(rows, 1, 1)), [1, 2, 3], "subir y bajar tambien mantienen 1..n");
+});
+
+test("interaccion de referencia: Campo 4 a la posicion 2 deja 1, 4, 2, 3 con orden 1..4", () => {
+  const rows = builder.normalizeRowOrder([1, 2, 3, 4].map((n) => named(n, n, `CAMPO_${n}`)));
+  const moved = dropRow(rows, 4, 2);
+
+  assert.deepEqual(moved.map((row) => row.nombre_campo), ["CAMPO_1", "CAMPO_4", "CAMPO_2", "CAMPO_3"]);
+  assert.deepEqual(orders(moved), [1, 2, 3, 4]);
+});
+
+test("nunca hay huecos, duplicados ni orden 0 tras cualquier secuencia de cambios", () => {
+  let state = { rows: [emptyRow(1)], selectedId: 1 };
+
+  for (const step of [() => addRow(state, 2), () => addRow(state, 3), () => addRow(state, 4), () => ({ ...state, rows: dropRow(state.rows, 4, 1) }), () => removeRow(state, 3), () => ({ ...state, rows: moveRow(state.rows, 1, 1) })]) {
+    state = step();
+
+    assert.deepEqual(orders(state.rows), state.rows.map((_, index) => index + 1));
+    assert.ok(orders(state.rows).every((value) => value >= 1));
+  }
+});
+
+test("el lote respeta la posicion visual y no envia numeros de orden", async () => {
+  const rows = builder.normalizeRowOrder([named(1, 1, "NOMBRE"), named(2, 2, "AGENCIA"), named(3, 3, "TELEFONO")]);
+  const reordered = dropRow(rows, 3, 2);
+  const calls = [];
+
+  await submitBatch(reordered, FIELDS, async (payload) => { calls.push(payload); return okBody(reordered); });
+
+  assert.deepEqual(calls[0].fields.map((item) => item.nombre_campo), ["NOMBRE", "TELEFONO", "AGENCIA"]);
+  assert.ok(calls[0].fields.every((item) => !("orden" in item)), "el servidor asigna el orden segun la posicion en el arreglo");
+});
+
+test("mover campos no cambia las referencias de un calculado (siguen por client_id estable)", () => {
+  const fecha = { ...named(1, 1, "FECHA_ALTA", "Alta"), tipo: "DATE" };
+  const calc = { ...named(2, 2, "EDAD", "Edad"), kind: "calculated", draft: { ...emptyDraft("AGE"), source: "client:c1" } };
+  const rows = builder.normalizeRowOrder([fecha, calc]);
+  const moved = moveRow(rows, 1, 1);                           // la fecha pasa debajo del calculado
+
+  assert.deepEqual(ids(moved), [2, 1]);
+  assert.deepEqual(builder.buildBatchField(moved[0]).calculo.args, [{ field: { kind: "client", id: "c1" } }]);
+  assert.equal(builder.buildBatchField(moved[1]).client_id, "c1", "el client_id no cambia al mover");
+  assert.equal(rowProblems(moved[0], FIELDS, moved).formula, undefined, "la formula sigue siendo valida");
+});
+
+test("no existe un campo manual de orden en el constructor", () => {
+  const markup = html(createElement(CatalogFieldEditor, { row: emptyRow(1), position: 1, fields: FIELDS, calculatedEnabled: true, onChange: () => {} }));
+
+  assert.doesNotMatch(markup, /type="number"|id="orden|name="orden|>Orden</);
+  assert.doesNotMatch(source("components/NewCatalogFieldForm.tsx"), /nextOrden|name="orden"/);
+  assert.doesNotMatch(source("components/CatalogFieldEditor.tsx"), /orden/i);
 });
 
 test("quitar un borrador: si era el seleccionado queda el siguiente, o el anterior si era el ultimo", () => {
@@ -173,7 +246,7 @@ test("se revisan todas las filas pendientes (no solo la visible) y se salta lo y
 
 // --- guardado por lote ---------------------------------------------------------------------------------------------------
 
-const { buildBatchField, buildBatchPayload, submitBatch, referenceFields, draftFieldsOf, clientIdOf, moveRow, dropRow, viewNotice } = builder;
+const { buildBatchField, buildBatchPayload, submitBatch, referenceFields, draftFieldsOf, clientIdOf, viewNotice } = builder;
 
 const okBody = (rows, view = { status: "not_required" }) => ({ ok: true, status: 201, json: async () => ({ status: "created", count: rows.length, fields: rows.map((row) => ({ client_id: clientIdOf(row), campo_id: `real-${row.id}` })), view }) });
 const failBody = (detail, status = 400) => ({ ok: false, status, json: async () => ({ detail }) });
@@ -484,7 +557,11 @@ test("el arrastre resalta el campo origen y el destino", () => {
   const markup = html(list(reorderProps({ dragId: 1, overId: 3 })));
 
   assert.match(markup, /<li[^>]*data-row-id="1"[^>]*class="[^"]*opacity-50/);
-  assert.match(markup, /<li[^>]*data-row-id="3"[^>]*class="[^"]*ring-primary/);
+  assert.match(markup, /<li[^>]*data-row-id="3"[^>]*class="[^"]*shadow-\[inset_0_-2px_0_0_var\(--color-primary\)\]/, "se arrastra hacia abajo: la linea de destino va debajo");
+
+  const upward = html(list(reorderProps({ dragId: 3, overId: 1 })));
+
+  assert.match(upward, /<li[^>]*data-row-id="1"[^>]*class="[^"]*shadow-\[inset_0_2px_0_0_var\(--color-primary\)\]/, "se arrastra hacia arriba: la linea va encima");
 });
 
 test("la lista marca los campos con algo que revisar aunque no esten seleccionados", () => {
@@ -729,6 +806,6 @@ test("la pagina de nuevo campo y sus permisos no cambian", () => {
 
   assert.match(page, /<NewCatalogFieldForm/);
   assert.match(page, /FieldsAccessDenied/);
-  assert.match(page, /nextOrden=\{nextOrden\}/);
+  assert.doesNotMatch(page, /nextOrden/, "el orden ya no se calcula ni se pide: depende de la posicion");
   assert.match(page, /fields=\{schema\.fields\.filter\(\(field\) => field\.activo\)\}/);
 });

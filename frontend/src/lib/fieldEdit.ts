@@ -13,8 +13,7 @@ export const MSG_UNEXPECTED_ERROR = "Ocurrió un error inesperado";
 export interface FieldEditInput {
   isCalculated: boolean;
   etiqueta: string;
-  // El orden tal como esta en el formulario (texto o numero); vacio = el actual.
-  orden: string | number;
+  // El orden ya NO se captura en la edicion: se administra arrastrando en la lista de campos. El PUT conserva el actual (el backend lo sigue exigiendo y no lo cambia).
   currentOrden: number;
   currentTipo: string;
   selectedTipo: string;
@@ -28,7 +27,7 @@ export interface FieldEditInput {
 // Cuerpo del PUT. Calculado: etiqueta, orden y (si cambio) la formula; sin tipo (lo decide la formula) ni obligatorio. Normal: etiqueta, tipo (el actual si esta bloqueado), obligatorio y
 // orden. Una formula cambiada e incompleta nunca se envia: se devuelve el problema para mostrarlo.
 export function buildEditPayload(input: FieldEditInput): { payload: Record<string, unknown> } | { error: string } {
-  const orden = Number(input.orden || input.currentOrden);
+  const orden = input.currentOrden;
 
   if (input.isCalculated) {
     if (input.formulaChanged) {

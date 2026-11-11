@@ -344,14 +344,14 @@ test("la formula solo la editan quienes la reciben: sin `calculo` se avisa y no 
 
   assert.match(edit, /const formula = field\.calculo \?\? null;/);
   assert.match(edit, /La fórmula solo la ven y la editan los administradores\./);
-  assert.match(list, /\{field\.calculo && \(/);
+  assert.match(list, /formulaText: field\.calculo \? formulaSummary\(field\.calculo, nameOf\) : null/);
 });
 
 // --- indicadores ---------------------------------------------------------------------------------------------------------------
 
 test("el indicador de campo calculado no depende solo del color y no reemplaza al tipo", () => {
   const badge = source("components/ui/CalculatedBadge.tsx");
-  const list = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
+  const list = source("components/CatalogFieldsTable.tsx");
 
   assert.match(badge, />\s*fx\s*</);
   assert.match(badge, /Calculado/);

@@ -171,9 +171,9 @@ test("sin imagenes en el catalogo, o sin datos de configuracion, no se oculta na
 });
 
 test("la lista de campos oculta SOLO la accion eliminar: la fila y Editar siguen", () => {
-  const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
+  const page = source("components/CatalogFieldsTable.tsx");
 
-  assert.match(page, /\{!isDeleteProtected\(schema\.catalog, fields, field\) && \(\s*<DeleteCatalogFieldButton/);
+  assert.match(page, /\{!field\.protection && <DeleteCatalogFieldButton/);
   assert.match(page, /title="Editar campo"/);
-  assert.match(page, /\{fields\.map\(\(field\) => \(\s*<tr key=\{field\.campo_id\}/);                                    // todas las filas se dibujan
+  assert.match(page, /\{visibleIds\.map\(\(id, index\) => \{[\s\S]*?<tr\s+key=\{id\}/);                                    // todas las filas se dibujan
 });
