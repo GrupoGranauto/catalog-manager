@@ -1,6 +1,6 @@
 # Dataset configurable por catálogo
 
-> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección), F-B.1 (D13: configuración BigQuery de organizaciones) y F-C (frontend) IMPLEMENTADOS. F-D (DEV/E2E con segundo dataset, IAM) sigue PENDIENTE.**
+> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección), F-B.1 (D13: configuración BigQuery de organizaciones), F-C (frontend) y la parte de script IAM de F-D IMPLEMENTADOS. **La selección real entre varios datasets en DEV NO está verificada (bloqueada por el entorno DEV, que solo tiene un dataset destino): la tarea NO está lista para cerrar.**
 > Tarea de Notion: «Dataset configurable por catálogo» (Estado: En curso).
 
 ## 1. Arquitectura y principio de seguridad
@@ -66,12 +66,15 @@ Orden de validación para quien cablee (D11): formato → organización → allo
 
 Backfill: cada organización conserva `(proyecto_bigquery, dataset_catalogos)` como opción activa y default. **No** toca `catalogos.proyecto_bigquery/dataset_bigquery` ni `organizaciones`. Las anomalías (vacío, formato inválido, dataset prohibido, fuera del entorno) se **reportan** y esa organización no se migra. Una allowlist existente inconsistente (p. ej. duplicados) aborta `--apply` sin escribir. El dry-run muestra organizaciones inspeccionadas, filas a insertar, existentes, anomalías, rechazados y lo NO ejecutado; no imprime secretos.
 
-### Orden de migraciones productivas (NO ejecutadas)
+### Orden de migraciones y despliegue productivos (NO ejecutados)
 
 1. `scripts/migrate_field_structure_control.py`
 2. `scripts/migrate_catalog_type.py`
-3. `scripts/migrate_catalog_dataset_allowlist.py`
-4. deploy
+3. `scripts/migrate_catalog_dataset_allowlist.py` (solo metadata: la allowlist puede migrarse antes de tener IAM)
+4. **Grants IAM** con `scripts/grant_bigquery_access.py` (simulacro primero; solo si aplica, ver §15)
+5. deploy
+
+Los grants deben estar listos **antes del despliegue que permita elegir esos destinos**, no necesariamente antes de la migración de la allowlist: la allowlist solo dice qué está *permitido*; el IAM dice qué *puede hacer el runtime*. Con el backfill actual (cada organización conserva su dataset) no aparece ningún destino nuevo, así que el simulacro de hoy da 0 accesos faltantes.
 
 ## 7. Decisiones aprobadas (D7–D16)
 
@@ -213,3 +216,66 @@ El acceso de DEV se hizo con un arnés **temporal local** que omitía la pantall
 - F-D: E2E multi-dataset, extensión de `scripts/grant_bigquery_access.py` (sin conceder IAM), auditoría final y cierre.
 - Escribir la fila de allowlist al crear una organización (retiraría el fallback de transición): decisión aparte.
 - Producción: migraciones en el orden de §6 y deploy, sin autorización aún.
+
+## 15. F-D — multi-dataset real, IAM y auditoría final
+
+### Inventario DEV (solo lectura, `bdccenter`, `base-maestra-gn`)
+
+62 datasets. Los únicos marcados como DEV de Catalog Manager (`environment=development`, `managed_by=catalog-manager`) son `catalog_manager_dev` (metadata, **prohibido** como destino) y `raw_catalogos_dev` (el destino actual, 0 tablas). Todo lo demás es producción/BI (`raw_*`, `int_*`, `bi_*`, `Catalogos`, `backup`, `catalog_manager`, `catalog_manager_backups`…) o de propósito desconocido (`prueba0`, `ai_tests`, `pruebas_bdc`): **no se asume por el nombre** y ninguno es un segundo destino DEV seguro. Conclusión: **no existe un segundo dataset DEV apropiado**; no se creó ninguno.
+
+**Qué se necesitaría (requiere autorización separada)**: dataset `base-maestra-gn.raw_catalogos_dev_b`, ubicación `US` (igual que `raw_catalogos_dev`), etiquetas `environment=development` y `managed_by=catalog-manager`, solo para pruebas sintéticas; acceso OWNER de `bdccenter` (creador, igual que `raw_catalogos_dev`; DEV corre con la identidad ADC, no con la cuenta de servicio); añadir `("base-maestra-gn", "raw_catalogos_dev_b")` a `DEV_CATALOG_DESTINATIONS` en `environments.py` (cambio de código + prueba, que mantiene la barrera explícita); una fila no default en `organization_catalog_datasets` para `dev-org-demo` (por SQL auditado, D14); limpieza posterior (catálogos y tablas sintéticos, la fila y, si se decide, el dataset y su entrada de barrera).
+
+### IAM actual (solo lectura)
+
+- DEV: `raw_catalogos_dev` y `catalog_manager_dev` tienen OWNER para `projectOwners` y `bdccenter`; no hay cuenta de servicio (DEV usa ADC).
+- PRODUCCIÓN: el simulacro de `grant_bigquery_access.py` (solo lectura) muestra que `catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com` **ya** tiene WRITER en los 8 datasets que usa (metadata + `raw_catalogos` de las 7 organizaciones). Con el backfill actual no falta ningún acceso.
+- Un destino nuevo requeriría WRITER a nivel de dataset para esa cuenta, concedido por un Owner con autorización aparte. No se ejecutó ni se pidió ningún grant.
+
+### Script `scripts/grant_bigquery_access.py` (extendido, sin ejecutar grants)
+
+- Destinos = metadata (acceso técnico) + `dataset_catalogos` de las organizaciones activas + **todos los datasets activos de `organization_catalog_datasets`** (si la tabla aún no existe se omite; cualquier otro error de lectura aborta: falla cerrada).
+- Cada destino pasa por la **barrera de producción** (`catalog_dataset_policy` + `environments`): un dataset prohibido, inválido o fuera de los destinos del entorno se informa como `OMITIDO` y **nunca** se lee ni se concede.
+- Distingue *permitido en metadata* de *el runtime tiene IAM*: cada línea indica el origen (`[metadata]`, `[organizacion]`, `[allowlist]`) y `YA TIENE` / `AGREGARIA`; el resumen cuenta los faltantes y avisa que estar en la allowlist no implica IAM.
+- Seguridad: simulacro por defecto; `--apply` exige `--environment production`; acceso solo WRITER a nivel de dataset (sin roles de proyecto ni administrativos); copia previa de los accesos; sin secretos. 17 pruebas nuevas (`test_grant_bigquery_access.py`).
+
+### Orden y criterio
+
+Ver §6 (orden final). Antes del despliegue: simulacro de `grant_bigquery_access.py` sin faltantes (o grants aplicados por un Owner).
+
+### Costo adicional medido (DEV, aproximado, sin optimizar)
+
+| Operación | Mediana |
+|---|---|
+| `get_dataset` de un dataset | ~340 ms |
+| `SELECT` de la allowlist de una organización | ~1.0 s |
+| `SELECT` de la organización (ya existía) | ~1.0 s |
+
+Endpoint de opciones ≈ 1 s (organización) + 1 s (allowlist) + N × 0.34 s. `create_catalog`/`import-file` añaden ≈ 1 s (allowlist) + 0.34 s (`get_dataset`) a lo que ya hacían. Sin caché por decisión de v1; con una o pocas opciones es aceptable.
+
+### Auditoría
+
+Verificado en DEV real: los eventos `CREATE_CATALOG` llevan `tipo_catalogo`, `project`, `dataset` y el actor; los rechazos `REJECTED` llevan solo el código estable. No se registran listas de datasets, SQL ni mensajes de BigQuery; la respuesta de la API no expone proyecto/dataset al crear.
+
+### Matriz de criterios
+
+| Criterio | Estado | Evidencia | Acción |
+|---|---|---|---|
+| Allowlist por organización, invariantes, backfill idempotente | PASS | 33+13 pruebas; DEV real (dry-run, 1.ª/2.ª ejecución, anomalías, duplicado) | — |
+| Política pura y barrera explícita por entorno; metadata ≠ destino | PASS | pruebas de política y `environments`; DEV | — |
+| `get_dataset` gobernado, `list_datasets` bloqueado | PASS | pruebas de cliente | — |
+| Validación estricta de organizaciones (D13), lectura compatible | PASS | 30 pruebas; DEV con organizaciones sintéticas e histórica | — |
+| Endpoint de opciones y permisos | PASS | 52 pruebas; DEV real con un dataset | — |
+| `POST /catalogs` e `import-file` con dataset (Normal/Objetivos), 0 estado parcial | PASS | pruebas; DEV real (create Normal/Objetivos, import CSV) | — |
+| Errores estables, auditoría, inmutabilidad | PASS | pruebas; auditoría en DEV real | — |
+| Frontend con un dataset (fijo, proyecto de solo lectura, create, import) | PASS | 35 pruebas; REAL DEV | — |
+| Frontend con varios/default/sin default/loading/error/403/sin opciones | PARTIAL | UNIT TEST + SIMULATED RESPONSE (no REAL DEV) | Cerrar con el E2E multi-dataset |
+| Responsive y accesibilidad | PASS | 1440/1024/768/375 sin scroll horizontal; etiquetas, aria, loader | — |
+| **Selección real entre múltiples datasets (A y B, tabla física y vista `__calc` en el elegido, importación en A y B)** | **NOT VERIFIED / BLOCKED BY DEV ENVIRONMENT** | No existe un segundo dataset DEV seguro | Autorizar la creación de `raw_catalogos_dev_b` y la barrera DEV |
+| Cambio de organización con destinos reales | NOT VERIFIED | Solo hay una organización DEV; cubierto por pruebas unitarias | Cerrar con el E2E multi-dataset |
+| Script IAM consciente de la allowlist (sin conceder) | PASS | 17 pruebas; simulacro PROD de solo lectura: 8 destinos, 0 faltantes | — |
+| Grants IAM reales / migraciones productivas / deploy | OUT OF SCOPE | Requieren Owner y autorización aparte | Ver orden en §6 |
+| Costo adicional documentado | PASS | Medición DEV | — |
+
+### Estado final
+
+**NO LISTO PARA CERRAR**: el criterio de selección real entre múltiples datasets queda *NOT VERIFIED / BLOCKED BY DEV ENVIRONMENT* y es obligatorio. Desbloqueo: autorización para crear `raw_catalogos_dev_b`, ampliar la barrera DEV y ejecutar el E2E multi-dataset (con el arnés local temporal de login).
