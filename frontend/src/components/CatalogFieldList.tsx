@@ -86,7 +86,7 @@ export default function CatalogFieldList({
                   aria-hidden="true"
                   data-drag-handle="true"
                 >
-                  <GripVertical className="h-4 w-4" />
+                  <GripVertical className="h-4 w-4" strokeWidth={1.75} />
                 </span>
               )}
 

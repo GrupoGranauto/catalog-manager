@@ -19,6 +19,9 @@ interface UseListReorderOptions<K extends string | number> {
 export function useListReorder<K extends string | number>({ ids, onMove, onDrop, disabled = false }: UseListReorderOptions<K>) {
   const [dragId, setDragId] = useState<K | null>(null);
   const [overId, setOverId] = useState<K | null>(null);
+  // El elemento arrastrado tambien vive en un ref: los eventos de arrastre llegan ANTES de que React repinte con el estado nuevo (el primer `dragover` puede llegar justo tras `dragstart`),
+  // y si ese evento no se acepta con preventDefault el navegador cancela el soltar. El ref es sincrono; el estado solo sirve para pintar.
+  const dragging = useRef<K | null>(null);
   const pendingFocus = useRef<{ id: K; direction: MoveDirection } | null>(null);
   const signature = ids.join("|");
 
@@ -58,10 +61,16 @@ export function useListReorder<K extends string | number>({ ids, onMove, onDrop,
 
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData("text/plain", String(id));
+        dragging.current = id;
         setDragId(id);
       },
+      onDragEnter: (event: DragEvent<HTMLElement>) => {
+        if (dragging.current !== null && !disabled) {
+          event.preventDefault();
+        }
+      },
       onDragOver: (event: DragEvent<HTMLElement>) => {
-        if (dragId === null || disabled) {
+        if (dragging.current === null || disabled) {
           return;
         }
 
@@ -72,14 +81,19 @@ export function useListReorder<K extends string | number>({ ids, onMove, onDrop,
       onDrop: (event: DragEvent<HTMLElement>) => {
         event.preventDefault();
 
-        if (dragId !== null && dragId !== id && !disabled) {
-          onDrop(dragId, id);
+        const from = dragging.current;
+
+        dragging.current = null;
+
+        if (from !== null && from !== id && !disabled) {
+          onDrop(from, id);
         }
 
         setDragId(null);
         setOverId(null);
       },
       onDragEnd: () => {
+        dragging.current = null;
         setDragId(null);
         setOverId(null);
       },

@@ -310,6 +310,19 @@ test("al eliminar quedan huecos en el servidor: la UI muestra 1..n y el siguient
   assert.deepEqual(buildReorderBody(withGaps, ["b", "a", "c"]).fields.map((item) => item.orden), [1, 2, 3]);
 });
 
+test("regresion hallada con el puntero real: el elemento arrastrado vive en un ref sincrono y dragenter/dragover aceptan el soltar", () => {
+  const hook = source("lib/useListReorder.ts");
+
+  // El primer `dragover` llega antes de que React repinte: si dependiera del estado, no se aceptaria el soltar (preventDefault) y el navegador cancelaria el `drop`.
+  assert.match(hook, /const dragging = useRef<K \| null>\(null\);/);
+  assert.match(hook, /dragging\.current = id;\s*setDragId\(id\);/);
+  assert.match(hook, /onDragEnter: \(event: DragEvent<HTMLElement>\) => \{\s*if \(dragging\.current !== null && !disabled\) \{\s*event\.preventDefault\(\);/);
+  assert.match(hook, /onDragOver: \(event: DragEvent<HTMLElement>\) => \{\s*if \(dragging\.current === null \|\| disabled\) \{\s*return;\s*\}\s*event\.preventDefault\(\);/);
+  assert.match(hook, /const from = dragging\.current;\s*dragging\.current = null;/);
+  assert.match(hook, /onDragEnd: \(\) => \{\s*dragging\.current = null;/);
+  assert.doesNotMatch(hook.slice(hook.indexOf("onDragOver")), /dragId !== null/, "ningun manejador depende del estado de React");
+});
+
 test("el gesto de arrastre usa HTML5 nativo (sin dependencias nuevas)", () => {
   const hook = source("lib/useListReorder.ts");
   const pkg = JSON.parse(read(new URL("../package.json", import.meta.url)));

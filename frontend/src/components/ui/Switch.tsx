@@ -33,7 +33,7 @@ export default function Switch({ id, checked, onChange, label, description, disa
         data-state={checked ? "on" : "off"}
         className={`${TRACK} ${checked ? "bg-primary" : "bg-line-strong"}`}
       >
-        <span aria-hidden="true" className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-100 ${checked ? "translate-x-6" : "translate-x-1"}`} />
+        <span aria-hidden="true" className={`inline-block h-4 w-4 rounded-full bg-on-primary shadow-sm transition-transform duration-100 ${checked ? "translate-x-6" : "translate-x-1"}`} />
       </button>
 
       <div className="min-w-0">

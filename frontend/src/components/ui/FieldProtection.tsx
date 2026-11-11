@@ -10,7 +10,7 @@ import type { FieldProtection } from "@/lib/imageProtection";
 export function FieldProtectionBadge({ protection }: { protection: FieldProtection }) {
   return (
     <span title={protection.message} className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
-      <Lock className="h-3 w-3" aria-hidden="true" />
+      <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
       Protegido
       <span className="sr-only">: {protection.message}</span>
     </span>
@@ -21,7 +21,7 @@ export function FieldProtectionBadge({ protection }: { protection: FieldProtecti
 export function FieldProtectionNotice({ protection }: { protection: FieldProtection }) {
   return (
     <div role="note" className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
-      <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <Lock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
 
       <div className="space-y-1">
         <p className="font-medium">Campo protegido: no se puede eliminar.</p>

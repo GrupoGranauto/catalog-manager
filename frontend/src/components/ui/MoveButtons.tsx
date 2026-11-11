@@ -30,7 +30,7 @@ export default function MoveButtons({ id, label, index, total, disabled = false,
         aria-label={`Mover ${label} arriba`}
         className={BUTTON}
       >
-        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+        <ChevronUp className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
 
       <button
@@ -43,7 +43,7 @@ export default function MoveButtons({ id, label, index, total, disabled = false,
         aria-label={`Mover ${label} abajo`}
         className={BUTTON}
       >
-        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        <ChevronDown className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
     </span>
   );

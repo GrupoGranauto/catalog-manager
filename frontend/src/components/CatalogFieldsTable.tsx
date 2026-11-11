@@ -251,7 +251,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                           onMouseUp={() => setArmedId(null)}
                           className={`inline-flex h-8 w-6 items-center justify-center rounded text-muted transition-colors duration-100 hover:text-ink ${saving ? "cursor-not-allowed opacity-50" : "cursor-grab active:cursor-grabbing"}`}
                         >
-                          <GripVertical className="h-4 w-4" />
+                          <GripVertical className="h-4 w-4" strokeWidth={1.75} />
                         </span>
                       </td>
                     )}
