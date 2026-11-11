@@ -6,7 +6,10 @@ import { useState } from "react";
 
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { MSG_REQUEST_FAILED, parseStructureFailure, requiredTypeName } from "@/lib/structureErrors";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
+
+const MSG_TABLE_FAILED = "No se pudo crear/actualizar la tabla física";
 
 interface CreateTableButtonProps {
   catalogId: string;
@@ -27,11 +30,14 @@ export default function CreateTableButton({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // Catalogo de objetivos incompleto (OBJECTIVE_REQUIREMENTS_UNMET): es una condicion de configuracion, no un error del sistema; lleva los tipos que faltan (`missing_types` del backend).
+  const [unmet, setUnmet] = useState<{ message: string; missing: string[] } | null>(null);
 
   async function handleCreate() {
     setCreating(true);
     setError(null);
     setMessage(null);
+    setUnmet(null);
 
     try {
       const response = await authFetch(
@@ -44,10 +50,15 @@ export default function CreateTableButton({
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.detail ||
-            "No se pudo crear/actualizar la tabla física"
-        );
+        const failure = parseStructureFailure(response.status, data);
+
+        if (failure.kind === "objective-unmet") {
+          setUnmet({ message: failure.message, missing: failure.missingTypes });
+
+          return;
+        }
+
+        throw new Error(failure.message === MSG_REQUEST_FAILED ? MSG_TABLE_FAILED : failure.message);
       }
 
       const viewLabels: Record<string, string> = { created: "creada", updated: "actualizada", dropped: "eliminada" };
@@ -100,6 +111,24 @@ export default function CreateTableButton({
         <p className="mt-2 max-w-md whitespace-normal text-sm text-success">
           {message}
         </p>
+      )}
+
+      {unmet && (
+        <div role="status" data-objective-unmet className="mt-2 max-w-md whitespace-normal rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+          <p className="font-medium">{unmet.message}</p>
+
+          {unmet.missing.length > 0 && (
+            <>
+              <p className="mt-1">Falta:</p>
+
+              <ul className="list-disc pl-5">
+                {unmet.missing.map((type) => (
+                  <li key={type}>{requiredTypeName(type)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
       )}
 
       {error && (

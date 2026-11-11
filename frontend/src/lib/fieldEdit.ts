@@ -4,7 +4,7 @@
 // `orden` toma la fila de control de estructura (~6 s) y puede responder 409 `FIELD_STRUCTURE_CONFLICT`; los demas PUT son una sentencia simple.
 import { buildFormula, validateDraft, type CalculableField, type FormulaDraft } from "@/lib/calculatedFields";
 import { typeToSend, type TypeLock } from "@/lib/fieldTypes";
-import { MSG_REQUEST_FAILED, detailMessage, parseStructureFailure } from "@/lib/structureErrors";
+import { MSG_REQUEST_FAILED, parseStructureFailure, type ObjectiveOperation } from "@/lib/structureErrors";
 
 export const MSG_UPDATE_FAILED = "No se pudo actualizar el campo";
 export const MSG_DELETE_FAILED = "No se pudo eliminar el campo";
@@ -64,8 +64,8 @@ async function bodyOf(response: RequestResult): Promise<unknown> {
   }
 }
 
-function failureMessage(status: number | undefined, body: unknown, fallback: string): { message: string; reload: boolean } {
-  const failure = parseStructureFailure(status, body);
+function failureMessage(status: number | undefined, body: unknown, fallback: string, operation: ObjectiveOperation = "generic"): { message: string; reload: boolean } {
+  const failure = parseStructureFailure(status, body, operation);
   const message = failure.message === MSG_REQUEST_FAILED ? fallback : failure.message;
 
   return { message, reload: failure.kind === "structure-conflict" || failure.kind === "order-conflict" };
@@ -91,7 +91,8 @@ export async function submitFieldEdit(input: FieldEditInput, put: (payload: Reco
     return { outcome: "saved" };
   }
 
-  return { outcome: "failed", ...failureMessage(response.status, await bodyOf(response), MSG_UPDATE_FAILED) };
+  // El PUT solo toca la integridad de objetivos al cambiar el tipo: OBJECTIVE_REQUIRED_FIELD se explica como cambio de tipo.
+  return { outcome: "failed", ...failureMessage(response.status, await bodyOf(response), MSG_UPDATE_FAILED, "type-change") };
 }
 
 export type DeleteOutcome = { outcome: "deleted" } | { outcome: "failed"; message: string };
@@ -110,9 +111,8 @@ export async function submitFieldDelete(remove: () => Promise<RequestResult>): P
     return { outcome: "deleted" };
   }
 
-  const body = await bodyOf(response);
-  const detail = body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
-  const message = detailMessage(detail);
+  // Un 409 del backend trae su motivo: dependencias calculadas, imagenes u OBJECTIVE_REQUIRED_FIELD (se explica con `required_type`, no con el texto del servidor).
+  const failure = parseStructureFailure(response.status, await bodyOf(response), "delete");
 
-  return { outcome: "failed", message: message === MSG_REQUEST_FAILED ? MSG_DELETE_FAILED : message };
+  return { outcome: "failed", message: failure.message === MSG_REQUEST_FAILED ? MSG_DELETE_FAILED : failure.message };
 }

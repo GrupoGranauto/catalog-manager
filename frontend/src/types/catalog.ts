@@ -4,6 +4,8 @@ export interface Catalog {
   nombre: string;
   descripcion: string | null;
   campo_nombre_imagen: string | null;
+  // Tipo de catalogo: `normal` | `objetivos` (inmutable despues de crearlo). Metadata anterior sin valor = normal (ver lib/catalogType.ts).
+  tipo_catalogo?: "normal" | "objetivos" | null;
   // Metadata de infraestructura: solo SUPER_ADMIN y el ADMIN de la organización (ausente para VIEWER y EDITOR).
   permite_imagenes?: boolean;
   proyecto_bigquery?: string;

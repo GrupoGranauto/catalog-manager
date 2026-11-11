@@ -47,21 +47,23 @@ test("el mensaje no repite el valor enviado", () => {
 
 test("el campo de carpeta solo aparece con 'Permite imagenes' y es obligatorio", () => {
   const form = source("components/NewCatalogForm.tsx");
-  const permitePart = form.slice(form.indexOf("{permiteImagenes && ("));
+  const permitePart = form.slice(form.indexOf("{allowImages && permiteImagenes && ("));
 
   assert.match(permitePart, /label="Nombre de la carpeta de imágenes"/);
   assert.match(permitePart, /htmlFor="carpeta_imagenes"\s*required/);
-  assert.ok(form.indexOf('label="Nombre de la carpeta de imágenes"') > form.indexOf("{permiteImagenes && ("));
+  assert.ok(form.indexOf('label="Nombre de la carpeta de imágenes"') > form.indexOf("{allowImages && permiteImagenes && ("));
   assert.equal((form.match(/label="Nombre de la carpeta de imágenes"/g) ?? []).length, 1);
 });
 
 test("sin imagenes no se exige ni se envia la carpeta; con imagenes se envia solo el nombre", () => {
   const form = source("components/NewCatalogForm.tsx");
 
-  assert.match(form, /const carpetaError = permiteImagenes \? folderNameError\(carpetaImagenes\) : null;/);
-  assert.match(form, /\.\.\.\(permiteImagenes \? \{ carpeta_imagenes: carpetaImagenes \} : \{\}\)/);
-  assert.match(form, /if \(permiteImagenes\) \{\s*uploadData\.append\("carpeta_imagenes", carpetaImagenes\);/);
-  assert.match(form, /permiteImagenes && folderNameError\(carpetaImagenes\) !== null/);             // el boton se deshabilita
+  // Con objetivos las imagenes estan deshabilitadas (`allowImages`): "imagenes activas" = el tipo las admite Y se marco la casilla.
+  assert.match(form, /const imagesOn = allowImages && permiteImagenes;/);
+  assert.match(form, /const carpetaError = imagesOn \? folderNameError\(carpetaImagenes\) : null;/);
+  assert.match(form, /carpetaImagenes,\s*\}\);/);                                                    // el cuerpo de POST /catalogs lo arma buildCreateCatalogPayload
+  assert.match(form, /if \(imagesOn\) \{\s*uploadData\.append\("carpeta_imagenes", carpetaImagenes\);/);
+  assert.match(form, /allowImages && permiteImagenes && folderNameError\(carpetaImagenes\) !== null/);             // el boton se deshabilita
   assert.doesNotMatch(form, /ruta_imagenes|public_html|ruta_ftp/);                                   // el frontend nunca arma ni muestra rutas
 });
 
@@ -69,5 +71,6 @@ test("los errores del backend (detail con code/message) se muestran como texto f
   const form = source("components/NewCatalogForm.tsx");
 
   assert.equal((form.match(/parseApiError\(response\.status, errorData,/g) ?? []).length, 2);
+  assert.match(form, /parseStructureFailure\(response\.status, errorData\)/);                          // codigos estables del tipo de catalogo
   assert.doesNotMatch(form, /errorData\.detail \|\| "No se pudo (importar|crear)/);
 });

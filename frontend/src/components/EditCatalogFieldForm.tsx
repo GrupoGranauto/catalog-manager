@@ -29,12 +29,17 @@ import {
   typesCompatibleWith,
   type TypeLock,
 } from "@/lib/fieldTypes";
+import { isObjectivesCatalog } from "@/lib/catalogType";
+import { blockedTypeChanges } from "@/lib/objectiveRequirements";
+import { requiredTypeName } from "@/lib/structureErrors";
 import type { FieldProtection } from "@/lib/imageProtection";
 import type { CatalogField } from "@/services/catalogSchema";
 
 interface EditCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
+  // Tipo del catalogo (`normal` | `objetivos`): con objetivos, el unico campo requerido de su tipo no puede cambiar a un tipo que deje ese requisito en cero (el backend lo rechaza igual con 409).
+  catalogType?: string | null;
   field: CatalogField;
   // Estado del tipo segun la tabla fisica (lo calcula la pagina con table-status): free = sin columna aun; locked = ya tiene columna, solo lectura;
   // repair = la columna existe con otro tipo, solo se puede volver a uno compatible con ella (`physicalType`).
@@ -42,7 +47,7 @@ interface EditCatalogFieldFormProps {
   physicalType?: string | null;
   // Campos del catalogo: las formulas de un campo calculado los referencian por campo_id.
   fields?: CatalogField[];
-  // Proteccion existente del campo (no se puede eliminar); solo se representa, no cambia lo que se puede editar.
+  // Proteccion del campo (no se puede eliminar; en objetivos tampoco cambiar su tipo a uno que rompa el requisito). Se representa y, en objetivos, desactiva las opciones de tipo que lo romperian.
   protection?: FieldProtection | null;
 }
 
@@ -54,6 +59,7 @@ const API_URL =
 export default function EditCatalogFieldForm({
   organizationId,
   catalogId,
+  catalogType,
   field,
   typeLock = "free",
   physicalType = null,
@@ -81,6 +87,11 @@ export default function EditCatalogFieldForm({
   const nameOf = (campoId: string) => fields.find((item) => item.campo_id === campoId)?.nombre_campo ?? campoId;
   const fieldsPath = `/organizations/${organizationId}/catalogs/${catalogId}/fields`;
   const locked = saving || saved;
+
+  // Objetivos: tipos a los que este campo NO puede cambiar porque dejarian en cero un requisito (es el unico campo contable de su tipo). Con dos del mismo tipo no se bloquea nada. Es una guia: el
+  // backend rechaza igual con 409 OBJECTIVE_REQUIRED_FIELD (estado desactualizado, otro cliente). Un calculado no cuenta ni cambia de tipo a mano. `obligatorio` no interviene.
+  const blockedTypes = isObjectivesCatalog({ tipo_catalogo: catalogType }) && !isCalculated ? blockedTypeChanges(fields, field.campo_id, FIELD_TYPES) : new Map<string, string>();
+  const requiredHere = [...blockedTypes.values()][0] ?? null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,7 +191,15 @@ export default function EditCatalogFieldForm({
                   label="Tipo"
                   htmlFor="tipo"
                   required
-                  hint={typeLock === "locked" ? MSG_TYPE_LOCKED : typeLock === "repair" ? MSG_TYPE_REPAIR : "Podrás cambiarlo mientras la tabla física no tenga esta columna."}
+                  hint={
+                    typeLock === "locked"
+                      ? MSG_TYPE_LOCKED
+                      : typeLock === "repair"
+                        ? MSG_TYPE_REPAIR
+                        : requiredHere
+                          ? `Es el único campo ${requiredTypeName(requiredHere)} requerido por el catálogo de objetivos: no se puede cambiar a un tipo que deje ese requisito sin cumplir.`
+                          : "Podrás cambiarlo mientras la tabla física no tenga esta columna."
+                  }
                   className="sm:col-span-2"
                 >
                   <select
@@ -193,8 +212,9 @@ export default function EditCatalogFieldForm({
                     className={inputClass}
                   >
                     {(typeLock === "repair" && physicalType ? [...typesCompatibleWith(physicalType)] : [...FIELD_TYPES]).map((type) => (
-                      <option key={type} value={type}>
+                      <option key={type} value={type} disabled={blockedTypes.has(type)}>
                         {fieldTypeLabel(type)}
+                        {blockedTypes.has(type) ? " — no disponible" : ""}
                       </option>
                     ))}
                   </select>

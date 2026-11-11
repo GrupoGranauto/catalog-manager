@@ -2,6 +2,7 @@ import FieldsAccessDenied from "@/components/FieldsAccessDenied";
 import NewCatalogFieldForm from "@/components/NewCatalogFieldForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
+import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import PageHeader from "@/components/ui/PageHeader";
 import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
@@ -45,12 +46,18 @@ export default async function NewCatalogFieldPage({
 
       <PageHeader
         title="Nuevo campo"
-        description={schema.catalog.nombre}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            {schema.catalog.nombre}
+            <CatalogTypeBadge catalog={schema.catalog} />
+          </span>
+        }
       />
 
       <NewCatalogFieldForm
         organizationId={organizationId}
         catalogId={catalogId}
+        catalogType={schema.catalog.tipo_catalogo}
         fields={schema.fields.filter((field) => field.activo)}
       />
     </PageContainer>

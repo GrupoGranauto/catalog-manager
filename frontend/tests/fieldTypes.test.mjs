@@ -50,7 +50,7 @@ test("el formulario de edicion muestra el tipo de solo lectura con la explicacio
   const code = source("components/EditCatalogFieldForm.tsx");
 
   assert.match(code, /disabled=\{typeLock === "locked" \|\| locked\}/);
-  assert.match(code, /typeLock === "locked" \? MSG_TYPE_LOCKED : typeLock === "repair" \? MSG_TYPE_REPAIR/);
+  assert.match(code, /typeLock === "locked"\s*\? MSG_TYPE_LOCKED\s*: typeLock === "repair"\s*\? MSG_TYPE_REPAIR/);
   assert.match(source("lib/fieldEdit.ts"), /typeToSend\(input\.typeLock, input\.currentTipo, input\.selectedTipo\)/);
   assert.match(code, /typesCompatibleWith\(physicalType\)/);
   assert.doesNotMatch(code, /no altera la columna ya creada/);                // el aviso antiguo permitia metadata != BigQuery

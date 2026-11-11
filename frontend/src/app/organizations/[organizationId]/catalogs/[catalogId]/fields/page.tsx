@@ -8,10 +8,13 @@ import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
+import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
+import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
-import { fieldProtection } from "@/lib/imageProtection";
+import { isObjectivesCatalog } from "@/lib/catalogType";
+import { combinedFieldProtection } from "@/lib/objectiveProtection";
 import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getTableStatus } from "@/services/catalogs";
@@ -84,7 +87,12 @@ export default async function CatalogFieldsPage({
 
       <PageHeader
         title={`Campos de ${schema.catalog.nombre}`}
-        description="Define la estructura del catálogo antes de crear la tabla física."
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            Define la estructura del catálogo antes de crear la tabla física.
+            <CatalogTypeBadge catalog={schema.catalog} />
+          </span>
+        }
         actions={
           <>
             {/* Estructura del catálogo: solo ADMIN y SUPER_ADMIN la administran; los demás roles ven el esquema en solo lectura. */}
@@ -107,6 +115,9 @@ export default async function CatalogFieldsPage({
           </>
         }
       />
+
+      {/* Catalogo de objetivos: cumplimiento de los campos minimos (guia, no bloqueo). Se calcula con los campos activos actuales; la proteccion de cada campo se deriva del mismo estado. */}
+      {isObjectivesCatalog(schema.catalog) && <ObjectiveRequirementsStatus fields={fields} />}
 
       <Card padded={false} className="overflow-hidden">
         {fields.length === 0 ? (
@@ -139,7 +150,7 @@ export default async function CatalogFieldsPage({
                 calculado: field.calculado === true,
                 // La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`).
                 formulaText: field.calculo ? formulaSummary(field.calculo, nameOf) : null,
-                protection: fieldProtection(schema.catalog, fields, field),
+                protection: combinedFieldProtection(schema.catalog, fields, field),
               }))}
             />
           </div>

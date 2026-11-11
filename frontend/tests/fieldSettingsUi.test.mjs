@@ -332,10 +332,10 @@ test("la lista de campos muestra la senal y sigue ocultando Eliminar; la edicion
   const table = source("components/CatalogFieldsTable.tsx");
   const editPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/[campoId]/edit/page.tsx");
 
-  assert.match(page, /protection: fieldProtection\(schema\.catalog, fields, field\)/);
+  assert.match(page, /protection: combinedFieldProtection\(schema\.catalog, fields, field\)/);
   assert.match(table, /<FieldProtectionBadge protection=\{field\.protection\} \/>/);
   assert.match(table, /\{!field\.protection && <DeleteCatalogFieldButton/);
-  assert.match(editPage, /protection=\{fieldProtection\(schema\.catalog,/);
+  assert.match(editPage, /protection=\{combinedFieldProtection\(schema\.catalog,/);
   assert.doesNotMatch(source("lib/imageProtection.ts"), /fetch\(|authFetch/, "solo representacion: sin reglas ni solicitudes nuevas");
 });
 

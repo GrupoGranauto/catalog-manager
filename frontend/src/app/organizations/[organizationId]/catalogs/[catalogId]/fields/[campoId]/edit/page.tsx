@@ -4,9 +4,10 @@ import EditCatalogFieldForm from "@/components/EditCatalogFieldForm";
 import FieldsAccessDenied from "@/components/FieldsAccessDenied";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
+import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import PageHeader from "@/components/ui/PageHeader";
 import { typeLockOf } from "@/lib/fieldTypes";
-import { fieldProtection } from "@/lib/imageProtection";
+import { combinedFieldProtection } from "@/lib/objectiveProtection";
 import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getTableStatus } from "@/services/catalogs";
@@ -63,17 +64,23 @@ export default async function EditCatalogFieldPage({
 
       <PageHeader
         title="Editar campo"
-        description={`${schema.catalog.nombre} · ${field.nombre_campo}`}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            {`${schema.catalog.nombre} · ${field.nombre_campo}`}
+            <CatalogTypeBadge catalog={schema.catalog} />
+          </span>
+        }
       />
 
       <EditCatalogFieldForm
         organizationId={organizationId}
         catalogId={catalogId}
+        catalogType={schema.catalog.tipo_catalogo}
         field={field}
         typeLock={typeLock.lock}
         physicalType={typeLock.actual}
         fields={schema.fields.filter((item) => item.activo)}
-        protection={fieldProtection(schema.catalog, schema.fields.filter((item) => item.activo), field)}
+        protection={combinedFieldProtection(schema.catalog, schema.fields.filter((item) => item.activo), field)}
       />
     </PageContainer>
   );

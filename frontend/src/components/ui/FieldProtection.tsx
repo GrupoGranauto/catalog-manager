@@ -27,6 +27,7 @@ export function FieldProtectionNotice({ protection }: { protection: FieldProtect
         <p className="font-medium">Campo protegido: no se puede eliminar.</p>
         <p>{protection.message}</p>
         {protection.requiredType && <p>Tipo requerido: {fieldTypeLabel(protection.requiredType)}.</p>}
+        {protection.reason === "objective_required_field" && <p>Tampoco se puede cambiar a un tipo que deje sin cumplir ese requisito.</p>}
       </div>
     </div>
   );

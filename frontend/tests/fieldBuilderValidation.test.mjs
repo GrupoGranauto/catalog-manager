@@ -257,7 +257,7 @@ test("editar campo usa los mismos nombres amigables y manda el tipo real", () =>
 
   assert.match(edit, /\{fieldTypeLabel\(type\)\}/);
   assert.match(edit, /value=\{fieldTypeLabel\(\(formulaChanged \? resultTypeOf\(draft, fields\) : null\) \?\? field\.tipo\)\}/);
-  assert.match(edit, /<option key=\{type\} value=\{type\}>/, "el valor del option sigue siendo el tipo real");
+  assert.match(edit, /<option key=\{type\} value=\{type\} disabled=\{blockedTypes\.has\(type\)\}>/, "el valor del option sigue siendo el tipo real (deshabilitado solo si rompe un requisito de objetivos)");
   assert.match(source("lib/fieldEdit.ts"), /typeToSend\(input\.typeLock, input\.currentTipo, input\.selectedTipo\)/);
 });
 

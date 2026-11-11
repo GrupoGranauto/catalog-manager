@@ -6,9 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import CatalogFieldEditor from "@/components/CatalogFieldEditor";
 import CatalogFieldList from "@/components/CatalogFieldList";
 import LoadingButton from "@/components/ui/LoadingButton";
+import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { isObjectivesCatalog } from "@/lib/catalogType";
+import { withDrafts } from "@/lib/objectiveRequirements";
 import { calculatedFieldsEnabled } from "@/lib/calculatedFields";
 import {
   MSG_FIX_FIELDS,
@@ -34,6 +37,8 @@ import type { CatalogField } from "@/services/catalogSchema";
 interface NewCatalogFieldFormProps {
   organizationId: string;
   catalogId: string;
+  // Tipo del catalogo (`normal` | `objetivos`): con objetivos se muestra el indicador de campos minimos. Solo informativo; el backend decide.
+  catalogType?: string | null;
   // Campos ya creados del catalogo: un campo calculado puede usarlos, y se comparan para detectar nombres repetidos.
   fields?: CatalogField[];
 }
@@ -68,6 +73,7 @@ const MSG_ATOMIC_REJECTED = "El servidor rechazó algunos campos y no se creó n
 export default function NewCatalogFieldForm({
   organizationId,
   catalogId,
+  catalogType,
   fields = [],
 }: NewCatalogFieldFormProps) {
   const router = useRouter();
@@ -264,6 +270,10 @@ export default function NewCatalogFieldForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
+      {/* Catalogo de objetivos: el indicador se recalcula en vivo con los campos existentes + los borradores (agregar, quitar, cambiar tipo, normal/calculado). Reordenar no lo cambia. Es una guia:
+          un lote incompleto se puede guardar (D3, construccion incremental); el backend solo exige la estructura completa para crear la tabla. */}
+      {isObjectivesCatalog({ tipo_catalogo: catalogType }) && <ObjectiveRequirementsStatus fields={withDrafts(fields, rows)} />}
+
       <LoadingOverlay active={submitting} label="Creando campos..." description="Puede tardar varios segundos. No cierres esta página.">
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <CatalogFieldList

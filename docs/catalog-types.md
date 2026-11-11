@@ -1,6 +1,6 @@
 # Tipo de catálogo: normal y objetivos
 
-> **Estado: Paso A (metadata y contrato), Paso B (módulo puro `objective_integrity`) y Paso C (cableado al backend: create-table, DELETE, PUT de tipo y cancelar pendientes, bajo `catalog_field_structure_control`) IMPLEMENTADOS. Los Pasos D (interfaz) y E (cierre) siguen PENDIENTES.**
+> **Estado: Paso A (metadata y contrato), Paso B (módulo puro `objective_integrity`), Paso C (cableado al backend bajo `catalog_field_structure_control`) y Paso D (experiencia frontend) IMPLEMENTADOS. El Paso E (E2E final, auditoría de criterios y cierre) sigue PENDIENTE.**
 > Tarea de Notion: *Soporte para catálogos normales y de objetivos*. Decisiones D1–D6 aprobadas el 2026-11-11.
 
 ## 1. Qué existe en el Paso A (implementado)
@@ -115,11 +115,33 @@ Los rechazos se auditan como `REJECTED` con el código del motivo (`DELETE_FIELD
 - Crear la tabla no toma el control (ver arriba); el alta individual de un campo (`POST /fields`) no cambia.
 - No hay todavía interfaz: el frontend recibirá estos códigos en el Paso D.
 
-### Lo que sigue pendiente (Pasos D/E, NO implementado)
+## 3c. Experiencia frontend (Paso D, implementado)
 
-- Interfaz: selector Normal | Objetivos, indicador de campos mínimos, protección visual dinámica y manejo de los errores estables.
+El backend es la autoridad; el frontend solo anticipa con la misma regla para guiar y manejar los códigos estables. **No hay cambios de backend en este paso.**
+
+| Pieza | Comportamiento |
+|---|---|
+| Selector de tipo (`NewCatalogForm`) | Reutiliza `SegmentedControl` con **Normal \| Objetivos** (Normal por omisión) y una ayuda breve con nombres amigables (Texto, Fecha, Decimal). El cuerpo de `POST /catalogs` lleva siempre `tipo_catalogo`. Un catálogo de objetivos se crea **vacío** y se navega al flujo normal de campos. |
+| Inmutabilidad | Solo la creación tiene selector. En campos, nuevo campo y editar campo el tipo aparece como una **insignia informativa** (`CatalogTypeBadge`), sin acción. |
+| Importar desde archivo | Al adjuntar un archivo el tipo vuelve a **Normal**, el selector queda bloqueado con la explicación «Crear un catálogo desde un archivo siempre genera un catálogo normal» y no se envía ningún tipo (el backend rechaza `objetivos` en ese flujo). |
+| Imágenes | Con Objetivos la casilla «Permite imágenes» se apaga, se limpia la carpeta y queda deshabilitada con «Los catálogos de objetivos no admiten imágenes». |
+| Indicador (`ObjectiveRequirementsStatus`) | «Campos mínimos de objetivos»: Texto / Fecha / Decimal con icono **y** texto («· listo» / «· falta») y «Falta: …»; se apila (`flex-wrap`) y no genera scroll horizontal. En la lista usa los campos activos; en el constructor, **existentes + borradores** en vivo (un borrador sin nombre no cuenta; reordenar no cambia nada). Es una guía: un catálogo incompleto se puede seguir editando y un lote incompleto se guarda (D3). |
+| Regla del indicador | Espejo de `objective_integrity`: cuenta solo campos **normales, activos** de tipo STRING, DATE o NUMERIC. No cuentan calculados, INT64, otros tipos ni inactivos; `obligatorio`, nombres y orden no influyen. Código: `lib/objectiveRequirements.ts`. |
+| Protección dinámica | `lib/objectiveProtection.ts` deriva qué campo es hoy el **único** requerido de su tipo y reutiliza `FieldProtection` (candado, «Protegido», motivo «Es el único campo Fecha requerido por un catálogo de objetivos.» y tipo requerido). No hay bandera permanente: con dos DATE ninguno aparece; al eliminar uno, el restante pasa a estar protegido. La protección de imágenes sigue igual (`lib/imageProtection.ts`). Un campo protegido no ofrece Eliminar. |
+| Editar tipo | En objetivos, el único campo requerido de su tipo muestra las demás opciones **deshabilitadas** («— no disponible») con una explicación; con dos del mismo tipo no se bloquea nada. Etiqueta y Obligatorio no cambian. |
+| Crear tabla (`CreateTableButton`) | `OBJECTIVE_REQUIREMENTS_UNMET` se muestra como una condición de configuración (no como error del sistema): «El catálogo aún no cumple los campos mínimos para crear la tabla.» y «Falta:» con los `missing_types` del backend. Antes un `detail` en forma de objeto se mostraba como «[object Object]»; ya se interpreta. |
+| Errores estables (`lib/structureErrors.ts`) | `OBJECTIVE_REQUIRED_FIELD` se mapea por `required_type` (no por el texto del servidor) y por operación (eliminar / cambiar tipo); se distingue de `FIELD_STRUCTURE_CONFLICT` (infraestructura). `CATALOG_TYPE_INVALID`, `OBJECTIVE_IMAGES_NOT_ALLOWED` y `CATALOG_TYPE_IMPORT_NOT_SUPPORTED` se muestran como error general. |
+| Estado desactualizado | Aunque la interfaz no proteja un campo (otro cliente cambió la estructura), el `409 OBJECTIVE_REQUIRED_FIELD` del backend se muestra en el diálogo de eliminación con su tipo, el loader termina y se puede reintentar o cancelar. |
+
+Validado en DEV (backend real, catálogo sintético): crear Objetivos (vacío), indicador en vacío / parcial / completo, create-table incompleto con faltantes, create-table completo, eliminación bloqueada con estado desactualizado, dos DATE sin protección y, tras eliminar uno, el restante protegido, y las opciones de tipo deshabilitadas. Sin scroll horizontal a 1440, 1024, 768 y 375 px.
+
+### Lo que sigue pendiente (Paso E y bloques separados, NO implementado)
+
+- Paso E: E2E final, auditoría de los criterios de aceptación y cierre de la tarea.
 - Etiqueta `catalog_type` en las tablas de BigQuery.
 - Dataset configurable por catálogo (bloque separado).
+- Importación de catálogos de objetivos (fuera de la v1).
+- Login real de Firebase y la navegación posterior a crear/guardar no se ejercitaron en el arnés de validación.
 
 ## 4. Migración (`scripts/migrate_catalog_type.py`)
 

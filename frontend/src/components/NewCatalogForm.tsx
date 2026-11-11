@@ -5,13 +5,26 @@ import { FormEvent, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { FOLDER_MAX_LENGTH, folderNameError, folderNameLiveError } from "@/lib/catalogFolder";
+import {
+  CATALOG_TYPES,
+  CATALOG_TYPE_HELP,
+  CATALOG_TYPE_LABELS,
+  MSG_IMPORT_ONLY_NORMAL,
+  MSG_OBJECTIVES_NO_IMAGES,
+  buildCreateCatalogPayload,
+  effectiveCreationType,
+  imagesAllowed,
+  type CatalogType,
+} from "@/lib/catalogType";
 import { clampInput } from "@/lib/fieldLimits";
+import { parseStructureFailure } from "@/lib/structureErrors";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -52,6 +65,8 @@ export default function NewCatalogForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [permiteImagenes, setPermiteImagenes] = useState(false);
+  // Tipo de catalogo (normal por omision). Se elige AL CREAR y no se puede cambiar despues. Con un archivo adjunto el tipo efectivo es SIEMPRE normal (crear desde archivo = normal).
+  const [catalogType, setCatalogType] = useState<CatalogType>("normal");
   // Nombre (no ruta) de la carpeta de imagenes de ESTE catalogo; el backend arma la ruta dentro de la carpeta FTP de la organizacion.
   const [carpetaImagenes, setCarpetaImagenes] = useState("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -60,6 +75,20 @@ export default function NewCatalogForm({
   const [previewTotalFilas, setPreviewTotalFilas] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+
+  // Tipo EFECTIVO: con un archivo el catalogo siempre es normal (el backend tambien lo exige). Un catalogo de objetivos no admite imagenes.
+  const effectiveType = effectiveCreationType(catalogType, hasFile);
+  const allowImages = imagesAllowed(effectiveType);
+
+  function handleTypeChange(next: CatalogType) {
+    setCatalogType(next);
+
+    // Objetivos no admite imagenes: se apaga y se limpia lo que se hubiera escrito antes de cambiar el tipo.
+    if (!imagesAllowed(next)) {
+      setPermiteImagenes(false);
+      setCarpetaImagenes("");
+    }
+  }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] || null;
@@ -72,6 +101,8 @@ export default function NewCatalogForm({
       return;
     }
 
+    // Crear desde archivo = catalogo normal: si estaba elegido Objetivos vuelve a Normal (no queda un bypass desde la interfaz).
+    setCatalogType("normal");
     setHasFile(true);
     setPreviewLoading(true);
 
@@ -127,12 +158,13 @@ export default function NewCatalogForm({
       const formData = new FormData(form);
 
       const file = formData.get("archivo") as File | null;
-      const campoNombreImagen = permiteImagenes
+      const imagesOn = allowImages && permiteImagenes;
+      const campoNombreImagen = imagesOn
         ? String(formData.get("campo_nombre_imagen") || "") || null
         : null;
 
       // Con imagenes la carpeta es obligatoria; sin imagenes no se pide ni se envia.
-      const carpetaError = permiteImagenes ? folderNameError(carpetaImagenes) : null;
+      const carpetaError = imagesOn ? folderNameError(carpetaImagenes) : null;
 
       if (carpetaError) {
         setError(carpetaError);
@@ -147,13 +179,14 @@ export default function NewCatalogForm({
         uploadData.append("nombre", String(formData.get("nombre") || ""));
         uploadData.append("descripcion", String(formData.get("descripcion") || ""));
         uploadData.append("tabla_bigquery", String(formData.get("tabla_bigquery") || ""));
-        uploadData.append("permite_imagenes", String(permiteImagenes));
+        uploadData.append("permite_imagenes", String(imagesOn));
         if (campoNombreImagen) {
           uploadData.append("campo_nombre_imagen", campoNombreImagen);
         }
-        if (permiteImagenes) {
+        if (imagesOn) {
           uploadData.append("carpeta_imagenes", carpetaImagenes);
         }
+        // Crear desde archivo es siempre un catalogo normal: no se envia ningun tipo (el backend rechaza `objetivos` en este flujo).
         if (previewFields) {
           const fieldTypes = Object.fromEntries(
             previewFields.map((f) => [f.nombre_campo, f.tipo])
@@ -183,15 +216,17 @@ export default function NewCatalogForm({
         return;
       }
 
-      const payload = {
-        organizacion_id: organizationId,
+      // Un catalogo de objetivos se crea VACIO (sin campos automaticos): los campos se configuran despues en la pantalla de campos.
+      const payload = buildCreateCatalogPayload({
+        organizationId,
         nombre: String(formData.get("nombre") || ""),
         descripcion: String(formData.get("descripcion") || ""),
-        tabla_bigquery: String(formData.get("tabla_bigquery") || ""),
-        permite_imagenes: permiteImagenes,
-        campo_nombre_imagen: campoNombreImagen,
-        ...(permiteImagenes ? { carpeta_imagenes: carpetaImagenes } : {}),
-      };
+        tablaBigquery: String(formData.get("tabla_bigquery") || ""),
+        type: effectiveType,
+        permiteImagenes: imagesOn,
+        campoNombreImagen,
+        carpetaImagenes,
+      });
 
       const response = await authFetch(`${API_URL}/catalogs`, {
         method: "POST",
@@ -203,9 +238,11 @@ export default function NewCatalogForm({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
+        // Tipo invalido o imagenes en objetivos: no deberian ocurrir desde esta pantalla; se muestran como error general con el codigo estable.
+        const failure = parseStructureFailure(response.status, errorData);
 
         throw new Error(
-          parseApiError(response.status, errorData, "No se pudo crear el catálogo").message
+          failure.kind === "catalog-type" ? failure.message : parseApiError(response.status, errorData, "No se pudo crear el catálogo").message
         );
       }
 
@@ -290,6 +327,28 @@ export default function NewCatalogForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      <SectionCard title="Tipo de catálogo" description="Se elige al crear el catálogo y no se puede cambiar después.">
+        <div className="space-y-3">
+          <SegmentedControl<CatalogType>
+            ariaLabel="Tipo de catálogo"
+            value={effectiveType}
+            onChange={handleTypeChange}
+            disabled={saving || hasFile}
+            options={CATALOG_TYPES.map((type) => ({ value: type, label: CATALOG_TYPE_LABELS[type] }))}
+          />
+
+          <p data-catalog-type-help className="text-sm text-muted">
+            {CATALOG_TYPE_HELP[effectiveType]}
+          </p>
+
+          {hasFile && (
+            <p data-import-normal-only role="note" className="text-sm text-muted">
+              {MSG_IMPORT_ONLY_NORMAL}
+            </p>
+          )}
+        </div>
+      </SectionCard>
+
       <SectionCard title="Datos del catálogo">
         <div className="grid gap-5">
 
@@ -414,11 +473,12 @@ export default function NewCatalogForm({
               id="permite_imagenes"
               name="permite_imagenes"
               type="checkbox"
-              checked={permiteImagenes}
+              checked={allowImages && permiteImagenes}
+              disabled={!allowImages}
               onChange={(event) =>
                 setPermiteImagenes(event.target.checked)
               }
-              className="h-4 w-4 rounded border-line accent-primary"
+              className="h-4 w-4 rounded border-line accent-primary disabled:cursor-not-allowed disabled:opacity-60"
             />
 
             <label
@@ -429,7 +489,13 @@ export default function NewCatalogForm({
             </label>
           </div>
 
-          {permiteImagenes && (
+          {!allowImages && (
+            <p data-objectives-no-images className="text-sm text-muted">
+              {MSG_OBJECTIVES_NO_IMAGES}
+            </p>
+          )}
+
+          {allowImages && permiteImagenes && (
             <div>
               <p className="mb-3 text-xs text-muted">
                 Se creará automáticamente un campo <strong>FOTO</strong> (tipo IMAGEN)
@@ -504,7 +570,7 @@ export default function NewCatalogForm({
 
         <button
           type="submit"
-          disabled={saving || previewLoading || (hasFile && !previewFields) || (permiteImagenes && folderNameError(carpetaImagenes) !== null)}
+          disabled={saving || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
           className={btnPrimary}
         >
           {saving ? "Creando..." : "Crear catálogo"}
