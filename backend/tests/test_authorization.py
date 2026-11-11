@@ -18,6 +18,8 @@ import os
 import unittest
 from unittest import mock
 
+from app.services.catalog_dataset_service import catalog_dataset_service
+
 os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
 os.environ.setdefault("FTP_PASSWORD", "pass")
@@ -250,6 +252,7 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),
             mock.patch.object(organizations_routes, "read_upload_limited", side_effect=Reached),
             mock.patch.object(organizations_routes, "catalog_service", self.service),   # F-B: opciones de dataset (get_organization = trabajo caro)
+            mock.patch.object(catalog_dataset_service, "validate_organization_write", side_effect=Reached),   # D13: validar la config BigQuery es trabajo caro
             mock.patch.object(branding_mod.branding_service, "read", side_effect=Reached),
             mock.patch.object(branding_mod.branding_service, "save", side_effect=Reached),
             mock.patch.object(branding_mod.branding_service, "remove", side_effect=Reached),

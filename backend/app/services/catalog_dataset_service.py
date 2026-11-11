@@ -131,6 +131,66 @@ class CatalogDatasetService:
 
         return decision.project, decision.dataset
 
+    def _current_organization_config(self, organization_id: str) -> tuple[str, str]:
+        rows = self._client_provider().query(
+            f"""
+            SELECT proyecto_bigquery, dataset_catalogos
+            FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
+            WHERE organizacion_id = @organizacion_id AND activo = TRUE
+            LIMIT 1
+            """,
+            job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("organizacion_id", "STRING", organization_id)]),
+        ).result()
+
+        for found in rows:
+            return found["proyecto_bigquery"] or "", found["dataset_catalogos"] or ""
+
+        raise HTTPException(status_code=404, detail="Organizacion no encontrada")
+
+    def validate_organization_write(self, organization_id: str | None, project, dataset) -> tuple[str, str]:
+        """D13, estricto al ESCRIBIR: valida la pareja FINAL (`proyecto_bigquery`, `dataset_catalogos`) de una organizacion y la devuelve. Alta: `organization_id=None`, ambos obligatorios.
+        Edicion: un valor ausente (None) conserva el actual, y se valida el estado resultante, no solo lo enviado. Nunca se llama al LEER (compatible on read).
+
+        Una edicion que deja la pareja IGUAL a la guardada no se valida: una organizacion historica fuera de la politica sigue pudiendo cambiar nombre, colores, FTP... sin una migracion accidental.
+        Cualquier CAMBIO de la pareja debe terminar valido: formato -> no prohibido -> barrera del entorno -> coherencia con la allowlist -> y solo entonces la existencia real (`get_dataset`).
+
+        Coherencia con la allowlist (la fuente de verdad una vez migrada; se administra por script/SQL, D14): si la organizacion YA tiene filas activas, su proyecto debe ser el de esas filas y su
+        `dataset_catalogos` debe ser el default activo; si no, el cambio se rechaza (CATALOG_DATASET_NOT_ALLOWED) en vez de dejar dos defaults distintos. Sin filas, la configuracion de la organizacion
+        es la unica fuente (transicion). No se sincroniza nada automaticamente."""
+
+        current = None
+
+        if organization_id is not None:
+            current = self._current_organization_config(organization_id)
+            project = current[0] if project is None else project
+            dataset = current[1] if dataset is None else dataset
+
+        for value in (project, dataset):
+            if not isinstance(value, str):
+                raise CatalogDatasetRejection(CATALOG_DATASET_INVALID)
+
+        if current is not None and (project, dataset) == current:
+            return project, dataset
+
+        decision = policy.evaluate_organization_config(project, dataset, self._barrier_provider())
+
+        if not decision.allowed:
+            raise CatalogDatasetRejection(REASON_TO_CODE[decision.reason])
+
+        if organization_id is not None:
+            active = [entry for entry in self.load_allowlist(organization_id) if entry.activo]
+
+            if active:
+                defaults = [entry for entry in active if entry.es_default]
+
+                if any(entry.proyecto_bigquery != project for entry in active) or len(defaults) != 1 or defaults[0].dataset_bigquery != dataset:
+                    raise CatalogDatasetRejection(CATALOG_DATASET_NOT_ALLOWED)
+
+        if not self.dataset_exists(project, dataset):
+            raise CatalogDatasetRejection(CATALOG_DATASET_NOT_FOUND)
+
+        return project, dataset
+
     def options(self, organization: dict, organization_id: str) -> dict:
         """Opciones para la UI: SOLO filas activas de la allowlist que pasan la politica y existen. No enumera BigQuery. Una fila permitida cuyo dataset no existe se omite (aviso interno,
         sin romper la lista). Sin ninguna opcion valida -> CATALOG_DATASET_NOT_AVAILABLE (nunca un fallback a otro dataset)."""

@@ -6,9 +6,9 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services.audit_service import AuditAction, audit_service
+from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.bigquery_service import bigquery_service
-from app.services.catalog_dataset_service import catalog_dataset_service
+from app.services.catalog_dataset_service import CatalogDatasetRejection, catalog_dataset_service
 from app.services.catalog_service import catalog_service
 from app.services.branding_service import FORMAT_EXTENSION, LOGO_MAX_BYTES, branding_service
 from app.services.image_service import process_uploaded_image, read_upload_limited
@@ -86,6 +86,14 @@ def get_organizations(
     }
 
 
+def _audit_config_rejection(current_user, action, error, organization_id):
+    """Rechazo de la configuracion BigQuery de una organizacion: actor, operacion, codigo estable y organizacion si ya existe (sin listas ni mensajes de BigQuery)."""
+
+    audit_service.event(
+        current_user, action, outcome=Outcome.REJECTED, status_code=error.status_code, organization_id=organization_id, metadata={"code": error.code},
+    )
+
+
 @router.post(
     "",
     dependencies=[Depends(require_super_admin)],
@@ -94,15 +102,20 @@ def create_organization(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    result = organization_service.create_organization(
-        nombre=data["nombre"],
-        codigo=data["codigo"],
-        proyecto_bigquery=data["proyecto_bigquery"],
-        dataset_catalogos=data["dataset_catalogos"],
-        ruta_ftp_base=data.get("ruta_ftp_base") or None,
-        url_publica_base=data.get("url_publica_base") or None,
-        colors=parse_color_payload(data),
-    )
+    try:
+        result = organization_service.create_organization(
+            nombre=data["nombre"],
+            codigo=data["codigo"],
+            # D13: ausentes = rechazo CATALOG_DATASET_INVALID (400), no un error 500.
+            proyecto_bigquery=data.get("proyecto_bigquery"),
+            dataset_catalogos=data.get("dataset_catalogos"),
+            ruta_ftp_base=data.get("ruta_ftp_base") or None,
+            url_publica_base=data.get("url_publica_base") or None,
+            colors=parse_color_payload(data),
+        )
+    except CatalogDatasetRejection as error:
+        _audit_config_rejection(current_user, AuditAction.CREATE_ORGANIZATION, error, None)
+        raise
 
     audit_service.event(
         current_user,
@@ -123,16 +136,21 @@ def update_organization(
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
 ):
-    result = organization_service.update_organization(
-        organizacion_id=organization_id,
-        nombre=data["nombre"],
-        codigo=data["codigo"],
-        proyecto_bigquery=data["proyecto_bigquery"],
-        dataset_catalogos=data["dataset_catalogos"],
-        ruta_ftp_base=data.get("ruta_ftp_base") or None,
-        url_publica_base=data.get("url_publica_base") or None,
-        colors=parse_color_payload(data),
-    )
+    try:
+        result = organization_service.update_organization(
+            organizacion_id=organization_id,
+            nombre=data["nombre"],
+            codigo=data["codigo"],
+            # D13: un valor ausente conserva el actual y se valida la pareja final.
+            proyecto_bigquery=data.get("proyecto_bigquery"),
+            dataset_catalogos=data.get("dataset_catalogos"),
+            ruta_ftp_base=data.get("ruta_ftp_base") or None,
+            url_publica_base=data.get("url_publica_base") or None,
+            colors=parse_color_payload(data),
+        )
+    except CatalogDatasetRejection as error:
+        _audit_config_rejection(current_user, AuditAction.UPDATE_ORGANIZATION, error, organization_id)
+        raise
 
     audit_service.event(
         current_user,

@@ -6,6 +6,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.services.catalog_dataset_service import catalog_dataset_service
 from app.utils.cache import invalidates_metadata
 from app.utils.org_colors import COLOR_FIELDS
 
@@ -79,6 +80,9 @@ class OrganizationService:
 
         self._check_duplicates(nombre, codigo)
 
+        # D13 (estricto al escribir): la pareja proyecto/dataset se valida ANTES de insertar; un rechazo no deja ninguna fila.
+        proyecto_bigquery, dataset_catalogos = catalog_dataset_service.validate_organization_write(None, proyecto_bigquery, dataset_catalogos)
+
         organizacion_id = str(uuid.uuid4())
 
         # Colores del icono: NULL = predeterminados. Los nombres de columna son constantes del servidor; el valor va parametrizado.
@@ -150,6 +154,9 @@ class OrganizationService:
         self._check_duplicates(
             nombre, codigo, exclude_organization_id=organizacion_id
         )
+
+        # D13: se valida la pareja FINAL (un valor ausente conserva el actual). Una pareja sin cambios no se revalida: una organizacion historica sigue editable.
+        proyecto_bigquery, dataset_catalogos = catalog_dataset_service.validate_organization_write(organizacion_id, proyecto_bigquery, dataset_catalogos)
 
         # Solo se actualizan los colores que llegaron (clave ausente = no tocar; None = volver al predeterminado). Las columnas salen de COLOR_FIELDS (constantes), nunca del cliente.
         colors = colors or {}

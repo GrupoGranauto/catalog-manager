@@ -14,3 +14,11 @@ def legacy_dataset_resolution(testcase) -> None:
     )
     patcher.start()
     testcase.addCleanup(patcher.stop)
+
+
+def legacy_organization_validation(testcase) -> None:
+    """Las pruebas ANTERIORES a D13 escriben organizaciones con "p"/"d": la validacion estricta (formato, barrera, existencia) se prueba en test_organization_dataset_config.py."""
+
+    patcher = mock.patch.object(catalog_dataset_service, "validate_organization_write", lambda organization_id, project, dataset: (project, dataset))
+    patcher.start()
+    testcase.addCleanup(patcher.stop)

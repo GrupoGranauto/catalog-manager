@@ -6,6 +6,8 @@
 import unittest
 from unittest import mock
 
+from dataset_stub import legacy_organization_validation
+
 from fastapi import HTTPException
 
 from app.services import organization_service as org_module
@@ -94,6 +96,9 @@ class PayloadValidation(unittest.TestCase):
 
 
 class Persistence(unittest.TestCase):
+    def setUp(self):
+        legacy_organization_validation(self)
+
     def test_update_escribe_solo_los_colores_recibidos_y_parametrizados(self):
         client, bq, dup = patched_service()
 
