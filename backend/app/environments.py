@@ -102,6 +102,51 @@ def _env(settings) -> Environment:
     return Environment.parse(settings.environment)
 
 
+# --- Barrera de DESTINO de catalogo (Paso F-A) --------------------------------------------------------
+# Dos conceptos distintos que NO deben confundirse:
+#   * acceso TECNICO interno: el proceso lee/escribe sus propios metadatos (`_allowed_pair`);
+#   * DESTINO valido de un catalogo: solo `catalog_destinations` y nunca un dataset prohibido.
+# Ninguna regla usa prefijos/sufijos: raw_*, int_*, bi_* no autorizan nada. Lista real encontrada en el repo
+# (metadatos DEV/PROD y respaldos de scripts/backup_catalog_manager.py); cualquier otro dataset interno
+# nuevo debe agregarse AQUI de forma explicita.
+FORBIDDEN_CATALOG_DATASETS = frozenset({"catalog_manager", "catalog_manager_dev", "catalog_manager_backups"})
+
+
+def catalog_barrier(env: Environment):
+    """Barrera explicita de destinos para un entorno (`test` no tiene destinos reales: barrera vacia)."""
+
+    from app.services.catalog_dataset_policy import Barrier
+
+    profile = PROFILES.get(env)
+
+    if profile is None:
+        return Barrier(forbidden=FORBIDDEN_CATALOG_DATASETS)
+
+    technical = frozenset((project, dataset) for project in profile.gcp_projects for dataset in profile.control_datasets)
+
+    return Barrier(profile.catalog_destinations, FORBIDDEN_CATALOG_DATASETS, technical)
+
+
+def is_catalog_destination(settings, project: str, dataset: str) -> bool:
+    """True solo si (proyecto, dataset) es un DESTINO valido de catalogo en el entorno activo. El dataset de metadatos
+    es accesible para el servicio, pero NO es destino."""
+
+    return catalog_barrier(_env(settings)).admits(project, dataset)
+
+
+def check_dataset_ref(settings, project: str, dataset: str) -> None:
+    """Guardia para `get_dataset` / validaciones futuras: solo se consulta un dataset del entorno activo (metadatos
+    o destino). Falla cerrada ANTES de cualquier I/O; no decide si es destino valido (eso es `is_catalog_destination`)."""
+
+    if _env(settings) is Environment.TEST:
+        return
+
+    if not _allowed_pair(settings, project, dataset):
+        raise EnvironmentViolation(
+            f"Dataset fuera del entorno {_env(settings).value}: {project}.{dataset}. Consulta bloqueada."
+        )
+
+
 def firebase_project(settings) -> str:
     return (getattr(settings, "firebase_project_id", "") or settings.google_cloud_project).strip()
 
@@ -236,7 +281,7 @@ def install_test_guards() -> None:
 
     bigquery = SimpleNamespace(Client=bigquery_client.Client)
 
-    for name in ("query", "get_table", "get_dataset", "insert_rows_json", "create_table", "delete_table", "load_table_from_file"):
+    for name in ("query", "get_table", "get_dataset", "list_datasets", "insert_rows_json", "create_table", "delete_table", "load_table_from_file"):
         if hasattr(bigquery.Client, name):
             setattr(bigquery.Client, name, _blocked(f"BigQuery.{name}"))
 

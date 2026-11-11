@@ -139,7 +139,7 @@ Validado en DEV (backend real, catálogo sintético): crear Objetivos (vacío), 
 
 - Paso E: E2E final, auditoría de los criterios de aceptación y cierre de la tarea.
 - Etiqueta `catalog_type` en las tablas de BigQuery.
-- Dataset configurable por catálogo (bloque separado).
+- Dataset configurable por catálogo: en curso, ver `docs/catalog-datasets.md` (F-A implementado; F-B/F-C/F-D pendientes).
 - Importación de catálogos de objetivos (fuera de la v1).
 - Login real de Firebase y la navegación posterior a crear/guardar no se ejercitaron en el arnés de validación.
 

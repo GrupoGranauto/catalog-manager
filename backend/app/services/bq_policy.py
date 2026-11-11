@@ -232,8 +232,10 @@ class GovernedClient:
     """Envuelve bigquery.Client. Toda `query()` sale con maximum_bytes_billed y etiquetas; lo
     ya configurado por el llamador (operacion, presupuesto especifico) se respeta."""
 
-    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None):
+    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None, dataset_guard=None):
         self._client = client
+        # F-A: guardia de `get_dataset` (recibe la referencia `proyecto.dataset`); sin ella se falla cerrado.
+        self._dataset_guard = dataset_guard
         # A-25: etiquetas de baja cardinalidad para atribuir costos (application, environment); nunca ids ni PII.
         self._base_labels = {k: v for k, v in (base_labels or {}).items() if safe_label_value(v)}
         self._metadata_mark = f".{metadata_dataset}."
@@ -246,6 +248,23 @@ class GovernedClient:
             self._ref_guard(table)
 
         return self._client.get_table(table, *args, **kwargs)
+
+    def get_dataset(self, dataset_ref, *args, **kwargs):
+        """F-A: solo se consulta un dataset del entorno activo (no hay guardia = bloqueado). El orden de validacion
+        (formato -> organizacion -> allowlist -> barrera) lo aplica quien llama ANTES de usar este metodo."""
+
+        if self._dataset_guard is None or not isinstance(dataset_ref, str):
+            raise PermissionError("get_dataset exige una referencia 'proyecto.dataset' y una guardia de entorno.")
+
+        self._dataset_guard(dataset_ref)
+
+        return self._client.get_dataset(dataset_ref, *args, **kwargs)
+
+    def list_datasets(self, *args, **kwargs):
+        """F-A: el listado de datasets de un proyecto queda BLOQUEADO (expondria datasets ajenos al entorno). Las
+        opciones para el usuario saldran de la allowlist (F-B), no de BigQuery."""
+
+        raise PermissionError("list_datasets no esta permitido: las opciones salen de la allowlist de la organizacion.")
 
     def delete_table(self, table, *args, **kwargs):
         # A-28: el borrado fisico usa la API estructurada (no SQL con la referencia incrustada) y pasa por la

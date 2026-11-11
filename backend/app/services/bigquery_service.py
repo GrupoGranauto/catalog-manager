@@ -1,7 +1,7 @@
 from google.cloud import bigquery
 
 from app.config import settings
-from app.environments import check_sql, check_table_ref
+from app.environments import check_dataset_ref, check_sql, check_table_ref
 from app.services.bq_policy import GovernedClient
 from app.services.gcp_credentials import BIGQUERY_SCOPES, CredentialsError, load_credentials
 from app.utils.ops_events import report_startup_rejected
@@ -25,6 +25,7 @@ class BigQueryService:
             metadata_dataset=settings.catalog_manager_dataset,
             sql_guard=lambda sql: check_sql(settings, sql),
             ref_guard=lambda ref: check_table_ref(settings, ref),
+            dataset_guard=lambda ref: check_dataset_ref(settings, *ref.split(".", 1)) if "." in ref else check_dataset_ref(settings, "", ref),
             base_labels={"application": "catalog-manager", "environment": str(getattr(settings.environment, "value", settings.environment))},
         )
 

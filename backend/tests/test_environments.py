@@ -381,5 +381,101 @@ class AdminScripts(unittest.TestCase):
                 self.assertTrue("require_environment" in text or "--environment production" in text, name)
 
 
+# ---------------------------------------------------------------------------
+# 6) F-A: barrera explicita de DESTINO de catalogo y guardia de get_dataset / list_datasets
+# ---------------------------------------------------------------------------
+class CatalogDestinationBarrier(unittest.TestCase):
+    def test_los_destinos_del_perfil_no_intersectan_los_prohibidos(self):
+        forbidden = {name.lower() for name in env.FORBIDDEN_CATALOG_DATASETS}
+
+        for profile in env.PROFILES.values():
+            self.assertFalse({dataset.lower() for _, dataset in profile.catalog_destinations} & forbidden)
+
+    def test_la_lista_prohibida_es_explicita_e_incluye_metadatos_y_backups(self):
+        self.assertTrue({"catalog_manager", "catalog_manager_dev", "catalog_manager_backups"} <= env.FORBIDDEN_CATALOG_DATASETS)
+
+    def test_el_metadata_es_acceso_tecnico_pero_no_destino(self):
+        for values, project, dataset in ((DEV, "base-maestra-gn", "catalog_manager_dev"), (PROD, "base-maestra-gn", "catalog_manager")):
+            settings = build(**values)
+            self.assertTrue(env._allowed_pair(settings, project, dataset), "acceso tecnico interno")
+            self.assertFalse(env.is_catalog_destination(settings, project, dataset), "no es destino")
+
+    def test_destinos_validos_por_entorno(self):
+        self.assertTrue(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos_dev"))
+        self.assertTrue(env.is_catalog_destination(build(**PROD), "base-maestra-huerpel", "raw_catalogos"))
+
+    def test_dev_y_prod_no_se_mezclan(self):
+        self.assertFalse(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos"))
+        self.assertFalse(env.is_catalog_destination(build(**PROD), "base-maestra-gn", "raw_catalogos_dev"))
+
+    def test_el_nombre_no_autoriza(self):
+        for dataset in ("raw_nuevo", "int_catalogos", "bi_ventas", "raw_catalogos_backup"):
+            self.assertFalse(env.is_catalog_destination(build(**PROD), "base-maestra-gn", dataset), dataset)
+            self.assertFalse(env.is_catalog_destination(build(**DEV), "base-maestra-gn", dataset), dataset)
+
+    def test_backups_nunca_es_destino(self):
+        for values in (DEV, PROD):
+            self.assertFalse(env.is_catalog_destination(build(**values), "base-maestra-gn", "catalog_manager_backups"))
+
+
+class DatasetGuard(unittest.TestCase):
+    def client(self, values):
+        settings = build(**values)
+        inner = Inner()
+        inner.get_dataset = lambda ref, *a, **k: inner.calls.append(ref) or SimpleNamespace()
+        inner.list_datasets = lambda *a, **k: inner.calls.append("list") or []
+
+        def guard(ref):
+            project, dataset = ref.split(".", 1)
+            env.check_dataset_ref(settings, project, dataset)
+
+        return GovernedClient(inner, settings.catalog_manager_dataset, dataset_guard=guard), inner
+
+    def test_get_dataset_del_entorno_pasa(self):
+        client, inner = self.client(DEV)
+        client.get_dataset("base-maestra-gn.raw_catalogos_dev")
+        self.assertEqual(inner.calls, ["base-maestra-gn.raw_catalogos_dev"])
+
+    def test_get_dataset_de_otro_entorno_o_ajeno_se_bloquea_antes_de_salir(self):
+        client, inner = self.client(DEV)
+
+        for ref in ("base-maestra-gn.catalog_manager", "base-maestra-gn.raw_catalogos", "base-maestra-gn.cualquiera", "otro-proyecto-x.raw_catalogos_dev"):
+            with self.subTest(ref=ref), self.assertRaises(env.EnvironmentViolation):
+                client.get_dataset(ref)
+
+        self.assertEqual(inner.calls, [])
+
+    def test_get_dataset_sin_guardia_o_sin_referencia_cadena_falla_cerrado(self):
+        inner = Inner()
+        inner.get_dataset = lambda *a, **k: inner.calls.append("x")
+
+        with self.assertRaises(PermissionError):
+            GovernedClient(inner, "m").get_dataset("p.d")
+
+        client, inner2 = self.client(DEV)
+
+        with self.assertRaises(PermissionError):
+            client.get_dataset(SimpleNamespace(project="p", dataset_id="d"))
+
+        self.assertEqual(inner.calls + inner2.calls, [])
+
+    def test_list_datasets_esta_bloqueado(self):
+        client, inner = self.client(DEV)
+
+        with self.assertRaises(PermissionError):
+            client.list_datasets()
+
+        self.assertEqual(inner.calls, [])
+
+    def test_los_guards_de_test_bloquean_list_datasets_del_cliente_real(self):
+        from google.cloud.bigquery import client as bigquery_client
+
+        env.install_test_guards()
+        self.assertTrue(hasattr(bigquery_client.Client, "list_datasets"))
+
+        with self.assertRaises(env.RealResourceInTest):
+            bigquery_client.Client.list_datasets(object())
+
+
 if __name__ == "__main__":
     unittest.main()
