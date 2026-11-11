@@ -8,7 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from app.services import catalog_type
+from app.services import catalog_type, catalog_vigencia
+from app.services.temporal_service import temporal_service
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_dataset_service import CatalogDatasetRejection
@@ -82,6 +83,34 @@ def audit_operation_error(current_user, action, error, **context):
         outcome, status = Outcome.FAILURE, getattr(error, "status_code", 500)
 
     audit_service.event(current_user, action, outcome=outcome, status_code=status, **context)
+
+
+def audit_temporal_rejection(current_user, action, error, organization_id, catalog_id, entidad_id=None):
+    """Constancia REJECTED de una operacion de historial por vigencia: codigo estable (y la entidad si se conoce); sin valores ni mensajes de BigQuery."""
+
+    metadata = {"code": error.code}
+
+    if entidad_id:
+        metadata["entity_id"] = entidad_id
+
+    audit_service.event(
+        current_user, action, outcome=Outcome.REJECTED, status_code=error.status_code, organization_id=organization_id, catalog_id=catalog_id, metadata=metadata,
+    )
+
+
+def audit_temporal_success(current_user, action, result, organization_id, catalog_id):
+    """Constancia de una operacion de historial: actor (en el evento), catalogo, entidad, version y fecha efectiva; NUNCA valores de negocio ni snapshots."""
+
+    metadata = {"entity_id": result.get("entidad_id"), "version": result.get("version")}
+    effective = result.get("vigencia_desde") or result.get("fecha_baja")
+
+    if effective:
+        metadata["effective_date"] = effective
+
+    if result.get("changed_fields"):
+        metadata["changed_fields"] = result["changed_fields"]
+
+    audit_service.event(current_user, action, organization_id=organization_id, catalog_id=catalog_id, record_id=result.get("registro_id"), metadata=metadata)
 
 
 def calculated_field_metadata(result: dict) -> dict | None:
@@ -643,6 +672,8 @@ def get_catalog_records(
     offset: int = 0,
     search: str | None = None,
     filters: str | None = None,
+    # Catalogo con historial por vigencia: `actual` (por omision, versiones en vigor hoy) o `todos`. Un catalogo normal lo ignora.
+    vigencia: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
@@ -656,6 +687,7 @@ def get_catalog_records(
             offset=offset,
             search=search,
             filters=parsed_filters,
+            vigencia=vigencia,
         )
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "list-records")
@@ -687,6 +719,7 @@ def export_catalog_records(
     columns: str | None = None,
     filters: str | None = None,
     search: str | None = None,
+    vigencia: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     if format not in ("xlsx", "csv"):
@@ -733,6 +766,7 @@ def export_catalog_records(
             filters=parsed_filters,
             column_count=len(fields),
             field_names=[f["nombre_campo"] for f in fields],
+            **({"vigencia": vigencia} if vigencia else {}),
         )
     except (QueryBudgetExceeded, ExportTooLarge) as rejection:
         audit_query_rejection(
@@ -805,6 +839,20 @@ def create_catalog_record(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
+    # Catalogo con historial por vigencia: la alta crea una ENTIDAD (version 1) con fecha efectiva opcional (por omision hoy en Hermosillo).
+    if catalog_vigencia.is_historic(catalog_service.get_catalog(catalog_id)):
+        values = {key: value for key, value in data.items() if key != "fecha_efectiva"}
+
+        try:
+            result = temporal_service.create_entity(catalog_id, values, current_user["usuario_id"], data.get("fecha_efectiva"))
+        except catalog_vigencia.TemporalRejection as error:
+            audit_temporal_rejection(current_user, AuditAction.ENTITY_CREATED, error, organization_id, catalog_id)
+            raise
+
+        audit_temporal_success(current_user, AuditAction.ENTITY_CREATED, result, organization_id, catalog_id)
+
+        return result
+
     # El valor que nombra la imagen alimenta nombres de archivo en el FTP.
     validate_image_name_value(
         catalog_service.get_catalog(catalog_id), data
@@ -835,6 +883,25 @@ def update_catalog_record(
     current_user: dict = Depends(get_current_user),
 ):
     catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
+
+    # Catalogo con historial por vigencia: esto es una CORRECCION en sitio de campos no versionados de UNA version (no crea version). Corregir una version CERRADA exige MANAGE_CATALOG;
+    # cambiar un campo versionado exige una nueva vigencia (409 TEMPORAL_VERSION_REQUIRED).
+    if catalog_vigencia.is_historic(catalog):
+        try:
+            classified = temporal_service.classify_correction(catalog_id, registro_id, data)
+
+            if classified["closed"]:
+                authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG)
+
+            result = temporal_service.correct(catalog_id, registro_id, data, current_user["usuario_id"], classified)
+        except catalog_vigencia.TemporalRejection as error:
+            audit_temporal_rejection(current_user, AuditAction.VERSION_CORRECTED, error, catalog["organizacion_id"], catalog_id)
+            raise
+
+        if result.get("changed_fields"):
+            audit_temporal_success(current_user, AuditAction.VERSION_CORRECTED, result, catalog["organizacion_id"], catalog_id)
+
+        return result
 
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
@@ -1009,12 +1076,14 @@ def create_catalog(
             carpeta_imagenes=data.get("carpeta_imagenes"),
             # Tipo de catalogo (`normal` | `objetivos`): ausente = normal. Se valida en el servicio, antes de escribir nada; despues de crear el catalogo es inmutable (v1).
             tipo_catalogo=data.get("tipo_catalogo"),
+            # Modo de vigencia (`actual` | `historico`): ausente = actual. Ortogonal al tipo; inmutable tras crear el catalogo.
+            modo_vigencia=data.get("modo_vigencia"),
             # Dataset destino (opcional; ausente = default de la organizacion). Nunca se envia el proyecto. Inmutable despues de crear (D8).
             dataset_bigquery=data.get("dataset_bigquery"),
             user=current_user["usuario_id"],
         )
-    except CatalogDatasetRejection as error:
-        # Rechazo por dataset: constancia REJECTED con el codigo estable (sin listas de datasets ni mensajes de BigQuery).
+    except (CatalogDatasetRejection, catalog_vigencia.TemporalRejection) as error:
+        # Rechazo por dataset o por modo de vigencia: constancia REJECTED con el codigo estable (sin listas de datasets ni mensajes de BigQuery).
         audit_operation_error(
             current_user, AuditAction.CREATE_CATALOG, error, organization_id=data["organizacion_id"],
             metadata={"code": error.code, "tipo_catalogo": data.get("tipo_catalogo")},
@@ -1029,6 +1098,7 @@ def create_catalog(
         after=data["nombre"],
         metadata={
             "tipo_catalogo": result.get("tipo_catalogo"),
+            "modo_vigencia": result.get("modo_vigencia"),
             # Claves "project"/"dataset": el saneador de auditoria descarta cualquier clave que contenga "query" (p. ej. "..._bigquery").
             "project": result.get("proyecto_bigquery"),
             "dataset": result.get("dataset_bigquery"),
@@ -1332,3 +1402,105 @@ def delete_catalog_record(
         "pending_images": pending_images,
         "rejected_images": rejected_images,
     }
+
+
+# --- Historial por vigencia (H-B; ver docs/catalog-vigencia.md) ------------------------------------------------------------------------------------------------------
+# Las operaciones de historial usan WRITE_RECORDS (alta, nueva vigencia, baja, reingreso); la configuracion de vigencia, MANAGE_FIELDS; la correccion de una version CERRADA, MANAGE_CATALOG.
+# Toda operacion que modifica una entidad lleva `expected_version` (concurrencia optimista): una version obsoleta es un 409 funcional (TEMPORAL_VERSION_CONFLICT) que no se reintenta.
+
+
+@router.get("/{catalog_id}/entities/{entidad_id}/history")
+def get_entity_history(
+    catalog_id: str,
+    entidad_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    authorize_catalog(current_user, catalog_id, Permission.READ)
+
+    return temporal_service.history(catalog_id, entidad_id)
+
+
+@router.post("/{catalog_id}/entities/{entidad_id}/versions")
+def create_entity_version(
+    catalog_id: str,
+    entidad_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+
+    try:
+        result = temporal_service.change(
+            catalog_id, entidad_id, data.get("values") or {}, data.get("fecha_efectiva"), data.get("expected_version"), current_user["usuario_id"],
+        )
+    except catalog_vigencia.TemporalRejection as error:
+        audit_temporal_rejection(current_user, AuditAction.VERSION_CREATED, error, organization_id, catalog_id, entidad_id)
+        raise
+
+    audit_temporal_success(current_user, AuditAction.VERSION_CREATED, result, organization_id, catalog_id)
+
+    return result
+
+
+@router.post("/{catalog_id}/entities/{entidad_id}/close")
+def close_entity(
+    catalog_id: str,
+    entidad_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+
+    try:
+        result = temporal_service.close(catalog_id, entidad_id, data.get("fecha_baja"), data.get("expected_version"), current_user["usuario_id"])
+    except catalog_vigencia.TemporalRejection as error:
+        audit_temporal_rejection(current_user, AuditAction.VERSION_CLOSED, error, organization_id, catalog_id, entidad_id)
+        raise
+
+    audit_temporal_success(current_user, AuditAction.VERSION_CLOSED, result, organization_id, catalog_id)
+
+    return result
+
+
+@router.post("/{catalog_id}/entities/{entidad_id}/reactivate")
+def reactivate_entity(
+    catalog_id: str,
+    entidad_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+
+    try:
+        result = temporal_service.reactivate(
+            catalog_id, entidad_id, data.get("fecha_inicio"), data.get("expected_version"), current_user["usuario_id"], data.get("values"),
+        )
+    except catalog_vigencia.TemporalRejection as error:
+        audit_temporal_rejection(current_user, AuditAction.ENTITY_REACTIVATED, error, organization_id, catalog_id, entidad_id)
+        raise
+
+    audit_temporal_success(current_user, AuditAction.ENTITY_REACTIVATED, result, organization_id, catalog_id)
+
+    return result
+
+
+@router.put("/{catalog_id}/vigencia-config")
+def set_vigencia_config(
+    catalog_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
+
+    try:
+        result = catalog_service.set_vigencia_config(catalog_id, data.get("clave_negocio"), data.get("versionado"))
+    except catalog_vigencia.TemporalRejection as error:
+        audit_temporal_rejection(current_user, AuditAction.SET_VIGENCIA_CONFIG, error, organization_id, catalog_id)
+        raise
+
+    audit_service.event(
+        current_user, AuditAction.SET_VIGENCIA_CONFIG, organization_id=organization_id, catalog_id=catalog_id,
+        metadata={"key_count": len(result["clave_negocio"]), "versioned_count": len(result["versionado"])},
+    )
+
+    return result

@@ -1,0 +1,487 @@
+"""Operaciones de catalogos con historial por vigencia (H-B; ver docs/catalog-vigencia.md). Orquesta: lecturas, plan PURO (`temporal_versions`), SQL PURO (`temporal_sql`) y ejecucion ATOMICA en BigQuery.
+
+Reglas (H1-H15):
+  * una fila por version en la misma tabla; `registro_id` identifica la fila/version y `_entidad_id` (UUID de sistema) la entidad; la clave de negocio (campos `clave_negocio`) es independiente;
+  * alta, cambio efectivo y reingreso = transaccion con `ASSERT`; baja y correccion = UNA sentencia atomica condicionada; nunca UPDATE + INSERT sueltos ni MERGE;
+  * concurrencia optimista con `expected_version` (un cambio obsoleto es un 409 funcional que NO se reintenta); solo los errores de SERIALIZACION del motor se reintentan, hasta 3 intentos totales con
+    espera corta y jitter, sin mutex en memoria; agotados -> `TEMPORAL_SERIALIZATION_CONFLICT` (reintentable a mano);
+  * idempotencia: un reintento HTTP de una operacion que ya se aplico no duplica nada (`expected_version` obsoleto / clave existente / ya vigente -> 409); no se usa clave de idempotencia en v1.
+
+Fecha de negocio: DATE en America/Hermosillo (UTC-7 fijo: sin horario de verano).
+"""
+
+import random
+import time
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from google.api_core import exceptions as google_exceptions
+from google.cloud import bigquery
+
+from app.services import catalog_vigencia as vig
+from app.services import temporal_sql
+from app.services import temporal_versions as tv
+from app.services.bigquery_service import bigquery_service
+from app.services.bq_policy import OP_DETAIL, OP_RECORD_INSERT
+from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
+from app.services.field_limits import validate_field_value
+from app.utils.sql_identifiers import quote_column
+
+HERMOSILLO = timezone(timedelta(hours=-7), "America/Hermosillo")
+MAX_ATTEMPTS = 3                 # 1 ejecucion + 2 reintentos (H15)
+BACKOFF_BASE_SECONDS = 0.4       # espera corta con jitter: base * intento * U(0.5, 1.5)
+
+
+def today(now: datetime | None = None) -> date:
+    """Hoy en America/Hermosillo."""
+
+    return (now or datetime.now(timezone.utc)).astimezone(HERMOSILLO).date()
+
+
+def parse_date(value, name: str) -> date:
+    """Fecha ISO `YYYY-MM-DD` (o `date`). Cualquier otra cosa: TEMPORAL_INPUT_INVALID. Un `datetime` o un texto con hora NO se acepta (la vigencia es un DATE)."""
+
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+
+    raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, f"{name} debe ser una fecha con formato AAAA-MM-DD.")
+
+
+def parse_expected_version(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, "expected_version es obligatorio y debe ser un entero positivo.")
+
+    return value
+
+
+# --- reintento (H15) -------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def run_with_retry(operation, *, attempts: int = MAX_ATTEMPTS, sleep=time.sleep, jitter=random.uniform):
+    """Ejecuta `operation()` y reintenta UNICAMENTE si el error del motor esta clasificado como SERIALIZACION (`classify_engine_error`). Un conflicto funcional (ASSERT), cualquier otro error y los
+    errores de policy se propagan al instante. Agotados los intentos -> `TEMPORAL_SERIALIZATION_CONFLICT`."""
+
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except google_exceptions.GoogleAPICallError as error:
+            kind = tv.classify_engine_error(str(error))
+
+            if kind != tv.ENGINE_SERIALIZATION:
+                raise
+
+            if attempt >= attempts:
+                raise vig.TemporalRejection(vig.TEMPORAL_SERIALIZATION_CONFLICT) from error
+
+            sleep(BACKOFF_BASE_SECONDS * attempt * jitter(0.5, 1.5))
+
+
+def translate_engine_error(error: Exception) -> Exception:
+    """Un `ASSERT` fallido del motor = conflicto funcional/invariante, con codigo estable; cualquier otro error se devuelve igual."""
+
+    message = str(error)
+
+    if not isinstance(error, google_exceptions.GoogleAPICallError) or tv.classify_engine_error(message) != tv.ENGINE_CONFLICT:
+        return error
+
+    name = tv.assert_name(message)
+
+    if name == tv.ASSERT_ENTITY_EXISTS:
+        return vig.TemporalRejection(vig.TEMPORAL_ENTITY_EXISTS)
+
+    if name in (tv.ASSERT_CONFLICT, tv.ASSERT_VERSION_DUPLICATE):
+        return vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT)
+
+    return vig.TemporalRejection(vig.TEMPORAL_INVARIANT_VIOLATION, reason=name)
+
+
+REJECTION_CODES = {
+    tv.REJECT_STALE_VERSION: vig.TEMPORAL_VERSION_CONFLICT,
+    tv.REJECT_NO_OPEN_VERSION: vig.TEMPORAL_ALREADY_CLOSED,
+    tv.REJECT_ALREADY_OPEN: vig.TEMPORAL_ALREADY_OPEN,
+    tv.REJECT_EFFECTIVE_NOT_AFTER_START: vig.TEMPORAL_INVALID_EFFECTIVE_DATE,
+    tv.REJECT_HISTORY_INSERT_NOT_SUPPORTED: vig.TEMPORAL_INVALID_EFFECTIVE_DATE,
+    tv.REJECT_BAJA_BEFORE_START: vig.TEMPORAL_INVALID_EFFECTIVE_DATE,
+    tv.REJECT_REACTIVATION_OVERLAPS: vig.TEMPORAL_INVALID_EFFECTIVE_DATE,
+    tv.REJECT_FUTURE_TOO_FAR: vig.TEMPORAL_INVALID_EFFECTIVE_DATE,
+    tv.REJECT_NO_CHANGES: vig.TEMPORAL_INPUT_INVALID,
+    tv.REJECT_BUSINESS_KEY_EMPTY: vig.TEMPORAL_INPUT_INVALID,
+    tv.REJECT_ENTITY_EXISTS: vig.TEMPORAL_ENTITY_EXISTS,
+    tv.REJECT_EMPTY_ENTITY: vig.TEMPORAL_ENTITY_NOT_FOUND,
+}
+
+
+def rejection_for(rejection: tv.Rejection) -> vig.TemporalRejection:
+    """Rechazo estructurado del modulo puro -> codigo estable HTTP."""
+
+    return vig.TemporalRejection(REJECTION_CODES.get(rejection.reason, vig.TEMPORAL_INVARIANT_VIOLATION), reason=rejection.reason)
+
+
+class TemporalService:
+    # --- contexto -----------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    def context(self, catalog_id: str) -> dict:
+        """Catalogo, campos y referencias de un catalogo HISTORICO con tabla fisica administrada y sincronizada (409 `table_out_of_sync` si faltan columnas)."""
+
+        catalog = catalog_service.get_catalog(catalog_id)
+
+        if not vig.is_historic(catalog):
+            raise vig.TemporalRejection(vig.TEMPORAL_NOT_HISTORIC)
+
+        fields = catalog_service.get_catalog_fields(catalog_id)
+        normal = [f for f in fields if not is_calculated(f)]
+        table_ref = catalog_service._table_ref(catalog)
+        catalog_service.assert_physical_columns(
+            catalog, ["registro_id", *tv.TECHNICAL_COLUMNS, *[f["nombre_campo"] for f in normal], *INTERNAL_COLUMNS],
+        )
+
+        return {
+            "catalog": catalog,
+            "fields": fields,
+            "normal": normal,
+            "table": f"`{table_ref}`",
+            "keys": [f for f in normal if f.get("clave_negocio") is True],
+            "versioned": [f for f in normal if f.get("versionado") is True],
+        }
+
+    @staticmethod
+    def _lock_table() -> str:
+        """Fila del catalogo en la metadata: bloqueo de las altas del catalogo (ver temporal_sql)."""
+
+        from app.config import settings
+
+        return f"`{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`"
+
+    @staticmethod
+    def _param(name: str, kind: str, value):
+        return bigquery.ScalarQueryParameter(name, kind, value)
+
+    def _query(self, ctx: dict, sql: str, params: list, *, write: bool = False):
+        config = catalog_service._data_job_config(OP_RECORD_INSERT if write else OP_DETAIL, ctx["catalog"], params, kind="dml" if write else "read")
+
+        return bigquery_service.client.query(sql, job_config=config)
+
+    # --- lectura de versiones ---------------------------------------------------------------------------------------------------------------------------------------------
+
+    def read_versions(self, ctx: dict, entidad_id: str) -> list[dict]:
+        rows = self._query(ctx, temporal_sql.select_versions(ctx["table"]), [self._param("entidad_id", "STRING", entidad_id)]).result()
+
+        return [dict(row.items()) for row in rows]
+
+    @staticmethod
+    def to_versions(rows: list[dict]) -> list[tv.Version]:
+        return [tv.Version(r[tv.COL_ENTITY], int(r[tv.COL_VERSION]), r[tv.COL_FROM], r[tv.COL_TO], r.get("registro_id")) for r in rows]
+
+    def _require_entity(self, ctx: dict, entidad_id: str) -> list[dict]:
+        rows = self.read_versions(ctx, entidad_id)
+
+        if not rows:
+            raise vig.TemporalRejection(vig.TEMPORAL_ENTITY_NOT_FOUND)
+
+        return rows
+
+    # --- valores de negocio ------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_values(ctx: dict, values: dict, *, require_all: bool) -> dict:
+        """Valores de campos NORMALES conocidos: sin calculados, sin imagenes, sin columnas tecnicas, con los limites de entrada. `require_all`: tambien los obligatorios."""
+
+        by_name = {f["nombre_campo"]: f for f in ctx["normal"]}
+
+        if not isinstance(values, dict):
+            raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID)
+
+        for key in values:
+            if tv.is_technical_column(key):
+                raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, "Las columnas de vigencia las administra el sistema.")
+
+            if key not in by_name:
+                if any(is_calculated(f) and f["nombre_campo"] == key for f in ctx["fields"]):
+                    raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
+
+                raise HTTPException(status_code=400, detail=f"Campo no permitido: {key}")
+
+            if str(by_name[key]["tipo"]).upper() == "IMAGEN":
+                raise vig.TemporalRejection(vig.TEMPORAL_IMAGES_NOT_SUPPORTED)
+
+        if require_all:
+            for name, field in by_name.items():
+                if field["obligatorio"] and values.get(name) is None:
+                    raise HTTPException(status_code=400, detail=f"Campo obligatorio faltante: {name}")
+
+        for key, value in values.items():
+            validate_field_value(by_name[key], value)
+
+        return values
+
+    def _biz_sql(self, ctx: dict, values: dict):
+        """(columnas citadas, parametros `@field_n`, QueryParameters) de los valores de negocio, en el orden logico de los campos."""
+
+        columns, names, params = [], [], []
+
+        for field in ctx["normal"]:
+            name = field["nombre_campo"]
+
+            if name not in values:
+                continue
+
+            param = f"field_{len(columns)}"
+            columns.append(quote_column(name))
+            names.append(f"@{param}")
+            params.append(self._param(param, sql_type(str(field["tipo"]).upper()), values[name]))
+
+        return columns, names, params
+
+    def _key_matches(self, ctx: dict, values: dict):
+        """Condiciones `col IS NOT DISTINCT FROM @key_n` de la clave de negocio + sus QueryParameters; `Rejection` si falta una parte."""
+
+        names = [f["nombre_campo"] for f in ctx["keys"]]
+        key = tv.business_key(values, names)
+
+        if isinstance(key, tv.Rejection):
+            return [], [], key
+
+        matches, params = [], []
+
+        for index, field in enumerate(ctx["keys"]):
+            param = f"key_{index}"
+            matches.append(f"{quote_column(field['nombre_campo'])} IS NOT DISTINCT FROM @{param}")
+            params.append(self._param(param, sql_type(str(field["tipo"]).upper()), key[index]))
+
+        return matches, params, key
+
+    # --- operaciones -----------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    def create_entity(self, catalog_id: str, values: dict, user: str, effective_date=None) -> dict:
+        """Alta de una entidad nueva: `_entidad_id` UUID, `_version = 1`, `_vigencia_desde = fecha efectiva` (por omision hoy), `_vigencia_hasta = NULL`."""
+
+        ctx = self.context(catalog_id)
+        desde = parse_date(effective_date, "fecha_efectiva") if effective_date is not None else today()
+        values = dict(self._validate_values(ctx, values or {}, require_all=True))
+        matches, key_params, key = self._key_matches(ctx, values)
+
+        if isinstance(key, tv.Rejection):
+            raise rejection_for(key)
+
+        # Comprobacion previa (mensaje claro); la garantia real es el ASSERT dentro de la transaccion.
+        found = list(self._query(ctx, temporal_sql.select_entities_by_key(ctx["table"], matches), key_params).result())
+
+        if found:
+            raise vig.TemporalRejection(vig.TEMPORAL_ENTITY_EXISTS)
+
+        plan = tv.plan_create(str(uuid.uuid4()), desde)
+        columns, names, params = self._biz_sql(ctx, values)
+        sql = temporal_sql.create_script(ctx["table"], columns, names, matches, self._lock_table())
+        base = [
+            self._param("entidad_id", "STRING", plan.entidad_id), self._param("effective_date", "DATE", desde),
+            self._param("new_registro_id", "STRING", str(uuid.uuid4())), self._param("usuario", "STRING", user),
+            self._param("catalogo_id", "STRING", catalog_id),
+        ]
+
+        self._execute_script(ctx, sql, base + params + key_params)
+
+        return {"status": "ok", "message": "Registro creado correctamente", "entidad_id": plan.entidad_id, "version": 1, "vigencia_desde": desde.isoformat()}
+
+    def change(self, catalog_id: str, entidad_id: str, values: dict, effective_date, expected_version, user: str) -> dict:
+        """Cambio efectivo (nueva vigencia): cierra la version abierta y crea la siguiente con los valores vigentes + los cambios. Solo con campos versionados (un cambio sin ninguno es una
+        correccion) y sin tocar la clave de negocio."""
+
+        ctx = self.context(catalog_id)
+        effective = parse_date(effective_date, "fecha_efectiva")
+        expected = parse_expected_version(expected_version)
+        values = self._validate_values(ctx, dict(values or {}), require_all=False)
+        rows = self._require_entity(ctx, entidad_id)
+        plan = tv.plan_change(self.to_versions(rows), effective, expected, today())
+
+        if isinstance(plan, tv.Rejection):
+            raise rejection_for(plan)
+
+        current = next(r for r in rows if r[tv.COL_TO] is None)
+        key_names = {f["nombre_campo"] for f in ctx["keys"]}
+
+        if any(name in key_names and values[name] != current.get(name) for name in values):
+            raise vig.TemporalRejection(vig.TEMPORAL_KEY_CHANGE_NOT_ALLOWED)
+
+        versioned = [f["nombre_campo"] for f in ctx["versioned"]]
+        changed = tv.changed_fields(current, values)
+
+        if not changed or tv.classify_edit(changed, versioned) == tv.EDIT_CORRECTION:
+            raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, "Un cambio de vigencia debe modificar al menos un campo versionado.", reason=tv.REJECT_NO_CHANGES)
+
+        merged = {f["nombre_campo"]: values.get(f["nombre_campo"], current.get(f["nombre_campo"])) for f in ctx["normal"]}
+        columns, names, params = self._biz_sql(ctx, merged)
+        sql = temporal_sql.change_script(ctx["table"], columns, names)
+        base = [
+            self._param("entidad_id", "STRING", entidad_id), self._param("expected_version", "INT64", expected),
+            self._param("effective_date", "DATE", effective), self._param("new_registro_id", "STRING", str(uuid.uuid4())),
+            self._param("usuario", "STRING", user),
+        ]
+
+        self._execute_script(ctx, sql, base + params)
+
+        return {
+            "status": "ok", "message": "Nueva vigencia creada correctamente", "entidad_id": entidad_id, "version": plan.insert.version,
+            "vigencia_desde": effective.isoformat(), "changed_fields": changed,
+        }
+
+    def close(self, catalog_id: str, entidad_id: str, fecha_baja, expected_version, user: str) -> dict:
+        """Baja: cierra la version abierta. `fecha_baja` es el ULTIMO dia en vigor (inclusive); se guarda `_vigencia_hasta = fecha_baja + 1 dia`. No hay DELETE ni version nueva."""
+
+        ctx = self.context(catalog_id)
+        baja = parse_date(fecha_baja, "fecha_baja")
+        expected = parse_expected_version(expected_version)
+        rows = self._require_entity(ctx, entidad_id)
+        plan = tv.plan_close(self.to_versions(rows), baja, expected)
+
+        if isinstance(plan, tv.Rejection):
+            raise rejection_for(plan)
+
+        params = [
+            self._param("entidad_id", "STRING", entidad_id), self._param("expected_version", "INT64", expected),
+            self._param("hasta_date", "DATE", plan.close_hasta), self._param("usuario", "STRING", user),
+        ]
+
+        def run():
+            job = self._query(ctx, temporal_sql.close_statement(ctx["table"]), params, write=True)
+            job.result()
+
+            return job.num_dml_affected_rows
+
+        try:
+            affected = run_with_retry(run)
+        except HTTPException:
+            raise
+        except Exception as error:                                # noqa: BLE001
+            raise translate_engine_error(error) from error
+
+        if affected != 1:
+            raise vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT)
+
+        return {"status": "ok", "message": "Baja registrada correctamente", "entidad_id": entidad_id, "version": expected,
+                "fecha_baja": baja.isoformat(), "vigencia_hasta": plan.close_hasta.isoformat()}
+
+    def reactivate(self, catalog_id: str, entidad_id: str, fecha_inicio, expected_version, user: str, values: dict | None = None) -> dict:
+        """Reingreso: nueva version de la MISMA entidad (`_version = ultima + 1`) desde `fecha_inicio`, con los valores de la ultima version y los cambios indicados."""
+
+        ctx = self.context(catalog_id)
+        desde = parse_date(fecha_inicio, "fecha_inicio")
+        expected = parse_expected_version(expected_version)
+        values = self._validate_values(ctx, dict(values or {}), require_all=False)
+        rows = self._require_entity(ctx, entidad_id)
+        last = rows[-1]
+
+        if expected != int(last[tv.COL_VERSION]):
+            raise vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT)
+
+        key_names = {f["nombre_campo"] for f in ctx["keys"]}
+
+        if any(name in key_names and values[name] != last.get(name) for name in values):
+            raise vig.TemporalRejection(vig.TEMPORAL_KEY_CHANGE_NOT_ALLOWED)
+
+        plan = tv.plan_reactivate(self.to_versions(rows), desde)
+
+        if isinstance(plan, tv.Rejection):
+            raise rejection_for(plan)
+
+        merged = {f["nombre_campo"]: values.get(f["nombre_campo"], last.get(f["nombre_campo"])) for f in ctx["normal"]}
+        columns, names, params = self._biz_sql(ctx, merged)
+        sql = temporal_sql.reactivate_script(ctx["table"], columns, names)
+        base = [
+            self._param("entidad_id", "STRING", entidad_id), self._param("new_version", "INT64", plan.insert.version), self._param("expected_version", "INT64", expected),
+            self._param("effective_date", "DATE", desde), self._param("new_registro_id", "STRING", str(uuid.uuid4())),
+            self._param("usuario", "STRING", user),
+        ]
+
+        self._execute_script(ctx, sql, base + params)
+
+        return {"status": "ok", "message": "Reingreso registrado correctamente", "entidad_id": entidad_id, "version": plan.insert.version, "vigencia_desde": desde.isoformat()}
+
+    def _execute_script(self, ctx: dict, sql: str, params: list) -> None:
+        def run():
+            self._query(ctx, sql, params, write=True).result()
+
+        try:
+            run_with_retry(run)
+        except HTTPException:
+            raise
+        except Exception as error:                                # noqa: BLE001
+            raise translate_engine_error(error) from error
+
+    # --- correccion --------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    def classify_correction(self, catalog_id: str, registro_id: str, data: dict) -> dict:
+        """Antes de corregir: contexto + fila objetivo + ¿version cerrada? (exige MANAGE_CATALOG) + validacion de campos. Devuelve `{ctx, row, closed, changed}`; lanza `TEMPORAL_VERSION_REQUIRED` si
+        cambia un campo versionado y `TEMPORAL_KEY_CHANGE_NOT_ALLOWED` si cambia la clave."""
+
+        ctx = self.context(catalog_id)
+        rows = list(self._query(ctx, temporal_sql.select_version_by_record(ctx["table"]), [self._param("registro_id", "STRING", registro_id)]).result())
+
+        if not rows:
+            raise vig.TemporalRejection(vig.TEMPORAL_ENTITY_NOT_FOUND)
+
+        row = dict(rows[0].items())
+        data = self._validate_values(ctx, dict(data or {}), require_all=False)
+        changed = tv.changed_fields(row, data)
+        key_names = {f["nombre_campo"] for f in ctx["keys"]}
+
+        if any(name in key_names for name in changed):
+            raise vig.TemporalRejection(vig.TEMPORAL_KEY_CHANGE_NOT_ALLOWED)
+
+        if tv.classify_edit(changed, [f["nombre_campo"] for f in ctx["versioned"]]) == tv.EDIT_VERSIONED_CHANGE:
+            raise vig.TemporalRejection(vig.TEMPORAL_VERSION_REQUIRED)
+
+        closed = row[tv.COL_TO] is not None and row[tv.COL_TO] <= today()
+
+        return {"ctx": ctx, "row": row, "closed": closed, "changed": changed, "data": data}
+
+    def correct(self, catalog_id: str, registro_id: str, data: dict, user: str, classified: dict | None = None) -> dict:
+        """Correccion en sitio de campos NO versionados de UNA version (no crea version). Reutiliza `update_record` (mismas validaciones y limites)."""
+
+        classified = classified or self.classify_correction(catalog_id, registro_id, data)
+
+        if not classified["changed"]:
+            return {"status": "ok", "message": "Sin cambios", "registro_id": registro_id, "changed_fields": []}
+
+        result = catalog_service.update_record(catalog_id=catalog_id, registro_id=registro_id, data=classified["data"], user=user, current_record=classified["row"], _temporal=True)
+        result["changed_fields"] = classified["changed"]
+        result["version"] = int(classified["row"][tv.COL_VERSION])
+        result["entidad_id"] = classified["row"][tv.COL_ENTITY]
+
+        return result
+
+    # --- historial ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+    def history(self, catalog_id: str, entidad_id: str) -> dict:
+        """Versiones de la entidad en orden, con fechas (la baja visible es el ULTIMO dia en vigor) y los campos de negocio. `vigente` = en vigor hoy; `futura` = empieza despues de hoy."""
+
+        ctx = self.context(catalog_id)
+        rows = self._require_entity(ctx, entidad_id)
+        now = today()
+        names = [f["nombre_campo"] for f in ctx["normal"]]
+        versions = []
+
+        for row in rows:
+            version = tv.Version(row[tv.COL_ENTITY], int(row[tv.COL_VERSION]), row[tv.COL_FROM], row[tv.COL_TO])
+            versions.append({
+                "registro_id": row.get("registro_id"),
+                "version": version.version,
+                "vigencia_desde": version.desde.isoformat(),
+                "vigencia_hasta": version.hasta.isoformat() if version.hasta else None,
+                "fecha_baja": tv.baja_from_hasta(version.hasta).isoformat() if version.hasta else None,
+                "vigente": tv.in_force(version, now),
+                "futura": version.desde > now,
+                "valores": {name: row.get(name) for name in names},
+            })
+
+        problems = tv.validate_versions(self.to_versions(rows))
+
+        return {"entidad_id": entidad_id, "versiones": versions, "consistente": not problems}
+
+
+temporal_service = TemporalService()

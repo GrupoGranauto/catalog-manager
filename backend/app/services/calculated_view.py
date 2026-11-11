@@ -81,9 +81,10 @@ def _label(value, what: str) -> str:
     return text
 
 
-def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], physical_columns, ownership_labels: dict) -> ViewPlan:
+def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], physical_columns, ownership_labels: dict, technical_columns=()) -> ViewPlan:
     """Plan de la vista para un catalogo. `fields`: campos ACTIVOS (con calculado/calculo); `physical_columns`: nombres de las columnas fisicas de la tabla;
-    `ownership_labels`: etiquetas de propiedad (managed_by, catalogo_id). Sin ningun campo calculado activo no hay vista que planear (CalculatedViewError)."""
+    `ownership_labels`: etiquetas de propiedad (managed_by, catalogo_id). `technical_columns`: columnas tecnicas de vigencia (catalogo historico) que se conservan tras `registro_id` si la tabla las tiene.
+    Sin ningun campo calculado activo no hay vista que planear (CalculatedViewError)."""
 
     physical = {str(name).upper() for name in physical_columns}
     active = [field for field in fields if field.get("activo", True)]
@@ -100,6 +101,11 @@ def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], 
 
     columns = [("registro_id", quote_column("registro_id"))]
     seen = {"REGISTRO_ID"}
+
+    for technical in technical_columns:
+        if technical.upper() in physical:
+            columns.append((technical, quote_column(technical)))
+            seen.add(technical.upper())
 
     for field in _ordered(active):
         name = field["nombre_campo"]

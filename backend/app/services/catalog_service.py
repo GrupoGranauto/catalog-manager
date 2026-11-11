@@ -8,7 +8,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import calculated_fields, calculated_view, catalog_type, field_structure, image_integrity, objective_rules
+from app.services import actual_view, calculated_fields, calculated_view, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
@@ -362,6 +362,7 @@ class CatalogService:
             c.tabla_bigquery,
             c.permite_imagenes,
             COALESCE(c.tipo_catalogo, 'normal') AS tipo_catalogo,
+            COALESCE(c.modo_vigencia, 'actual') AS modo_vigencia,
             c.storage_id,
             c.ruta_imagenes,
             c.url_publica_imagenes,
@@ -444,6 +445,7 @@ class CatalogService:
             tabla_bigquery,
             permite_imagenes,
             COALESCE(tipo_catalogo, 'normal') AS tipo_catalogo,
+            COALESCE(modo_vigencia, 'actual') AS modo_vigencia,
             storage_id,
             ruta_imagenes,
             url_publica_imagenes,
@@ -498,7 +500,9 @@ class CatalogService:
             tipo,
             obligatorio,
             orden,
-            activo{calculo_column}
+            activo,
+            COALESCE(clave_negocio, FALSE) AS clave_negocio,
+            COALESCE(versionado, FALSE) AS versionado{calculo_column}
         FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
         WHERE catalogo_id = @catalog_id
           AND activo = TRUE
@@ -735,7 +739,8 @@ class CatalogService:
             raise UnmanagedTableError()
 
         physical = self._physical_types(bq_table)
-        expected = ["registro_id", *[field["nombre_campo"] for field in fields], *INTERNAL_COLUMNS]
+        technical = temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else ()
+        expected = ["registro_id", *technical, *[field["nombre_campo"] for field in fields], *INTERNAL_COLUMNS]
         missing = self._missing_columns(physical, expected)
 
         mismatches = []
@@ -768,15 +773,22 @@ class CatalogService:
         """Con la funcion encendida suma el estado de la vista `__calc` (view_required / view_exists / view_synced / view_pending); una vista pendiente deja la tabla
         'pendiente' (se resuelve con 'Actualizar tabla'). Apagada: el contrato es el de siempre."""
 
-        if not calculated_fields_enabled():
-            return status
+        if calculated_fields_enabled():
+            view = self.view_status(catalog, fields, bq_table)
+            status.update(view)
 
-        view = self.view_status(catalog, fields, bq_table)
-        status.update(view)
+            if view["view_pending"]:
+                status["pending"] = True
+                status["synchronized"] = False
 
-        if view["view_pending"]:
-            status["pending"] = True
-            status["synchronized"] = False
+        # Catalogo historico: tambien la vista `__actual` (con tabla fisica): una vista pendiente deja la tabla 'pendiente'.
+        if bq_table is not None and catalog_vigencia.is_historic(catalog):
+            actual = self.actual_view_status(catalog, fields, bq_table)
+            status.update(actual)
+
+            if actual["actual_view_pending"]:
+                status["pending"] = True
+                status["synchronized"] = False
 
         return status
 
@@ -799,6 +811,10 @@ class CatalogService:
         if calculated_fields_enabled():
             result["view"] = self.sync_calculated_view(catalog_id)
 
+        # Catalogo HISTORICO: `<tabla>__actual` (versiones en vigor hoy), sobre `__calc` si existe. Idempotente (firma).
+        if catalog_vigencia.is_historic(self.get_catalog(catalog_id)):
+            result["actual_view"] = self.sync_actual_view(catalog_id)
+
         return result
 
     def _create_or_update_table(self, catalog_id: str):
@@ -806,6 +822,12 @@ class CatalogService:
         objective = objective_rules.applies(catalog)
         # Objetivos: los campos que deciden el esquema se leen sin cache (la decision de materializar la tabla no puede basarse en una lectura de hasta 30 s).
         fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
+
+        historic = catalog_vigencia.is_historic(catalog)
+
+        # Catalogo HISTORICO: la configuracion (clave de negocio, campos versionados) debe ser valida ANTES de crear la tabla; despues es inmutable (H13).
+        if historic:
+            catalog_vigencia.validate_configuration(fields)
 
         # Misma validacion que protege eliminar/desactivar campos: un catalogo ya inconsistente se informa con un error claro (nunca se repara solo).
         image_problem = image_integrity.validate_image_configuration(catalog, fields)
@@ -855,6 +877,10 @@ class CatalogService:
             columns.append(
                 (field_name, sql_type(field["tipo"]))
             )
+
+        # Historico: columnas tecnicas de vigencia (H11), antes de las internas. `_entidad_id`/`_version`/`_vigencia_desde` NOT NULL; `_vigencia_hasta` NULL = version abierta.
+        if historic:
+            columns = [columns[0], *[(name, ddl) for name, ddl in temporal_sql.TECHNICAL_DDL], *columns[1:]]
 
         columns.extend([
             ("fecha_creacion", "TIMESTAMP"),
@@ -927,7 +953,7 @@ class CatalogService:
             }
 
         add_columns_sql = ",\n".join(
-            f"ADD COLUMN {quote_column(name)} {bq_type}"
+            f"ADD COLUMN {quote_column(name)} {bq_type.replace(' NOT NULL', '')}"
             for name, bq_type in missing_columns
         )
 
@@ -1165,12 +1191,13 @@ class CatalogService:
         offset: int = 0,
         search: str | None = None,
         filters: list | None = None,
+        vigencia: str | None = None,
     ):
-        """UNA pagina de registros (mas recientes primero). No existe una variante sin limite."""
+        """UNA pagina de registros (mas recientes primero). No existe una variante sin limite. Catalogo historico: por omision solo las versiones en vigor hoy (`vigencia`: `actual` | `todos`)."""
 
         limit, offset = self.validate_paging(limit, offset)
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
+        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
         self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"))      # el ORDER BY usa las dos
@@ -1197,12 +1224,13 @@ class CatalogService:
         catalog_id: str,
         search: str | None = None,
         filters: list | None = None,
+        vigencia: str | None = None,
     ) -> dict:
         """{"total": registros de la tabla, "matching": los que cumplen busqueda y filtros}
         con una consulta de agregacion (nunca descargando filas)."""
 
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
+        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
         self._assert_readable(catalog, referenced)
@@ -1228,16 +1256,17 @@ class CatalogService:
         offset: int = 0,
         search: str | None = None,
         filters: list | None = None,
+        vigencia: str | None = None,
     ) -> dict:
         """Pagina + conteos. Si el offset ya queda fuera del resultado no se consulta la pagina."""
 
         limit, offset = self.validate_paging(limit, offset)
-        counts = self.count_records(catalog_id, search, filters)
+        counts = self.count_records(catalog_id, search, filters, vigencia)
 
         data = []
 
         if offset < counts["matching"]:
-            data = self.get_records(catalog_id, limit, offset, search, filters)
+            data = self.get_records(catalog_id, limit, offset, search, filters, vigencia)
 
         return {
             "total": counts["matching"],
@@ -1247,7 +1276,7 @@ class CatalogService:
             "data": data,
         }
 
-    def get_distinct_values(self, catalog_id: str, field_name: str) -> dict:
+    def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None) -> dict:
         """Valores distintos de UNA columna con su conteo (para el filtro de cabecera), hasta
         MAX_DISTINCT_VALUES. Lee solo esa columna."""
 
@@ -1260,7 +1289,7 @@ class CatalogService:
         if field is None or field["tipo"].upper() == "IMAGEN":
             raise HTTPException(status_code=400, detail="Columna no valida para filtrar")
 
-        table_ref = self._read_ref(catalog, catalog_id)
+        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))
         key = key_expression(column_sql(field["nombre_campo"]), field["tipo"])
 
         self._assert_readable(catalog, [field])
@@ -1297,6 +1326,7 @@ class CatalogService:
         filters: list | None = None,
         column_count: int = 1,
         field_names: list[str] | None = None,
+        vigencia: str | None = None,
     ) -> list[dict]:
         """Registros a exportar (mas antiguos primero), con busqueda y filtros en SQL. La
         consulta pide max+1 filas y se corta al pasar el maximo: nunca se descarga una tabla
@@ -1309,7 +1339,7 @@ class CatalogService:
         max_rows = self.export_max_rows(column_count)
         select_list = ", ".join(quote_column(name) for name in field_names) if field_names else "*"
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._read_ref(catalog, catalog_id)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
+        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
         # Columnas que la consulta referencia: las exportadas, las de busqueda/filtros y las del ORDER BY. Con `*` no se referencia ninguna columna dinamica; con `field_names`,
@@ -1449,6 +1479,11 @@ class CatalogService:
         require_actor(user)
 
         catalog = self.get_catalog(catalog_id)
+
+        # Catalogo historico: una alta es una ENTIDAD con su primera version (temporal_service); este camino nunca escribe sus tablas (faltarian las columnas de vigencia).
+        if catalog_vigencia.is_historic(catalog):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_RECORD_OPERATION_REQUIRED)
+
         fields = self.get_catalog_fields(catalog_id)
 
         project = self.validate_identifier(
@@ -1619,10 +1654,16 @@ class CatalogService:
         data: dict,
         user: str,
         current_record: dict | None = None,
+        _temporal: bool = False,
     ):
         require_actor(user)
 
         catalog = self.get_catalog(catalog_id)
+
+        # Catalogo historico: solo la CORRECCION de `temporal_service` (campos no versionados de una version) puede actualizar en sitio; nunca por este camino directo.
+        if catalog_vigencia.is_historic(catalog) and not _temporal:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_RECORD_OPERATION_REQUIRED)
+
         fields = self.get_catalog_fields(catalog_id)
 
         project = self.validate_identifier(
@@ -1753,6 +1794,10 @@ class CatalogService:
         registro_id: str
     ):
         catalog = self.get_catalog(catalog_id)
+
+        # Catalogo historico: un registro no se elimina fisicamente (se da de baja: cierra la vigencia).
+        if catalog_vigencia.is_historic(catalog):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_DELETE_NOT_ALLOWED)
 
         project = self.validate_identifier(
             catalog["proyecto_bigquery"]
@@ -1933,6 +1978,8 @@ class CatalogService:
         carpeta_imagenes: str | None = None,
         # Tipo de catalogo (`normal` | `objetivos`), inmutable despues de crear el catalogo (v1). Por omision `normal`: los clientes anteriores no lo envian.
         tipo_catalogo: str | None = None,
+        # Modo de vigencia (`actual` | `historico`), ortogonal al tipo e inmutable despues de crear (H4/H9). Por omision `actual`: los clientes anteriores no lo envian.
+        modo_vigencia: str | None = None,
         # Dataset destino elegido (opcional). Ausente = default de la organizacion. El PROYECTO nunca se elige: es el de la organizacion. Se valida en `catalog_dataset_service` (allowlist + barrera +
         # existencia) ANTES de cualquier insercion, carpeta o campo; inmutable despues de crear el catalogo (D8).
         dataset_bigquery: str | None = None,
@@ -1941,6 +1988,7 @@ class CatalogService:
 
         # Se valida ANTES de cualquier consulta, carpeta FTPS o insercion: un tipo invalido, u objetivos con imagenes, no deja estado parcial.
         tipo_catalogo = catalog_type.validate_creation(tipo_catalogo, permite_imagenes)
+        modo_vigencia = catalog_vigencia.validate_creation(modo_vigencia, tipo_catalogo, permite_imagenes)
 
         organization = self.get_organization(
             organization_id
@@ -2027,6 +2075,7 @@ class CatalogService:
             tabla_bigquery,
             permite_imagenes,
             tipo_catalogo,
+            modo_vigencia,
             storage_id,
             ruta_imagenes,
             url_publica_imagenes,
@@ -2047,6 +2096,7 @@ class CatalogService:
             @tabla_bigquery,
             @permite_imagenes,
             @tipo_catalogo,
+            @modo_vigencia,
             NULL,
             @ruta_imagenes,
             @url_publica_imagenes,
@@ -2104,6 +2154,11 @@ class CatalogService:
                     "tipo_catalogo",
                     "STRING",
                     tipo_catalogo,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "modo_vigencia",
+                    "STRING",
+                    modo_vigencia,
                 ),
                 bigquery.ScalarQueryParameter(
                     "campo_nombre_imagen",
@@ -2192,6 +2247,7 @@ class CatalogService:
             "message": "Catalogo creado correctamente",
             "catalogo_id": catalog_id,
             "tipo_catalogo": tipo_catalogo,
+            "modo_vigencia": modo_vigencia,
             "proyecto_bigquery": project,
             "dataset_bigquery": dataset,
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
@@ -2892,6 +2948,7 @@ class CatalogService:
                 fields,
                 [column.name for column in physical_table.schema],
                 ownership_labels(catalog["catalogo_id"]),
+                technical_columns=temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else (),
             )
         except calculated_view.CalculatedViewError as error:
             raise CalculatedFieldRejection(409, str(error), error.code) from error
@@ -2986,7 +3043,13 @@ class CatalogService:
             if self._fetch_table(self._table_ref(catalog)) is None:
                 return {"action": "pending", "reason": "table_missing"}
 
-            return self.sync_calculated_view(catalog_id)
+            result = self.sync_calculated_view(catalog_id)
+
+            # Catalogo historico: `__actual` se construye sobre `__calc` si existe; se regenera para no dejarlo apuntando a un esquema obsoleto.
+            if catalog_vigencia.is_historic(catalog):
+                result["actual_view"] = self.sync_actual_view(catalog_id)
+
+            return result
         except HTTPException as error:
             return {"action": "failed", "status": error.status_code}
         except Exception:                                     # noqa: BLE001 - la metadata ya se guardo; el error se registra sin datos
@@ -3020,9 +3083,29 @@ class CatalogService:
 
         metadata_cache.set(key, True)
 
-    def _read_ref(self, catalog: dict, catalog_id: str) -> str:
+    @staticmethod
+    def _vigencia_scope(catalog: dict, vigencia) -> str | None:
+        """Alcance de una LECTURA de registros de un catalogo historico: `actual` (por omision; versiones en vigor hoy) o `todos` (todas las versiones). Catalogo normal: siempre None
+        (comportamiento de siempre). Un valor distinto es 400."""
+
+        if not catalog_vigencia.is_historic(catalog):
+            return None
+
+        if vigencia not in (None, "actual", "todos"):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_INPUT_INVALID, "vigencia debe ser «actual» o «todos».")
+
+        return "todos" if vigencia == "todos" else "actual"
+
+    def _read_ref(self, catalog: dict, catalog_id: str, vigencia: str | None = None) -> str:
         """FUENTE DE LECTURA unica del catalogo: la tabla fisica, o la vista `__calc` si tiene campos calculados activos y la funcion esta encendida (entonces la vista debe
-        estar al dia). Las ESCRITURAS siempre van a la tabla fisica. Con la bandera apagada no se consulta nada extra: la tabla fisica, como siempre."""
+        estar al dia). Las ESCRITURAS siempre van a la tabla fisica. Con la bandera apagada no se consulta nada extra: la tabla fisica, como siempre.
+        Catalogo historico con `vigencia="actual"`: la vista `<tabla>__actual` (versiones en vigor hoy), que debe estar al dia."""
+
+        if vigencia == "actual" and catalog_vigencia.is_historic(catalog):
+            self._read_ref(catalog, catalog_id)                    # fuente completa (y `__calc` al dia si aplica)
+            self._assert_actual_fresh(catalog, catalog_id)
+
+            return self._actual_ref(catalog)
 
         table_ref = self._table_ref(catalog)
 
@@ -3037,6 +3120,114 @@ class CatalogService:
         self._assert_view_fresh(catalog, fields, table_ref)
 
         return self._view_ref(catalog)
+
+    # --- Vista `<tabla>__actual` (catalogo historico, H8/H14). El DDL y la firma los arma actual_view (puro). ---
+
+    def _actual_ref(self, catalog: dict) -> str:
+        return actual_view.actual_ref(
+            self.validate_identifier(catalog["proyecto_bigquery"]),
+            self.validate_identifier(catalog["dataset_bigquery"]),
+            self.validate_identifier(catalog["tabla_bigquery"]),
+        )
+
+    def _actual_plan(self, catalog: dict, fields: list[dict], physical_table):
+        """Plan de `__actual`: sobre `__calc` si hay campos calculados activos (y la funcion esta encendida), si no sobre la tabla. Un problema es un 409 funcional."""
+
+        project = self.validate_identifier(catalog["proyecto_bigquery"])
+        dataset = self.validate_identifier(catalog["dataset_bigquery"])
+        table = self.validate_identifier(catalog["tabla_bigquery"])
+        physical = [column.name for column in physical_table.schema]
+        labels = ownership_labels(catalog["catalogo_id"])
+        calculated = calculated_fields_enabled() and any(is_calculated(field) and field.get("activo", True) for field in fields)
+
+        try:
+            if calculated:
+                columns = self._view_plan(catalog, fields, physical_table).columns
+            else:
+                columns = actual_view.visible_columns([f for f in fields if not is_calculated(f)], physical, temporal_versions.TECHNICAL_COLUMNS)
+
+            return actual_view.build_actual_plan(project, dataset, table, columns, calculated, labels)
+        except calculated_view.CalculatedViewError as error:
+            raise CalculatedFieldRejection(409, str(error), error.code) from error
+
+    def actual_view_status(self, catalog: dict, fields: list[dict], physical_table) -> dict:
+        """Estado de `__actual` frente a la metadata actual: existe / sincronizada / pendiente (consulta BigQuery, sin cache)."""
+
+        existing = self._fetch_table(self._actual_ref(catalog))
+        owned = existing is not None and actual_view.is_owned_actual_view(existing, catalog["catalogo_id"])
+
+        if existing is not None and not owned:
+            return {"actual_view_exists": True, "actual_view_synced": False, "actual_view_pending": True, "actual_view_blocked": True}
+
+        synced = False
+
+        if existing is not None and physical_table is not None:
+            try:
+                synced = actual_view.actual_signature(existing) == self._actual_plan(catalog, fields, physical_table).signature
+            except CalculatedFieldRejection:
+                synced = False
+
+        return {"actual_view_exists": existing is not None, "actual_view_synced": synced, "actual_view_pending": not synced}
+
+    @invalidates_metadata
+    def sync_actual_view(self, catalog_id: str) -> dict:
+        """Crea o reemplaza `<tabla>__actual` para que coincida con la metadata. Solo catalogos historicos; requiere la tabla fisica administrada. Idempotente por firma. Un objeto ajeno con ese nombre -> 409."""
+
+        metadata_cache.clear()
+        catalog = self.get_catalog(catalog_id)
+
+        if not catalog_vigencia.is_historic(catalog):
+            return {"action": "none"}
+
+        fields = self.get_catalog_fields(catalog_id)
+        view_ref = self._actual_ref(catalog)
+        existing = self._fetch_table(view_ref)
+
+        if existing is not None and not actual_view.is_owned_actual_view(existing, catalog["catalogo_id"]):
+            raise CalculatedFieldRejection(409, "Ya existe un objeto con el nombre de la vista del estado vigente y no es de este catalogo.", "view_name_taken")
+
+        physical = self._fetch_table(self._table_ref(catalog))
+
+        if physical is None:
+            raise CalculatedFieldRejection(409, "Cree la tabla fisica antes de la vista del estado vigente.", "table_missing")
+
+        if not self._is_managed(physical, catalog):
+            raise UnmanagedTableError()
+
+        plan = self._actual_plan(catalog, fields, physical)
+
+        if existing is not None and actual_view.actual_signature(existing) == plan.signature:
+            return {"action": "unchanged", "view": view_ref}
+
+        bigquery_service.execute_query(plan.ddl)
+
+        return {"action": "updated" if existing is not None else "created", "view": view_ref, "columns": list(plan.columns)}
+
+    def _assert_actual_fresh(self, catalog: dict, catalog_id: str) -> None:
+        """`__actual` debe existir, ser de este catalogo y coincidir con la metadata; si no, 409 TEMPORAL_VIEW_STALE. El resultado positivo se reutiliza hasta 30 s."""
+
+        view_ref = self._actual_ref(catalog)
+        key = ("actual_fresh", view_ref, str(catalog["catalogo_id"]).strip().lower())
+        hit, _ = metadata_cache.get(key)
+
+        if hit:
+            return
+
+        view = self._fetch_table(view_ref)
+        physical = self._fetch_table(self._table_ref(catalog))
+
+        if view is None or physical is None or not actual_view.is_owned_actual_view(view, catalog["catalogo_id"]):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_VIEW_STALE)
+
+        try:
+            expected = self._actual_plan(catalog, self.get_catalog_fields(catalog_id), physical).signature
+        except CalculatedFieldRejection:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_VIEW_STALE)
+
+        if actual_view.actual_signature(view) != expected:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_VIEW_STALE)
+
+        metadata_cache.set(key, True)
 
     def _drop_calculated_view(self, catalog: dict) -> bool:
         """Elimina la vista `__calc` del catalogo SOLO si es suya (etiquetas); un objeto ajeno con ese nombre no se toca. Solo con la bandera encendida."""
@@ -3136,6 +3327,8 @@ class CatalogService:
         # Una vez que el campo tiene columna fisica su tipo no se puede cambiar (la aplicacion solo agrega columnas, no altera tipos): evita metadata != BigQuery.
         # Unica excepcion: un campo que YA quedo con otro tipo que su columna (datos anteriores) puede volver a un tipo compatible con ella.
         if current is not None and field_type != str(current["tipo"]).upper():
+            self._assert_not_temporal_configuration(catalog, current)
+
             # Dejar de ser IMAGEN el ultimo campo de imagen de un catalogo con imagenes rompe el mismo invariante que eliminarlo.
             image_problem = image_integrity.check_field_removal(catalog, existing_fields, campo_id, new_type=field_type)
 
@@ -3369,6 +3562,66 @@ class CatalogService:
             marks={FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado")},
         )
 
+    def _assert_not_temporal_configuration(self, catalog: dict, field: dict | None) -> None:
+        """Catalogo historico CON tabla fisica: un campo de clave de negocio o versionado no se elimina, desactiva ni cambia de tipo (H13; la configuracion es inmutable)."""
+
+        if not catalog_vigencia.is_historic(catalog) or not catalog_vigencia.field_is_configuration(field):
+            return
+
+        if self._fetch_table(self._table_ref(catalog)) is not None:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_CONFIGURATION_IMMUTABLE)
+
+    @invalidates_metadata
+    def set_vigencia_config(self, catalog_id: str, clave_negocio, versionado) -> dict:
+        """Fija la configuracion de un catalogo HISTORICO: campos de clave de negocio y campos versionados (por nombre; se guardan como banderas del campo). Solo mientras NO exista la
+        tabla fisica (H13: despues es inmutable). La configuracion resultante debe ser valida (al menos una clave; ni calculados ni imagen; un campo no es clave y versionado a la vez)."""
+
+        catalog = self.get_catalog(catalog_id)
+
+        if not catalog_vigencia.is_historic(catalog):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_NOT_HISTORIC)
+
+        if self._fetch_table(self._table_ref(catalog)) is not None:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_CONFIGURATION_IMMUTABLE)
+
+        for names in (clave_negocio, versionado):
+            if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+                raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_INPUT_INVALID, "clave_negocio y versionado deben ser listas de nombres de campo.")
+
+        fields = self._fields_fresh(catalog_id)
+        by_name = {field["nombre_campo"].upper(): field for field in fields}
+        keys = {name.upper() for name in clave_negocio}
+        versioned = {name.upper() for name in versionado}
+        unknown = sorted((keys | versioned) - set(by_name))
+
+        if unknown:
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID, f"Campos desconocidos: {', '.join(unknown)}.", reason="unknown_field")
+
+        candidate = [dict(field, clave_negocio=field["nombre_campo"].upper() in keys, versionado=field["nombre_campo"].upper() in versioned) for field in fields]
+        catalog_vigencia.validate_configuration(candidate)
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        key_ids = [field["campo_id"] for field in candidate if field["clave_negocio"]]
+        versioned_ids = [field["campo_id"] for field in candidate if field["versionado"]]
+
+        bigquery_service.client.query(
+            f"""
+            UPDATE `{base}.catalogos_campos`
+            SET clave_negocio = campo_id IN UNNEST(@key_ids), versionado = campo_id IN UNNEST(@versioned_ids), fecha_actualizacion = CURRENT_TIMESTAMP()
+            WHERE catalogo_id = @catalogo_id AND activo = TRUE
+            """,
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ArrayQueryParameter("key_ids", "STRING", key_ids),
+                bigquery.ArrayQueryParameter("versioned_ids", "STRING", versioned_ids),
+                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+            ]),
+        ).result()
+
+        return {
+            "status": "ok", "message": "Configuración de vigencia guardada",
+            "clave_negocio": catalog_vigencia.key_field_names(candidate), "versionado": catalog_vigencia.versioned_field_names(candidate),
+        }
+
     @invalidates_metadata
     def deactivate_catalog_field(
         self,
@@ -3385,6 +3638,8 @@ class CatalogService:
 
         # Siempre se leen los campos: con la funcion apagada y campos calculados existentes esta lectura responde 409 (no se elimina una dependencia a ciegas).
         fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
+
+        self._assert_not_temporal_configuration(catalog, next((field for field in fields if field["campo_id"] == campo_id), None))
 
         # Objetivos: no se elimina ni desactiva el ultimo STRING / DATE / NUMERIC normal y activo (un requisito que ya faltaba no bloquea; los calculados y los demas tipos no cuentan).
         guarded = False
@@ -3605,6 +3860,7 @@ class CatalogService:
         row = dict(rows[0].items())
         # SELECT * devuelve la columna tal cual (NULL en metadata anterior): el tipo efectivo se aplica aqui, igual que el COALESCE de las demas consultas.
         row["tipo_catalogo"] = catalog_type.effective_catalog_type(row)
+        row["modo_vigencia"] = catalog_vigencia.effective_mode(row)
 
         return row
 

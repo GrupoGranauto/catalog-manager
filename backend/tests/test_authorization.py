@@ -235,6 +235,7 @@ class AuthzBase(unittest.TestCase):
         reached = HTTPException
         patchers = [
             mock.patch.object(catalogs_routes, "catalog_service", self.service),
+            mock.patch.object(catalogs_routes, "temporal_service", self.service),            # H-B: operaciones de historial por vigencia = trabajo caro
             mock.patch.object(admin_routes, "catalog_service", self.service),
             mock.patch.object(images_routes, "catalog_service", self.service),
             mock.patch.object(az, "catalog_service", self.service),

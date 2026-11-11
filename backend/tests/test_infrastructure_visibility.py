@@ -51,7 +51,7 @@ def raw_organization(org=A, name="Huerpel"):
 
 def raw_catalog(cid="c1", org=A, nombre="Personal"):
     return {"catalogo_id": cid, "organizacion_id": org, "nombre": nombre, "descripcion": "Empleados", "permite_imagenes": True,
-            "campo_nombre_imagen": "NOMBRE", "tipo_catalogo": "normal", "activo": True, "fecha_creacion": "2026-01-01", "fecha_actualizacion": "2026-01-02",
+            "campo_nombre_imagen": "NOMBRE", "tipo_catalogo": "normal", "modo_vigencia": "actual", "activo": True, "fecha_creacion": "2026-01-01", "fecha_actualizacion": "2026-01-02",
             "proyecto_bigquery": "base-maestra-huerpel", "dataset_bigquery": "raw_catalogos", "tabla_bigquery": "personal_huerpel",
             "storage_id": "storage-1", "ruta_imagenes": "/public_html/Fotos/Huerpel/APV/", "url_publica_imagenes": "https://svgs422.serverneubox.com.mx/Fotos/",
             "borrado_solicitado": False, "borrado_solicitado_por": "admin@grupogranauto.mx", "columna_nueva_sin_clasificar": "catalog_manager.interno"}

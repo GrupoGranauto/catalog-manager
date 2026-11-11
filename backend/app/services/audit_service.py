@@ -88,6 +88,13 @@ class AuditAction(str, Enum):
     CREATE_RECORD = "CREATE_RECORD"
     UPDATE_RECORD = "UPDATE_RECORD"
     DELETE_RECORD = "DELETE_RECORD"
+    # Historial por vigencia (H-B): una constancia por operacion, sin valores (las versiones ya conservan el valor anterior).
+    ENTITY_CREATED = "ENTITY_CREATED"
+    VERSION_CREATED = "VERSION_CREATED"
+    VERSION_CORRECTED = "VERSION_CORRECTED"
+    VERSION_CLOSED = "VERSION_CLOSED"
+    ENTITY_REACTIVATED = "ENTITY_REACTIVATED"
+    SET_VIGENCIA_CONFIG = "SET_VIGENCIA_CONFIG"
     # Importacion / exportacion / imagenes
     IMPORT_RECORDS = "IMPORT_RECORDS"
     IMPORT_CATALOG_FROM_FILE = "IMPORT_CATALOG_FROM_FILE"

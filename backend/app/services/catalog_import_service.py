@@ -13,7 +13,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from app.services import bq_policy, catalog_type
+from app.services import bq_policy, catalog_type, catalog_vigencia
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
@@ -542,6 +542,10 @@ class CatalogImportService:
             )
 
         catalog = catalog_service.get_catalog(catalog_id)
+
+        # Catalogo con historial por vigencia: la importacion (alta de entidades con fecha efectiva comun) es el bloque H-C; mientras tanto se rechaza de forma explicita.
+        if catalog_vigencia.is_historic(catalog):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_IMPORT_NOT_SUPPORTED)
 
         if not catalog_service.table_exists(catalog_id):
             raise HTTPException(

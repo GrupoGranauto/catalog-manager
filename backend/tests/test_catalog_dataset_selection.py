@@ -413,7 +413,7 @@ class CreateRoute(unittest.TestCase):
     def test_exito_se_audita_con_proyecto_dataset_y_tipo_y_la_respuesta_no_filtra_infraestructura(self):
         result = self.post(dataset_bigquery="raw_b")
         action, details = self.events[0]
-        self.assertEqual(details["metadata"], {"tipo_catalogo": "normal", "project": P, "dataset": "raw_b"})
+        self.assertEqual(details["metadata"], {"tipo_catalogo": "normal", "modo_vigencia": None, "project": P, "dataset": "raw_b"})
         self.assertNotIn("proyecto_bigquery", result)
         self.assertNotIn("dataset_bigquery", result)
 
@@ -422,8 +422,8 @@ class CreateRoute(unittest.TestCase):
 
         from app.services.audit_service import clean_metadata
 
-        saved = json.loads(clean_metadata({"tipo_catalogo": "normal", "project": P, "dataset": "raw_b"}))
-        self.assertEqual(saved, {"tipo_catalogo": "normal", "project": P, "dataset": "raw_b"})
+        saved = json.loads(clean_metadata({"tipo_catalogo": "normal", "modo_vigencia": None, "project": P, "dataset": "raw_b"}))
+        self.assertEqual(saved, {"tipo_catalogo": "normal", "modo_vigencia": None, "project": P, "dataset": "raw_b"})
 
     def test_rechazo_se_audita_rejected_con_codigo_estable_y_sin_evento_de_exito(self):
         for code in ("CATALOG_DATASET_INVALID", "CATALOG_DATASET_NOT_ALLOWED", "CATALOG_DATASET_NOT_FOUND"):

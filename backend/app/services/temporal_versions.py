@@ -62,6 +62,9 @@ ASSERT_CONFLICT = "VIGENCIA_CONFLICT"
 ASSERT_OPEN_COUNT = "OPEN_COUNT"
 ASSERT_EMPTY_RANGE = "EMPTY_RANGE"
 ASSERT_OVERLAP = "OVERLAP"
+ASSERT_ENTITY_EXISTS = "ENTITY_EXISTS"          # alta: ya hay una entidad con la misma clave de negocio
+ASSERT_VERSION_DUPLICATE = "VERSION_DUPLICATE"  # reingreso: otra operacion ya creo esa version
+ASSERT_NAMES = (ASSERT_CONFLICT, ASSERT_OPEN_COUNT, ASSERT_EMPTY_RANGE, ASSERT_OVERLAP, ASSERT_ENTITY_EXISTS, ASSERT_VERSION_DUPLICATE)
 ENGINE_CONFLICT = "conflict"              # la operacion perdio una carrera o rompe un invariante: NO se reintenta
 ENGINE_SERIALIZATION = "serialization"    # conflicto de DML concurrente del motor: SE reintenta con espera
 ENGINE_OTHER = "other"
@@ -307,13 +310,21 @@ def classify_engine_error(message: str) -> str:
 
     text = (message or "").lower()
 
-    if any(token.lower() in text for token in (ASSERT_CONFLICT, ASSERT_OPEN_COUNT, ASSERT_EMPTY_RANGE, ASSERT_OVERLAP)):
+    if any(token.lower() in text for token in ASSERT_NAMES):
         return ENGINE_CONFLICT
 
     if "could not serialize access" in text or "concurrent update" in text or "serializ" in text:
         return ENGINE_SERIALIZATION
 
     return ENGINE_OTHER
+
+
+def assert_name(message: str) -> str | None:
+    """Nombre del `ASSERT ... AS '<nombre>'` que fallo (o None). El servicio lo traduce a un codigo estable."""
+
+    text = message or ""
+
+    return next((name for name in ASSERT_NAMES if name in text), None)
 
 
 @dataclass

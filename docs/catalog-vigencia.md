@@ -1,7 +1,7 @@
 # Histórico por vigencia de catálogos
 
-> **Estado: H-A (spike de concurrencia, módulo puro de invariantes y diseño de metadata) COMPLETADO. H-B (backend atómico, vistas, auditoría) y siguientes PENDIENTES. Nada de producción.**
-> Tarea de Notion: «Histórico por vigencia para catálogos como APV» (Estado: Planificación). El histórico **no** entra en el release pendiente; la migración real de APV espera a este bloque.
+> **Estado: H-A (modelo, invariantes puros, spike) y H-B (backend atómico de versiones, vistas y auditoría) IMPLEMENTADOS y validados en DEV. H-C (importación/exportación), H-D (frontend) y H-E (E2E/cierre) PENDIENTES. Nada de producción.**
+> Tarea de Notion: «Histórico por vigencia para catálogos como APV». El histórico **no** entra en el release pendiente; la migración real de APV espera a este bloque.
 
 ## 1. Decisiones aprobadas (H1–H12)
 
@@ -112,6 +112,66 @@ Nuevas acciones de `AuditAction`, mapeadas al evento existente (`outcome`, actor
 - **H14 — `__actual` por fecha efectiva**: `_vigencia_desde <= CURRENT_DATE('America/Hermosillo') AND (_vigencia_hasta IS NULL OR CURRENT_DATE('America/Hermosillo') < _vigencia_hasta)`. Una versión futura existe en la tabla (puede ser la abierta) y no aparece en `__actual` antes de su fecha. Sin otro tope artificial: el predicado temporal es la autoridad.
 - **H15 — reintentos y latencia**: reintentar **solo** errores de serialización/transacción reconocidos del motor; máximo **3 intentos totales** (1 + 2 reintentos) con backoff corto y jitter; nunca conflictos funcionales, `expected_version` incorrecto, fechas inválidas, solapes, entidad inexistente, doble baja ni errores de policy. **Sin mutex en memoria** por catálogo (no coordina procesos ni réplicas, bloquearía entidades independientes): el control real es BigQuery + concurrencia optimista. Agotados los reintentos: error estable de concurrencia distinto del de negocio (`TEMPORAL_SERIALIZATION_CONFLICT`), reintentable manualmente.
 - Permisos: `WRITE_RECORDS` para altas y cambios; `MANAGE_CATALOG` solo para correcciones de versiones cerradas.
+
+## 9b. H-B — implementación real (backend)
+
+### Metadata y migración
+
+| Dato | Dónde | Notas |
+|---|---|---|
+| `modo_vigencia` | `catalogos.modo_vigencia STRING NULLABLE` | `actual` \| `historico`; `NULL`/ausente/desconocido = `actual` (`COALESCE(modo_vigencia,'actual')`). Ortogonal a `tipo_catalogo`; inmutable. Se serializa para todos los roles. |
+| `clave_negocio`, `versionado` | `catalogos_campos.clave_negocio BOOL`, `.versionado BOOL` | Banderas por `campo_id` (sobreviven a renombres); `COALESCE(..., FALSE)`; visibles para EDITOR/ADMIN/SUPER_ADMIN (no VIEWER). |
+
+`scripts/migrate_catalog_vigencia.py`: idempotente, dry-run por omisión, `--environment` obligatorio, producción solo con `--allow-production`, solo `ALTER ... ADD COLUMN IF NOT EXISTS` y `UPDATE catalogos SET modo_vigencia='actual' WHERE modo_vigencia IS NULL` (no toca tablas de catálogo ni escribe `catalogos_campos`). **Aplicada solo en DEV** (dry-run, primera ejecución, segunda sin cambios). **NO ejecutada en producción.**
+
+**Orden productivo de la release que incluya el histórico** (posterior a la pendiente actual): 1) `migrate_field_structure_control.py`, 2) `migrate_catalog_type.py`, 3) `migrate_catalog_dataset_allowlist.py`, 4) **`migrate_catalog_vigencia.py`**, 5) `grant_bigquery_access.py` en simulacro (grants solo si faltan), 6) deploy. Va antes del deploy porque el código lee `COALESCE(modo_vigencia, …)` y las banderas de campo y escribe `modo_vigencia` al crear catálogos.
+
+### Creación del catálogo y configuración (H13)
+
+- `POST /catalogs` acepta `modo_vigencia` (omitido = `actual`). Se valida antes de cualquier efecto: `TEMPORAL_MODE_INVALID`, y en v1 `TEMPORAL_OBJECTIVES_NOT_SUPPORTED` (objetivos + histórico) y `TEMPORAL_IMAGES_NOT_SUPPORTED` (histórico + imágenes). El modelo sigue siendo ortogonal; solo se limita el alcance.
+- `PUT /catalogs/{id}/vigencia-config` `{clave_negocio:[nombres], versionado:[nombres]}` (permiso `MANAGE_FIELDS`): fija las banderas **solo mientras no exista la tabla física**; después `TEMPORAL_CONFIGURATION_IMMUTABLE`. Reglas: al menos una clave; clave compuesta permitida; ni calculados, ni IMAGEN, ni columnas técnicas; un campo no es clave y versionado a la vez. **Desvío del diseño**: las banderas se configuran por este endpoint y no dentro del lote de campos (no se tocó el contrato del lote, el `PUT` de campo ni el reordenamiento, así que no pueden cambiar las banderas).
+- Tras crear la tabla, un campo de clave/versionado no se elimina, desactiva ni cambia de tipo (`TEMPORAL_CONFIGURATION_IMMUTABLE`).
+- `POST .../create-table` de un catálogo histórico valida la configuración (`TEMPORAL_CONFIGURATION_INVALID` sin tocar BigQuery) y crea, antes de los campos de negocio: `_entidad_id STRING NOT NULL`, `_version INT64 NOT NULL`, `_vigencia_desde DATE NOT NULL`, `_vigencia_hasta DATE` (más las existentes `registro_id` y las 4 internas). **Relación `registro_id` ↔ `_entidad_id`**: `registro_id` identifica la fila/versión; `_entidad_id` (UUID de sistema) la entidad; no se reutiliza uno como el otro.
+
+### Operaciones (todas en `temporal_service`; reglas puras en `temporal_versions`)
+
+| Operación | Ruta | Permiso | Mecanismo |
+|---|---|---|---|
+| Alta de entidad | `POST /catalogs/{id}/records` (+`fecha_efectiva` opcional; por omisión hoy Hermosillo) | `WRITE_RECORDS` | Transacción: `UPDATE` de la fila del catálogo en `catalogos` (bloqueo) + `INSERT` versión 1 + `ASSERT` de clave única e invariantes |
+| Nueva vigencia | `POST /catalogs/{id}/entities/{entidad}/versions` `{fecha_efectiva, expected_version, values}` | `WRITE_RECORDS` | Transacción: `UPDATE` condicional (`_version = expected AND hasta IS NULL AND desde < fecha`) + `ASSERT n=1` + `INSERT` + `ASSERT` de invariantes |
+| Baja | `POST .../close` `{fecha_baja, expected_version}` | `WRITE_RECORDS` | **Una** sentencia `UPDATE` condicionada; `_vigencia_hasta = fecha_baja + 1 día`; 0 filas = conflicto |
+| Reingreso | `POST .../reactivate` `{fecha_inicio, expected_version, values?}` | `WRITE_RECORDS` | Transacción: `UPDATE` "tocar" la última versión (bloqueo por entidad) + `INSERT` versión+1 + `ASSERT` |
+| Corrección | `PUT /catalogs/{id}/records/{registro_id}` | `WRITE_RECORDS`; **versión cerrada ⇒ `MANAGE_CATALOG`** | `update_record` en sitio (no crea versión); un campo versionado ⇒ `TEMPORAL_VERSION_REQUIRED`; la clave no se corrige |
+| Historial | `GET .../entities/{entidad}/history` | `READ` | Versiones ordenadas con `vigencia_desde/hasta`, `fecha_baja` visible (inclusive), `vigente`, `futura`, valores de negocio y `consistente` |
+| Eliminar | `DELETE .../records/{id}` | — | **Rechazado** (`TEMPORAL_DELETE_NOT_ALLOWED`); la baja cierra vigencia. La eliminación administrativa por error y el rollback quedan **fuera de v1** (documentado). |
+
+Versión "cerrada" = `_vigencia_hasta <= hoy`: una versión con cambio programado a futuro sigue en vigor y se corrige con el permiso normal. El resto de caminos (`create_record`, `update_record` directo, `import-records`) se rechazan en catálogos históricos (`TEMPORAL_RECORD_OPERATION_REQUIRED`, `TEMPORAL_IMPORT_NOT_SUPPORTED`); la importación es el bloque H-C.
+
+**Hallazgo de la validación en DEV (cambia el diseño del spike):** un `ASSERT` que cuenta filas solo ve la instantánea de su transacción y dos `INSERT` concurrentes **no** chocan entre sí; con solo `ASSERT` tres altas simultáneas con la misma clave crearon tres entidades. La unicidad se garantiza con una fila real que todas las transacciones concurrentes actualizan (el `UPDATE` de la fila del catálogo en el alta; el de la última versión en el reingreso; el de la abierta en el cambio y la baja): BigQuery aborta a las que chocan, el reintento las vuelve a evaluar y el `ASSERT` ya ve la fila confirmada. Coste asumido: las altas de un mismo catálogo se serializan (ráfagas de >2 altas simultáneas pueden recibir `TEMPORAL_SERIALIZATION_CONFLICT`, reintentable); la carga masiva es H-C. Un `MERGE` de alta tampoco es único (probado en DEV).
+
+### Concurrencia y reintentos (H15)
+
+`run_with_retry`: reintenta **solo** errores clasificados como serialización (`classify_engine_error`); máximo **3 intentos totales** (1 + 2) con espera `0.4 s × intento × U(0.5, 1.5)`; sin mutex en memoria. Conflictos funcionales (`expected_version` obsoleto, fecha inválida, solape, entidad inexistente, doble baja, `ASSERT`) **no** se reintentan. Agotado: `TEMPORAL_SERIALIZATION_CONFLICT` (**409**, misma convención que `FIELD_STRUCTURE_CONFLICT`; mensaje y código distintos de `TEMPORAL_VERSION_CONFLICT`). Un `expected_version` obsoleto es un 409 funcional.
+
+**Idempotencia (sin clave de idempotencia en v1):** reintentar por HTTP una operación ya aplicada no duplica nada: el cambio responde `TEMPORAL_VERSION_CONFLICT` (versión obsoleta), el alta `TEMPORAL_ENTITY_EXISTS`, el reingreso `TEMPORAL_ALREADY_OPEN`, la baja `TEMPORAL_ALREADY_CLOSED`. El cliente debe tratar un 409 tras un doble clic como «refrescar y comprobar».
+
+### Errores estables (`detail = {code, message}`)
+
+400: `TEMPORAL_MODE_INVALID`, `TEMPORAL_OBJECTIVES_NOT_SUPPORTED`, `TEMPORAL_IMAGES_NOT_SUPPORTED`, `TEMPORAL_CONFIGURATION_INVALID`, `TEMPORAL_INVALID_EFFECTIVE_DATE`, `TEMPORAL_KEY_CHANGE_NOT_ALLOWED`, `TEMPORAL_INPUT_INVALID`. 404: `TEMPORAL_ENTITY_NOT_FOUND`. 409: `TEMPORAL_CONFIGURATION_IMMUTABLE`, `TEMPORAL_NOT_HISTORIC`, `TEMPORAL_ENTITY_EXISTS`, `TEMPORAL_VERSION_CONFLICT`, `TEMPORAL_VERSION_REQUIRED`, `TEMPORAL_ALREADY_CLOSED`, `TEMPORAL_ALREADY_OPEN`, `TEMPORAL_DELETE_NOT_ALLOWED`, `TEMPORAL_RECORD_OPERATION_REQUIRED`, `TEMPORAL_IMPORT_NOT_SUPPORTED`, `TEMPORAL_INVARIANT_VIOLATION`, `TEMPORAL_SERIALIZATION_CONFLICT`, `TEMPORAL_VIEW_STALE`.
+
+### Vistas y lecturas
+
+`tabla` = todas las versiones; `tabla__calc` (si hay calculados) conserva las columnas técnicas y calcula sobre cada versión; `tabla__actual` (H14) se construye sobre `__calc` si existe y si no sobre la tabla, con el predicado por fecha en Hermosillo (no `hasta IS NULL`); no existen `__actual_calc`. Se crea con la tabla (`create-table`), se regenera al cambiar campos calculados y su estado (`actual_view_*`) forma parte de `table-status` (una vista pendiente deja la tabla «pendiente»). Las lecturas de un catálogo histórico (`GET .../records`, distinct, export) usan por omisión `__actual`; `?vigencia=todos` lee todas las versiones; otro valor = 400. `GET .../records/{registro_id}` lee todas las versiones. Un catálogo `actual` ignora el parámetro. Si la vista falta o está desactualizada: `TEMPORAL_VIEW_STALE` (409; «Actualizar tabla»). El alcance «solo históricos» queda para H-D (hoy `todos`).
+
+### Auditoría
+
+`ENTITY_CREATED`, `VERSION_CREATED`, `VERSION_CORRECTED`, `VERSION_CLOSED`, `ENTITY_REACTIVATED` (+ `SET_VIGENCIA_CONFIG`) con actor, organización y catálogo en el evento y `metadata = {entity_id, version, effective_date, changed_fields}` (nombres, nunca valores). Los rechazos van como `REJECTED` con `status_code` y `metadata.code` (+ `entity_id`). `CREATE_CATALOG` añade `modo_vigencia`. Verificado en DEV real.
+
+### Validación en DEV (REAL DEV; catálogos sintéticos `zz_hb_*`, `bdccenter`, limpieza completa)
+
+Creación histórica + rechazos de combinaciones; configuración válida/ inválida/ inmutable; `create-table` con columnas técnicas y `__actual`; alta, alta duplicada, cambio efectivo, cambio futuro (la versión futura existe pero `__actual` devuelve la de hoy), fechas inválidas, expected obsoleto, historia cerrada, correcciones (vigente, cerrada, versionado, clave), baja inclusiva (`hasta = baja + 1`), doble baja, reingreso con hueco, historial consistente, campo calculado (`__calc` con todas las versiones y columnas técnicas, `__actual` sobre `__calc`), lecturas `actual`/`todos`, catálogo normal sin regresión (INSERT/UPDATE/DELETE y sin columnas técnicas). Concurrencia real: 4 cambios simultáneos de la misma entidad → 1 éxito + 3 `TEMPORAL_VERSION_CONFLICT`; 3 altas con la misma clave → 1 entidad; 3 reingresos simultáneos → 1 versión nueva sin duplicados; invariantes en la tabla (una abierta, sin solapes, sin rangos vacíos, sin versiones duplicadas) = 0 violaciones.
+
+Rendimiento observado (DEV, sin optimizar): cada operación tarda ≈ 5–17 s (6–7 consultas de metadata ≈ 1 s c/u + ≈ 6 s de transacción); con contención, hasta ≈ 20 s. Admisible para administración de catálogos; la interfaz usará el loader con «Actualizando vigencia…».
 
 ## 10. Riesgos
 
