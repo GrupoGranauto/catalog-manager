@@ -23,7 +23,7 @@ from app.services import catalog_vigencia as vig
 from app.services import temporal_sql
 from app.services import temporal_versions as tv
 from app.services.bigquery_service import bigquery_service
-from app.services.bq_policy import OP_DETAIL, OP_RECORD_INSERT
+from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
 from app.services.field_limits import validate_field_value
 from app.utils.sql_identifiers import quote_column
@@ -162,8 +162,8 @@ class TemporalService:
     def _param(name: str, kind: str, value):
         return bigquery.ScalarQueryParameter(name, kind, value)
 
-    def _query(self, ctx: dict, sql: str, params: list, *, write: bool = False):
-        config = catalog_service._data_job_config(OP_RECORD_INSERT if write else OP_DETAIL, ctx["catalog"], params, kind="dml" if write else "read")
+    def _query(self, ctx: dict, sql: str, params: list, *, write: bool = False, operation: str | None = None):
+        config = catalog_service._data_job_config(operation or (OP_RECORD_INSERT if write else OP_DETAIL), ctx["catalog"], params, kind="dml" if write else "read")
 
         return bigquery_service.client.query(sql, job_config=config)
 
@@ -402,9 +402,36 @@ class TemporalService:
 
         return {"status": "ok", "message": "Reingreso registrado correctamente", "entidad_id": entidad_id, "version": plan.insert.version, "vigencia_desde": desde.isoformat()}
 
-    def _execute_script(self, ctx: dict, sql: str, params: list) -> None:
+    def import_entities(self, ctx: dict, rows: list[dict], effective_date: date, user: str) -> dict:
+        """Importacion inicial atomica (H-C): `rows` = valores de negocio por fila (`{nombre_campo: valor}`, ya validados y SIN duplicados de clave en el archivo). Crea una entidad nueva por fila, todas con
+        `_version = 1`, `_vigencia_desde = effective_date`, `_vigencia_hasta = NULL`, en UNA transaccion; si una clave ya existe en la tabla -> TEMPORAL_ENTITY_EXISTS y no se escribe nada."""
+
+        names = [f["nombre_campo"] for f in ctx["normal"]]
+        key_indexes = [names.index(f["nombre_campo"]) for f in ctx["keys"]]
+        kinds = [sql_type(str(f["tipo"]).upper()) for f in ctx["normal"]]
+        biz_columns = [quote_column(name) for name in names]
+        structs = []
+
+        for values in rows:
+            fields = [self._param("entidad_id", "STRING", str(uuid.uuid4())), self._param("registro_id", "STRING", str(uuid.uuid4()))]
+            fields += [self._param(f"f{i}", kinds[i], values.get(name)) for i, name in enumerate(names)]
+            structs.append(bigquery.StructQueryParameter(None, *fields))
+
+        sql = temporal_sql.import_script(
+            ctx["table"], biz_columns, [f"r.f{i}" for i in range(len(names))], [(biz_columns[i], f"r.f{i}") for i in key_indexes], self._lock_table(),
+        )
+        params = [
+            bigquery.ArrayQueryParameter("rows", "STRUCT", structs), self._param("effective_date", "DATE", effective_date),
+            self._param("usuario", "STRING", user), self._param("catalogo_id", "STRING", ctx["catalog"]["catalogo_id"]),
+        ]
+
+        self._execute_script(ctx, sql, params, operation=OP_IMPORT_INSERT)
+
+        return {"entities": len(rows), "effective_date": effective_date.isoformat()}
+
+    def _execute_script(self, ctx: dict, sql: str, params: list, operation: str | None = None) -> None:
         def run():
-            self._query(ctx, sql, params, write=True).result()
+            self._query(ctx, sql, params, write=True, **({"operation": operation} if operation else {})).result()
 
         try:
             run_with_retry(run)

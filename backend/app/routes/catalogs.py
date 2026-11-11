@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Respons
 from starlette.concurrency import run_in_threadpool
 
 from app.services import catalog_type, catalog_vigencia
+from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
@@ -730,6 +731,17 @@ def export_catalog_records(
 
     catalog = authorize_catalog(current_user, catalog_id, Permission.EXPORT, load_catalog=True).catalog
 
+    # Catalogo con historial por vigencia (H-C): `vigencia` = `actual` (por omision; una fila por entidad vigente hoy) o `historico` (todas las versiones, con las columnas de vigencia).
+    # Un catalogo normal ignora el parametro, como siempre.
+    historic = catalog_vigencia.is_historic(catalog)
+    export_mode = None
+
+    if historic:
+        if vigencia not in (None, "", "actual", "historico"):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_EXPORT_MODE_INVALID)
+
+        export_mode = "historico" if vigencia == "historico" else "actual"
+
     fields = catalog_service.get_catalog_fields(catalog_id)
 
     parsed_filters = parse_filters_param(filters)
@@ -754,6 +766,10 @@ def export_catalog_records(
                 detail="Elige al menos una columna para exportar",
             )
 
+    # Exportacion historica: sin las columnas de vigencia las filas de una misma entidad serian indistinguibles. `_vigencia_hasta` es EXCLUSIVA (NULL = sigue vigente): la fecha de baja es hasta - 1 dia.
+    if export_mode == "historico":
+        fields = [*fields, *({"nombre_campo": name, "tipo": "DATE" if name.startswith("_vigencia") else "STRING"} for name in temporal_versions.TECHNICAL_COLUMNS)]
+
     search_term = (search or "").strip()
 
     # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
@@ -766,7 +782,7 @@ def export_catalog_records(
             filters=parsed_filters,
             column_count=len(fields),
             field_names=[f["nombre_campo"] for f in fields],
-            **({"vigencia": vigencia} if vigencia else {}),
+            **({"vigencia": "todos" if export_mode == "historico" else "actual"} if historic else {}),
         )
     except (QueryBudgetExceeded, ExportTooLarge) as rejection:
         audit_query_rejection(
@@ -803,6 +819,7 @@ def export_catalog_records(
             "format": format,
             "filters_applied": bool(parsed_filters),
             "search_applied": bool(search_term),
+            **({"vigencia": export_mode} if historic else {}),
         },
     )
 
@@ -1136,9 +1153,11 @@ async def import_records_into_catalog(
     key_fields: str | None = Form(None),
     on_duplicate: str = Form("skip"),
     current_user: dict = Depends(get_current_user),
+    fecha_efectiva: str | None = Form(None),
 ):
     organization_id = None
     parsed_key_fields: list = []
+    fecha_efectiva = fecha_efectiva if isinstance(fecha_efectiva, str) else None          # llamada directa sin Form: el valor por omision no es texto
 
     try:
         organization_id = authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS).organization_id
@@ -1161,13 +1180,14 @@ async def import_records_into_catalog(
                 user=current_user["usuario_id"],
                 key_fields=parsed_key_fields,
                 on_duplicate=on_duplicate,
+                **({"effective_date": fecha_efectiva} if fecha_efectiva not in (None, "") else {}),
             )
     except Exception as error:
         # A-16: constancia del rechazo/fallo de la importacion (un solo evento; sin contenido del archivo).
         audit_operation_error(
             current_user, AuditAction.IMPORT_RECORDS, error,
             organization_id=organization_id, catalog_id=catalog_id,
-            metadata={"on_duplicate": on_duplicate},
+            metadata={"on_duplicate": on_duplicate, **({"effective_date": fecha_efectiva} if fecha_efectiva else {})},
         )
         raise
 
@@ -1184,6 +1204,7 @@ async def import_records_into_catalog(
             "rejected_rows": result["filas_omitidas"],
             "key_fields": parsed_key_fields,
             "on_duplicate": on_duplicate,
+            **({"effective_date": result["fecha_efectiva"], "mode": result["modo_vigencia"]} if result.get("modo_vigencia") else {}),
         },
     )
 

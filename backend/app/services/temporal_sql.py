@@ -84,6 +84,26 @@ def create_script(table: str, biz_columns: list[str], biz_params: list[str], key
     ])
 
 
+def import_script(table: str, biz_columns: list[str], row_values: list[str], key_pairs: list[tuple[str, str]], lock_table: str) -> str:
+    """Importacion inicial (H-C): TODAS las entidades nuevas en UNA transaccion (todo o nada). `@rows` es un `ARRAY<STRUCT>` con `entidad_id`, `registro_id` y `f0..fn` (un campo por columna de negocio);
+    `row_values`: expresiones `r.fN` en el orden de `biz_columns`; `key_pairs`: (columna citada, `r.fN`) de la clave de negocio. Misma garantia de unicidad que el alta (UPDATE de la fila del catalogo
+    = las cargas y altas del catalogo se serializan) y un solo INSERT ... SELECT; despues ASSERT de que cada clave del archivo quedo en UNA sola entidad y de que cada entidad tiene su unica version."""
+
+    join = " AND ".join(f"t.{column} IS NOT DISTINCT FROM {value}" for column, value in key_pairs)
+    columns = ["`registro_id`", ENTITY, VERSION, FROM, TO, *biz_columns, "`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
+    values = ["r.registro_id", "r.entidad_id", "1", "@effective_date", "NULL", *row_values, "CURRENT_TIMESTAMP()", "CURRENT_TIMESTAMP()", "@usuario", "@usuario"]
+
+    return _script([
+        f"UPDATE {lock_table} SET `fecha_actualizacion` = CURRENT_TIMESTAMP() WHERE `catalogo_id` = @catalogo_id;",
+        "SET n = @@row_count;",
+        _assert("n = 1", ASSERT_CONFLICT),
+        f"INSERT INTO {table} ({', '.join(columns)})\nSELECT {', '.join(values)} FROM UNNEST(@rows) r;",
+        _assert(f"(SELECT COUNT(DISTINCT t.{ENTITY}) FROM {table} t JOIN UNNEST(@rows) r ON {join}) = ARRAY_LENGTH(@rows)", ASSERT_ENTITY_EXISTS),
+        _assert(f"(SELECT COUNT(*) FROM {table} t JOIN UNNEST(@rows) r ON t.{ENTITY} = r.entidad_id) = ARRAY_LENGTH(@rows)", ASSERT_VERSION_DUPLICATE),
+        _assert(f"(SELECT COUNT(*) FROM {table} t JOIN UNNEST(@rows) r ON t.{ENTITY} = r.entidad_id WHERE t.{TO} IS NULL) = ARRAY_LENGTH(@rows)", ASSERT_OPEN_COUNT),
+    ])
+
+
 def change_script(table: str, biz_columns: list[str], biz_params: list[str]) -> str:
     """Cambio efectivo: cierra la version abierta en `@effective_date` SOLO si sigue siendo `@expected_version` y empieza antes de la fecha, e inserta la version siguiente."""
 

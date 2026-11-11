@@ -11,6 +11,7 @@ Los rechazos usan `detail = {"code", "message"}`.
 """
 
 from collections.abc import Iterable, Mapping
+from datetime import date
 
 from fastapi import HTTPException
 
@@ -20,6 +21,10 @@ MODE_ACTUAL = "actual"
 MODE_HISTORIC = "historico"
 MODES = (MODE_ACTUAL, MODE_HISTORIC)
 DEFAULT_MODE = MODE_ACTUAL
+
+# Rango de la fecha efectiva de una importacion inicial (evita errores de captura como 0001-01-01 o 2999-01-01).
+EFFECTIVE_DATE_MIN = date(1990, 1, 1)
+EFFECTIVE_DATE_MAX = date(2100, 12, 31)
 
 TEMPORAL_MODE_INVALID = "TEMPORAL_MODE_INVALID"
 TEMPORAL_OBJECTIVES_NOT_SUPPORTED = "TEMPORAL_OBJECTIVES_NOT_SUPPORTED"
@@ -38,6 +43,12 @@ TEMPORAL_DELETE_NOT_ALLOWED = "TEMPORAL_DELETE_NOT_ALLOWED"
 TEMPORAL_RECORD_OPERATION_REQUIRED = "TEMPORAL_RECORD_OPERATION_REQUIRED"
 TEMPORAL_KEY_CHANGE_NOT_ALLOWED = "TEMPORAL_KEY_CHANGE_NOT_ALLOWED"
 TEMPORAL_IMPORT_NOT_SUPPORTED = "TEMPORAL_IMPORT_NOT_SUPPORTED"
+TEMPORAL_IMPORT_DUPLICATE_KEY = "TEMPORAL_IMPORT_DUPLICATE_KEY"
+TEMPORAL_IMPORT_RESERVED_COLUMN = "TEMPORAL_IMPORT_RESERVED_COLUMN"
+TEMPORAL_IMPORT_MISSING_KEY = "TEMPORAL_IMPORT_MISSING_KEY"
+TEMPORAL_IMPORT_INVALID_ROWS = "TEMPORAL_IMPORT_INVALID_ROWS"
+TEMPORAL_IMPORT_TOO_LARGE = "TEMPORAL_IMPORT_TOO_LARGE"
+TEMPORAL_EXPORT_MODE_INVALID = "TEMPORAL_EXPORT_MODE_INVALID"
 TEMPORAL_INVARIANT_VIOLATION = "TEMPORAL_INVARIANT_VIOLATION"
 TEMPORAL_SERIALIZATION_CONFLICT = "TEMPORAL_SERIALIZATION_CONFLICT"
 TEMPORAL_VIEW_STALE = "TEMPORAL_VIEW_STALE"
@@ -60,7 +71,13 @@ MESSAGES = {
     TEMPORAL_DELETE_NOT_ALLOWED: "En un catálogo con historial por vigencia un registro no se elimina: se da de baja.",
     TEMPORAL_RECORD_OPERATION_REQUIRED: "En un catálogo con historial por vigencia usa la operación de historial correspondiente.",
     TEMPORAL_KEY_CHANGE_NOT_ALLOWED: "La clave de negocio no se puede modificar.",
-    TEMPORAL_IMPORT_NOT_SUPPORTED: "La importación de registros en catálogos con historial por vigencia aún no está disponible.",
+    TEMPORAL_IMPORT_NOT_SUPPORTED: "Este modo de importación no está disponible en catálogos con historial por vigencia: solo se pueden crear registros nuevos con una fecha efectiva común.",
+    TEMPORAL_IMPORT_DUPLICATE_KEY: "El archivo repite la clave de negocio en más de una fila. No se importó nada.",
+    TEMPORAL_IMPORT_RESERVED_COLUMN: "El archivo incluye columnas de vigencia o internas que administra el sistema. Quítalas e inténtalo de nuevo.",
+    TEMPORAL_IMPORT_MISSING_KEY: "Hay filas sin clave de negocio. No se importó nada.",
+    TEMPORAL_IMPORT_INVALID_ROWS: "El archivo tiene filas no válidas o está vacío. No se importó nada.",
+    TEMPORAL_IMPORT_TOO_LARGE: "El archivo supera el máximo de filas para importar a un catálogo con historial por vigencia.",
+    TEMPORAL_EXPORT_MODE_INVALID: "El modo de exportación no es válido. Usa «actual» o «historico».",
     TEMPORAL_INVARIANT_VIOLATION: "La operación se canceló porque habría dejado el historial inconsistente.",
     TEMPORAL_SERIALIZATION_CONFLICT: "Hubo un conflicto de concurrencia al guardar. No se aplicó el cambio: inténtalo de nuevo.",
     TEMPORAL_VIEW_STALE: "La vista del estado vigente está desactualizada. Usa «Actualizar tabla».",
@@ -76,6 +93,13 @@ STATUS = {
     TEMPORAL_INVALID_EFFECTIVE_DATE: 400,
     TEMPORAL_KEY_CHANGE_NOT_ALLOWED: 400,
     TEMPORAL_INPUT_INVALID: 400,
+    TEMPORAL_IMPORT_NOT_SUPPORTED: 400,
+    TEMPORAL_IMPORT_DUPLICATE_KEY: 400,
+    TEMPORAL_IMPORT_RESERVED_COLUMN: 400,
+    TEMPORAL_IMPORT_MISSING_KEY: 400,
+    TEMPORAL_IMPORT_INVALID_ROWS: 400,
+    TEMPORAL_IMPORT_TOO_LARGE: 400,
+    TEMPORAL_EXPORT_MODE_INVALID: 400,
     TEMPORAL_ENTITY_NOT_FOUND: 404,
 }
 

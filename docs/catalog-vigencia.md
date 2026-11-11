@@ -1,6 +1,7 @@
 # Histórico por vigencia de catálogos
 
-> **Estado: H-A (modelo, invariantes puros, spike) y H-B (backend atómico de versiones, vistas y auditoría) IMPLEMENTADOS y validados en DEV. H-C (importación/exportación), H-D (frontend) y H-E (E2E/cierre) PENDIENTES. Nada de producción.**
+> **Estado: H-A (modelo, invariantes puros, spike), H-B (backend atómico de versiones, vistas y auditoría) y H-C (importación inicial y exportación) IMPLEMENTADOS y validados en DEV. H-D (frontend) y H-E (E2E/cierre) PENDIENTES. Nada de producción.**
+> **La migración de catálogos actuales NO está iniciada ni autorizada.** Ni APV ni ningún catálogo existente se ha migrado, reconstruido ni rellenado; H-C solo se probó con catálogos sintéticos `zz_hc_*` en DEV.
 > Tarea de Notion: «Histórico por vigencia para catálogos como APV». El histórico **no** entra en el release pendiente; la migración real de APV espera a este bloque.
 
 ## 1. Decisiones aprobadas (H1–H12)
@@ -145,9 +146,9 @@ Nuevas acciones de `AuditAction`, mapeadas al evento existente (`outcome`, actor
 | Historial | `GET .../entities/{entidad}/history` | `READ` | Versiones ordenadas con `vigencia_desde/hasta`, `fecha_baja` visible (inclusive), `vigente`, `futura`, valores de negocio y `consistente` |
 | Eliminar | `DELETE .../records/{id}` | — | **Rechazado** (`TEMPORAL_DELETE_NOT_ALLOWED`); la baja cierra vigencia. La eliminación administrativa por error y el rollback quedan **fuera de v1** (documentado). |
 
-Versión "cerrada" = `_vigencia_hasta <= hoy`: una versión con cambio programado a futuro sigue en vigor y se corrige con el permiso normal. El resto de caminos (`create_record`, `update_record` directo, `import-records`) se rechazan en catálogos históricos (`TEMPORAL_RECORD_OPERATION_REQUIRED`, `TEMPORAL_IMPORT_NOT_SUPPORTED`); la importación es el bloque H-C.
+Versión "cerrada" = `_vigencia_hasta <= hoy`: una versión con cambio programado a futuro sigue en vigor y se corrige con el permiso normal. El resto de caminos (`create_record`, `update_record` directo) se rechazan en catálogos históricos (`TEMPORAL_RECORD_OPERATION_REQUIRED`); `import-records` tiene su propio camino (§9c, H-C).
 
-**Hallazgo de la validación en DEV (cambia el diseño del spike):** un `ASSERT` que cuenta filas solo ve la instantánea de su transacción y dos `INSERT` concurrentes **no** chocan entre sí; con solo `ASSERT` tres altas simultáneas con la misma clave crearon tres entidades. La unicidad se garantiza con una fila real que todas las transacciones concurrentes actualizan (el `UPDATE` de la fila del catálogo en el alta; el de la última versión en el reingreso; el de la abierta en el cambio y la baja): BigQuery aborta a las que chocan, el reintento las vuelve a evaluar y el `ASSERT` ya ve la fila confirmada. Coste asumido: las altas de un mismo catálogo se serializan (ráfagas de >2 altas simultáneas pueden recibir `TEMPORAL_SERIALIZATION_CONFLICT`, reintentable); la carga masiva es H-C. Un `MERGE` de alta tampoco es único (probado en DEV).
+**Hallazgo de la validación en DEV (cambia el diseño del spike):** un `ASSERT` que cuenta filas solo ve la instantánea de su transacción y dos `INSERT` concurrentes **no** chocan entre sí; con solo `ASSERT` tres altas simultáneas con la misma clave crearon tres entidades. La unicidad se garantiza con una fila real que todas las transacciones concurrentes actualizan (el `UPDATE` de la fila del catálogo en el alta; el de la última versión en el reingreso; el de la abierta en el cambio y la baja): BigQuery aborta a las que chocan, el reintento las vuelve a evaluar y el `ASSERT` ya ve la fila confirmada. Coste asumido: las altas de un mismo catálogo se serializan (ráfagas de >2 altas simultáneas pueden recibir `TEMPORAL_SERIALIZATION_CONFLICT`, reintentable); la carga masiva (H-C, §9c) usa el mismo mecanismo en un solo script. Un `MERGE` de alta tampoco es único (probado en DEV).
 
 ### Concurrencia y reintentos (H15)
 
@@ -157,7 +158,7 @@ Versión "cerrada" = `_vigencia_hasta <= hoy`: una versión con cambio programad
 
 ### Errores estables (`detail = {code, message}`)
 
-400: `TEMPORAL_MODE_INVALID`, `TEMPORAL_OBJECTIVES_NOT_SUPPORTED`, `TEMPORAL_IMAGES_NOT_SUPPORTED`, `TEMPORAL_CONFIGURATION_INVALID`, `TEMPORAL_INVALID_EFFECTIVE_DATE`, `TEMPORAL_KEY_CHANGE_NOT_ALLOWED`, `TEMPORAL_INPUT_INVALID`. 404: `TEMPORAL_ENTITY_NOT_FOUND`. 409: `TEMPORAL_CONFIGURATION_IMMUTABLE`, `TEMPORAL_NOT_HISTORIC`, `TEMPORAL_ENTITY_EXISTS`, `TEMPORAL_VERSION_CONFLICT`, `TEMPORAL_VERSION_REQUIRED`, `TEMPORAL_ALREADY_CLOSED`, `TEMPORAL_ALREADY_OPEN`, `TEMPORAL_DELETE_NOT_ALLOWED`, `TEMPORAL_RECORD_OPERATION_REQUIRED`, `TEMPORAL_IMPORT_NOT_SUPPORTED`, `TEMPORAL_INVARIANT_VIOLATION`, `TEMPORAL_SERIALIZATION_CONFLICT`, `TEMPORAL_VIEW_STALE`.
+400: `TEMPORAL_MODE_INVALID`, `TEMPORAL_OBJECTIVES_NOT_SUPPORTED`, `TEMPORAL_IMAGES_NOT_SUPPORTED`, `TEMPORAL_CONFIGURATION_INVALID`, `TEMPORAL_INVALID_EFFECTIVE_DATE`, `TEMPORAL_KEY_CHANGE_NOT_ALLOWED`, `TEMPORAL_INPUT_INVALID`; H-C: `TEMPORAL_IMPORT_NOT_SUPPORTED`, `TEMPORAL_IMPORT_DUPLICATE_KEY`, `TEMPORAL_IMPORT_RESERVED_COLUMN`, `TEMPORAL_IMPORT_MISSING_KEY`, `TEMPORAL_IMPORT_INVALID_ROWS`, `TEMPORAL_IMPORT_TOO_LARGE`, `TEMPORAL_EXPORT_MODE_INVALID`. 404: `TEMPORAL_ENTITY_NOT_FOUND`. 409: `TEMPORAL_CONFIGURATION_IMMUTABLE`, `TEMPORAL_NOT_HISTORIC`, `TEMPORAL_ENTITY_EXISTS`, `TEMPORAL_VERSION_CONFLICT`, `TEMPORAL_VERSION_REQUIRED`, `TEMPORAL_ALREADY_CLOSED`, `TEMPORAL_ALREADY_OPEN`, `TEMPORAL_DELETE_NOT_ALLOWED`, `TEMPORAL_RECORD_OPERATION_REQUIRED`, `TEMPORAL_INVARIANT_VIOLATION`, `TEMPORAL_SERIALIZATION_CONFLICT`, `TEMPORAL_VIEW_STALE`.
 
 ### Vistas y lecturas
 
@@ -173,13 +174,70 @@ Creación histórica + rechazos de combinaciones; configuración válida/ invál
 
 Rendimiento observado (DEV, sin optimizar): cada operación tarda ≈ 5–17 s (6–7 consultas de metadata ≈ 1 s c/u + ≈ 6 s de transacción); con contención, hasta ≈ 20 s. Admisible para administración de catálogos; la interfaz usará el loader con «Actualizando vigencia…».
 
+## 9c. H-C — importación inicial y exportación (backend)
+
+> No se tocó el frontend ni la migración de catálogos actuales. `registro_id` sigue siendo el id de la fila/versión y `_entidad_id` el de la entidad.
+
+### Importación histórica v1 (H7): solo ALTAS iniciales
+
+`POST /catalogs/{id}/import-records` (misma ruta) con el campo de formulario nuevo **`fecha_efectiva`** (`AAAA-MM-DD`). En un catálogo **histórico** crea **entidades nuevas** y nada más; en un catálogo normal la ruta y el flujo son exactamente los de siempre (y `fecha_efectiva` allí es 400).
+
+| Regla | Detalle |
+|---|---|
+| Fecha efectiva | **Obligatoria**, una sola para todo el archivo, `DATE` validado (`TEMPORAL_INVALID_EFFECTIVE_DATE`, 400): formato estricto (no admite hora), rango `1990-01-01 … 2100-12-31`. Nunca se infiere del reloj. Se valida **antes** de leer el archivo. |
+| Resultado | Una entidad por fila: `_entidad_id` UUID, `_version = 1`, `_vigencia_desde = fecha efectiva`, `_vigencia_hasta = NULL`. |
+| Qué no hace | No actualiza entidades existentes, no hace upsert, no crea vigencias intermedias, no reconstruye historia, no hace reingresos/bajas/correcciones masivas. `on_duplicate=update` o `key_fields` ⇒ `TEMPORAL_IMPORT_NOT_SUPPORTED` (400). |
+| Flujo | Crear catálogo histórico → definir clave de negocio y versionados → crear tabla → importar. **No** se crea el catálogo histórico *desde archivo* (`import-file`; decisión: no ampliar contratos sin diseño). La clave de negocio debe estar configurada (`TEMPORAL_CONFIGURATION_INVALID` si no). |
+| Clave en el archivo | Cada fila trae todas las partes de la clave, no vacías (`TEMPORAL_IMPORT_MISSING_KEY`, con `rows`), y no se repite en el archivo (`TEMPORAL_IMPORT_DUPLICATE_KEY`, con `rows`; textos recortados). |
+| Clave en la tabla | Si **alguna** clave ya existe ⇒ `TEMPORAL_ENTITY_EXISTS` (409) y **no se escribe nada** (se rechaza, no se actualiza). |
+| Columnas reservadas | `_entidad_id`, `_version`, `_vigencia_desde`, `_vigencia_hasta`, `registro_id`, `fecha_creacion`, `fecha_actualizacion`, `creado_por`, `actualizado_por` ⇒ `TEMPORAL_IMPORT_RESERVED_COLUMN` (400, el mensaje las nombra). Los campos calculados siguen sin importarse (misma regla/rechazo que hoy); imágenes siguen bloqueadas. |
+| Filas inválidas | Todo o nada: cualquier fila no válida (tipo, obligatorio) ⇒ `TEMPORAL_IMPORT_INVALID_ROWS` (400, con `errors` —máx. 50— y `error_count`); archivo sin filas igual. Reutiliza la misma lectura/coincidencia de cabeceras/validación de tipos que la importación normal (`match_columns`, `parse_rows`). |
+| Límites | Los de siempre (tamaño, filas, columnas, celdas, ZIP, hojas, autorización `IMPORT_RECORDS`, cupo de importaciones simultáneas y limitador de tasa) **más** un tope de **5 000 filas** por archivo en histórico (`TEMPORAL_IMPORT_TOO_LARGE`): va en una sola transacción. |
+
+**Atomicidad y unicidad (`temporal_sql.import_script`).** Un único script transaccional: `UPDATE` de la fila del catálogo (serializa las cargas y altas del catálogo; es lo que hace real la unicidad, ver hallazgo de H-B) → un `INSERT … SELECT … FROM UNNEST(@rows)` (los valores viajan como `ARRAY<STRUCT>` parametrizado, nunca en el texto del SQL) → `ASSERT` de que cada clave del archivo quedó en **una** entidad, de que cada entidad tiene su única versión y de que todas están abiertas. Cualquier `ASSERT` revierte todo. Mismos reintentos que H-B (solo serialización, 3 intentos); política de BigQuery `import-insert`.
+
+### Exportación: `GET /catalogs/{id}/export?vigencia=actual|historico`
+
+Misma ruta y parámetro `vigencia` que ya existía para lecturas; en exportación los valores son:
+
+| Modo | Contenido |
+|---|---|
+| `actual` (por omisión) | Una fila por entidad vigente **hoy** (desde `__actual`, o `__calc` por debajo si hay calculados). **Sin** columnas técnicas, igual que cualquier exportación. |
+| `historico` | **Todas** las versiones (pasadas, vigente y futuras programadas) sin inventar filas para bajas ni huecos, más las columnas técnicas **`_entidad_id`, `_version`, `_vigencia_desde`, `_vigencia_hasta`** al final (sin ellas las filas de una misma entidad serían indistinguibles); las versiones salen agrupadas por entidad y por versión. Los calculados salen como **valores** (`__calc`), nunca como fórmula. |
+
+Decisión sobre la «fecha de baja»: **no** se añade una columna derivada. `_vigencia_hasta` es **exclusiva** (primer día en que ya no está vigente; `NULL` = sigue vigente); la fecha de baja de negocio es `_vigencia_hasta − 1 día`. Una columna extra con otra convención haría ambiguo el archivo. Cualquier otro valor de `vigencia` en un catálogo histórico ⇒ `TEMPORAL_EXPORT_MODE_INVALID` (400); un catálogo normal ignora el parámetro, como siempre. Se conservan el máximo de filas, los permisos y el limitador de exportación.
+
+### Auditoría
+
+- Importación: sigue siendo **un** evento resumen `IMPORT_RECORDS` (`inserted`, `updated`, `duplicates_skipped`, `rejected_rows`, `key_fields`, `on_duplicate`) y, solo en histórico, `effective_date` y `mode`; el rechazo se audita con `REJECTED`, el código y `effective_date`. Nunca contenido del archivo ni valores.
+- Exportación: `EXPORT_RECORDS` con los contadores de siempre y, solo en histórico, `vigencia` = `actual` | `historico`. Sin ruido adicional.
+
+### Validación en DEV (REAL DEV; catálogos sintéticos `zz_hc_*`, `bdccenter`, limpieza completa; nunca `raw_catalogos.nis_apv_granauto` ni datos reales)
+
+Catálogo histórico vacío con clave simple y otro con clave compuesta, más un catálogo normal de control:
+
+- Fecha efectiva ausente / formato inválido / fuera de rango / con hora ⇒ `TEMPORAL_INVALID_EFFECTIVE_DATE`; `on_duplicate=update` y `key_fields` ⇒ `TEMPORAL_IMPORT_NOT_SUPPORTED`; **0 filas** escritas.
+- Archivo inválido (clave repetida —también con espacios—, columnas reservadas `_entidad_id`/`_version`/`_vigencia_desde`/`registro_id`, fila sin clave, cabeceras que no coinciden, archivo vacío) ⇒ rechazo estable y **0 filas**.
+- Importación inicial de 3 entidades con `2026-01-01`: 3 entidades, 3 `registro_id` distintos, `_version = 1`, `_vigencia_hasta NULL`, invariantes (una abierta, sin duplicados, sin solapes) = 0 violaciones.
+- Clave ya existente (+ una nueva en el mismo archivo) ⇒ `TEMPORAL_ENTITY_EXISTS`, la nueva **no** se insertó y la existente quedó intacta. Clave compuesta: válida, repetida, ya existente y parte vacía.
+- Concurrencia real: 3 importaciones con la misma clave ⇒ 1 éxito, 1 `TEMPORAL_ENTITY_EXISTS` y 1 `TEMPORAL_SERIALIZATION_CONFLICT`; **1 entidad** para esa clave. Importación + alta manual con la misma clave ⇒ 1 éxito + 1 `TEMPORAL_ENTITY_EXISTS`, 1 entidad. 2 importaciones con claves compartidas en una sola ⇒ 1 éxito + 1 `TEMPORAL_ENTITY_EXISTS`, y la perdedora no dejó ni su fila no compartida. 2 importaciones con claves distintas ⇒ 1 éxito + 1 `TEMPORAL_SERIALIZATION_CONFLICT` (se serializan; ver riesgos). Ninguna clave con más de una entidad.
+- Volumen: 2 000 filas en una transacción ≈ 16 s; repetir la misma carga ⇒ `TEMPORAL_ENTITY_EXISTS` sin cambiar nada (siguen 2 000); 5 001 filas ⇒ `TEMPORAL_IMPORT_TOO_LARGE`.
+- Sobre lo importado: cambio efectivo, cambio futuro, baja, reingreso con hueco, campo calculado (`__calc`); importar con columna calculada se rechaza; importar con calculado definido calcula el valor para la fila nueva.
+- Exportación: `actual` (omisión) = filas de `__actual`, sin técnicas, y el futuro/bajas no aparecen; `historico` = todas las versiones con las cuatro columnas técnicas (incluye la futura y el hueco del reingreso), agrupadas por entidad; con columnas elegidas conserva las técnicas; XLSX; calculados como valor; `todos`/`otra`/`HISTORICO` ⇒ `TEMPORAL_EXPORT_MODE_INVALID`; compuesta; la auditoría distingue `actual`/`historico`.
+- Catálogo normal: importación con `fecha_efectiva` ⇒ 400; importación e upsert de siempre sin cambios; exportación igual y sin columnas técnicas (ignora `vigencia`).
+
+Rendimiento observado (DEV, sin optimizar): ≈ 12 s una importación pequeña (metadata + transacción), ≈ 16 s con 2 000 filas.
+
 ## 10. Riesgos
 
 - Latencia de las transacciones de BigQuery (≈ 6.5 s) y conflictos de serialización a nivel de tabla.
 - El histórico real de APV no existe (solo `Activo` y `FECHA_BAJA`): la historia empieza al migrar o hay que reconstruirla (fuera de v1).
 - Los consumidores de la tabla de catálogo deberán usar `__actual` o unir por vigencia (decisión H8).
 - Tablas externas de APV (Sheets) no inspeccionables con ADC.
+- H-C: las importaciones (y altas) de un mismo catálogo se serializan por la fila del catálogo; con contención, la que pierde puede recibir `TEMPORAL_SERIALIZATION_CONFLICT` (409, reintentable a mano; no escribe nada) porque la transacción de la ganadora dura más que los 3 intentos con backoff corto. Aceptable para cargas iniciales administrativas; si hiciera falta, una cola o un backoff mayor es una mejora futura.
+- H-C: tope de 5 000 filas por archivo en histórico (una sola transacción); cargas mayores se parten en archivos con claves distintas.
+- H-C: la importación no puede crear historia (solo la vigencia inicial común): la historia real de APV no existe en los datos y su reconstrucción/migración está fuera de alcance y **no autorizada**.
 
 ## 11. Fases
 
-H-A (este) → **H-B** backend atómico de versiones, vistas y auditoría → H-C importación/exportación → H-D frontend → H-E DEV/E2E y cierre.
+H-A → H-B backend atómico de versiones, vistas y auditoría → **H-C** importación inicial/exportación (este) → H-D frontend (siguiente) → H-E DEV/E2E y cierre. La migración de catálogos actuales NO está iniciada ni autorizada.

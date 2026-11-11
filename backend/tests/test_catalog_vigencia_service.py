@@ -230,6 +230,16 @@ class ReadScope(HistoricBase):
         self.assertTrue(self.read_sources())
         self.assertFalse(any("__actual" in s for s in self.read_sources()))
 
+    def test_exportacion_historica_agrupa_las_versiones_por_entidad(self):
+        catalog_service.export_records(CAT_A, column_count=2, vigencia="todos", field_names=["ID", "_entidad_id", "_version"])
+        catalog_service.export_records(CAT_A, column_count=2, field_names=["ID"])
+        historic, current = self.read_sources()[-2:]
+
+        self.assertIn("ORDER BY `_entidad_id` ASC, `_version` ASC, registro_id ASC", historic)
+        self.assertNotIn("__actual", historic)
+        self.assertIn("ORDER BY fecha_creacion ASC, registro_id ASC", current)
+        self.assertIn("`p.d.t__actual`", current)
+
     def test_exportacion_y_valores_distintos_aceptan_el_alcance(self):
         catalog_service.export_records(CAT_A, column_count=2)
         catalog_service.get_distinct_values(CAT_A, "AGENCIA")
@@ -308,7 +318,10 @@ class WriteGuards(HistoricBase):
 
     def test_importar_registros_se_rechaza_con_codigo_estable(self):
         with mock.patch.object(import_mod.catalog_service, "get_catalog", lambda cid: dict(self.catalog)):
-            self.assertEqual(code_of(import_mod.catalog_import_service.import_records_into_catalog, CAT_A, "a.csv", b"A\n1\n", "u")[:2], (409, vig.TEMPORAL_IMPORT_NOT_SUPPORTED))
+            run = import_mod.catalog_import_service.import_records_into_catalog
+
+            self.assertEqual(code_of(run, CAT_A, "a.csv", b"A\n1\n", "u", on_duplicate="update")[:2], (400, vig.TEMPORAL_IMPORT_NOT_SUPPORTED))
+            self.assertEqual(code_of(run, CAT_A, "a.csv", b"A\n1\n", "u")[:2], (400, vig.TEMPORAL_INVALID_EFFECTIVE_DATE))
 
     def test_la_correccion_en_sitio_solo_por_la_via_temporal(self):
         self.bq.tables[REF].schema = [FakeField(c) for c in ("registro_id", *tv.TECHNICAL_COLUMNS, "ID", "NOMBRE", "AGENCIA", "fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por")]

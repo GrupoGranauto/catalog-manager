@@ -298,6 +298,10 @@ def cast_value(text: str | None, field_type: str):
     return text, bq_type
 
 
+MAX_HISTORIC_IMPORT_ROWS = 5000        # una sola transaccion todo-o-nada: un tope menor que el de la importacion normal
+RESERVED_HEADERS = frozenset({"ENTIDAD_ID", "VERSION", "VIGENCIA_DESDE", "VIGENCIA_HASTA", "REGISTRO_ID", "FECHA_CREACION", "FECHA_ACTUALIZACION", "CREADO_POR", "ACTUALIZADO_POR"})
+
+
 def normalize_header(value: str) -> str:
     name = re.sub(r"[^A-Za-z0-9_]+", "_", (value or "").strip().upper())
     return name.strip("_")
@@ -398,6 +402,114 @@ TEMPLATE_HINTS = {
     "TIMESTAMP": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS", "2026-01-31 14:30:00"),
     "IMAGEN": ("Nombre de imagen", "Nombre del archivo de la foto", "foto.png"),
 }
+
+
+def match_columns(fields: list[dict], headers: list, naming_field: str) -> list[int | None]:
+    """Cada campo del catalogo, en orden, debe aparecer en el archivo con el mismo nombre (o etiqueta); solo los campos de imagen y el que nombra la imagen pueden omitirse. Devuelve, por campo, el indice
+    de su columna (o None). Cabeceras que no coinciden -> 400 (mismo mensaje que la importacion de siempre). Compartida con la importacion historica."""
+
+
+    def is_optional(field: dict) -> bool:
+        return (
+            field["tipo"].upper() == "IMAGEN"
+            or (
+                naming_field != ""
+                and normalize_header(field["nombre_campo"]) == naming_field
+            )
+        )
+
+    # Cada campo del catalogo, en orden, debe aparecer en el archivo con el
+    # mismo nombre; solo los campos de imagen pueden omitirse.
+    column_of_field: list[int | None] = []
+    pointer = 0
+    problems = []
+
+    for field in fields:
+        accepted = {
+            normalize_header(field["nombre_campo"]),
+            normalize_header(field["etiqueta"]),
+        }
+
+        if pointer < len(headers) and normalize_header(headers[pointer]) in accepted:
+            column_of_field.append(pointer)
+            pointer += 1
+        elif is_optional(field):
+            column_of_field.append(None)
+        else:
+            found = f"'{headers[pointer]}'" if pointer < len(headers) else "nada (faltan columnas)"
+            problems.append(
+                f"Columna {pointer + 1}: se esperaba "
+                f"'{field['nombre_campo']}' y el archivo trae {found}"
+            )
+            break
+
+    if not problems and pointer < len(headers):
+        problems.append(
+            f"El archivo tiene columnas de mas desde la columna {pointer + 1} "
+            f"('{headers[pointer]}')"
+        )
+
+    if problems:
+        required_names = [f["nombre_campo"] for f in fields if not is_optional(f)]
+
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Las cabeceras no coinciden con el catalogo (mismos nombres y "
+                "mismo orden). " + problems[0]
+                + f". Columnas esperadas: {', '.join(required_names)}."
+            ),
+        )
+
+    return column_of_field
+
+
+def parse_rows(fields: list[dict], column_of_field: list, data_rows) -> tuple[list, list[str], int]:
+    """Valida y convierte las filas del archivo contra los campos (tipos estrictos, obligatorios). Devuelve (filas validas `(numero_de_fila, [(valor, tipo)])`, errores por fila, filas omitidas).
+    Compartida con la importacion historica (que rechaza el lote completo si hay algun error)."""
+
+    valid_rows = []
+    errors = []
+    skipped = 0
+
+    for row_index, row in enumerate(data_rows, start=2):
+        file_texts = [cell_to_text(v) for v in row]
+
+        if all(t is None for t in file_texts):
+            continue
+
+        parsed = []
+        row_errors = []
+
+        for field, column in zip(fields, column_of_field):
+            text = (
+                file_texts[column]
+                if column is not None and column < len(file_texts)
+                else None
+            )
+
+            if text is None:
+                if field["obligatorio"] and column is not None:
+                    row_errors.append(
+                        f"{field['nombre_campo']}: es obligatorio"
+                    )
+
+                parsed.append((None, "STRING" if field["tipo"].upper() == "IMAGEN" else field["tipo"].upper()))
+                continue
+
+            try:
+                parsed.append(parse_value_strict(text, field["tipo"]))
+            except ValueError as error:
+                row_errors.append(f"{field['nombre_campo']}: {error}")
+
+        if row_errors:
+            skipped += 1
+            errors.append(f"Fila {row_index}: " + "; ".join(row_errors))
+            continue
+
+        valid_rows.append((row_index, parsed))
+
+    return valid_rows, errors, skipped
 
 
 class CatalogImportService:
@@ -526,6 +638,120 @@ class CatalogImportService:
 
         return buffer.getvalue()
 
+    def import_historic_entities(
+        self, catalog: dict, filename: str, content: bytes, user: str, key_fields: list[str] | None, on_duplicate: str, effective_date: str | None,
+    ) -> dict:
+        """Importacion inicial de un catalogo HISTORICO (H-C): solo crea entidades nuevas (`_version = 1`, `_vigencia_desde = fecha efectiva comun`, `_vigencia_hasta = NULL`), TODO O NADA y en una sola
+        transaccion. Sin actualizacion, upsert ni reconstruccion de historia. Reutiliza la lectura, la coincidencia de cabeceras y la validacion de filas de la importacion normal."""
+
+        from app.services.temporal_service import parse_date, temporal_service
+
+        rejection = catalog_vigencia.TemporalRejection
+
+        if on_duplicate != "skip" or key_fields:
+            raise rejection(catalog_vigencia.TEMPORAL_IMPORT_NOT_SUPPORTED)
+
+        if effective_date in (None, ""):
+            raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva es obligatoria para importar a un catálogo con historial por vigencia.")
+
+        try:
+            desde = parse_date(effective_date, "fecha_efectiva")
+        except HTTPException as error:
+            raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva debe tener formato AAAA-MM-DD.") from error
+
+        if not catalog_vigencia.EFFECTIVE_DATE_MIN <= desde <= catalog_vigencia.EFFECTIVE_DATE_MAX:
+            raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva está fuera del rango permitido.")
+
+        if not catalog_service.table_exists(catalog["catalogo_id"]):
+            raise HTTPException(status_code=400, detail="La tabla fisica de este catalogo aun no existe. Creala primero.")
+
+        ctx = temporal_service.context(catalog["catalogo_id"])
+        fields = ctx["normal"]
+
+        if not ctx["keys"]:
+            raise rejection(catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID, "El catálogo no tiene clave de negocio configurada: defínela antes de importar.")
+
+        if any(str(f["tipo"]).upper() == "IMAGEN" for f in fields):
+            raise rejection(catalog_vigencia.TEMPORAL_IMAGES_NOT_SUPPORTED)
+
+        headers, data_rows = parse_file(filename, content)
+        known = {normalize_header(f[k]) for f in ctx["fields"] for k in ("nombre_campo", "etiqueta")}
+        calculated = {}
+
+        for field in ctx["fields"]:
+            if field.get("calculado"):
+                calculated[normalize_header(field["nombre_campo"])] = field["nombre_campo"]
+                calculated[normalize_header(field["etiqueta"])] = field["nombre_campo"]
+
+        reserved = sorted({str(h) for h in headers if normalize_header(h) in RESERVED_HEADERS and normalize_header(h) not in known})
+
+        if reserved:
+            raise rejection(catalog_vigencia.TEMPORAL_IMPORT_RESERVED_COLUMN, f"{catalog_vigencia.MESSAGES[catalog_vigencia.TEMPORAL_IMPORT_RESERVED_COLUMN]} ({', '.join(reserved)})")
+
+        included = list(dict.fromkeys(calculated[normalize_header(h)] for h in headers if normalize_header(h) in calculated))
+
+        if included:
+            raise CalculatedFieldNotImportable(
+                f"El archivo incluye columnas de campos calculados ({', '.join(included)}). Los campos calculados se generan automaticamente y no deben incluirse en el archivo: "
+                "descarga la plantilla de importacion actualizada y usala."
+            )
+
+        column_of_field = match_columns(fields, headers, "")
+        key_names = [f["nombre_campo"] for f in ctx["keys"]]
+        names = [f["nombre_campo"] for f in fields]
+
+        if any(column_of_field[names.index(name)] is None for name in key_names):
+            raise rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY, "El archivo debe incluir las columnas de la clave de negocio.")
+
+        valid_rows, errors, _ = parse_rows(fields, column_of_field, data_rows)
+
+        if errors or not valid_rows:
+            failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_INVALID_ROWS)
+            failure.detail["errors"] = errors[:50]
+            failure.detail["error_count"] = len(errors)
+            raise failure
+
+        if len(valid_rows) > MAX_HISTORIC_IMPORT_ROWS:
+            raise rejection(catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE, f"{catalog_vigencia.MESSAGES[catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE]} (máximo {MAX_HISTORIC_IMPORT_ROWS}).")
+
+        rows, seen, missing, repeated = [], {}, [], []
+
+        for row_index, parsed in valid_rows:
+            values = {f["nombre_campo"]: (v.strip() if isinstance(v, str) and f.get("clave_negocio") is True else v) for f, (v, _) in zip(fields, parsed)}
+            key = tuple(values[name] for name in key_names)
+
+            if any(part is None or part == "" for part in key):
+                missing.append(row_index)
+            elif key in seen:
+                repeated.append(row_index)
+            else:
+                seen[key] = row_index
+                rows.append(values)
+
+        if missing:
+            failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY)
+            failure.detail["rows"] = missing[:50]
+            raise failure
+
+        if repeated:
+            failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_DUPLICATE_KEY)
+            failure.detail["rows"] = repeated[:50]
+            raise failure
+
+        result = temporal_service.import_entities(ctx, rows, desde, user)
+
+        return {
+            "status": "ok",
+            "message": "Importacion terminada",
+            "modo_vigencia": catalog_vigencia.MODE_HISTORIC,
+            "fecha_efectiva": result["effective_date"],
+            "registros_insertados": result["entities"],
+            "registros_actualizados": 0,
+            "duplicados_omitidos": 0,
+            "filas_omitidas": 0,
+            "errores": [],
+        }
+
     def import_records_into_catalog(
         self,
         catalog_id: str,
@@ -534,6 +760,7 @@ class CatalogImportService:
         user: str,
         key_fields: list[str] | None = None,
         on_duplicate: str = "skip",
+        effective_date: str | None = None,
     ) -> dict:
         if on_duplicate not in ("skip", "update"):
             raise HTTPException(
@@ -543,9 +770,12 @@ class CatalogImportService:
 
         catalog = catalog_service.get_catalog(catalog_id)
 
-        # Catalogo con historial por vigencia: la importacion (alta de entidades con fecha efectiva comun) es el bloque H-C; mientras tanto se rechaza de forma explicita.
+        # Catalogo con historial por vigencia (H-C): importacion inicial atomica de entidades NUEVAS con una fecha efectiva comun; no hay actualizacion ni upsert.
         if catalog_vigencia.is_historic(catalog):
-            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_IMPORT_NOT_SUPPORTED)
+            return self.import_historic_entities(catalog, filename, content, user, key_fields, on_duplicate, effective_date)
+
+        if effective_date not in (None, ""):
+            raise HTTPException(status_code=400, detail="La fecha efectiva solo aplica a catalogos con historial por vigencia")
 
         if not catalog_service.table_exists(catalog_id):
             raise HTTPException(
@@ -580,59 +810,7 @@ class CatalogImportService:
                 "descarga la plantilla de importacion actualizada y usala."
             )
 
-        naming_field = normalize_header(catalog.get("campo_nombre_imagen") or "")
-
-        def is_optional(field: dict) -> bool:
-            return (
-                field["tipo"].upper() == "IMAGEN"
-                or (
-                    naming_field != ""
-                    and normalize_header(field["nombre_campo"]) == naming_field
-                )
-            )
-
-        # Cada campo del catalogo, en orden, debe aparecer en el archivo con el
-        # mismo nombre; solo los campos de imagen pueden omitirse.
-        column_of_field: list[int | None] = []
-        pointer = 0
-        problems = []
-
-        for field in fields:
-            accepted = {
-                normalize_header(field["nombre_campo"]),
-                normalize_header(field["etiqueta"]),
-            }
-
-            if pointer < len(headers) and normalize_header(headers[pointer]) in accepted:
-                column_of_field.append(pointer)
-                pointer += 1
-            elif is_optional(field):
-                column_of_field.append(None)
-            else:
-                found = f"'{headers[pointer]}'" if pointer < len(headers) else "nada (faltan columnas)"
-                problems.append(
-                    f"Columna {pointer + 1}: se esperaba "
-                    f"'{field['nombre_campo']}' y el archivo trae {found}"
-                )
-                break
-
-        if not problems and pointer < len(headers):
-            problems.append(
-                f"El archivo tiene columnas de mas desde la columna {pointer + 1} "
-                f"('{headers[pointer]}')"
-            )
-
-        if problems:
-            required_names = [f["nombre_campo"] for f in fields if not is_optional(f)]
-
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Las cabeceras no coinciden con el catalogo (mismos nombres y "
-                    "mismo orden). " + problems[0]
-                    + f". Columnas esperadas: {', '.join(required_names)}."
-                ),
-            )
+        column_of_field = match_columns(fields, headers, normalize_header(catalog.get("campo_nombre_imagen") or ""))
 
         project = catalog_service.validate_identifier(catalog["proyecto_bigquery"])
         dataset = catalog_service.validate_identifier(catalog["dataset_bigquery"])
@@ -652,46 +830,7 @@ class CatalogImportService:
             + ["`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
         )
 
-        valid_rows = []
-        errors = []
-        skipped = 0
-
-        for row_index, row in enumerate(data_rows, start=2):
-            file_texts = [cell_to_text(v) for v in row]
-
-            if all(t is None for t in file_texts):
-                continue
-
-            parsed = []
-            row_errors = []
-
-            for field, column in zip(fields, column_of_field):
-                text = (
-                    file_texts[column]
-                    if column is not None and column < len(file_texts)
-                    else None
-                )
-
-                if text is None:
-                    if field["obligatorio"] and column is not None:
-                        row_errors.append(
-                            f"{field['nombre_campo']}: es obligatorio"
-                        )
-
-                    parsed.append((None, "STRING" if field["tipo"].upper() == "IMAGEN" else field["tipo"].upper()))
-                    continue
-
-                try:
-                    parsed.append(parse_value_strict(text, field["tipo"]))
-                except ValueError as error:
-                    row_errors.append(f"{field['nombre_campo']}: {error}")
-
-            if row_errors:
-                skipped += 1
-                errors.append(f"Fila {row_index}: " + "; ".join(row_errors))
-                continue
-
-            valid_rows.append((row_index, parsed))
+        valid_rows, errors, skipped = parse_rows(fields, column_of_field, data_rows)
 
         # --- Deteccion de duplicados por campo(s) clave ---
         key_indexes = []

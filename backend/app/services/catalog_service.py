@@ -1339,7 +1339,8 @@ class CatalogService:
         max_rows = self.export_max_rows(column_count)
         select_list = ", ".join(quote_column(name) for name in field_names) if field_names else "*"
         catalog = self.get_catalog(catalog_id)
-        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
+        scope = self._vigencia_scope(catalog, vigencia)
+        table_ref = self._read_ref(catalog, catalog_id, scope)          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
         # Columnas que la consulta referencia: las exportadas, las de busqueda/filtros y las del ORDER BY. Con `*` no se referencia ninguna columna dinamica; con `field_names`,
@@ -1350,13 +1351,21 @@ class CatalogService:
             by_name = {f["nombre_campo"].upper(): f for f in self.get_catalog_fields(catalog_id)}
             exported = [by_name.get(str(name).upper(), {"nombre_campo": name}) for name in field_names]
 
-        self._assert_readable(catalog, [*referenced, *exported], internal=("registro_id", "fecha_creacion"))
+        # Exportacion historica (H-C, todas las versiones): las versiones de una entidad salen juntas y en orden de version.
+        order_by = "ORDER BY fecha_creacion ASC, registro_id ASC"          # texto fijo del servidor (nunca del cliente)
+        internal = ("registro_id", "fecha_creacion")
+
+        if scope == "todos":
+            order_by = "ORDER BY `_entidad_id` ASC, `_version` ASC, registro_id ASC"          # = temporal_versions.COL_ENTITY / COL_VERSION
+            internal = (*internal, temporal_versions.COL_ENTITY, temporal_versions.COL_VERSION)
+
+        self._assert_readable(catalog, [*referenced, *exported], internal=internal)
 
         query = f"""
         SELECT {select_list}
         FROM `{table_ref}`
         {where_clause(condition)}
-        ORDER BY fecha_creacion ASC, registro_id ASC
+        {order_by}
         LIMIT @export_limit
         """
 
