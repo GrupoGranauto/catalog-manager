@@ -717,7 +717,7 @@ class RouteBase(unittest.TestCase):
     def import_file(self, current_user, organization_id="orgA", upload=None, **extra):
         return asyncio.run(catalogs_routes.import_catalog_from_file(
             organization_id=organization_id, nombre="N", descripcion="", tabla_bigquery="t", permite_imagenes=False,
-            campo_nombre_imagen=None, field_types=extra.get("field_types"),
+            campo_nombre_imagen=None, tipo_catalogo=None, field_types=extra.get("field_types"),
             file=upload or BytesUpload(csv_bytes([["A"], [1]]), "a.csv"), current_user=current_user))
 
     def assertForbidden(self, call, upload):

@@ -8,7 +8,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import calculated_fields, calculated_view, field_structure, image_integrity
+from app.services import calculated_fields, calculated_view, catalog_type, field_structure, image_integrity
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -352,6 +352,7 @@ class CatalogService:
             c.dataset_bigquery,
             c.tabla_bigquery,
             c.permite_imagenes,
+            COALESCE(c.tipo_catalogo, 'normal') AS tipo_catalogo,
             c.storage_id,
             c.ruta_imagenes,
             c.url_publica_imagenes,
@@ -433,6 +434,7 @@ class CatalogService:
             dataset_bigquery,
             tabla_bigquery,
             permite_imagenes,
+            COALESCE(tipo_catalogo, 'normal') AS tipo_catalogo,
             storage_id,
             ruta_imagenes,
             url_publica_imagenes,
@@ -1870,8 +1872,13 @@ class CatalogService:
         create_image_field: bool = True,
         # Nombre (humano, sin ruta) de la carpeta de imagenes de ESTE catalogo dentro de la carpeta FTP de la organizacion. Obligatorio si permite_imagenes.
         carpeta_imagenes: str | None = None,
+        # Tipo de catalogo (`normal` | `objetivos`), inmutable despues de crear el catalogo (v1). Por omision `normal`: los clientes anteriores no lo envian.
+        tipo_catalogo: str | None = None,
     ):
         require_actor(user)
+
+        # Se valida ANTES de cualquier consulta, carpeta FTPS o insercion: un tipo invalido, u objetivos con imagenes, no deja estado parcial.
+        tipo_catalogo = catalog_type.validate_creation(tipo_catalogo, permite_imagenes)
 
         organization = self.get_organization(
             organization_id
@@ -1957,6 +1964,7 @@ class CatalogService:
             dataset_bigquery,
             tabla_bigquery,
             permite_imagenes,
+            tipo_catalogo,
             storage_id,
             ruta_imagenes,
             url_publica_imagenes,
@@ -1976,6 +1984,7 @@ class CatalogService:
             @dataset_bigquery,
             @tabla_bigquery,
             @permite_imagenes,
+            @tipo_catalogo,
             NULL,
             @ruta_imagenes,
             @url_publica_imagenes,
@@ -2028,6 +2037,11 @@ class CatalogService:
                     "permite_imagenes",
                     "BOOL",
                     permite_imagenes,
+                ),
+                bigquery.ScalarQueryParameter(
+                    "tipo_catalogo",
+                    "STRING",
+                    tipo_catalogo,
                 ),
                 bigquery.ScalarQueryParameter(
                     "campo_nombre_imagen",
@@ -2115,6 +2129,7 @@ class CatalogService:
             "status": "ok",
             "message": "Catalogo creado correctamente",
             "catalogo_id": catalog_id,
+            "tipo_catalogo": tipo_catalogo,
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
             "campo_imagen_creado": campo_imagen_creado,
         }
@@ -3390,7 +3405,14 @@ class CatalogService:
             ).result()
         )
 
-        return dict(rows[0].items()) if rows else None
+        if not rows:
+            return None
+
+        row = dict(rows[0].items())
+        # SELECT * devuelve la columna tal cual (NULL en metadata anterior): el tipo efectivo se aplica aqui, igual que el COALESCE de las demas consultas.
+        row["tipo_catalogo"] = catalog_type.effective_catalog_type(row)
+
+        return row
 
     @invalidates_metadata
     def request_permanent_deletion(

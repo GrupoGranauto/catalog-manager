@@ -277,7 +277,7 @@ class RoutesPassTheAuthenticatedActor(ApiBase):
 
     def test_importar_un_catalogo_desde_archivo_pasa_el_usuario_id_y_no_el_email(self):
         asyncio.run(catalogs_routes.import_catalog_from_file(
-            organization_id=ORG_A, nombre="N", descripcion="", tabla_bigquery="t_nueva", permite_imagenes=False, campo_nombre_imagen=None, carpeta_imagenes=None,
+            organization_id=ORG_A, nombre="N", descripcion="", tabla_bigquery="t_nueva", permite_imagenes=False, campo_nombre_imagen=None, carpeta_imagenes=None, tipo_catalogo=None,
             field_types=None, file=self.upload_file, current_user=ADMIN_A,
         ))
 

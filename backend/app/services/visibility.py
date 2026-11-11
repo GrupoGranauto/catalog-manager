@@ -28,6 +28,7 @@ CATALOG_FUNCTIONAL = (
     "nombre",
     "descripcion",
     "campo_nombre_imagen",
+    "tipo_catalogo",              # normal | objetivos: no es infraestructura; la interfaz lo necesita para todos los roles (se muestra como etiqueta). Inmutable tras crear el catalogo.
     "activo",
     "fecha_creacion",
     "fecha_actualizacion",

@@ -13,7 +13,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from app.services import bq_policy
+from app.services import bq_policy, catalog_type
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
@@ -966,6 +966,8 @@ class CatalogImportService:
             campo_nombre_imagen=campo_nombre_imagen,
             user=user,
             carpeta_imagenes=carpeta_imagenes,
+            # Crear desde archivo es SIEMPRE catalogo normal (v1): se fija aqui de forma explicita, no por el valor por omision.
+            tipo_catalogo=catalog_type.TYPE_NORMAL,
             # El campo FOTO se crea justo debajo, evitando choques con las
             # columnas del archivo.
             create_image_field=False,

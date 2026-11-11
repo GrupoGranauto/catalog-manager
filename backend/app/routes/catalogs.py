@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
+from app.services import catalog_type
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_import_service import catalog_import_service
@@ -1000,6 +1001,8 @@ def create_catalog(
         ),
         # Solo el NOMBRE de la carpeta (nunca una ruta): el backend arma la ruta dentro de la carpeta FTP de la organizacion.
         carpeta_imagenes=data.get("carpeta_imagenes"),
+        # Tipo de catalogo (`normal` | `objetivos`): ausente = normal. Se valida en el servicio, antes de escribir nada; despues de crear el catalogo es inmutable (v1).
+        tipo_catalogo=data.get("tipo_catalogo"),
         user=current_user["usuario_id"],
     )
 
@@ -1009,6 +1012,7 @@ def create_catalog(
         organization_id=data["organizacion_id"],
         catalog_id=result.get("catalogo_id"),
         after=data["nombre"],
+        metadata={"tipo_catalogo": result.get("tipo_catalogo")},
     )
 
     return result
@@ -1126,11 +1130,15 @@ async def import_catalog_from_file(
     campo_nombre_imagen: str | None = Form(None),
     carpeta_imagenes: str | None = Form(None),
     field_types: str | None = Form(None),
+    # Crear desde archivo es solo catalogo `normal` (v1): cualquier otro valor se rechaza de forma explicita, no se ignora en silencio.
+    tipo_catalogo: str | None = Form(None),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
     try:
         authorize_organization(current_user, organization_id, Permission.IMPORT_FILE)
+
+        catalog_type.validate_import_type(tipo_catalogo or None)
 
         parsed_field_types = parse_json_form("field_types", field_types, dict)
 
