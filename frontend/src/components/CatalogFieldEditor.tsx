@@ -1,8 +1,9 @@
 import CalculatedFormulaEditor from "@/components/CalculatedFormulaEditor";
+import FieldAdditionalSettings from "@/components/FieldAdditionalSettings";
 import Card from "@/components/ui/Card";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SegmentedControl from "@/components/ui/SegmentedControl";
-import { MSG_CALCULATED_NOT_CAPTURED, type CalculableField } from "@/lib/calculatedFields";
+import type { CalculableField } from "@/lib/calculatedFields";
 import { KIND_LABEL, withKind, type FieldKind, type FieldRow, type RowProblems } from "@/lib/fieldBuilder";
 import { FIELD_TYPES, fieldTypeLabel } from "@/lib/fieldTypes";
 
@@ -10,20 +11,21 @@ interface CatalogFieldEditorProps {
   row: FieldRow;
   // Posicion en la lista (solo para el titulo).
   position: number;
-  // Campos ya creados del catalogo: las formulas de un campo calculado los referencian por campo_id.
+  // Campos que una formula puede usar: los del catalogo y los normales del lote.
   fields: readonly CalculableField[];
   // Solo oculta la eleccion Normal/Calculado mientras el backend no tenga la funcion habilitada; el backend decide.
   calculatedEnabled: boolean;
   // El campo ya se creo o el guardado esta en curso.
   disabled?: boolean;
-  // Errores de validacion previa a mostrar junto a cada control (solo despues de intentar crear).
+  // Errores de validacion para mostrar junto a cada control (solo despues de intentar crear).
   problems?: RowProblems;
   onChange: (changes: Partial<FieldRow>) => void;
 }
 
 const KIND_OPTIONS = (Object.keys(KIND_LABEL) as FieldKind[]).map((value) => ({ value, label: KIND_LABEL[value] }));
 
-// Panel derecho: la configuracion del campo seleccionado. Reutiliza el editor de formulas y la logica de campos calculados tal cual.
+// Panel derecho: la configuracion del campo seleccionado, en dos bloques como la pantalla de edicion: «Información del campo» (modalidad, nombre, etiqueta, tipo) y «Configuración adicional»
+// (Obligatorio y configuracion avanzada). Un campo calculado agrega su bloque de formula. Reutiliza el editor de formulas y la logica de campos calculados tal cual.
 export default function CatalogFieldEditor({ row, position, fields, calculatedEnabled, disabled = false, problems = {}, onChange }: CatalogFieldEditorProps) {
   const locked = disabled || row.status === "saving" || row.status === "done";
   const calculated = row.kind === "calculated";
@@ -45,105 +47,90 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
         {row.status === "saving" && <p className="text-sm text-muted">Guardando...</p>}
       </div>
 
-      {/* Un error del servidor asociado al nombre o al tipo sale junto a ese control; el que no se puede asociar, aqui, completo. */}
+      {/* Un error del servidor asociado a un control sale junto a ese control; el que no se puede asociar, aqui, completo. */}
       {generalError && (
         <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
           {generalError}
         </p>
       )}
 
-      {calculatedEnabled && (
-        <div className="space-y-2">
-          <span id={kindLabelId} className="block text-[13px] font-medium text-secondary">
-            Modalidad
-          </span>
+      <section aria-labelledby={`info-title-${row.id}`} className="space-y-5">
+        <h3 id={`info-title-${row.id}`} className="text-sm font-semibold text-ink">
+          Información del campo
+        </h3>
 
-          <SegmentedControl
-            value={row.kind}
-            onChange={(kind) => onChange(withKind(row, kind))}
-            options={KIND_OPTIONS}
-            disabled={locked}
-            ariaLabelledBy={kindLabelId}
-          />
-        </div>
-      )}
+        {calculatedEnabled && (
+          <div className="space-y-2">
+            <span id={kindLabelId} className="block text-[13px] font-medium text-secondary">
+              Modalidad
+            </span>
 
-      <div className="grid gap-5 sm:grid-cols-2">
-        <FormField label="Nombre interno" htmlFor={`nombre-${row.id}`} required error={nameError} hint="Es el nombre de la columna en BigQuery y no se puede cambiar después.">
-          <input
-            id={`nombre-${row.id}`}
-            type="text"
-            required
-            disabled={locked}
-            pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
-            title="Empieza con una letra; solo letras sin acentos, números y guion bajo (máximo 64)"
-            placeholder="NUM_EMPLEADO"
-            value={row.nombre_campo}
-            aria-invalid={nameError ? true : undefined}
-            onChange={(event) => onChange({ nombre_campo: event.target.value })}
-            className={inputClass}
-          />
-        </FormField>
-
-        <FormField label="Etiqueta visible" htmlFor={`etiqueta-${row.id}`} required error={labelError}>
-          <input
-            id={`etiqueta-${row.id}`}
-            type="text"
-            required
-            disabled={locked}
-            placeholder="Num Empleado"
-            value={row.etiqueta}
-            aria-invalid={labelError ? true : undefined}
-            onChange={(event) => onChange({ etiqueta: event.target.value })}
-            className={inputClass}
-          />
-        </FormField>
-
-        {/* En un campo calculado el tipo lo determina la operacion y se muestra (solo lectura) en el bloque del calculo: aqui no se repite. */}
-        {!calculated && (
-          <FormField label="Tipo" htmlFor={`tipo-${row.id}`} required error={typeError}>
-            <select
-              id={`tipo-${row.id}`}
-              required
+            <SegmentedControl
+              value={row.kind}
+              onChange={(kind) => onChange(withKind(row, kind))}
+              options={KIND_OPTIONS}
               disabled={locked}
-              value={row.tipo}
-              aria-invalid={typeError ? true : undefined}
-              onChange={(event) => onChange({ tipo: event.target.value })}
-              className={inputClass}
-            >
-              {FIELD_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {fieldTypeLabel(type)}
-                </option>
-              ))}
-            </select>
-          </FormField>
+              ariaLabelledBy={kindLabelId}
+            />
+          </div>
         )}
 
-        <div className="space-y-1">
-          <span className="mb-2 block text-[13px] font-medium text-secondary">Obligatorio</span>
-
-          <div className="flex min-h-10 items-center gap-2">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormField label="Nombre interno" htmlFor={`nombre-${row.id}`} required error={nameError} hint="Es el nombre de la columna en BigQuery y no se puede cambiar después.">
             <input
-              id={`obligatorio-${row.id}`}
-              type="checkbox"
-              disabled={locked || calculated}
-              checked={calculated ? false : row.obligatorio}
-              onChange={(event) => onChange({ obligatorio: event.target.checked })}
-              className="h-4 w-4 rounded border-line accent-primary"
+              id={`nombre-${row.id}`}
+              type="text"
+              required
+              disabled={locked}
+              pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
+              title="Empieza con una letra; solo letras sin acentos, números y guion bajo (máximo 64)"
+              placeholder="NUM_EMPLEADO"
+              value={row.nombre_campo}
+              aria-invalid={nameError ? true : undefined}
+              onChange={(event) => onChange({ nombre_campo: event.target.value })}
+              className={inputClass}
             />
+          </FormField>
 
-            <label htmlFor={`obligatorio-${row.id}`} className="text-sm font-medium text-ink">
-              Obligatorio
-            </label>
-          </div>
+          <FormField label="Etiqueta visible" htmlFor={`etiqueta-${row.id}`} required error={labelError}>
+            <input
+              id={`etiqueta-${row.id}`}
+              type="text"
+              required
+              disabled={locked}
+              placeholder="Num Empleado"
+              value={row.etiqueta}
+              aria-invalid={labelError ? true : undefined}
+              onChange={(event) => onChange({ etiqueta: event.target.value })}
+              className={inputClass}
+            />
+          </FormField>
 
-          {calculated && <p className="text-xs text-muted">{MSG_CALCULATED_NOT_CAPTURED} No es obligatorio.</p>}
+          {/* En un campo calculado el tipo lo determina la operacion y se muestra (solo lectura) en el bloque del calculo: aqui no se repite. */}
+          {!calculated && (
+            <FormField label="Tipo" htmlFor={`tipo-${row.id}`} required error={typeError} className="sm:col-span-2">
+              <select
+                id={`tipo-${row.id}`}
+                required
+                disabled={locked}
+                value={row.tipo}
+                aria-invalid={typeError ? true : undefined}
+                onChange={(event) => onChange({ tipo: event.target.value })}
+                className={inputClass}
+              >
+                {FIELD_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {fieldTypeLabel(type)}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          )}
         </div>
-      </div>
+      </section>
 
       {calculated && (
-        <div className="space-y-2 border-t border-line pt-5">
+        <section className="space-y-2 border-t border-line pt-5">
           <p className="text-xs text-muted">Puede usar los campos ya creados en este catálogo y los campos normales de esta lista.</p>
 
           <CalculatedFormulaEditor fields={fields} draft={row.draft} onChange={(draft) => onChange({ draft })} disabled={locked} idPrefix={`calc-${row.id}`} />
@@ -153,16 +140,22 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
               {formulaError}
             </p>
           )}
-        </div>
+        </section>
       )}
 
-      <details className="group border-t border-line pt-4">
-        <summary className="cursor-pointer text-sm font-medium text-secondary">
-          Configuración avanzada <span className="ml-1 text-xs font-normal text-muted">(próximamente)</span>
-        </summary>
+      <section aria-labelledby={`extra-title-${row.id}`} className="space-y-4 border-t border-line pt-5">
+        <h3 id={`extra-title-${row.id}`} className="text-sm font-semibold text-ink">
+          Configuración adicional
+        </h3>
 
-        <p className="mt-3 text-sm text-muted">Aquí se incorporarán más opciones del campo. Todavía no hay nada que configurar.</p>
-      </details>
+        <FieldAdditionalSettings
+          requiredId={`obligatorio-${row.id}`}
+          calculated={calculated}
+          obligatorio={row.obligatorio}
+          onObligatorioChange={(value) => onChange({ obligatorio: value })}
+          disabled={locked}
+        />
+      </section>
     </Card>
   );
 }

@@ -6,6 +6,7 @@ import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { typeLockOf } from "@/lib/fieldTypes";
+import { fieldProtection } from "@/lib/imageProtection";
 import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getTableStatus } from "@/services/catalogs";
@@ -72,6 +73,7 @@ export default async function EditCatalogFieldPage({
         typeLock={typeLock.lock}
         physicalType={typeLock.actual}
         fields={schema.fields.filter((item) => item.activo)}
+        protection={fieldProtection(schema.catalog, schema.fields.filter((item) => item.activo), field)}
       />
     </PageContainer>
   );

@@ -49,9 +49,9 @@ test("con el tipo bloqueado siempre se envia el actual (un select deshabilitado 
 test("el formulario de edicion muestra el tipo de solo lectura con la explicacion", () => {
   const code = source("components/EditCatalogFieldForm.tsx");
 
-  assert.match(code, /disabled=\{typeLock === "locked"\}/);
+  assert.match(code, /disabled=\{typeLock === "locked" \|\| locked\}/);
   assert.match(code, /typeLock === "locked" \? MSG_TYPE_LOCKED : typeLock === "repair" \? MSG_TYPE_REPAIR/);
-  assert.match(code, /typeToSend\(typeLock, field\.tipo,/);
+  assert.match(source("lib/fieldEdit.ts"), /typeToSend\(input\.typeLock, input\.currentTipo, input\.selectedTipo\)/);
   assert.match(code, /typesCompatibleWith\(physicalType\)/);
   assert.doesNotMatch(code, /no altera la columna ya creada/);                // el aviso antiguo permitia metadata != BigQuery
   assert.equal(MSG_TYPE_LOCKED, "El tipo de dato no puede modificarse después de crear la tabla física.");

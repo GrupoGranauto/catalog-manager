@@ -258,7 +258,7 @@ test("editar campo usa los mismos nombres amigables y manda el tipo real", () =>
   assert.match(edit, /\{fieldTypeLabel\(type\)\}/);
   assert.match(edit, /value=\{fieldTypeLabel\(\(formulaChanged \? resultTypeOf\(draft, fields\) : null\) \?\? field\.tipo\)\}/);
   assert.match(edit, /<option key=\{type\} value=\{type\}>/, "el valor del option sigue siendo el tipo real");
-  assert.match(edit, /typeToSend\(typeLock, field\.tipo, String\(formData\.get\("tipo"\) \|\| ""\)\)/);
+  assert.match(source("lib/fieldEdit.ts"), /typeToSend\(input\.typeLock, input\.currentTipo, input\.selectedTipo\)/);
 });
 
 test("los nombres amigables viven en un solo helper (lib/fieldTypes.ts) que reutilizan la lista, el editor y la edicion", async () => {

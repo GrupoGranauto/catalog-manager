@@ -314,12 +314,15 @@ test("editar un calculado cambia etiqueta, orden y formula; el tipo y obligatori
 
   assert.match(form, /const isCalculated = field\.calculado === true;/);
   assert.match(form, /label="Tipo resultante"[\s\S]*?readOnly\s+disabled/);
-  assert.match(form, /<input id="obligatorio" type="checkbox" checked=\{false\} disabled readOnly/);
-  // Un calculado no manda tipo ni obligatorio.
-  const calculatedBranch = form.slice(form.indexOf("if (isCalculated) {"), form.indexOf("} else {", form.indexOf("if (isCalculated) {")));
+  // Obligatorio es el interruptor compartido, apagado y bloqueado en un calculado.
+  assert.match(form, /<FieldAdditionalSettings[\s\S]*?calculated=\{isCalculated\}/);
+  assert.match(source("components/FieldAdditionalSettings.tsx"), /checked=\{calculated \? false : obligatorio\}\s*onChange=\{onObligatorioChange\}\s*disabled=\{disabled \|\| calculated\}/);
+  // Un calculado no manda tipo ni obligatorio (el payload vive en lib/fieldEdit.ts).
+  const lib = source("lib/fieldEdit.ts");
+  const calculatedBranch = lib.slice(lib.indexOf("if (input.isCalculated) {"), lib.indexOf("return { payload: { etiqueta: input.etiqueta, tipo:"));
 
   assert.doesNotMatch(calculatedBranch, /tipo:|obligatorio:/);
-  assert.match(calculatedBranch, /\.\.\.\(formulaChanged \? \{ calculo: buildFormula\(draft\) \} : \{\}\)/);
+  assert.match(calculatedBranch, /\.\.\.\(input\.formulaChanged \? \{ calculo: buildFormula\(input\.draft\) \} : \{\}\)/);
 });
 
 test("la conversion normal <-> calculado esta bloqueada tambien en la interfaz", () => {
@@ -539,7 +542,9 @@ test("una formula incompleta nunca se envia: el formulario valida antes de manda
   assert.ok(builder.indexOf("firstInvalidRow(rows, fields)") < builder.indexOf("await post(buildBatchPayload(rows))"));
   assert.match(builder, /if \(invalid\) \{\s*return \{ outcome: "invalid", rows: \[\.\.\.rows\], firstInvalidId: invalid\.row\.id \};/);
   assert.match(create, /body: JSON\.stringify\(payload\)/);
-  assert.match(edit, /if \(problems\.length > 0\) \{\s*setError\(problems\[0\]\);\s*setSaving\(false\);\s*return;/);
+  // Edicion: la formula cambiada e incompleta se rechaza en lib/fieldEdit.ts antes de enviar y el formulario muestra el problema.
+  assert.match(source("lib/fieldEdit.ts"), /if \(problems\.length > 0\) \{\s*return \{ error: problems\[0\] \};/);
+  assert.match(edit, /setError\(result\.message\)/);
   assert.match(source("components/CalculatedFormulaEditor.tsx"), /onChange\(transitionDraft\(draft, op, fields\)\)/);
 });
 

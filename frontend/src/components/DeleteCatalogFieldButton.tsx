@@ -2,11 +2,12 @@
 
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btnIconDanger } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { submitFieldDelete } from "@/lib/fieldEdit";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 
 interface DeleteCatalogFieldButtonProps {
@@ -17,6 +18,8 @@ interface DeleteCatalogFieldButtonProps {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+// Eliminar un campo. La pantalla de campos no dibuja este boton para un campo protegido (imageProtection.ts); el backend rechaza igual con 409. El dialogo de confirmacion se queda abierto
+// con el loader «Eliminando campo...» mientras dura la solicitud real (sin cerrarse, sin doble confirmacion) y si falla muestra el error ahi mismo: no se muestra exito antes del backend.
 export default function DeleteCatalogFieldButton({
   catalogId,
   campoId,
@@ -25,52 +28,51 @@ export default function DeleteCatalogFieldButton({
 
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // Una segunda confirmacion (doble clic) no arranca otra solicitud.
+  const busy = useRef(false);
 
   async function handleDelete() {
-    setConfirmOpen(false);
+    if (busy.current) {
+      return;
+    }
+
+    busy.current = true;
     setDeleting(true);
     setError(null);
 
     try {
-      const response = await authFetch(
-        `${API_URL}/catalogs/${catalogId}/fields/${campoId}`,
-        {
-          method: "DELETE",
-        }
-      );
+      const result = await submitFieldDelete(() => authFetch(`${API_URL}/catalogs/${catalogId}/fields/${campoId}`, { method: "DELETE" }));
 
-      if (!response.ok) {
-        const errorData = await response.json();
-
-        throw new Error(
-          errorData.detail || "No se pudo eliminar el campo"
-        );
+      if (result.outcome === "deleted") {
+        setConfirmOpen(false);
+        router.refresh();
+        window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la estructura cambio: la pantalla Campos vuelve a leer el estado de la tabla
+        return;
       }
 
-      router.refresh();
-    window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la estructura cambio: la pantalla Campos vuelve a leer el estado de la tabla
-
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Ocurrió un error inesperado"
-      );
-
+      // Error: se cierra el loader, no hay exito y el mensaje real queda visible (en el dialogo y junto al boton) para reintentar o cancelar.
+      setError(result.message);
     } finally {
+      busy.current = false;
       setDeleting(false);
     }
+  }
+
+  function handleCancel() {
+    setConfirmOpen(false);
   }
 
   return (
     <div>
       <button
         type="button"
-        onClick={() => setConfirmOpen(true)}
+        onClick={() => {
+          setError(null);
+          setConfirmOpen(true);
+        }}
         disabled={deleting}
-        title={deleting ? "Eliminando..." : "Eliminar campo"}
+        title={deleting ? "Eliminando campo..." : "Eliminar campo"}
         aria-label="Eliminar campo"
         className={btnIconDanger}
       >
@@ -80,7 +82,7 @@ export default function DeleteCatalogFieldButton({
         />
       </button>
 
-      {error && (
+      {error && !confirmOpen && (
         <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">
           {error}
         </p>
@@ -91,9 +93,17 @@ export default function DeleteCatalogFieldButton({
         title="Eliminar campo"
         description="¿Seguro que deseas eliminar este campo? No se borra la columna física en BigQuery, solo deja de usarse en la app."
         confirmLabel="Eliminar"
+        loading={deleting}
+        loadingLabel="Eliminando campo..."
         onConfirm={handleDelete}
-        onCancel={() => setConfirmOpen(false)}
-      />
+        onCancel={handleCancel}
+      >
+        {error && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

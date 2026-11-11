@@ -50,3 +50,28 @@ export function deleteProtection(catalog: CatalogImageConfig | null | undefined,
 export function isDeleteProtected(catalog: CatalogImageConfig | null | undefined, fields: ProtectableField[], field: ProtectableField): boolean {
   return deleteProtection(catalog, fields, field) !== null;
 }
+
+// --- representacion visual de la proteccion ---------------------------------------------------------------------------------------
+
+// Lo que la interfaz necesita para SENALAR un campo protegido. `requiredType` es opcional: hoy solo el campo de imagen lo tiene; otros requisitos del catalogo (objetivos) podran usarlo
+// sin cambiar el componente. No agrega ninguna regla: solo describe la proteccion que `deleteProtection` ya calcula.
+export interface FieldProtection {
+  reason: DeleteProtection;
+  message: string;
+  requiredType?: string;
+}
+
+export const PROTECTION_MESSAGES: Record<DeleteProtection, string> = {
+  image_field_required: "Es el único campo de imagen del catálogo: se necesita mientras el catálogo permita imágenes.",
+  image_name_field_required: "Es el campo que da nombre a las imágenes del catálogo.",
+};
+
+export function fieldProtection(catalog: CatalogImageConfig | null | undefined, fields: ProtectableField[], field: ProtectableField): FieldProtection | null {
+  const reason = deleteProtection(catalog, fields, field);
+
+  if (reason === null) {
+    return null;
+  }
+
+  return { reason, message: PROTECTION_MESSAGES[reason], ...(reason === "image_field_required" ? { requiredType: "IMAGEN" } : {}) };
+}

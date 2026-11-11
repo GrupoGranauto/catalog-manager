@@ -15,7 +15,8 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
-import { isDeleteProtected } from "@/lib/imageProtection";
+import { FieldProtectionBadge } from "@/components/ui/FieldProtection";
+import { fieldProtection, isDeleteProtected } from "@/lib/imageProtection";
 import { isRedirectError } from "@/services/api";
 import {
   tableClass,
@@ -168,6 +169,17 @@ export default async function CatalogFieldsPage({
                     <td className={tdMutedClass}>{field.orden}</td>
                     <td className={`${tdClass} font-medium`}>
                       {field.nombre_campo}
+
+                      {/* Senal visual de un campo protegido (no se puede eliminar); solo representa la proteccion que el backend ya aplica. */}
+                      {(() => {
+                        const protection = fieldProtection(schema.catalog, fields, field);
+
+                        return protection ? (
+                          <span className="ml-2 align-middle">
+                            <FieldProtectionBadge protection={protection} />
+                          </span>
+                        ) : null;
+                      })()}
 
                       {/* La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`). */}
                       {field.calculo && (

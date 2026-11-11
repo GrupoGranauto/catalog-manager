@@ -599,7 +599,7 @@ test("el campo calculado conserva el editor de formulas, el tipo resultante de s
   // El tipo resultante (solo lectura) lo muestra el bloque del calculo; el editor no lo repite arriba.
   assert.equal(count(markup, "Tipo resultante"), 1);
   assert.match(markup, /value="INT64"/);
-  assert.match(markup, /<input id="obligatorio-1" type="checkbox" disabled=""/);
+  assert.match(markup, /<button[^>]*id="obligatorio-1"[^>]*role="switch"[^>]*aria-checked="false"[^>]*disabled=""/);
   assert.match(markup, /Los campos calculados no se capturan manualmente\./);
   assert.match(markup, /<button[^>]*role="radio"[^>]*aria-checked="true"[^>]*>Calculado</);
   assert.doesNotMatch(markup, /<select id="tipo-1"/);
@@ -648,7 +648,9 @@ test("cambios del editor llegan al contenedor como cambios parciales del campo",
   byId("nombre-1").props.onChange({ target: { value: "NUM" } });
   byId("etiqueta-1").props.onChange({ target: { value: "Num" } });
   byId("tipo-1").props.onChange({ target: { value: "DATE" } });
-  byId("obligatorio-1").props.onChange({ target: { checked: true } });
+  const required = collect(tree, (node) => node.props && typeof node.props.onObligatorioChange === "function")[0];
+
+  required.props.onObligatorioChange(true);
 
   assert.deepEqual(changes, [{ nombre_campo: "NUM" }, { etiqueta: "Num" }, { tipo: "DATE" }, { obligatorio: true }]);
 });

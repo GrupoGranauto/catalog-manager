@@ -4,11 +4,8 @@ import { AlertTriangle, HelpCircle } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import {
-  btnDangerSolid,
-  btnPrimary,
-  btnSecondary,
-} from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
+import { btnSecondary } from "@/components/ui/buttons";
 import { isTopDialog, popDialog, pushDialog } from "@/lib/dialogStack";
 
 interface ConfirmDialogProps {
@@ -20,6 +17,10 @@ interface ConfirmDialogProps {
   // "danger": acción destructiva (botón rojo). "primary": confirmación normal.
   tone?: "danger" | "primary";
   confirmDisabled?: boolean;
+  // Proceso en curso (una solicitud real): el boton de confirmar muestra el loader con `loadingLabel`, queda deshabilitado y el dialogo no se cierra ni con Escape, ni con el fondo, ni con
+  // Cancelar hasta que termine.
+  loading?: boolean;
+  loadingLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
   // Contenido extra (p. ej. escribir el nombre para confirmar). Un campo con
@@ -40,6 +41,8 @@ export default function ConfirmDialog({
   cancelLabel = "Cancelar",
   tone = "danger",
   confirmDisabled = false,
+  loading = false,
+  loadingLabel,
   onConfirm,
   onCancel,
   children,
@@ -47,12 +50,14 @@ export default function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const onCancelRef = useRef(onCancel);
+  const loadingRef = useRef(loading);
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
     onCancelRef.current = onCancel;
-  }, [onCancel]);
+    loadingRef.current = loading;
+  }, [onCancel, loading]);
 
   useEffect(() => {
     if (!open) {
@@ -80,7 +85,11 @@ export default function ConfirmDialog({
 
       if (event.key === "Escape") {
         event.preventDefault();
-        onCancelRef.current();
+
+        if (!loadingRef.current) {
+          onCancelRef.current();
+        }
+
         return;
       }
 
@@ -128,7 +137,7 @@ export default function ConfirmDialog({
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-overlay"
-        onClick={onCancel}
+        onClick={loading ? undefined : onCancel}
         aria-hidden="true"
       />
 
@@ -174,19 +183,21 @@ export default function ConfirmDialog({
             ref={cancelRef}
             type="button"
             onClick={onCancel}
+            disabled={loading}
             className={btnSecondary}
           >
             {cancelLabel}
           </button>
 
-          <button
-            type="button"
-            onClick={onConfirm}
+          <LoadingButton
+            variant={tone === "danger" ? "dangerSolid" : "primary"}
+            loading={loading}
+            loadingLabel={loadingLabel}
             disabled={confirmDisabled}
-            className={tone === "danger" ? btnDangerSolid : btnPrimary}
+            onClick={onConfirm}
           >
             {confirmLabel}
-          </button>
+          </LoadingButton>
         </div>
       </div>
     </div>,
