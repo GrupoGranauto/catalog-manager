@@ -146,6 +146,8 @@ const CLASSIFIED = {
   "app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx": "compartido: dibuja solo si el campo llego",
   "components/OrganizationForm.tsx": "SUPER_ADMIN (alta y edicion de organizaciones; ruta protegida en el backend)",
   "components/NewCatalogForm.tsx": "ADMIN (alta de catalogos: MANAGE_CATALOG en el backend)",
+  "lib/catalogDataset.ts": "ADMIN (opciones y payload de dataset al crear/importar; GET catalog-datasets exige MANAGE_CATALOG en el backend)",
+  "components/CatalogDatasetSelector.tsx": "ADMIN (selector de destino en el alta; proyecto de solo lectura que devuelve el backend a quien puede crear catalogos)",
   "lib/catalogType.ts": "ADMIN (cuerpo de POST /catalogs al crear: permite_imagenes; MANAGE_CATALOG en el backend)",
   "app/organizations/[organizationId]/catalogs/inactive/page.tsx": "ADMIN (catalogos inactivos y borrado; VIEWER/EDITOR no reciben inactivos)",
   "app/deletion-requests/page.tsx": "SUPER_ADMIN (solicitudes de borrado: ruta solo SUPER_ADMIN en el backend)",

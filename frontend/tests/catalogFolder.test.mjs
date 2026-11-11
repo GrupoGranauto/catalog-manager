@@ -61,7 +61,7 @@ test("sin imagenes no se exige ni se envia la carpeta; con imagenes se envia sol
   // Con objetivos las imagenes estan deshabilitadas (`allowImages`): "imagenes activas" = el tipo las admite Y se marco la casilla.
   assert.match(form, /const imagesOn = allowImages && permiteImagenes;/);
   assert.match(form, /const carpetaError = imagesOn \? folderNameError\(carpetaImagenes\) : null;/);
-  assert.match(form, /carpetaImagenes,\s*\}\);/);                                                    // el cuerpo de POST /catalogs lo arma buildCreateCatalogPayload
+  assert.match(form, /carpetaImagenes,\s*datasetBigquery: datasets\.state\.selected,\s*\}\);/);                                                    // el cuerpo de POST /catalogs lo arma buildCreateCatalogPayload
   assert.match(form, /if \(imagesOn\) \{\s*uploadData\.append\("carpeta_imagenes", carpetaImagenes\);/);
   assert.match(form, /allowImages && permiteImagenes && folderNameError\(carpetaImagenes\) !== null/);             // el boton se deshabilita
   assert.doesNotMatch(form, /ruta_imagenes|public_html|ruta_ftp/);                                   // el frontend nunca arma ni muestra rutas

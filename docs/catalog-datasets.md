@@ -1,6 +1,6 @@
 # Dataset configurable por catálogo
 
-> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección) y F-B.1 (D13: configuración BigQuery de organizaciones) IMPLEMENTADOS. F-C (frontend) y F-D (DEV/E2E con segundo dataset, IAM) siguen PENDIENTES.**
+> **Estado: F-A (metadata/allowlist, migración, política pura, barrera), F-B (backend de opciones y selección), F-B.1 (D13: configuración BigQuery de organizaciones) y F-C (frontend) IMPLEMENTADOS. F-D (DEV/E2E con segundo dataset, IAM) sigue PENDIENTE.**
 > Tarea de Notion: «Dataset configurable por catálogo» (Estado: En curso).
 
 ## 1. Arquitectura y principio de seguridad
@@ -182,9 +182,34 @@ Las filas inactivas no cuentan. Una organización nueva no escribe fila: usa el 
 
 Con `bdccenter` en `base-maestra-gn` / `catalog_manager_dev` y organizaciones sintéticas `ZZ_ORG_DATASET_POLICY_*`: alta válida persiste; 10 altas inválidas (prohibido, `a b`, vacío, ausente, nombre de PROD, inexistente en la barrera, proyecto ajeno) → 400 con código y sin filas nuevas; edición con pareja igual, omitiendo campos y solo dataset → 200; dataset prohibido y proyecto fuera de barrera → 400 sin cambiar nada; organización histórica con dataset `catalog_manager_dev`: listada y legible, renombrable con la misma pareja, cambio a otro inválido rechazado, corrección a válida aceptada; con una fila de allowlist, misma pareja OK y cambio de proyecto rechazado, sin tocar la fila. Sintéticos eliminados.
 
-## 14. Pendiente
+## 14. F-C — frontend (implementado)
 
-- F-C (frontend): proyecto de solo lectura, selector seguro, estados loading/error/default, creación manual e importación.
-- F-D: segundo dataset DEV, E2E, extensión de `scripts/grant_bigquery_access.py` (sin conceder IAM).
+Solo frontend (el backend no cambió). Código: `src/lib/catalogDataset.ts` (lógica pura), `src/lib/useCatalogDatasets.ts` (hook), `src/components/CatalogDatasetSelector.tsx` (componente), cableado en `NewCatalogForm` (alta manual **e** importación, un solo selector).
+
+- **Contrato leído del backend**: `GET /organizations/{id}/catalog-datasets` → `200 {project, datasets:[{dataset,is_default}]}` (default primero), `403` sin permiso, `409 CATALOG_DATASET_NOT_AVAILABLE`. `POST /catalogs` (JSON) e `import-file` (FormData) envían `dataset_bigquery`; **nunca el proyecto**.
+- **Sección «Destino»**: `Proyecto` de solo lectura (viene de `project` de la respuesta; sin `name`, no forma parte del formulario) y `Dataset` elegido solo entre las opciones cargadas. Sin entrada libre: el reductor ignora cualquier valor que no esté en las opciones.
+- **Un dataset**: se selecciona solo y queda fijo/deshabilitado con «Dataset asignado a esta organización». **Varios**: selector con el `is_default` del backend; si no llega default (o hay dos) no se elige ninguno («Selecciona un dataset») y no se puede crear. El default nunca se deduce por nombre.
+- **Carga**: `AutoInsightsLoader` con «Cargando destinos disponibles...» (`role="status"`). Sin caché: una petición por organización y por recarga. Al cambiar de organización se limpia el dataset, se piden las opciones nuevas, el envío queda bloqueado durante la transición y una respuesta tardía de la organización anterior se ignora.
+- **Estados**: error de carga (alerta + Reintentar, sin fallback del cliente a `raw_catalogos`); 403 («No tienes permiso para ver los destinos de esta organización.», sin datasets parciales); sin opciones («No hay datasets disponibles para esta organización.» + «Contacta a un administrador para configurar un destino.»). El botón «Crear catálogo» y el submit se bloquean sin un dataset válido.
+- **Rechazos del servidor** (por **código**, nunca por el texto): `NOT_ALLOWED` → «El dataset seleccionado ya no está permitido.»; `NOT_FOUND` → «El dataset seleccionado ya no está disponible.»; `NOT_AVAILABLE` → mensaje de sin opciones. Los tres se muestran junto al selector, **recargan** las opciones y **no** reintentan ni eligen otro dataset en silencio (con varios opciones queda sin selección). `INVALID` → error general de configuración, sin corregir el valor.
+- **Importación**: mismo selector; al adjuntar archivo el tipo sigue forzado a Normal; `dataset_bigquery` viaja explícito en el FormData (se envía el default cargado, no se deja vacío).
+- **Normal y Objetivos** usan la misma sección; el dataset no cambia las reglas de imágenes ni toca el FTP.
+- **Inmutabilidad**: el selector solo existe en el alta (una prueba lo verifica); ninguna pantalla de edición ofrece dataset.
+- **Diseño y accesibilidad**: componentes existentes (`SectionCard`, `FormField`, `inputClass`, botones, `AutoInsightsLoader`, Lucide), solo tokens; etiquetas asociadas, `aria-invalid` + `aria-describedby` hacia el error, loader y alertas anunciados, texto e icono (no solo color). Sin scroll horizontal a 1440, 1024, 768 y 375 px.
+
+### Evidencia
+
+| Evidencia | Qué |
+|---|---|
+| **REAL DEV** (backend real, `bdccenter`, `base-maestra-gn`/`catalog_manager_dev`, usuario sintético SUPER_ADMIN) | Opciones: un dataset (`raw_catalogos_dev`), proyecto de solo lectura y dataset fijo; crear Normal y Objetivos con `dataset_bigquery` en el payload (sin proyecto) → 200; importar un CSV (tipo Normal, `dataset_bigquery` en el FormData) → 200. Sintéticos y la tabla física importada eliminados. |
+| **SIMULATED RESPONSE** (respuestas simuladas en el navegador) | Varios datasets con default; varios sin default; sin opciones (409); 403; error 500 + Reintentar; rechazos `NOT_ALLOWED`, `NOT_FOUND` e `INVALID` al crear (una sola petición, recarga, sin selección automática). |
+| **UNIT TEST** | `tests/catalogDataset.test.mjs` (35): reductor, selección, cambio de organización, errores por código, payloads, render del selector, inmutabilidad; ajustes en `catalogFolder` e `infrastructureVisibility`. |
+
+El acceso de DEV se hizo con un arnés **temporal local** que omitía la pantalla de login de Firebase; se revirtió (`git checkout`) y no forma parte del código.
+
+### Pendiente
+
+- **Selección real entre varios datasets** en DEV: solo existe `raw_catalogos_dev` y la barrera solo admite ese. Queda para F-D (requiere autorización específica para crear/usar un segundo dataset DEV, ampliar la barrera y preparar IAM si aplica).
+- F-D: E2E multi-dataset, extensión de `scripts/grant_bigquery_access.py` (sin conceder IAM), auditoría final y cierre.
 - Escribir la fila de allowlist al crear una organización (retiraría el fallback de transición): decisión aparte.
 - Producción: migraciones en el orden de §6 y deploy, sin autorización aún.

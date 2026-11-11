@@ -55,6 +55,8 @@ export function buildCreateCatalogPayload(input: {
   permiteImagenes: boolean;
   campoNombreImagen: string | null;
   carpetaImagenes: string;
+  // Dataset destino elegido entre las opciones del backend (nunca el proyecto: lo deriva el servidor de la organizacion). Ausente = el servidor usa el default de la organizacion.
+  datasetBigquery?: string | null;
 }): Record<string, unknown> {
   const images = imagesAllowed(input.type) && input.permiteImagenes;
 
@@ -67,5 +69,6 @@ export function buildCreateCatalogPayload(input: {
     permite_imagenes: images,
     campo_nombre_imagen: images ? input.campoNombreImagen : null,
     ...(images ? { carpeta_imagenes: input.carpetaImagenes } : {}),
+    ...(input.datasetBigquery ? { dataset_bigquery: input.datasetBigquery } : {}),
   };
 }

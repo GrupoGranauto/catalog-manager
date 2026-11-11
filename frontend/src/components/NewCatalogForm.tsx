@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
+import CatalogDatasetSelector from "@/components/CatalogDatasetSelector";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
@@ -23,8 +24,10 @@ import {
   imagesAllowed,
   type CatalogType,
 } from "@/lib/catalogType";
+import { appendDataset, canSubmitDataset, datasetFailure } from "@/lib/catalogDataset";
 import { clampInput } from "@/lib/fieldLimits";
 import { parseStructureFailure } from "@/lib/structureErrors";
+import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -75,10 +78,38 @@ export default function NewCatalogForm({
   const [previewTotalFilas, setPreviewTotalFilas] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // Destino: opciones del backend para ESTA organizacion (sin cache; al cambiar de organizacion se reinician) y rechazo del servidor sobre el dataset elegido.
+  const datasets = useCatalogDatasets(organizationId);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
+  const datasetReady = canSubmitDataset(datasets.state);
 
   // Tipo EFECTIVO: con un archivo el catalogo siempre es normal (el backend tambien lo exige). Un catalogo de objetivos no admite imagenes.
   const effectiveType = effectiveCreationType(catalogType, hasFile);
   const allowImages = imagesAllowed(effectiveType);
+
+  function handleDatasetChange(dataset: string) {
+    setDatasetError(null);
+    datasets.select(dataset);
+  }
+
+  // Un rechazo del servidor por el dataset (ya no permitido / ya no disponible): se explica junto al selector, se recargan las opciones y NO se reintenta ni se elige otro dataset en silencio.
+  function handleDatasetFailure(errorData: unknown): string | null {
+    const failure = datasetFailure(errorData);
+
+    if (!failure) {
+      return null;
+    }
+
+    if (failure.atSelector) {
+      setDatasetError(failure.message);
+    }
+
+    if (failure.reload) {
+      datasets.reload(true);
+    }
+
+    return failure.atSelector ? "" : failure.message;
+  }
 
   function handleTypeChange(next: CatalogType) {
     setCatalogType(next);
@@ -149,8 +180,13 @@ export default function NewCatalogForm({
   ) {
     event.preventDefault();
 
+    if (!datasetReady) {
+      return;
+    }
+
     setSaving(true);
     setError(null);
+    setDatasetError(null);
     setImportResult(null);
 
     try {
@@ -179,6 +215,8 @@ export default function NewCatalogForm({
         uploadData.append("nombre", String(formData.get("nombre") || ""));
         uploadData.append("descripcion", String(formData.get("descripcion") || ""));
         uploadData.append("tabla_bigquery", String(formData.get("tabla_bigquery") || ""));
+        // Dataset elegido entre las opciones cargadas (el default cargado se envia explicito). Nunca el proyecto.
+        appendDataset(uploadData, datasets.state.selected);
         uploadData.append("permite_imagenes", String(imagesOn));
         if (campoNombreImagen) {
           uploadData.append("campo_nombre_imagen", campoNombreImagen);
@@ -202,6 +240,15 @@ export default function NewCatalogForm({
 
         if (!response.ok) {
           const errorData = await response.json().catch(() => null);
+          const datasetMessage = handleDatasetFailure(errorData);
+
+          if (datasetMessage !== null) {
+            if (datasetMessage) {
+              setError(datasetMessage);
+            }
+
+            return;
+          }
 
           throw new Error(
             parseApiError(response.status, errorData, "No se pudo importar el archivo").message
@@ -226,6 +273,7 @@ export default function NewCatalogForm({
         permiteImagenes: imagesOn,
         campoNombreImagen,
         carpetaImagenes,
+        datasetBigquery: datasets.state.selected,
       });
 
       const response = await authFetch(`${API_URL}/catalogs`, {
@@ -238,6 +286,16 @@ export default function NewCatalogForm({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
+        const datasetMessage = handleDatasetFailure(errorData);
+
+        if (datasetMessage !== null) {
+          if (datasetMessage) {
+            setError(datasetMessage);
+          }
+
+          return;
+        }
+
         // Tipo invalido o imagenes en objetivos: no deberian ocurrir desde esta pantalla; se muestran como error general con el codigo estable.
         const failure = parseStructureFailure(response.status, errorData);
 
@@ -348,6 +406,14 @@ export default function NewCatalogForm({
           )}
         </div>
       </SectionCard>
+
+      <CatalogDatasetSelector
+        state={datasets.state}
+        onChange={handleDatasetChange}
+        onRetry={() => datasets.reload()}
+        disabled={saving}
+        error={datasetError}
+      />
 
       <SectionCard title="Datos del catálogo">
         <div className="grid gap-5">
@@ -570,7 +636,7 @@ export default function NewCatalogForm({
 
         <button
           type="submit"
-          disabled={saving || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
+          disabled={saving || !datasetReady || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
           className={btnPrimary}
         >
           {saving ? "Creando..." : "Crear catálogo"}
