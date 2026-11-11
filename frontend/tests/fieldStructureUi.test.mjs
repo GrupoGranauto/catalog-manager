@@ -331,3 +331,35 @@ test("el gesto de arrastre usa HTML5 nativo (sin dependencias nuevas)", () => {
   assert.match(hook, /dataTransfer/);
   assert.equal(Object.keys(pkg.dependencies).some((name) => /dnd|sortable|drag/i.test(name)), false);
 });
+
+test("cierre Fase 2: un error de formula lleva el foco al primer control del bloque del calculo (validacion local y respuesta del servidor)", () => {
+  const form = source("components/NewCatalogFieldForm.tsx");
+
+  assert.match(form, /control: "nombre" \| "etiqueta" \| "tipo" \| "formula"/);
+  assert.match(form, /focusRequest\.control === "formula" \? `calc-\$\{focusRequest\.id\}-op`/);
+  assert.match(form, /invalid\.control === "formula"\) \{\s*requestFocus/);
+  assert.match(form, /result\.firstErrorControl === "formula"\)\) \{\s*requestFocus/);
+});
+
+test("cierre Fase 2: el nombre de campo se parte en pantallas angostas y las celdas compactas evitan el scroll interno a 375 px", () => {
+  const table = source("components/CatalogFieldsTable.tsx");
+
+  assert.match(table, /NAME_CELL = `\$\{CELL\} \[overflow-wrap:anywhere\]/);
+  assert.match(table, /px-0\.5 py-2 align-middle sm:px-2/);
+  assert.match(table, /pl-0 pr-1 sm:px-4/);
+});
+
+test("cierre Fase 2: los iconos Lucide de la funcion usan el trazo del sistema y el overlay de carga no lleva sombra (sombras solo en estados interactivos)", () => {
+  for (const file of ["components/CatalogFieldsTable.tsx", "components/CatalogFieldList.tsx", "components/CalculatedFormulaEditor.tsx", "components/ui/MoveButtons.tsx", "components/ui/FieldProtection.tsx"]) {
+    const text = source(file);
+    const icons = text.match(/<(Pencil|CircleAlert|X|Plus|GripVertical|ChevronUp|ChevronDown|Lock) [^>]*\/>/g) ?? [];
+
+    assert.ok(icons.length > 0, file);
+
+    for (const icon of icons) {
+      assert.match(icon, /strokeWidth=\{1\.75\}/, `${file}: ${icon}`);
+    }
+  }
+
+  assert.doesNotMatch(source("components/ui/LoadingOverlay.tsx"), /shadow/);
+});

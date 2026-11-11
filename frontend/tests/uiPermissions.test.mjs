@@ -204,7 +204,7 @@ test("pagina de campos: Nuevo campo, Crear tabla y la columna Acciones son de ad
 
   assert.match(table, /const canManage = can\(useRole\(organizationId\), "MANAGE_FIELDS"\);/);
   assert.match(table, /\{canManage && <th className=\{`\$\{thClass\} !px-1 sm:!px-4`\}>Acciones<\/th>\}/);
-  assert.match(table, /\{canManage && \(\s*<td className=\{`\$\{CELL\} px-1 sm:px-4`\}>[\s\S]*?DeleteCatalogFieldButton/);
+  assert.match(table, /\{canManage && \(\s*<td className=\{`\$\{CELL\} pl-0 pr-1 sm:px-4`\}>[\s\S]*?DeleteCatalogFieldButton/);
 });
 
 test("catalogos inactivos: tabla fisica, solicitud de eliminacion y acciones son de administradores", () => {

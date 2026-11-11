@@ -22,7 +22,7 @@ export default function LoadingOverlay({ active, label, description, className =
 
       {active && (
         <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-surface/80 p-4" data-loading-overlay="true">
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-lg border border-line bg-surface px-6 py-5 text-center shadow-sm">
+          <div className="flex max-w-sm flex-col items-center gap-3 rounded-lg border border-line bg-surface px-6 py-5 text-center">
             <AutoInsightsLoader size="lg" label={label} />
 
             {description && <p className="text-xs text-muted">{description}</p>}

@@ -271,7 +271,7 @@ export default function CalculatedFormulaEditor({
                     aria-label={`Quitar la parte ${index + 1}`}
                     className="rounded-lg p-1.5 text-danger transition hover:bg-danger-soft disabled:opacity-50"
                   >
-                    <X className="h-4 w-4" aria-hidden="true" />
+                    <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 )}
               </li>
@@ -285,7 +285,7 @@ export default function CalculatedFormulaEditor({
               onClick={() => onChange({ ...draft, parts: [...draft.parts, { kind: "field", campoId: "" }] })}
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary underline-offset-2 hover:underline disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               Agregar parte
             </button>
           )}

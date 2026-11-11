@@ -44,7 +44,7 @@ const API_URL =
 // Control que recibe el foco tras un error: el id del elemento es `${control}-${id}`.
 interface FocusRequest {
   id: number;
-  control: "nombre" | "etiqueta" | "tipo";
+  control: "nombre" | "etiqueta" | "tipo" | "formula";
   token: number;
 }
 
@@ -103,7 +103,8 @@ export default function NewCatalogFieldForm({
   // Lleva el foco al control con el problema una vez que el editor del campo seleccionado ya esta en pantalla.
   useEffect(() => {
     if (focusRequest) {
-      document.getElementById(`${focusRequest.control}-${focusRequest.id}`)?.focus();
+      // El bloque del calculo no tiene un solo control: el foco va a su primer control (la operacion), desde donde se recorre el resto.
+      document.getElementById(focusRequest.control === "formula" ? `calc-${focusRequest.id}-op` : `${focusRequest.control}-${focusRequest.id}`)?.focus();
     }
   }, [focusRequest]);
 
@@ -158,7 +159,7 @@ export default function NewCatalogFieldForm({
       setSelectedId(invalid.row.id);
       setGeneralError(MSG_FIX_FIELDS);
 
-      if (invalid.control === "nombre" || invalid.control === "etiqueta") {
+      if (invalid.control === "nombre" || invalid.control === "etiqueta" || invalid.control === "formula") {
         requestFocus(invalid.row.id, invalid.control);
       }
 
@@ -228,7 +229,7 @@ export default function NewCatalogFieldForm({
               : MSG_ATOMIC_REJECTED,
         );
 
-        if (result.firstErrorId !== null && (result.firstErrorControl === "nombre" || result.firstErrorControl === "etiqueta" || result.firstErrorControl === "tipo")) {
+        if (result.firstErrorId !== null && (result.firstErrorControl === "nombre" || result.firstErrorControl === "etiqueta" || result.firstErrorControl === "tipo" || result.firstErrorControl === "formula")) {
           requestFocus(result.firstErrorId, result.firstErrorControl);
         }
 

@@ -109,13 +109,13 @@ export default function CatalogFieldList({
 
                 {row.status === "error" ? (
                   <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-danger">
-                    <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                    <CircleAlert className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                     Error
                   </span>
                 ) : (
                   invalidIds.includes(row.id) && (
                     <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-danger">
-                      <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                      <CircleAlert className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       Revisar
                     </span>
                   )
@@ -144,7 +144,7 @@ export default function CatalogFieldList({
                   aria-label={`Quitar ${summary.title} de la lista`}
                   className="px-3 text-danger transition-colors duration-100 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <X className="h-4 w-4" aria-hidden="true" />
+                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               )}
             </li>
@@ -154,7 +154,7 @@ export default function CatalogFieldList({
 
       <div className="border-t border-line p-3">
         <button type="button" onClick={onAdd} disabled={disabled} className={`${btnSecondary} w-full`}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           Agregar campo
         </button>
       </div>

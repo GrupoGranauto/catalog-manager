@@ -222,7 +222,7 @@ test("el formulario avisa en vivo solo del nombre con algo escrito, lleva el foc
   const form = source("components/NewCatalogFieldForm.tsx");
 
   assert.match(form, /return hasName\(row\) && all\.nombre \? \{ nombre: all\.nombre \} : \{\};/);
-  assert.match(form, /document\.getElementById\(`\$\{focusRequest\.control\}-\$\{focusRequest\.id\}`\)\?\.focus\(\)/);
+  assert.match(form, /`\$\{focusRequest\.control\}-\$\{focusRequest\.id\}`\)\?\.focus\(\)/);
   assert.match(form, /requestFocus\(invalid\.row\.id, invalid\.control\)/);
   assert.match(form, /requestFocus\(result\.firstErrorId, result\.firstErrorControl\)/);
   assert.match(form, /onChange=\{\(changes\) => changeRow\(selected\.id, applyChanges\(selected, changes\)\)\}/);

@@ -57,7 +57,7 @@ export const MSG_STRUCTURE_RELOADED = "Otra operación está modificando o modif
 
 // Celdas compactas en pantallas angostas (375 px): la fila entera debe caber sin scroll horizontal; el numero de posicion pasa a un prefijo del nombre y las acciones se aprietan.
 const CELL = "border-b border-line px-2 py-3 text-sm sm:px-4";
-const NAME_CELL = `${CELL} break-words font-medium text-ink`;
+const NAME_CELL = `${CELL} [overflow-wrap:anywhere] font-medium text-ink`;
 const NUMBER_CELL = `${CELL} hidden whitespace-nowrap text-muted sm:table-cell`;
 
 // Marca de destino mientras se arrastra: una linea del color primario en el borde por donde entrara la fila (debajo si se arrastra hacia abajo, encima si hacia arriba).
@@ -242,7 +242,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                     className={`transition-colors duration-100 hover:bg-hover ${dragging ? "opacity-50" : ""} ${drop}`.trim()}
                   >
                     {canManage && (
-                      <td className="w-8 border-b border-line px-1 py-2 align-middle sm:px-2">
+                      <td className="w-8 border-b border-line px-0.5 py-2 align-middle sm:px-2">
                         <span
                           data-drag-handle="true"
                           title="Arrastrar para cambiar el orden"
@@ -300,7 +300,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                     </td>
 
                     {canManage && (
-                      <td className={`${CELL} px-1 sm:px-4`}>
+                      <td className={`${CELL} pl-0 pr-1 sm:px-4`}>
                         <div className="flex items-center gap-0.5 sm:gap-1">
                           {total > 1 && (
                             <MoveButtons
@@ -319,7 +319,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                             aria-label={`Editar campo ${field.nombre_campo}`}
                             className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
                           >
-                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <Pencil className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                             <span className="hidden lg:inline">Editar</span>
                           </Link>
 
