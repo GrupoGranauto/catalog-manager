@@ -249,6 +249,7 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
             mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),
             mock.patch.object(organizations_routes, "read_upload_limited", side_effect=Reached),
+            mock.patch.object(organizations_routes, "catalog_service", self.service),   # F-B: opciones de dataset (get_organization = trabajo caro)
             mock.patch.object(branding_mod.branding_service, "read", side_effect=Reached),
             mock.patch.object(branding_mod.branding_service, "save", side_effect=Reached),
             mock.patch.object(branding_mod.branding_service, "remove", side_effect=Reached),

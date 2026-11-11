@@ -936,6 +936,7 @@ class CatalogImportService:
         user: str,
         field_types: dict[str, str] | None = None,
         carpeta_imagenes: str | None = None,
+        dataset_bigquery: str | None = None,
     ) -> dict:
         headers, data_rows = parse_file(filename, content)
 
@@ -968,6 +969,8 @@ class CatalogImportService:
             carpeta_imagenes=carpeta_imagenes,
             # Crear desde archivo es SIEMPRE catalogo normal (v1): se fija aqui de forma explicita, no por el valor por omision.
             tipo_catalogo=catalog_type.TYPE_NORMAL,
+            # Mismo resolver de dataset que la creacion manual (allowlist + barrera + existencia): no hay logica paralela.
+            dataset_bigquery=dataset_bigquery,
             # El campo FOTO se crea justo debajo, evitando choques con las
             # columnas del archivo.
             create_image_field=False,

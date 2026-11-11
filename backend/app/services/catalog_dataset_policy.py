@@ -30,7 +30,6 @@ REASON_NOT_IN_ORGANIZATION_ALLOWLIST = "not_in_organization_allowlist"
 REASON_INACTIVE = "inactive"
 REASON_FORBIDDEN_DATASET = "forbidden_dataset"
 REASON_NOT_IN_ENVIRONMENT = "not_in_environment"
-REASON_TECHNICAL_DATASET = "technical_dataset"
 
 # Problemas de integridad de la allowlist y del backfill.
 PROBLEM_EMPTY_VALUE = "empty_value"

@@ -8,6 +8,8 @@ from starlette.concurrency import run_in_threadpool
 from app.config import settings
 from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
+from app.services.catalog_dataset_service import catalog_dataset_service
+from app.services.catalog_service import catalog_service
 from app.services.branding_service import FORMAT_EXTENSION, LOGO_MAX_BYTES, branding_service
 from app.services.image_service import process_uploaded_image, read_upload_limited
 from app.routes.images import _processing_slots              # mismo tope global de imagenes decodificandose a la vez
@@ -140,6 +142,21 @@ def update_organization(
     )
 
     return result
+
+# --- Datasets destino disponibles para crear/importar catalogos (F-B; ver docs/catalog-datasets.md) --------------------------------------------------------------
+@router.get("/{organization_id}/catalog-datasets")
+def list_catalog_datasets(
+    organization_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    # Misma autorizacion que crear un catalogo (ADMIN de ESTA organizacion o SUPER_ADMIN): VIEWER, EDITOR y el ADMIN de otra organizacion reciben 403, asi que no se pueden enumerar
+    # datasets ajenos. La lista sale de la allowlist de la organizacion (no de BigQuery) y BigQuery solo confirma que existan. Sin cache en v1.
+    authorize_organization(current_user, organization_id, Permission.MANAGE_CATALOG)
+
+    organization = catalog_service.get_organization(organization_id)
+
+    return catalog_dataset_service.options(organization, organization_id)
+
 
 # --- Dominios de correo de la organizacion (elegibilidad de login; un dominio NUNCA concede acceso: docs/dominios-organizacion.md) -----------------------------
 @router.get("/{organization_id}/domains")

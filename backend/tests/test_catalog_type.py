@@ -9,6 +9,7 @@ import inspect
 import re
 import unittest
 from unittest import mock
+from dataset_stub import legacy_dataset_resolution
 
 from fastapi import HTTPException
 
@@ -85,6 +86,7 @@ class Validation(unittest.TestCase):
 
 class CreateCatalog(unittest.TestCase):
     def setUp(self):
+        legacy_dataset_resolution(self)
         self.ftp = ftp_with()
         self.client = CatalogClient()
         self.fields = []
@@ -218,7 +220,7 @@ class CreateRoute(unittest.TestCase):
         self.post(tipo_catalogo="objetivos")
 
         self.assertEqual(self.created[0]["tipo_catalogo"], "objetivos")
-        self.assertEqual(self.events[0]["metadata"], {"tipo_catalogo": "objetivos"})
+        self.assertEqual(self.events[0]["metadata"]["tipo_catalogo"], "objetivos")
 
     def test_tipo_invalido_o_objetivos_con_imagenes_es_400_con_codigo(self):
         self.assertEqual(rejection(self.post, tipo_catalogo="x").detail["code"], "CATALOG_TYPE_INVALID")

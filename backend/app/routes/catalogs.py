@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.services import catalog_type
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
+from app.services.catalog_dataset_service import CatalogDatasetRejection
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
 from app.services.catalog_service import UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
@@ -991,24 +992,34 @@ def create_catalog(
 ):
     authorize_organization(current_user, data["organizacion_id"], Permission.MANAGE_CATALOG)
 
-    result = catalog_service.create_catalog(
-        organization_id=data["organizacion_id"],
-        nombre=data["nombre"],
-        descripcion=data.get("descripcion", ""),
-        tabla_bigquery=data["tabla_bigquery"],
-        permite_imagenes=data.get(
-            "permite_imagenes",
-            False,
-        ),
-        campo_nombre_imagen=data.get(
-            "campo_nombre_imagen"
-        ),
-        # Solo el NOMBRE de la carpeta (nunca una ruta): el backend arma la ruta dentro de la carpeta FTP de la organizacion.
-        carpeta_imagenes=data.get("carpeta_imagenes"),
-        # Tipo de catalogo (`normal` | `objetivos`): ausente = normal. Se valida en el servicio, antes de escribir nada; despues de crear el catalogo es inmutable (v1).
-        tipo_catalogo=data.get("tipo_catalogo"),
-        user=current_user["usuario_id"],
-    )
+    try:
+        result = catalog_service.create_catalog(
+            organization_id=data["organizacion_id"],
+            nombre=data["nombre"],
+            descripcion=data.get("descripcion", ""),
+            tabla_bigquery=data["tabla_bigquery"],
+            permite_imagenes=data.get(
+                "permite_imagenes",
+                False,
+            ),
+            campo_nombre_imagen=data.get(
+                "campo_nombre_imagen"
+            ),
+            # Solo el NOMBRE de la carpeta (nunca una ruta): el backend arma la ruta dentro de la carpeta FTP de la organizacion.
+            carpeta_imagenes=data.get("carpeta_imagenes"),
+            # Tipo de catalogo (`normal` | `objetivos`): ausente = normal. Se valida en el servicio, antes de escribir nada; despues de crear el catalogo es inmutable (v1).
+            tipo_catalogo=data.get("tipo_catalogo"),
+            # Dataset destino (opcional; ausente = default de la organizacion). Nunca se envia el proyecto. Inmutable despues de crear (D8).
+            dataset_bigquery=data.get("dataset_bigquery"),
+            user=current_user["usuario_id"],
+        )
+    except CatalogDatasetRejection as error:
+        # Rechazo por dataset: constancia REJECTED con el codigo estable (sin listas de datasets ni mensajes de BigQuery).
+        audit_operation_error(
+            current_user, AuditAction.CREATE_CATALOG, error, organization_id=data["organizacion_id"],
+            metadata={"code": error.code, "tipo_catalogo": data.get("tipo_catalogo")},
+        )
+        raise
 
     audit_service.event(
         current_user,
@@ -1016,10 +1027,16 @@ def create_catalog(
         organization_id=data["organizacion_id"],
         catalog_id=result.get("catalogo_id"),
         after=data["nombre"],
-        metadata={"tipo_catalogo": result.get("tipo_catalogo")},
+        metadata={
+            "tipo_catalogo": result.get("tipo_catalogo"),
+            # Claves "project"/"dataset": el saneador de auditoria descarta cualquier clave que contenga "query" (p. ej. "..._bigquery").
+            "project": result.get("proyecto_bigquery"),
+            "dataset": result.get("dataset_bigquery"),
+        },
     )
 
-    return result
+    # La infraestructura (proyecto/dataset) queda en la auditoria; la respuesta no la repite.
+    return {key: value for key, value in result.items() if key not in ("proyecto_bigquery", "dataset_bigquery")}
 
 
 @router.get("/{catalog_id}/import-template")
@@ -1136,6 +1153,8 @@ async def import_catalog_from_file(
     field_types: str | None = Form(None),
     # Crear desde archivo es solo catalogo `normal` (v1): cualquier otro valor se rechaza de forma explicita, no se ignora en silencio.
     tipo_catalogo: str | None = Form(None),
+    # Dataset destino (opcional; vacio = default de la organizacion). MISMO resolver que POST /catalogs; el proyecto nunca se envia.
+    dataset_bigquery: str | None = Form(None),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
@@ -1162,10 +1181,12 @@ async def import_catalog_from_file(
                 user=current_user["usuario_id"],
                 field_types=parsed_field_types,
                 carpeta_imagenes=carpeta_imagenes,
+                dataset_bigquery=dataset_bigquery or None,
             )
     except Exception as error:
+        dataset_context = {"metadata": {"code": error.code}} if isinstance(error, CatalogDatasetRejection) else {}
         audit_operation_error(
-            current_user, AuditAction.IMPORT_CATALOG_FROM_FILE, error, organization_id=organization_id,
+            current_user, AuditAction.IMPORT_CATALOG_FROM_FILE, error, organization_id=organization_id, **dataset_context,
         )
         raise
 

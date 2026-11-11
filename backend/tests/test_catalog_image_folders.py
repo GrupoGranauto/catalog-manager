@@ -10,6 +10,7 @@ import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from dataset_stub import legacy_dataset_resolution
 
 from fastapi import HTTPException
 
@@ -384,6 +385,7 @@ class CatalogClient:
 
 class CreateCatalog(unittest.TestCase):
     def setUp(self):
+        legacy_dataset_resolution(self)
         self.ftp = ftp_with()
         self.client = CatalogClient()
         self.fields = []

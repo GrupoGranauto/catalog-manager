@@ -9,6 +9,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services import calculated_fields, calculated_view, catalog_type, field_structure, image_integrity, objective_rules
+from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -1932,6 +1933,9 @@ class CatalogService:
         carpeta_imagenes: str | None = None,
         # Tipo de catalogo (`normal` | `objetivos`), inmutable despues de crear el catalogo (v1). Por omision `normal`: los clientes anteriores no lo envian.
         tipo_catalogo: str | None = None,
+        # Dataset destino elegido (opcional). Ausente = default de la organizacion. El PROYECTO nunca se elige: es el de la organizacion. Se valida en `catalog_dataset_service` (allowlist + barrera +
+        # existencia) ANTES de cualquier insercion, carpeta o campo; inmutable despues de crear el catalogo (D8).
+        dataset_bigquery: str | None = None,
     ):
         require_actor(user)
 
@@ -1948,8 +1952,8 @@ class CatalogService:
 
         catalog_id = str(uuid.uuid4())
 
-        project = organization["proyecto_bigquery"]
-        dataset = organization["dataset_catalogos"]
+        # F-B: unico resolver de destino (default si se omite; allowlist -> barrera -> existencia). Falla cerrada y antes de cualquier efecto.
+        project, dataset = catalog_dataset_service.resolve(organization, organization_id, dataset_bigquery)
 
         table = self.validate_identifier(
             tabla_bigquery
@@ -2188,6 +2192,8 @@ class CatalogService:
             "message": "Catalogo creado correctamente",
             "catalogo_id": catalog_id,
             "tipo_catalogo": tipo_catalogo,
+            "proyecto_bigquery": project,
+            "dataset_bigquery": dataset,
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
             "campo_imagen_creado": campo_imagen_creado,
         }

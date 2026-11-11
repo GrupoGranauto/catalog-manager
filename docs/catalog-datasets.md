@@ -1,6 +1,6 @@
 # Dataset configurable por catálogo
 
-> **Estado: Paso F-A (metadata/allowlist, migración, política pura y endurecimiento de la barrera) IMPLEMENTADO. F-B (backend de opciones y selección), F-C (frontend) y F-D (DEV/E2E, IAM) siguen PENDIENTES.**
+> **Estado: F-A (metadata/allowlist, migración, política pura, barrera) e F-B (backend de opciones y selección de dataset) IMPLEMENTADOS. F-C (frontend) y F-D (DEV/E2E con segundo dataset, IAM) siguen PENDIENTES.**
 > Tarea de Notion: «Dataset configurable por catálogo» (Estado: En curso).
 
 ## 1. Arquitectura y principio de seguridad
@@ -90,10 +90,67 @@ Un nuevo dataset destino requiere permisos del servicio sobre él. F-D extender�
 | Paso | Contenido | Estado |
 |---|---|---|
 | F-A | Metadata, migración, política pura, barrera, cliente | **Implementado** |
-| F-B | Backend: endpoint de opciones, `create_catalog`, `import-file`, existencia real (`get_dataset`), auditoría, validación estricta de organizaciones | Pendiente |
+| F-B | Backend: endpoint de opciones, `create_catalog`, `import-file`, existencia real (`get_dataset`), auditoría | **Implementado** (la validación estricta de organizaciones queda como sub-bloque, ver §13) |
 | F-C | Frontend: selector de dataset | Pendiente |
 | F-D | DEV/E2E, extensión del script IAM | Pendiente |
 
 ## 11. Validación en DEV (F-A)
 
 Con `bdccenter` en `base-maestra-gn` / `catalog_manager_dev`: dry-run (tabla inexistente, 1 fila a insertar), primera ejecución (tabla creada, 1 fila, default activo), segunda ejecución sin cambios; con organizaciones sintéticas: dataset prohibido y dataset vacío reportados como anomalía y no insertados, organización válida insertada; fila duplicada sintética → `--apply` abortado sin escribir; sintéticos eliminados. La fila de la organización real de DEV (`dev-org-demo`) queda en la allowlist.
+
+## 12. F-B — backend de opciones y selección (implementado)
+
+**Un solo punto de validación**: `app/services/catalog_dataset_service.py` (`catalog_dataset_service`). Las rutas, `create_catalog` e `import-file` no repiten reglas; las reglas puras siguen en `catalog_dataset_policy`. Secuencia, sin omitir pasos:
+organización autorizada (la ruta) → dataset pedido o default → allowlist organizacional → barrera de entorno → existencia real (`get_dataset` por el cliente gobernado, falla cerrada) → persistir.
+
+### Endpoint de opciones
+
+`GET /organizations/{organization_id}/catalog-datasets` → `{"project": "...", "datasets": [{"dataset": "...", "is_default": true}]}` (el default primero).
+- **Permiso**: `MANAGE_CATALOG` sobre ESA organización (ADMIN de la organización y SUPER_ADMIN; los mismos que crean e importan catálogos). VIEWER, EDITOR, sin rol y ADMIN de otra organización reciben 403 y no se toca BigQuery. No se amplían privilegios.
+- La lista sale de `organization_catalog_datasets`, **no** de BigQuery (no se usa `list_datasets`). BigQuery solo confirma existencia. Solo filas **activas** que pasan la política (proyecto de la organización, no prohibido, dentro de la barrera) y existen.
+- Una fila permitida cuyo dataset no existe o no se puede verificar **no se ofrece** (aviso interno en el log, sin datos sensibles) y no rompe la lista. Sin ninguna opción válida → `CATALOG_DATASET_NOT_AVAILABLE` (409); nunca un fallback a otro dataset.
+- No devuelve IAM, secretos, datasets técnicos ni no permitidos. Sin caché en v1.
+
+### Default y transición
+
+Si la solicitud no envía dataset se usa la fila `es_default` activa. **Transición**: una organización **sin ninguna fila** en la allowlist (tabla aún no migrada u organización creada después de la migración) usa su propia configuración (`proyecto_bigquery`, `dataset_catalogos`) como única opción, y esa configuración **también** pasa por la barrera. En cuanto la organización tiene filas, la allowlist es la **única** autoridad: una allowlist con todo inactivo o rota no se esconde con el fallback. El fallback desaparece cuando la creación de organizaciones escriba su fila (sub-bloque de §13).
+
+### `POST /catalogs`
+
+Acepta `dataset_bigquery` (opcional). El proyecto **nunca** se selecciona: se deriva de la organización (un `proyecto_bigquery` enviado se ignora). `create_catalog` resuelve el destino **antes** de cualquier consulta de nombres, carpeta FTP, inserción, fila de control o campo: un dataset inválido deja 0 estado parcial (solo un rechazo auditado). Persiste `catalogos.proyecto_bigquery/dataset_bigquery`. La respuesta no incluye proyecto ni dataset. Normal y Objetivos se validan igual; el dataset no cambia las reglas de imágenes (Objetivos sigue sin imágenes) ni el tipo.
+
+### `POST /catalogs/import-file`
+
+El formulario acepta `dataset_bigquery` (vacío = default) y lo pasa a `create_catalog`: **misma** validación, ninguna lógica paralela. Objetivos sigue rechazado (`CATALOG_TYPE_IMPORT_NOT_SUPPORTED`). Sin dataset mantiene la compatibilidad (default de la organización).
+
+### Errores (`detail = {code, message}`; nadie parsea mensajes)
+
+| Código | HTTP | Cuándo |
+|---|---|---|
+| `CATALOG_DATASET_INVALID` | 400 | Formato inválido (vacío, espacios, puntos, tipo no texto…) |
+| `CATALOG_DATASET_NOT_ALLOWED` | 400 | No está en la allowlist de la organización, inactivo, prohibido (metadata/backups) o fuera de la barrera del entorno |
+| `CATALOG_DATASET_NOT_FOUND` | 400 | Permitido pero no existe o no se pudo verificar |
+| `CATALOG_DATASET_NOT_AVAILABLE` | 409 | La organización no tiene ningún dataset válido (sin default o lista vacía) |
+| `CATALOG_DATASET_IMMUTABLE` | 409 | Definido; ninguna ruta lo dispara hoy porque no existe forma de cambiar el dataset |
+
+Si no se puede decidir por política, se prefiere `NOT_ALLOWED` antes de `NOT_FOUND` (la existencia solo se consulta después de la política).
+
+### Auditoría
+
+- Éxito (`CREATE_CATALOG`): `metadata = {tipo_catalogo, project, dataset}` (las claves no pueden llamarse `*_bigquery`: el saneador de auditoría descarta cualquier clave que contenga «query»). Actor y catálogo van en el evento.
+- Rechazo por dataset (`CREATE_CATALOG` e `IMPORT_CATALOG_FROM_FILE`): `outcome = REJECTED`, `status_code` y `metadata.code` estable; sin listas de datasets ni mensajes de BigQuery.
+
+### Inmutabilidad (D8)
+
+No existe endpoint de cambio ni PUT/PATCH sobre `/catalogs/{id}`; solo el alta y la importación aceptan `dataset_bigquery` (una prueba lo vigila leyendo las rutas). Modificar otros campos no toca el dataset.
+
+### Validación en DEV (F-B)
+
+Con `bdccenter` en `base-maestra-gn` / `catalog_manager_dev`, backend real (usuario SINTÉTICO SUPER_ADMIN): opciones → un dataset (`raw_catalogos_dev`, default); crear sin dataset y explícito (Normal y Objetivos) → persisten `raw_catalogos_dev`; rechazados con 400 y sin filas nuevas: `catalog_manager_dev`, `catalog_manager`, `catalog_manager_backups`, `raw_catalogos` (nombre de PROD), `raw_catalogos_dev_zz`, `a b`, vacío; import-file sin dataset y explícito → OK; import-file con dataset prohibido → 400 sin catálogo; import-file Objetivos → rechazado. Los auditados quedan `REJECTED` con código. Sintéticos eliminados (filas y las 2 tablas físicas creadas por la importación). **No hay segundo dataset en DEV** (la barrera solo admite `raw_catalogos_dev`): probar selección real entre varias opciones queda para F-D, que necesita autorización específica para crear/usar un segundo dataset DEV, ampliar la barrera y preparar IAM si aplica. Un dataset inexistente permitido por la barrera no es alcanzable en DEV; se cubre con pruebas.
+
+## 13. Pendiente
+
+- **Validación estricta al escribir organizaciones (D13)**: `evaluate_organization_config` está listo pero no cableado; requiere tocar `organization_service` y sus rutas (y escribir la fila de allowlist al crear una organización para retirar el fallback de transición). Se separa como sub-bloque para no mezclar deuda.
+- F-C (frontend): proyecto de solo lectura, selector seguro, estados loading/error/default e importación.
+- F-D: segundo dataset DEV, E2E, extensión de `scripts/grant_bigquery_access.py` (sin conceder IAM).
+- Producción: migraciones en el orden de §6 y deploy, sin autorización aún.

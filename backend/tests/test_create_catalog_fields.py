@@ -5,6 +5,7 @@ import os
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from dataset_stub import legacy_dataset_resolution
 
 os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
@@ -39,6 +40,7 @@ class FakeClient:
 
 class CreateCatalogFields(unittest.TestCase):
     def setUp(self):
+        legacy_dataset_resolution(self)
         self.fields = []
         self.client = FakeClient()
 

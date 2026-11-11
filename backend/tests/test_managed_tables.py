@@ -13,6 +13,7 @@ import os
 import re
 import unittest
 from unittest import mock
+from dataset_stub import legacy_dataset_resolution
 
 os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
@@ -136,6 +137,7 @@ FIELDS = [
 
 class ManagedBase(unittest.TestCase):
     def setUp(self):
+        legacy_dataset_resolution(self)
         self.bq = FakeBQ()
         self.catalog = {
             "catalogo_id": CAT_A,

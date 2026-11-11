@@ -16,6 +16,7 @@ import re
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from dataset_stub import legacy_dataset_resolution
 
 os.environ.setdefault("FTP_HOST", "ftp.test")
 os.environ.setdefault("FTP_USER", "user")
@@ -54,6 +55,7 @@ class Service(unittest.TestCase):
     """Servicio REAL con un BigQuery simulado que registra las sentencias y sus parametros."""
 
     def setUp(self):
+        legacy_dataset_resolution(self)
         metadata_cache.clear()
         self.cat = {"catalogo_id": CAT, "organizacion_id": "orgA", "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t", "permite_imagenes": False, "activo": True}
         self.fields = [field("NOMBRE", orden=1), field("FOTO", "IMAGEN", orden=2)]
