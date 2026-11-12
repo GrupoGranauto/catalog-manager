@@ -57,6 +57,8 @@ export function buildCreateCatalogPayload(input: {
   carpetaImagenes: string;
   // Dataset destino elegido entre las opciones del backend (nunca el proyecto: lo deriva el servidor de la organizacion). Ausente = el servidor usa el default de la organizacion.
   datasetBigquery?: string | null;
+  // Modo de vigencia (dimension independiente del tipo): solo viaja cuando es historico; un catalogo actual se crea exactamente como antes.
+  modoVigencia?: "actual" | "historico";
 }): Record<string, unknown> {
   const images = imagesAllowed(input.type) && input.permiteImagenes;
 
@@ -70,5 +72,6 @@ export function buildCreateCatalogPayload(input: {
     campo_nombre_imagen: images ? input.campoNombreImagen : null,
     ...(images ? { carpeta_imagenes: input.carpetaImagenes } : {}),
     ...(input.datasetBigquery ? { dataset_bigquery: input.datasetBigquery } : {}),
+    ...(input.modoVigencia === "historico" ? { modo_vigencia: "historico" } : {}),
   };
 }

@@ -2,6 +2,7 @@ import DynamicRecordForm from "@/components/DynamicRecordForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { getCatalogSchema } from "@/services/catalogSchema";
 
 interface NewRecordPageProps {
@@ -36,6 +37,7 @@ export default async function NewRecordPage({
         organizationId={organizationId}
         catalogId={catalogId}
         fields={schema.fields}
+        historic={isHistoricCatalog(schema.catalog)}
       />
     </PageContainer>
   );

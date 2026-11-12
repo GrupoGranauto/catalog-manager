@@ -5,6 +5,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import SectionCard from "@/components/ui/SectionCard";
 import { calculatedFieldsOf, importableFields } from "@/lib/calculatedFields";
+import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { getCatalogSchema } from "@/services/catalogSchema";
 
 interface ImportRecordsPageProps {
@@ -35,6 +36,8 @@ export default async function ImportRecordsPage({
     field.tipo.toUpperCase() === "IMAGEN" ||
     (namingField !== "" && field.nombre_campo.toUpperCase() === namingField);
 
+  const historic = isHistoricCatalog(schema.catalog);
+
   const requiredCount = fields.filter((field) => !isOptional(field)).length;
 
   return (
@@ -58,6 +61,7 @@ export default async function ImportRecordsPage({
             nombre_campo: field.nombre_campo,
             etiqueta: field.etiqueta,
           }))}
+        historic={historic}
         calculatedFields={calculated.map((field) => ({
           nombre_campo: field.nombre_campo,
           etiqueta: field.etiqueta,
@@ -94,7 +98,9 @@ export default async function ImportRecordsPage({
           )}
 
           <p className="mt-3 text-xs text-muted">
-            Las filas nuevas se agregan al final del catálogo. Para evitar duplicados, elige abajo el campo que identifica a cada registro.
+            {historic
+              ? "Cada fila crea un registro nuevo; la clave de negocio de cada fila debe ser única en el archivo y no existir todavía en el catálogo."
+              : "Las filas nuevas se agregan al final del catálogo. Para evitar duplicados, elige abajo el campo que identifica a cada registro."}
           </p>
         </SectionCard>
       </ImportRecordsForm>

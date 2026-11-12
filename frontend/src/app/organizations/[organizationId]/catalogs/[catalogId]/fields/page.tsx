@@ -9,11 +9,14 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
+import VigenciaBadge from "@/components/ui/VigenciaBadge";
+import VigenciaConfigPanel from "@/components/VigenciaConfigPanel";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
 import { isObjectivesCatalog } from "@/lib/catalogType";
+import { createTableBlockedReason, isHistoricCatalog } from "@/lib/catalogVigencia";
 import { combinedFieldProtection } from "@/lib/objectiveProtection";
 import { isRedirectError } from "@/services/api";
 import { getCatalogSchema } from "@/services/catalogSchema";
@@ -74,6 +77,8 @@ export default async function CatalogFieldsPage({
     .filter((field) => field.activo)
     .sort((a, b) => a.orden - b.orden);
 
+  const historic = isHistoricCatalog(schema.catalog);
+
   const newFieldHref = `/organizations/${organizationId}/catalogs/${catalogId}/fields/new`;
 
   const nameOf = (campoId: string) => fields.find((item) => item.campo_id === campoId)?.nombre_campo ?? campoId;
@@ -91,6 +96,7 @@ export default async function CatalogFieldsPage({
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
             Define la estructura del catálogo antes de crear la tabla física.
             <CatalogTypeBadge catalog={schema.catalog} />
+            <VigenciaBadge catalog={schema.catalog} />
           </span>
         }
         actions={
@@ -102,6 +108,7 @@ export default async function CatalogFieldsPage({
                   catalogId={catalogId}
                   tableExists={tableStatus.exists}
                   variant="secondary"
+                  blockedReason={createTableBlockedReason(historic, tableStatus.exists, fields)}
                 />
               </Can>
             )}
@@ -118,6 +125,25 @@ export default async function CatalogFieldsPage({
 
       {/* Catalogo de objetivos: cumplimiento de los campos minimos (guia, no bloqueo). Se calcula con los campos activos actuales; la proteccion de cada campo se deriva del mismo estado. */}
       {isObjectivesCatalog(schema.catalog) && <ObjectiveRequirementsStatus fields={fields} />}
+
+      {/* Catalogo historico: clave de negocio y campos que generan nueva vigencia (editable solo antes de crear la tabla fisica). */}
+      {historic && fields.length > 0 && (
+        <Can organizationId={organizationId} capability="VIEW_FIELD_CONFIGURATION">
+          <VigenciaConfigPanel
+            catalogId={catalogId}
+            tableExists={tableStatus.exists}
+            canEdit
+            fields={fields.map((field) => ({
+              nombre_campo: field.nombre_campo,
+              etiqueta: field.etiqueta,
+              tipo: field.tipo,
+              calculado: field.calculado === true,
+              clave_negocio: field.clave_negocio === true,
+              versionado: field.versionado === true,
+            }))}
+          />
+        </Can>
+      )}
 
       <Card padded={false} className="overflow-hidden">
         {fields.length === 0 ? (

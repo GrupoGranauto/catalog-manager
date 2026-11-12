@@ -1,11 +1,14 @@
 "use client";
 
-import { Pencil, SearchX } from "lucide-react";
+import { History, Pencil, SearchX } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
+import EntityHistoryDrawer from "@/components/EntityHistoryDrawer";
+import { type EntityActionKind } from "@/components/EntityActionDialog";
 import ImageStatus from "@/components/ImageStatus";
 import VendorStatusToggle from "@/components/VendorStatusToggle";
 import { useRecordsView } from "@/components/RecordsViewProvider";
@@ -13,6 +16,7 @@ import Badge from "@/components/ui/Badge";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import {
   tableClass,
   tbodyClass,
@@ -21,9 +25,21 @@ import {
   trClass,
 } from "@/components/ui/table";
 import { useRole } from "@/components/Can";
+import {
+  LIST_SCOPE_LABELS,
+  VERSION_STATUS_LABELS,
+  VERSION_STATUS_TONES,
+  entityLabel,
+  entityRowOf,
+  listVigenciaParam,
+  rowStatus,
+  rowVigenciaText,
+  todayHermosillo,
+  type ListScope,
+} from "@/lib/catalogVigencia";
 import { authFetch } from "@/lib/authFetch";
 import { isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
-import { canDeleteRecords, canEditRecords, hasRecordActions } from "@/lib/uiPermissions";
+import { canDeleteRecords, canEditRecords, canManageCatalog, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
 
@@ -36,6 +52,8 @@ interface RecordsTableProps {
   initialTotal: number;
   pageSize: number;
   hasEstadoFields: boolean;
+  // Catalogo con historial por vigencia (`modo_vigencia = historico`, nunca inferido): la lista muestra el estado actual por omision, con acciones de historial en lugar de eliminar.
+  historic?: boolean;
 }
 
 const API_URL =
@@ -97,6 +115,7 @@ export default function RecordsTable({
   initialTotal,
   pageSize,
   hasEstadoFields,
+  historic = false,
 }: RecordsTableProps) {
   const { search, setSearch, filters, setFilters } = useRecordsView();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -107,6 +126,15 @@ export default function RecordsTable({
   const showEdit = canEditRecords(role);
   const showDelete = canDeleteRecords(role);
   const showActions = hasRecordActions(role);
+  const canManage = canManageCatalog(role);
+
+  // Historico: alcance de la lista (estado actual por omision / todas las versiones) y panel de historial de una entidad.
+  const [listScope, setListScope] = useState<ListScope>("actual");
+  const [drawer, setDrawer] = useState<{ entityId: string; label: string; action: EntityActionKind | null } | null>(null);
+  const router = useRouter();
+  const today = todayHermosillo();
+  const businessFields = fields.filter((field) => !field.calculado && field.tipo.toUpperCase() !== "IMAGEN");
+  const keyFieldNames = fields.filter((field) => field.clave_negocio === true).map((field) => field.nombre_campo);
 
   function applyFilter(fieldName: string, next: ColumnFilter | null) {
     const rest = filters.filter((f) => f.field !== fieldName);
@@ -127,7 +155,7 @@ export default function RecordsTable({
 
   // La página pedida solo vale para la búsqueda y los filtros con los que se
   // eligió: si cambian, se vuelve a la página 1.
-  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}`;
+  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}${listScope === "todos" ? "\u0000todos" : ""}`;
   const defaultViewKey = `\u0000${JSON.stringify([])}`;
   const [pageState, setPageState] = useState({ page: 1, key: viewKey });
   const currentPage = pageState.key === viewKey ? pageState.page : 1;
@@ -190,6 +218,12 @@ export default function RecordsTable({
       params.set("filters", JSON.stringify(activeFilters));
     }
 
+    const vigenciaParam = listVigenciaParam(historic, listScope);
+
+    if (vigenciaParam) {
+      params.set("vigencia", vigenciaParam);
+    }
+
     setLoading(true);
     setError(null);
 
@@ -240,7 +274,7 @@ export default function RecordsTable({
     return () => controller.abort();
     // activeFilters y debouncedSearch ya están representados por viewKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalogId, pageSize, currentPage, viewKey, refreshToken]);
+  }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope]);
 
   const totalPages = Math.max(1, Math.ceil(view.total / pageSize));
 
@@ -259,6 +293,15 @@ export default function RecordsTable({
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
+        {historic && (
+          <SegmentedControl<ListScope>
+            ariaLabel="Qué mostrar"
+            value={listScope}
+            onChange={setListScope}
+            options={(["actual", "todos"] as const).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
+          />
+        )}
+
         <SearchInput
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -317,6 +360,15 @@ export default function RecordsTable({
                 </th>
               ))}
 
+              {historic && (
+                <>
+                  <th className={thStickyClass}>Versión</th>
+                  <th className={thStickyClass}>Vigencia</th>
+                  <th className={thStickyClass}>Estado</th>
+                  <th className={thStickyClass}>Historial</th>
+                </>
+              )}
+
               {showActions && <th className={thStickyClass}>Acciones</th>}
             </tr>
           </thead>
@@ -340,6 +392,8 @@ export default function RecordsTable({
                     </p>
                   </div>
                 </td>
+
+                {historic && <td colSpan={4} />}
               </tr>
             )}
 
@@ -367,8 +421,30 @@ export default function RecordsTable({
                     );
                   })}
 
+                  {historic && (
+                    <HistoricCells
+                      record={record}
+                      today={today}
+                      label={entityLabel(record, keyFieldNames)}
+                      onOpen={(entityId, label) => setDrawer({ entityId, label, action: null })}
+                    />
+                  )}
+
                   {showActions && (
                   <td className={tdClass}>
+                    {historic ? (
+                      <HistoricRowActions
+                        organizationId={organizationId}
+                        catalogId={catalogId}
+                        record={record}
+                        label={entityLabel(record, keyFieldNames)}
+                        canWrite={showEdit}
+                        canCorrectClosed={canManage}
+                        scope={listScope}
+                        status={rowStatus(record, today)}
+                        onOpen={(entityId, label, action) => setDrawer({ entityId, label, action })}
+                      />
+                    ) : (
                     <div className="flex items-center gap-1.5">
                       {showEdit && (
                         <Link
@@ -402,6 +478,7 @@ export default function RecordsTable({
                         />
                       )}
                     </div>
+                    )}
                   </td>
                   )}
                 </tr>
@@ -444,6 +521,113 @@ export default function RecordsTable({
           onPageChange={goToPage}
         />
       </div>
+
+      {historic && drawer && (
+        <EntityHistoryDrawer
+          key={`${drawer.entityId}:${drawer.action ?? "none"}`}
+          open
+          organizationId={organizationId}
+          catalogId={catalogId}
+          entityId={drawer.entityId}
+          entityLabel={drawer.label}
+          fields={businessFields}
+          canWrite={showEdit}
+          canCorrectClosed={canManage}
+          initialAction={drawer.action}
+          onClose={() => setDrawer(null)}
+          onChanged={() => {
+            setRefreshToken((token) => token + 1);
+            router.refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Columnas de vigencia de una fila (Version / Vigencia / Estado). El estado va en TEXTO, no solo en color. `_vigencia_hasta` es exclusiva: se muestra como fecha de baja (hasta - 1 dia).
+function HistoricCells({ record, today, label, onOpen }: { record: Record<string, unknown>; today: string; label: string; onOpen: (entityId: string, label: string) => void }) {
+  const status = rowStatus(record, today);
+  const dates = rowVigenciaText(record);
+  const { version, entidadId } = entityRowOf(record);
+
+  return (
+    <>
+      <td className={tdClass}>{version ?? "—"}</td>
+      <td className={tdClass}>
+        <span className="block whitespace-nowrap">Desde {dates.desde}</span>
+        <span className="block whitespace-nowrap text-xs text-muted">{dates.baja ? `Fecha de baja: ${dates.baja}` : "Sin fecha de baja"}</span>
+      </td>
+      <td className={tdClass}>{status ? <Badge tone={VERSION_STATUS_TONES[status]}>{VERSION_STATUS_LABELS[status]}</Badge> : "—"}</td>
+      <td className={tdClass}>
+        {entidadId && (
+          <button
+            type="button"
+            onClick={() => onOpen(entidadId, label)}
+            aria-label={`Ver historial de ${label}`}
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft"
+          >
+            <History className="h-4 w-4" aria-hidden="true" />
+            Ver historial
+          </button>
+        )}
+      </td>
+    </>
+  );
+}
+
+// Acciones de una fila de un catalogo historico: ver historial, nueva vigencia, dar de baja y corregir. NUNCA eliminar (la baja conserva el historial). Las operaciones de cambio se ofrecen sobre
+// la vigencia en vigor (estado actual); en «todas las versiones» se entra por el historial.
+function HistoricRowActions({
+  organizationId,
+  catalogId,
+  record,
+  label,
+  canWrite,
+  canCorrectClosed,
+  scope,
+  status,
+  onOpen,
+}: {
+  organizationId: string;
+  catalogId: string;
+  record: Record<string, unknown>;
+  label: string;
+  canWrite: boolean;
+  canCorrectClosed: boolean;
+  scope: ListScope;
+  status: ReturnType<typeof rowStatus>;
+  onOpen: (entityId: string, label: string, action: EntityActionKind | null) => void;
+}) {
+  const { entidadId, registroId } = entityRowOf(record);
+  const quick = canWrite && scope === "actual" && status === "vigente";
+  const small = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft";
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {entidadId && quick && (
+        <>
+          <button type="button" onClick={() => onOpen(entidadId, label, "version")} className={small} aria-label={`Nueva vigencia de ${label}`}>
+            <span>Nueva vigencia</span>
+          </button>
+
+          <button type="button" onClick={() => onOpen(entidadId, label, "close")} className={small} aria-label={`Dar de baja a ${label}`}>
+            <span>Dar de baja</span>
+          </button>
+        </>
+      )}
+
+      {canWrite && (status !== "cerrada" || canCorrectClosed) && registroId && (
+        <Link
+          href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
+          title="Corregir campos que no generan nueva vigencia"
+          aria-label={`Corregir ${label}`}
+          className={small}
+        >
+          <Pencil className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden lg:inline">Corregir</span>
+        </Link>
+      )}
     </div>
   );
 }

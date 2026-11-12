@@ -25,6 +25,16 @@ import {
   type CatalogType,
 } from "@/lib/catalogType";
 import { appendDataset, canSubmitDataset, datasetFailure } from "@/lib/catalogDataset";
+import {
+  VIGENCIA_MODES,
+  VIGENCIA_MODE_HELP,
+  VIGENCIA_MODE_LABELS,
+  effectiveVigenciaMode,
+  historicUnavailableReason,
+  imagesUnavailableReason,
+  objectivesUnavailableReason,
+  type VigenciaMode,
+} from "@/lib/catalogVigencia";
 import { clampInput } from "@/lib/fieldLimits";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
@@ -70,6 +80,8 @@ export default function NewCatalogForm({
   const [permiteImagenes, setPermiteImagenes] = useState(false);
   // Tipo de catalogo (normal por omision). Se elige AL CREAR y no se puede cambiar despues. Con un archivo adjunto el tipo efectivo es SIEMPRE normal (crear desde archivo = normal).
   const [catalogType, setCatalogType] = useState<CatalogType>("normal");
+  // Modo de vigencia (actual por omision): dimension INDEPENDIENTE del tipo. Se elige AL CREAR y no se puede cambiar despues. Histórico no admite objetivos, imagenes ni crear desde archivo.
+  const [vigenciaMode, setVigenciaMode] = useState<VigenciaMode>("actual");
   // Nombre (no ruta) de la carpeta de imagenes de ESTE catalogo; el backend arma la ruta dentro de la carpeta FTP de la organizacion.
   const [carpetaImagenes, setCarpetaImagenes] = useState("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -85,7 +97,12 @@ export default function NewCatalogForm({
 
   // Tipo EFECTIVO: con un archivo el catalogo siempre es normal (el backend tambien lo exige). Un catalogo de objetivos no admite imagenes.
   const effectiveType = effectiveCreationType(catalogType, hasFile);
-  const allowImages = imagesAllowed(effectiveType);
+  const effectiveMode = effectiveVigenciaMode(vigenciaMode, { type: effectiveType, hasFile });
+  const historic = effectiveMode === "historico";
+  const allowImages = imagesAllowed(effectiveType) && !historic;
+  const historicBlockedReason = historicUnavailableReason({ type: effectiveType, hasFile });
+  const objectivesBlockedReason = objectivesUnavailableReason(effectiveMode);
+  const imagesBlockedReason = imagesUnavailableReason(effectiveMode);
 
   function handleDatasetChange(dataset: string) {
     setDatasetError(null);
@@ -111,6 +128,16 @@ export default function NewCatalogForm({
     return failure.atSelector ? "" : failure.message;
   }
 
+  function handleVigenciaChange(next: VigenciaMode) {
+    setVigenciaMode(next);
+
+    // Historico no admite imagenes: se apagan y se limpia lo que se hubiera escrito antes de cambiar el modo.
+    if (next === "historico") {
+      setPermiteImagenes(false);
+      setCarpetaImagenes("");
+    }
+  }
+
   function handleTypeChange(next: CatalogType) {
     setCatalogType(next);
 
@@ -132,9 +159,10 @@ export default function NewCatalogForm({
       return;
     }
 
-    // Crear desde archivo = catalogo normal: si estaba elegido Objetivos vuelve a Normal (no queda un bypass desde la interfaz).
+    // Crear desde archivo = catalogo normal y con vigencia actual: si estaba elegido Objetivos o Histórico vuelve a Normal / Actual (no queda un bypass desde la interfaz).
     setCatalogType("normal");
     setHasFile(true);
+    setVigenciaMode("actual");
     setPreviewLoading(true);
 
     try {
@@ -270,6 +298,7 @@ export default function NewCatalogForm({
         descripcion: String(formData.get("descripcion") || ""),
         tablaBigquery: String(formData.get("tabla_bigquery") || ""),
         type: effectiveType,
+        modoVigencia: effectiveMode,
         permiteImagenes: imagesOn,
         campoNombreImagen,
         carpetaImagenes,
@@ -392,16 +421,50 @@ export default function NewCatalogForm({
             value={effectiveType}
             onChange={handleTypeChange}
             disabled={saving || hasFile}
-            options={CATALOG_TYPES.map((type) => ({ value: type, label: CATALOG_TYPE_LABELS[type] }))}
+            options={CATALOG_TYPES.map((type) => ({ value: type, label: CATALOG_TYPE_LABELS[type], disabled: type === "objetivos" && objectivesBlockedReason !== null }))}
           />
 
           <p data-catalog-type-help className="text-sm text-muted">
             {CATALOG_TYPE_HELP[effectiveType]}
           </p>
 
+          {objectivesBlockedReason && (
+            <p data-historic-no-objectives role="note" className="text-sm text-muted">
+              {objectivesBlockedReason}
+            </p>
+          )}
+
           {hasFile && (
             <p data-import-normal-only role="note" className="text-sm text-muted">
               {MSG_IMPORT_ONLY_NORMAL}
+            </p>
+          )}
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Vigencia" description="Se elige al crear el catálogo y no se puede cambiar después. Es independiente del tipo de catálogo.">
+        <div className="space-y-3">
+          <SegmentedControl<VigenciaMode>
+            ariaLabel="Vigencia del catálogo"
+            value={effectiveMode}
+            onChange={handleVigenciaChange}
+            disabled={saving}
+            options={VIGENCIA_MODES.map((mode) => ({ value: mode, label: VIGENCIA_MODE_LABELS[mode], disabled: mode === "historico" && historicBlockedReason !== null }))}
+          />
+
+          <p data-vigencia-help className="text-sm text-muted">
+            {VIGENCIA_MODE_HELP[effectiveMode]}
+          </p>
+
+          {historicBlockedReason && (
+            <p data-historic-blocked role="note" className="text-sm text-muted">
+              {historicBlockedReason}
+            </p>
+          )}
+
+          {historic && (
+            <p data-historic-next-steps role="note" className="text-sm text-muted">
+              Después de crearlo, define la clave de negocio y los campos que generan una nueva vigencia en la pantalla de campos, antes de crear la tabla física.
             </p>
           )}
         </div>
@@ -557,7 +620,7 @@ export default function NewCatalogForm({
 
           {!allowImages && (
             <p data-objectives-no-images className="text-sm text-muted">
-              {MSG_OBJECTIVES_NO_IMAGES}
+              {imagesBlockedReason ?? MSG_OBJECTIVES_NO_IMAGES}
             </p>
           )}
 

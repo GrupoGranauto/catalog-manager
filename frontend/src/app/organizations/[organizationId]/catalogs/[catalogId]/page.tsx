@@ -9,10 +9,12 @@ import { RecordsViewProvider } from "@/components/RecordsViewProvider";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
+import VigenciaBadge from "@/components/ui/VigenciaBadge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 
+import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getRecords, type RecordsResponse } from "@/services/records";
@@ -80,6 +82,8 @@ export default async function CatalogPage({
     fields.some((field) => field.nombre_campo === "FECHA_BAJA");
 
   const tablaBigquery = schemaResponse.catalog.tabla_bigquery;
+  // Catalogo con historial por vigencia: el modo sale SOLO de `modo_vigencia` de la metadata (nunca del nombre ni de las columnas tecnicas).
+  const historic = isHistoricCatalog(schemaResponse.catalog);
 
   return (
     <RecordsViewProvider>
@@ -95,6 +99,13 @@ export default async function CatalogPage({
             <>
               {schemaResponse.catalog.descripcion ||
                 "Administración de registros del catálogo."}
+
+              {historic && (
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted/90">
+                  <VigenciaBadge catalog={schemaResponse.catalog} />
+                  Se muestra el estado actual: una fila por registro vigente hoy.
+                </span>
+              )}
 
               {(tablaBigquery || recordsResponse) && (
                 <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted/90">
@@ -125,6 +136,7 @@ export default async function CatalogPage({
                 <ExportButton
                   catalogId={catalogId}
                   catalogName={schemaResponse.catalog.nombre}
+                  historic={historic}
                   columns={fields.map((field) => ({
                     nombre_campo: field.nombre_campo,
                     etiqueta: field.etiqueta,
@@ -177,11 +189,13 @@ export default async function CatalogPage({
           {viewStale ? (
             <EmptyState
               icon={Database}
-              title="Los campos calculados no están al día."
+              title={historic ? "La vista del estado vigente no está al día." : "Los campos calculados no están al día."}
               description={
                 <>
-                  La definición de los campos cambió y la tabla debe actualizarse antes de
-                  mostrar los registros. Un administrador puede usar «Actualizar tabla».
+                  {historic
+                    ? "La vista del estado vigente debe actualizarse antes de mostrar los registros. "
+                    : "La definición de los campos cambió y la tabla debe actualizarse antes de mostrar los registros. "}
+                  Un administrador puede usar «Actualizar tabla».
                 </>
               }
               action={
@@ -206,7 +220,7 @@ export default async function CatalogPage({
                 </Can>
               }
             />
-          ) : recordsResponse && recordsResponse.total_unfiltered === 0 ? (
+          ) : recordsResponse && recordsResponse.total_unfiltered === 0 && !historic ? (
             <EmptyState
               icon={TableProperties}
               title="Este catálogo todavía no tiene registros."
@@ -231,7 +245,8 @@ export default async function CatalogPage({
               initialRecords={recordsResponse.data}
               initialTotal={recordsResponse.total}
               pageSize={RECORDS_PAGE_SIZE}
-              hasEstadoFields={hasEstadoFields}
+              hasEstadoFields={hasEstadoFields && !historic}
+              historic={historic}
             />
           ) : null}
         </Card>

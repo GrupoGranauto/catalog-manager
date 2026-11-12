@@ -2,6 +2,7 @@ import DynamicRecordForm from "@/components/DynamicRecordForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { getCatalogSchema } from "@/services/catalogSchema";
 import { getRecord } from "@/services/records";
 
@@ -39,7 +40,7 @@ export default async function EditRecordPage({
       />
 
       <PageHeader
-        title="Editar registro"
+        title={isHistoricCatalog(schema.catalog) ? "Corregir versión" : "Editar registro"}
         description={schema.catalog.nombre}
       />
 
@@ -52,6 +53,7 @@ export default async function EditRecordPage({
         mode="edit"
         registroId={registroId}
         initialData={record}
+        historic={isHistoricCatalog(schema.catalog)}
       />
     </PageContainer>
   );

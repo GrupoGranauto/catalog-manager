@@ -13,6 +13,10 @@ import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
+import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
+import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
+import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingOverlay from "@/components/ui/LoadingOverlay";
 
 interface KeyOption {
   nombre_campo: string;
@@ -25,6 +29,8 @@ interface ImportRecordsFormProps {
   keyOptions: KeyOption[];
   // Campos calculados del catalogo: no van en el archivo ni pueden ser clave de duplicados (el backend tambien lo rechaza con 400).
   calculatedFields?: KeyOption[];
+  // Catalogo con historial por vigencia: importacion INICIAL (solo entidades nuevas, una fecha efectiva comun, maximo 5,000 filas); sin actualizar ni detectar duplicados.
+  historic?: boolean;
   // Panel informativo (columnas esperadas) que se muestra en el paso 1.
   children?: ReactNode;
 }
@@ -34,8 +40,10 @@ interface ImportResult {
   registros_actualizados: number;
   duplicados_omitidos: number;
   filas_omitidas: number;
-  duplicados: string[];
-  errores: string[];
+  // La importacion historica no devuelve estas listas.
+  duplicados?: string[];
+  errores?: string[];
+  fecha_efectiva?: string;
 }
 
 const API_URL =
@@ -46,6 +54,7 @@ export default function ImportRecordsForm({
   catalogId,
   keyOptions,
   calculatedFields = [],
+  historic = false,
   children,
 }: ImportRecordsFormProps) {
   const router = useRouter();
@@ -57,6 +66,9 @@ export default function ImportRecordsForm({
   const [keyFields, setKeyFields] = useState<string[]>([]);
   const [onDuplicate, setOnDuplicate] = useState<"skip" | "update">("skip");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  // Importacion historica: fecha efectiva COMUN y explicita (sin valor por omision) y detalle del rechazo (filas / errores por fila).
+  const [effectiveDate, setEffectiveDate] = useState("");
+  const [errorDetails, setErrorDetails] = useState<string[]>([]);
 
   const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
   const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
@@ -77,6 +89,7 @@ export default function ImportRecordsForm({
     event.preventDefault();
 
     setError(null);
+    setErrorDetails([]);
     setResult(null);
 
     const formData = new FormData(event.currentTarget);
@@ -87,7 +100,16 @@ export default function ImportRecordsForm({
       return;
     }
 
-    if (keyFields.length > 0 && onDuplicate === "update") {
+    if (historic) {
+      const dateProblem = importDateError(effectiveDate);
+
+      if (dateProblem) {
+        setError(dateProblem);
+        return;
+      }
+    }
+
+    if (!historic && keyFields.length > 0 && onDuplicate === "update") {
       // La importación continúa en runImport cuando se confirma el diálogo.
       setPendingFile(file);
       return;
@@ -104,7 +126,9 @@ export default function ImportRecordsForm({
       const uploadData = new FormData();
       uploadData.append("file", file);
 
-      if (keyFields.length > 0) {
+      if (historic) {
+        uploadData.append("fecha_efectiva", effectiveDate);
+      } else if (keyFields.length > 0) {
         uploadData.append("key_fields", JSON.stringify(keyFields.filter((name) => !calculatedNames.has(name))));
         uploadData.append("on_duplicate", onDuplicate);
       }
@@ -115,8 +139,11 @@ export default function ImportRecordsForm({
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo importar el archivo");
+        const failure = await readTemporalFailure(response, "No se pudo importar el archivo");
+        const where = failure.rows.length > 0 ? ` (${rowsText(failure.rows)})` : "";
+
+        setErrorDetails(failure.errors);
+        throw new Error(`${failure.message}${where}`);
       }
 
       setResult(await response.json());
@@ -141,8 +168,7 @@ export default function ImportRecordsForm({
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo descargar la plantilla");
+        throw new Error((await readTemporalFailure(response, "No se pudo descargar la plantilla")).message);
       }
 
       const blob = await response.blob();
@@ -215,6 +241,7 @@ export default function ImportRecordsForm({
             </Card>
           )}
 
+          <LoadingOverlay active={saving} label={historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
           <form onSubmit={handleSubmit} className="space-y-6">
             <SectionCard title="Archivo">
               <label htmlFor="archivo" className="sr-only">
@@ -230,6 +257,31 @@ export default function ImportRecordsForm({
               />
             </SectionCard>
 
+            {historic ? (
+              <SectionCard title="Fecha efectiva" description="Primer día de vigencia de todas las entidades que se creen con este archivo.">
+                <div className="space-y-3" data-historic-import>
+                  <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. Es una sola fecha para todo el archivo.`}>
+                    <input
+                      id="fecha_efectiva"
+                      name="fecha_efectiva"
+                      type="date"
+                      required
+                      min={EFFECTIVE_DATE_MIN}
+                      max={EFFECTIVE_DATE_MAX}
+                      value={effectiveDate}
+                      onChange={(event) => setEffectiveDate(event.target.value)}
+                      disabled={saving}
+                      className={inputClass}
+                    />
+                  </FormField>
+
+                  <p role="note" className="text-sm text-ink">
+                    {MSG_HISTORIC_IMPORT_ONLY_NEW}
+                  </p>
+                  <p className="text-sm text-muted">{MSG_HISTORIC_IMPORT_LIMIT}. Si algo falla no se importa nada (todo o nada).</p>
+                </div>
+              </SectionCard>
+            ) : (
             <SectionCard
               title="Detectar duplicados por (opcional)"
               description="Elige el campo (o varios) que identifica a un registro, por ejemplo el ID. Si no eliges ninguno, todas las filas se agregan y pueden quedar duplicadas."
@@ -291,12 +343,23 @@ export default function ImportRecordsForm({
                 </div>
               )}
             </SectionCard>
+            )}
 
+            <div role="alert">
             {error && (
               <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
                 {error}
+
+                {errorDetails.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {errorDetails.slice(0, 10).map((detail, index) => (
+                      <li key={index}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
+            </div>
 
             <div className="flex justify-end gap-3">
               <button
@@ -308,10 +371,11 @@ export default function ImportRecordsForm({
               </button>
 
               <button type="submit" disabled={saving} className={btnPrimary}>
-                {saving ? "Importando..." : "Importar registros"}
+                {saving ? "Importando..." : historic ? "Importar entidades iniciales" : "Importar registros"}
               </button>
             </div>
           </form>
+          </LoadingOverlay>
         </>
       ) : (
         <div className="space-y-6">
@@ -325,22 +389,30 @@ export default function ImportRecordsForm({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {historic && result.fecha_efectiva && (
+            <p className="text-sm text-ink">Fecha efectiva aplicada: {formatBusinessDate(result.fecha_efectiva)}.</p>
+          )}
+
+          <div className={historic ? "grid grid-cols-1 gap-4 sm:grid-cols-2" : "grid grid-cols-2 gap-4 lg:grid-cols-4"}>
             <StatCard
               label="Insertados"
               value={result.registros_insertados}
               tone="success"
             />
-            <StatCard
-              label="Actualizados"
-              value={result.registros_actualizados}
-              tone="primary"
-            />
-            <StatCard
-              label="Omitidos"
-              value={result.duplicados_omitidos}
-              tone="warning"
-            />
+            {!historic && (
+              <>
+                <StatCard
+                  label="Actualizados"
+                  value={result.registros_actualizados}
+                  tone="primary"
+                />
+                <StatCard
+                  label="Omitidos"
+                  value={result.duplicados_omitidos}
+                  tone="warning"
+                />
+              </>
+            )}
             <StatCard
               label="Errores"
               value={result.filas_omitidas}
@@ -348,33 +420,33 @@ export default function ImportRecordsForm({
             />
           </div>
 
-          {result.duplicados.length > 0 && (
+          {(result.duplicados ?? []).length > 0 && (
             <SectionCard title="Duplicados omitidos">
               <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
-                {result.duplicados.slice(0, 15).map((item, i) => (
+                {(result.duplicados ?? []).slice(0, 15).map((item, i) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
 
-              {result.duplicados.length > 15 && (
+              {(result.duplicados ?? []).length > 15 && (
                 <p className="mt-2 text-sm text-muted">
-                  y {result.duplicados.length - 15} más...
+                  y {(result.duplicados ?? []).length - 15} más...
                 </p>
               )}
             </SectionCard>
           )}
 
-          {result.errores.length > 0 && (
+          {(result.errores ?? []).length > 0 && (
             <SectionCard title="Filas con error (no se insertaron)">
               <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
-                {result.errores.slice(0, 15).map((err, i) => (
+                {(result.errores ?? []).slice(0, 15).map((err, i) => (
                   <li key={i}>{err}</li>
                 ))}
               </ul>
 
-              {result.errores.length > 15 && (
+              {(result.errores ?? []).length > 15 && (
                 <p className="mt-2 text-sm text-muted">
-                  y {result.errores.length - 15} más...
+                  y {(result.errores ?? []).length - 15} más...
                 </p>
               )}
             </SectionCard>

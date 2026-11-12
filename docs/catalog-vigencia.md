@@ -1,6 +1,6 @@
 # Histórico por vigencia de catálogos
 
-> **Estado: H-A (modelo, invariantes puros, spike), H-B (backend atómico de versiones, vistas y auditoría) y H-C (importación inicial y exportación) IMPLEMENTADOS y validados en DEV. H-D (frontend) y H-E (E2E/cierre) PENDIENTES. Nada de producción.**
+> **Estado: H-A (modelo, invariantes puros, spike), H-B (backend atómico de versiones, vistas y auditoría), H-C (importación inicial y exportación) y H-D (frontend) IMPLEMENTADOS y validados en DEV. H-E (auditoría final, E2E integral y cierre) PENDIENTE. Nada de producción.**
 > **La migración de catálogos actuales NO está iniciada ni autorizada.** Ni APV ni ningún catálogo existente se ha migrado, reconstruido ni rellenado; H-C solo se probó con catálogos sintéticos `zz_hc_*` en DEV.
 > Tarea de Notion: «Histórico por vigencia para catálogos como APV». El histórico **no** entra en el release pendiente; la migración real de APV espera a este bloque.
 
@@ -228,6 +228,45 @@ Catálogo histórico vacío con clave simple y otro con clave compuesta, más un
 
 Rendimiento observado (DEV, sin optimizar): ≈ 12 s una importación pequeña (metadata + transacción), ≈ 16 s con 2 000 filas.
 
+## 9d. H-D — frontend del histórico por vigencia
+
+> **La migración de catálogos actuales NO está iniciada ni autorizada.** H-D solo usa código, mocks y catálogos sintéticos DEV (`zz_hd_*`, datos ficticios).
+
+**Identificación del catálogo.** Siempre por `modo_vigencia` de la metadata (`vigenciaModeOf` en `lib/catalogVigencia.ts`); nunca por nombre, columnas ni `_vigencia_*`. Sin valor/NULL/desconocido = actual. Un catálogo actual no cambia en nada (misma ruta, mismos controles, mismas peticiones).
+
+### Componentes y módulos
+
+| Pieza | Papel |
+|---|---|
+| `lib/catalogVigencia.ts` (puro) | Modo, reglas de creación, validación de configuración, fechas (`_vigencia_hasta` exclusiva → «fecha de baja» = hasta − 1 día, hoy en Hermosillo), estado de versiones/filas, cuerpos de petición, alcance de lista y exportación. |
+| `lib/temporalErrors.ts` (puro) | Mapa estable `TEMPORAL_*` → mensaje funcional; clasifica `stale`, `serialization`, `view-stale`, `rejection`, `other`. El mensaje sale del **código**, nunca del texto del servidor. |
+| `lib/temporalApi.ts`, `lib/temporalValues.ts` | Llamadas de historial (history, versions, close, reactivate) y captura tipada de valores. |
+| `NewCatalogForm` | Sección «Vigencia» (Actual \| Histórico) **separada** de «Tipo»; Objetivos, imágenes y «crear desde archivo» bloqueados con el motivo visible antes del envío. |
+| `VigenciaConfigPanel` + `CreateTableButton` | Clave de negocio (simple o compuesta) y campos que generan nueva vigencia (cero o más) vía `PUT /catalogs/{id}/vigencia-config`; «Crear tabla» bloqueada sin clave; tras crear la tabla la configuración es de **solo lectura** con la explicación de inmutabilidad. |
+| `RecordsTable` | Lista de **estado actual** por omisión (una fila por entidad vigente hoy) con selector «Estado actual \| Todas las versiones» (`?vigencia=todos`), columnas Versión / Vigencia / Estado (texto) / Historial y acciones (nueva vigencia, dar de baja, corregir); **sin eliminar**. |
+| `EntityHistoryDrawer` | «Ver historial»: línea de tiempo de la entidad (más reciente primero) con Vigente / Programada / Cerrada en **texto**, «Vigente desde … · Fecha de baja: …» y valores; acciones según estado (abierta: nueva vigencia y baja; cerrada: reingresar). |
+| `EntityActionDialog` | Nueva vigencia, baja y reingreso: fecha **explícita** (sin «hoy» silencioso), advertencia retroactiva, nota de cambio programado, resumen del efecto, `expected_version` = versión real de la última versión, `LoadingOverlay` mientras el backend procesa y botón/cierre bloqueados (sin doble envío). |
+| `DynamicRecordForm` | Alta histórica con fecha efectiva obligatoria; edición = **corrección en sitio**: clave y campos versionados bloqueados con explicación; jamás viajan en el cuerpo. |
+| `ImportRecordsForm` | Importación inicial: fecha efectiva común obligatoria, «Solo se crearán entidades nuevas», «Máximo 5,000 filas por importación histórica»; sin actualizar/upsert/duplicados; detalle de filas/errores del rechazo. |
+| `ExportButton` | Selector «Estado actual» (por omisión, `vigencia=actual`) / «Historial completo» (`vigencia=historico`) con explicación de columnas técnicas. |
+
+### Errores (por código)
+
+`TEMPORAL_VERSION_CONFLICT` (versión obsoleta): se cierra el diálogo, **no se sobrescribe nada**, se recarga el historial y se pide revisar. `TEMPORAL_SERIALIZATION_CONFLICT`: «La operación coincidió con otro cambio. Intenta nuevamente.» (no es validación; el diálogo sigue abierto; **sin reintento automático**). El resto de códigos de H-B/H-C (`VERSION_REQUIRED`, `INVALID_EFFECTIVE_DATE`, `ALREADY_CLOSED`, `CONFIGURATION_IMMUTABLE`, `ENTITY_EXISTS`, `IMPORT_*`, `EXPORT_MODE_INVALID`…) tienen mensaje funcional propio.
+
+### Evidencia
+
+- **UNIT TEST:** `tests/vigenciaHistorica.test.mjs` (44 pruebas: modo, creación Objetivos/imágenes, configuración, fechas, estados, `expected_version`, cuerpos, errores, importación, exportación, permisos) y ajustes a pruebas existentes que fijaban texto de JSX; frontend completo 773 OK, `tsc`, `eslint` y `build` limpios.
+- **REAL DEV** (UI real contra DEV con usuario sintético; catálogo `zz_hd_apv_demo`, `bdccenter`): crear Normal+Histórico (Objetivos e imágenes bloqueados, `modo_vigencia=historico`); configurar clave/versionados y crear tabla (configuración queda de solo lectura); alta con fecha explícita; nueva vigencia retroactiva (advertencia, resumen, loader; v1 cerrada, v2 creada); **cambio futuro** (v3 *Programada*; la lista sigue mostrando la v2 vigente); historial; baja (fecha de baja 30 jun inclusive, sale del estado actual, historial intacto); reingreso con hueco (misma entidad, v2, vuelve al estado actual); corrección de un campo no versionado (sin versión nueva; clave y versionados bloqueados); importación de 2 entidades con fecha común; exportación `vigencia=actual` (una fila por entidad vigente, sin técnicas) y `vigencia=historico` (todas las versiones, futuras incluidas, con `_entidad_id`, `_version`, `_vigencia_desde`, `_vigencia_hasta`).
+- **SIMULATED RESPONSE:** `TEMPORAL_VERSION_CONFLICT` y `TEMPORAL_SERIALIZATION_CONFLICT` (respuesta 409 interceptada en el navegador): loader, segundo clic bloqueado (1 sola petición), mensajes específicos, recarga en el caso stale.
+- **Responsive** (1440 / 1024 / 768 / 375): lista, historial, diálogos de baja y nueva vigencia, panel de exportación, configuración, importación y alta sin scroll horizontal de página (solo el contenedor propio de la tabla); línea de tiempo y diálogos legibles a 375.
+- **Accesibilidad:** diálogos con foco atrapado y Escape (bloqueado mientras procesa), etiquetas en todos los campos y casillas, estados vigente/programada/cerrada en texto, errores con `role="alert"`, loader con estado accesible, botones deshabilitados con el motivo visible.
+- La UI se ejercitó con una **copia de pruebas fuera del repositorio** que sustituye el inicio de sesión de Firebase por una sesión sintética (no se usó Firebase real).
+
+### Limitaciones
+
+La corrección de una versión **cerrada** (exige `MANAGE_CATALOG`) se cubre con pruebas y con el mismo backend validado en H-B, no se recorrió desde la UI. El filtro de valores distintos de cabecera usa siempre el estado actual. «Fecha de baja» se muestra también en una versión sustituida por otra posterior (es el último día de esa versión). Los viewers solo ven el historial en lectura.
+
 ## 10. Riesgos
 
 - Latencia de las transacciones de BigQuery (≈ 6.5 s) y conflictos de serialización a nivel de tabla.
@@ -240,4 +279,4 @@ Rendimiento observado (DEV, sin optimizar): ≈ 12 s una importación pequeña (
 
 ## 11. Fases
 
-H-A → H-B backend atómico de versiones, vistas y auditoría → **H-C** importación inicial/exportación (este) → H-D frontend (siguiente) → H-E DEV/E2E y cierre. La migración de catálogos actuales NO está iniciada ni autorizada.
+H-A → H-B backend atómico de versiones, vistas y auditoría → H-C importación inicial/exportación → **H-D** frontend (este) → H-E auditoría final, E2E integral y cierre (siguiente). La migración de catálogos actuales NO está iniciada ni autorizada.

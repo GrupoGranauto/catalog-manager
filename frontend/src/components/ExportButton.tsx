@@ -7,6 +7,8 @@ import { useRecordsView } from "@/components/RecordsViewProvider";
 import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
+import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportVigenciaParam, type ExportScope } from "@/lib/catalogVigencia";
+import { readTemporalFailure } from "@/lib/temporalErrors";
 import {
   describeFilter,
   isFilterActive,
@@ -17,6 +19,8 @@ interface ExportButtonProps {
   catalogId: string;
   catalogName: string;
   columns: FilterableColumn[];
+  // Catalogo con historial por vigencia: permite elegir entre el estado actual (por omision) y el historial completo.
+  historic?: boolean;
 }
 
 const API_URL =
@@ -26,6 +30,7 @@ export default function ExportButton({
   catalogId,
   catalogName,
   columns,
+  historic = false,
 }: ExportButtonProps) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>(
@@ -33,6 +38,7 @@ export default function ExportButton({
   );
   const { search, setSearch, filters, setFilters } = useRecordsView();
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
+  const [scope, setScope] = useState<ExportScope>(DEFAULT_EXPORT_SCOPE);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,13 +111,18 @@ export default function ExportButton({
         params.set("search", search.trim());
       }
 
+      const vigencia = exportVigenciaParam(historic, scope);
+
+      if (vigencia) {
+        params.set("vigencia", vigencia);
+      }
+
       const response = await authFetch(
         `${API_URL}/catalogs/${catalogId}/export?${params.toString()}`
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo exportar");
+        throw new Error((await readTemporalFailure(response, "No se pudo exportar")).message);
       }
 
       const blob = await response.blob();
@@ -129,7 +140,7 @@ export default function ExportButton({
       const link = document.createElement("a");
 
       link.href = url;
-      link.download = `${safeName}_${date}.${format}`;
+      link.download = `${safeName}${historic && scope === "historico" ? "_historial" : ""}_${date}.${format}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -247,6 +258,31 @@ export default function ExportButton({
             )}
           </div>
 
+          {historic && (
+            <fieldset className="mt-4 border-t border-line pt-3" data-export-scope>
+              <legend className="text-sm font-semibold text-ink">Exportar:</legend>
+
+              <div className="mt-2 space-y-2 text-sm text-ink">
+                {(["actual", "historico"] as const).map((option) => (
+                  <label key={option} className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="export_scope"
+                      checked={scope === option}
+                      onChange={() => setScope(option)}
+                      className="mt-1 accent-primary"
+                    />
+                    <span>
+                      {EXPORT_SCOPE_LABELS[option]}
+                      {option === "actual" && <span className="text-muted"> (por omisión)</span>}
+                      <span className="block text-xs text-muted">{EXPORT_SCOPE_HELP[option]}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
           <div className="mt-4 border-t border-line pt-3">
             <p className="text-sm font-semibold text-ink">Formato</p>
 
@@ -274,6 +310,10 @@ export default function ExportButton({
               </label>
             </div>
           </div>
+
+          {historic && scope === "historico" && (
+            <p className="mt-3 text-xs text-muted">El historial completo es de consulta: no es un archivo de importación.</p>
+          )}
 
           {hasCalculated ? (
             // Con campos calculados el export es de consulta (lleva sus valores finales) y NO es reimportable: la fuente de un archivo de importacion es la plantilla.

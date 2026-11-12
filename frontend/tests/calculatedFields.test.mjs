@@ -422,7 +422,7 @@ test("importacion: la nota de campos calculados se muestra y el error 400 del ba
 
   assert.match(MSG_IMPORT_CALCULATED_NOTE, /se generan automáticamente y no deben incluirse en el archivo/);
   assert.match(form, /\{MSG_IMPORT_CALCULATED_NOTE\}/);
-  assert.match(form, /throw new Error\(errorData\.detail \|\| "No se pudo importar el archivo"\);/);
+  assert.match(form, /readTemporalFailure\(response, "No se pudo importar el archivo"\)/);
   assert.match(form, /\{error && \(\s*<div className="rounded-lg border border-danger\/30 bg-danger-soft p-4 text-sm text-danger">\s*\{error\}/);
 });
 

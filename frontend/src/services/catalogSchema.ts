@@ -15,6 +15,9 @@ export interface CatalogField {
   // Con la funcion apagada en el backend las dos claves no existen.
   calculado?: boolean;
   calculo?: CalculatedFormula | null;
+  // Configuracion de vigencia (catalogo historico): campos de la clave de negocio y campos que generan una nueva vigencia. Solo la reciben quienes pueden escribir registros.
+  clave_negocio?: boolean | null;
+  versionado?: boolean | null;
 }
 
 export interface CatalogSchemaResponse {

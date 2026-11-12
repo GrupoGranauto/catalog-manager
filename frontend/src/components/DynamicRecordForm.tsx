@@ -11,6 +11,13 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_CALCULATED_NOT_CAPTURED, MSG_CALCULATED_ON_SAVE } from "@/lib/calculatedFields";
 import {
+  buildCreateEntityPayload,
+  effectiveDateError,
+  formatBusinessDate,
+  rowVigenciaText,
+} from "@/lib/catalogVigencia";
+import { readTemporalFailure } from "@/lib/temporalErrors";
+import {
   clampInput,
   fieldInputError,
   maxLengthNotice,
@@ -30,6 +37,9 @@ interface DynamicRecordFormProps {
   registroId?: string;
 
   initialData?: Record<string, unknown>;
+
+  // Catalogo con historial por vigencia: el alta lleva una fecha efectiva EXPLICITA y la edicion es una correccion en sitio (los campos que generan nueva vigencia y la clave no se editan aqui).
+  historic?: boolean;
 }
 
 const API_URL =
@@ -56,11 +66,28 @@ export default function DynamicRecordForm({
   mode = "create",
   registroId,
   initialData = {},
+  historic = false,
 }: DynamicRecordFormProps) {
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Historico: fecha efectiva del alta (sin valor por omision: se elige a proposito).
+  const [effectiveDate, setEffectiveDate] = useState("");
+  const [dateTouched, setDateTouched] = useState(false);
+
+  // Campo bloqueado en una correccion historica: la clave no se modifica y un campo versionado exige «Nueva vigencia» (el backend tambien lo rechaza).
+  const lockReason = (field: CatalogField): string | null => {
+    if (!historic || mode !== "edit") {
+      return null;
+    }
+
+    if (field.clave_negocio === true) {
+      return "La clave de negocio no se puede modificar.";
+    }
+
+    return field.versionado === true ? "Este campo genera una nueva vigencia: usa «Nueva vigencia» desde el historial del registro." : null;
+  };
 
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -117,6 +144,14 @@ export default function DynamicRecordForm({
   ) {
     event.preventDefault();
 
+    if (historic && mode === "create") {
+      setDateTouched(true);
+
+      if (effectiveDateError(effectiveDate)) {
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
 
@@ -142,6 +177,11 @@ export default function DynamicRecordForm({
 
         const fieldName = field.nombre_campo;
         const fieldType = field.tipo.toUpperCase();
+
+        // Campo bloqueado (correccion historica): nunca forma parte del cuerpo.
+        if (lockReason(field)) {
+          continue;
+        }
 
         const value = formData.get(fieldName);
 
@@ -225,25 +265,19 @@ export default function DynamicRecordForm({
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(historic ? buildCreateEntityPayload(payload, effectiveDate) : payload),
           }
         );
 
         if (!createResponse.ok) {
-          const errorData =
-            await createResponse.json();
-
-          throw new Error(
-            errorData.detail ||
-            "No se pudo crear el registro"
-          );
+          throw new Error((await readTemporalFailure(createResponse, "No se pudo crear el registro")).message);
         }
 
         const created =
           await createResponse.json();
 
-        finalRegistroId =
-          created.registro_id;
+        // El alta historica crea una ENTIDAD (version 1) y no devuelve registro_id; no hay imagenes en un historico.
+        finalRegistroId = historic ? "entity" : created.registro_id;
       }
 
       if (mode === "edit") {
@@ -267,13 +301,7 @@ export default function DynamicRecordForm({
           );
 
           if (!updateResponse.ok) {
-            const errorData =
-              await updateResponse.json();
-
-            throw new Error(
-              errorData.detail ||
-              "No se pudo actualizar el registro"
-            );
+            throw new Error((await readTemporalFailure(updateResponse, "No se pudo actualizar el registro")).message);
           }
         }
       }
@@ -358,7 +386,42 @@ export default function DynamicRecordForm({
             : ""
         }
       >
-        <SectionCard title="Información del registro">
+        <SectionCard title={historic && mode === "edit" ? "Corrección de la versión" : "Información del registro"}>
+          {historic && mode === "edit" && (
+            <div role="note" data-correction-note className="mb-5 rounded-lg border border-info-border bg-info-soft p-3 text-sm text-info">
+              <p>
+                Estás corrigiendo la versión {String(initialData["_version"] ?? "")} (vigente desde {rowVigenciaText(initialData).desde}
+                {rowVigenciaText(initialData).baja ? `, fecha de baja ${rowVigenciaText(initialData).baja}` : ""}). Una corrección no crea una nueva vigencia.
+              </p>
+            </div>
+          )}
+
+          {historic && mode === "create" && (
+            <div className="mb-5 max-w-sm">
+              <FormField
+                label="Fecha efectiva"
+                htmlFor="fecha_efectiva"
+                required
+                hint="Primer día en que el registro está vigente."
+                error={dateTouched ? effectiveDateError(effectiveDate) : null}
+              >
+                <input
+                  id="fecha_efectiva"
+                  name="fecha_efectiva"
+                  type="date"
+                  required
+                  value={effectiveDate}
+                  onChange={(event) => setEffectiveDate(event.target.value)}
+                  aria-invalid={dateTouched && effectiveDateError(effectiveDate) !== null}
+                  className={inputClass}
+                />
+              </FormField>
+              {effectiveDate && !effectiveDateError(effectiveDate) && (
+                <p className="mt-2 text-xs text-muted">Vigente desde el {formatBusinessDate(effectiveDate)}.</p>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-5 md:grid-cols-2">
             {dataFields.map((field) => {
               const fieldName =
@@ -405,6 +468,7 @@ export default function DynamicRecordForm({
               const limited = LIMITED_TYPES.includes(fieldType);
               const text = values[fieldName] ?? "";
               const fieldError = limited ? errorOf(field, text) : null;
+              const locked = lockReason(field);
 
               return (
                 <FormField
@@ -414,7 +478,9 @@ export default function DynamicRecordForm({
                   required={field.obligatorio}
                   error={fieldError}
                   hint={
-                    fieldType === "STRING" && text.length > 0
+                    locked
+                      ? locked
+                      : fieldType === "STRING" && text.length > 0
                       ? clampedFields[fieldName]
                         ? `${stringCounter(text)} · ${maxLengthNotice()}`
                         : stringCounter(text)
@@ -425,7 +491,8 @@ export default function DynamicRecordForm({
                     <select
                       id={fieldName}
                       name={fieldName}
-                      required={field.obligatorio}
+                      required={field.obligatorio && !locked}
+                      disabled={locked !== null}
                       defaultValue={
                         initialValue === true
                           ? "true"
@@ -458,7 +525,8 @@ export default function DynamicRecordForm({
                       type={getInputType(
                         field.tipo
                       )}
-                      required={field.obligatorio}
+                      required={field.obligatorio && !locked}
+                      disabled={locked !== null}
                       value={text}
                       onChange={(event) => {
                         const typed = event.target.value;
@@ -497,7 +565,8 @@ export default function DynamicRecordForm({
                       type={getInputType(
                         field.tipo
                       )}
-                      required={field.obligatorio}
+                      required={field.obligatorio && !locked}
+                      disabled={locked !== null}
                       defaultValue={
                         initialValue !== null &&
                           initialValue !== undefined
@@ -587,7 +656,9 @@ export default function DynamicRecordForm({
           {saving
             ? "Guardando..."
             : mode === "edit"
-              ? "Guardar cambios"
+              ? historic
+                ? "Guardar corrección"
+                : "Guardar cambios"
               : "Guardar"}
         </button>
 

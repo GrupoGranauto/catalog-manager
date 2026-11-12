@@ -15,6 +15,8 @@ interface CreateTableButtonProps {
   catalogId: string;
   tableExists?: boolean;
   variant?: "primary" | "secondary";
+  // Motivo por el que aun no se puede CREAR la tabla (p. ej. un historico sin clave de negocio): el boton queda deshabilitado y el motivo se explica junto a el.
+  blockedReason?: string | null;
 }
 
 const API_URL =
@@ -24,6 +26,7 @@ export default function CreateTableButton({
   catalogId,
   tableExists = false,
   variant = "primary",
+  blockedReason = null,
 }: CreateTableButtonProps) {
   const router = useRouter();
 
@@ -91,7 +94,8 @@ export default function CreateTableButton({
       <button
         type="button"
         onClick={handleCreate}
-        disabled={creating}
+        disabled={creating || blockedReason !== null}
+        aria-describedby={blockedReason ? "create-table-blocked" : undefined}
         className={variant === "primary" ? btnPrimary : btnSecondary}
       >
         <Icon
@@ -106,6 +110,12 @@ export default function CreateTableButton({
             ? "Actualizar tabla"
             : "Crear tabla física"}
       </button>
+
+      {blockedReason && (
+        <p id="create-table-blocked" role="note" data-create-table-blocked className="mt-2 max-w-md whitespace-normal text-sm text-muted">
+          {blockedReason}
+        </p>
+      )}
 
       {message && (
         <p className="mt-2 max-w-md whitespace-normal text-sm text-success">

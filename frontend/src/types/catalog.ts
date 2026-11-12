@@ -6,6 +6,8 @@ export interface Catalog {
   campo_nombre_imagen: string | null;
   // Tipo de catalogo: `normal` | `objetivos` (inmutable despues de crearlo). Metadata anterior sin valor = normal (ver lib/catalogType.ts).
   tipo_catalogo?: "normal" | "objetivos" | null;
+  // Modo de vigencia: `actual` | `historico` (inmutable despues de crear el catalogo). Metadata anterior sin valor = actual (ver lib/catalogVigencia.ts).
+  modo_vigencia?: "actual" | "historico" | null;
   // Metadata de infraestructura: solo SUPER_ADMIN y el ADMIN de la organización (ausente para VIEWER y EDITOR).
   permite_imagenes?: boolean;
   proyecto_bigquery?: string;
