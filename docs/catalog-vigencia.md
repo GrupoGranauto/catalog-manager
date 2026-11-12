@@ -1,6 +1,6 @@
 # Histórico por vigencia de catálogos
 
-> **Estado: H-A (modelo, invariantes puros, spike), H-B (backend atómico de versiones, vistas y auditoría), H-C (importación inicial y exportación) y H-D (frontend) IMPLEMENTADOS y validados en DEV. H-E (auditoría final, E2E integral y cierre) PENDIENTE. Nada de producción.**
+> **Estado: H-A (modelo, invariantes puros, spike), H-B (backend atómico de versiones, vistas y auditoría), H-C (importación inicial y exportación) y H-D (frontend) IMPLEMENTADOS y validados en DEV. H-E (auditoría final, E2E selectivo y cierre) COMPLETADO: la capacidad queda lista para cerrar; el release y la migración funcional son posteriores y separados. Nada de producción.**
 > **La migración de catálogos actuales NO está iniciada ni autorizada.** Ni APV ni ningún catálogo existente se ha migrado, reconstruido ni rellenado; H-C solo se probó con catálogos sintéticos `zz_hc_*` en DEV.
 > Tarea de Notion: «Histórico por vigencia para catálogos como APV». El histórico **no** entra en el release pendiente; la migración real de APV espera a este bloque.
 
@@ -267,6 +267,71 @@ Rendimiento observado (DEV, sin optimizar): ≈ 12 s una importación pequeña (
 
 La corrección de una versión **cerrada** (exige `MANAGE_CATALOG`) se cubre con pruebas y con el mismo backend validado en H-B, no se recorrió desde la UI. El filtro de valores distintos de cabecera usa siempre el estado actual. «Fecha de baja» se muestra también en una versión sustituida por otra posterior (es el último día de esa versión). Los viewers solo ven el historial en lectura.
 
+## 9e. H-E — auditoría final y cierre
+
+> **La migración de catálogos actuales NO está iniciada ni autorizada.** H-E no añade funcionalidad: audita, clasifica criterios, repite una pasada corta real en DEV y deja el estado final.
+
+### Matriz H1–H15
+
+| # | Decisión | Estado | Evidencia |
+|---|---|---|---|
+| H1 | SCD2 en la misma tabla (una fila por versión) | PASS | create-table histórico, REAL DEV H-B/H-C/H-D/H-E |
+| H2 | `DATE`, `_vigencia_hasta` exclusiva; «fecha de baja» = hasta − 1 | PASS | §2, pruebas de fechas (fin de mes/año/bisiesto), UI y export |
+| H3 | `_entidad_id` UUID + clave de negocio (simple/compuesta) | PASS | H-B alta/import, REAL DEV (clave compuesta en H-C) |
+| H4 | `modo_vigencia` ortogonal a `tipo_catalogo` | PASS | creación (Objetivos+histórico bloqueado), UI con controles separados |
+| H5 | Retroactividad v1 solo sobre la versión abierta | PASS | H-B REAL DEV, advertencia retroactiva en UI |
+| H6 | Baja cierra vigencia; reingreso = misma entidad (hueco válido) | PASS | H-B y H-D REAL DEV |
+| H7 | Importación solo de entidades nuevas con fecha común | PASS | H-C REAL DEV (2 000 filas, todo o nada), H-D UI |
+| H8 | `tabla`, `__calc`, `__actual` | PASS | vistas REAL DEV (H-B), export actual/histórico |
+| H9 | Sin conversión normal → histórico | PASS | `modo_vigencia` inmutable (H-B) |
+| H10 | Concurrencia por transacción + fila de bloqueo | PASS | REAL DEV H-B/H-C (misma clave, import vs alta, reingresos) |
+| H11 | Columnas técnicas `_entidad_id/_version/_vigencia_*` reservadas | PASS | gramática de campos, import rechaza reservadas, UI no las edita |
+| H12 | Campos versionados configurables | PASS | config UI/API; cambio de un versionado exige nueva vigencia |
+| H13 | Configuración inmutable tras crear la tabla | PASS | REAL DEV (`TEMPORAL_CONFIGURATION_IMMUTABLE`) y UI de solo lectura |
+| H14 | `__actual` por fecha en Hermosillo | PASS | REAL DEV: versión futura existe y no aparece antes de su fecha |
+| H15 | Reintento solo de serialización (3 intentos) | PASS | pruebas del helper, REAL DEV (conflictos de serialización); UI sin auto-reintento |
+
+### Evidencia por capa (clasificación)
+
+- **Backend:** metadata y migración técnica (REAL DEV), create-table, operaciones atómicas, baja, reingreso, corrección, historial, vistas, reintentos, conflictos, auditoría, importación y exportación (REAL DEV + suite backend 3267 OK), catálogos normales sin regresión, Objetivos+histórico bloqueado.
+- **Frontend:** 773 pruebas, `tsc`, `eslint` y `build` limpios; UI real contra DEV para creación, configuración, inmutabilidad, alta, nueva vigencia (retroactiva y futura), historial, baja, reingreso, corrección, importación y exportación; conflictos con **respuesta simulada**; responsive 1440/1024/768/375; accesibilidad revisada.
+- **Corrección de una versión cerrada:** **BACKEND REAL DEV + UNIT/FRONTEND TEST** (no REAL UI E2E). Ningún criterio de Notion exige recorrerla en la UI: no bloquea.
+- **Pasada selectiva H-E (REAL DEV, catálogo sintético `zz_he_apv`, limpieza completa):** crear histórico (y rechazo de Objetivos+histórico) → configurar clave/versionado → crear tabla (configuración inmutable) → alta con fecha efectiva → nueva vigencia → cambio futuro → `__actual` muestra la vigente de hoy → historial (cerrada / vigente / programada) → export `actual` (1 fila, sin técnicas) y `historico` (3 versiones con columnas técnicas). **Patrón de join de BI** sobre datos sintéticos: una operación del 2026-02-28 toma «Agencia A», la del 2026-03-01 «Agencia B» (las anteriores no adoptan la agencia actual).
+- **Baja, reingreso, importación y concurrencia** conservan la evidencia REAL DEV de H-B/H-C/H-D (no hubo cambios posteriores que las afecten).
+
+### Join de BI (patrón documentado y validado)
+
+```sql
+ON factura.apv_id = catalogo.apv_id
+AND factura.fecha >= catalogo._vigencia_desde
+AND (catalogo._vigencia_hasta IS NULL OR factura.fecha < catalogo._vigencia_hasta)
+```
+
+### Rendimiento observado (DEV, sin optimizar)
+
+Operaciones temporales ≈ 5–17 s (consultas de metadata + transacción ≈ 6 s); con contención, más. Las importaciones y altas de un mismo catálogo se **serializan** (la perdedora puede recibir `TEMPORAL_SERIALIZATION_CONFLICT`, reintentable a mano). La UI mantiene el loader real durante toda la operación. No se optimizó en H-E.
+
+### Riesgos residuales
+
+Latencia de BigQuery; serialización por tabla; altas e importaciones concurrentes pueden recibir conflicto; sin eliminación administrativa ni rollback en v1; imágenes bloqueadas en histórico; Objetivos+histórico bloqueado en v1; el inicio de sesión real de Firebase no se probó en E2E (la UI se ejercitó con una copia de pruebas fuera del repositorio y sesión sintética; es una limitación de prueba, no un fallo funcional); producción sin migración técnica; APV sin migración funcional.
+
+### Dos migraciones distintas (no mezclar)
+
+- **Migración técnica** (`scripts/migrate_catalog_vigencia.py`): añade `catalogos.modo_vigencia`, `catalogos_campos.clave_negocio` y `.versionado` y marca los catálogos existentes como `actual`; idempotente, dry-run por omisión, solo metadata. Solo DEV aplicada. Necesaria **antes de un deploy futuro** del histórico.
+- **Migración funcional de catálogos** (APV y demás catálogos reales): **NO autorizada y no iniciada.** La migración de catálogos actuales NO está iniciada ni autorizada.
+
+### Release
+
+El histórico **NO entra en el release pendiente actual**; su release será posterior y no modifica el plan de deploy existente. Prerrequisitos futuros (documentados, no ejecutados), en el orden de migraciones técnicas ya definido: 1) `field_structure_control`, 2) `catalog_type`, 3) `dataset_allowlist`, 4) **`catalog_vigencia` (`migrate_catalog_vigencia.py`)**, 5) grants (simulacro), 6) deploy de backend y frontend. Después de ese release, la migración funcional de cada catálogo requiere autorización expresa.
+
+### APV (sin migrar)
+
+APV real todavía no está migrado. `ID` es el candidato a clave de negocio (el nombre no lo es: hay un nombre repetido). El histórico real de agencia/grupo/marca no existe; `FECHA_BAJA` solo aporta parte de la historia. No se reconstruyó nada.
+
+### Estado final
+
+Capacidad completa (backend, frontend, DEV) y documentada. Criterios propios de la tarea: PASS o clasificados como reemplazados por decisión / limitación aceptada (ver Notion). Pendiente solo la decisión del usuario sobre el Estado de la tarea.
+
 ## 10. Riesgos
 
 - Latencia de las transacciones de BigQuery (≈ 6.5 s) y conflictos de serialización a nivel de tabla.
@@ -279,4 +344,4 @@ La corrección de una versión **cerrada** (exige `MANAGE_CATALOG`) se cubre con
 
 ## 11. Fases
 
-H-A → H-B backend atómico de versiones, vistas y auditoría → H-C importación inicial/exportación → **H-D** frontend (este) → H-E auditoría final, E2E integral y cierre (siguiente). La migración de catálogos actuales NO está iniciada ni autorizada.
+H-A → H-B backend atómico de versiones, vistas y auditoría → H-C importación inicial/exportación → H-D frontend → **H-E** auditoría final y cierre (este). La migración de catálogos actuales NO está iniciada ni autorizada.
