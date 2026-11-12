@@ -332,6 +332,36 @@ APV real todavía no está migrado. `ID` es el candidato a clave de negocio (el 
 
 Capacidad completa (backend, frontend, DEV) y documentada. Criterios propios de la tarea: PASS o clasificados como reemplazados por decisión / limitación aceptada (ver Notion). Pendiente solo la decisión del usuario sobre el Estado de la tarea.
 
+## 9f. Corrección previa al release: eliminación definitiva de un catálogo histórico (VIGENCIA-RELEASE-0)
+
+> **La migración de catálogos actuales NO está iniciada ni autorizada.**
+
+**Defecto encontrado (preflight del release de Histórico).** `approve_permanent_deletion` (A-28) eliminaba la tabla y la vista `__calc`, pero **no** la vista `__actual` de un catálogo con historial por vigencia: tras aprobar el borrado físico quedaba una vista huérfana apuntando a una tabla inexistente. No se había visto antes porque Histórico no se ha usado en producción.
+
+**Corrección.** Nuevo `catalog_service._drop_actual_view(catalog)`, llamado dentro del mismo paso de borrado físico y ANTES de `__calc` y de la tabla (una vista que apunta a un objeto borrado queda rota; se elimina primero lo que depende):
+
+1. `__actual` (solo catálogos históricos; solo si es **propia**: etiquetas `managed_by`, `catalogo_id` y tipo de recurso `current-view`; un objeto ajeno con ese nombre no se toca; ausente = no falla, `not_found_ok`);
+2. `__calc` (comportamiento de siempre: solo si es propia y la función está encendida);
+3. la tabla física.
+
+| Caso | Resultado |
+|---|---|
+| Normal sin calculados | igual que antes: no consulta ni intenta eliminar `__actual` |
+| Normal con `__calc` | elimina `__calc` y la tabla |
+| Histórico sin calculados | elimina `__actual` y la tabla |
+| Histórico con calculados | elimina `__actual`, `__calc` y la tabla |
+| `__actual` ausente | no falla |
+| `__actual` ajena (otro catálogo, sin etiquetas o de otro tipo) | no se toca |
+| Borrado solo de metadata (sin borrado físico) | no se elimina ninguna vista ni la tabla (contrato de siempre) |
+
+**Fallo parcial.** El estado sigue `DELETING` y la metadata (campos, control, fila del catálogo) no se toca hasta completar la fase física. Si falla el drop de `__actual`, la tabla sigue intacta y el reintento continúa. Si falla el drop de la tabla, `__actual` ya se retiró (no queda huérfana) y el reintento no vuelve a intentar la vista.
+
+**Sin cambios en cuatro ojos, solicitud, permisos ni auditoría.** La validación de cuatro ojos sigue ocurriendo antes de cualquier borrado; el patrón de eventos (`DELETE_CATALOG_STARTED`, `DELETE_CATALOG_TABLE_DELETED`) y el orden «la fila principal al final» no cambian; no se añadieron eventos.
+
+**Evidencia.** `tests/test_vigencia_delete.py` (21 pruebas: los casos anteriores, fallos parciales, cuatro ojos —auto-aprobación rechazada antes de cualquier drop— y permisos sin regresión; sin el fix fallan 9) y backend completo 3 288 pruebas OK (3 267 + 21). **REAL DEV** (catálogo sintético `zz_vigencia_delete_test`, `bdccenter`): histórico con campo calculado → tabla + `__calc` + `__actual`; flujo real desactivar → solicitar → aprobar con borrado físico → tabla = 0, `__calc` = 0, `__actual` = 0, catálogos = 0, campos = 0, control = 0. En DEV la función de cuatro ojos está apagada (valor por omisión), así que la aprobación siguió el flujo normal; el comportamiento con cuatro ojos encendido se cubre con las pruebas.
+
+Consecuencia para el release: el candidate pasa de `13aa069` al commit de esta corrección.
+
 ## 10. Riesgos
 
 - Latencia de las transacciones de BigQuery (≈ 6.5 s) y conflictos de serialización a nivel de tabla.

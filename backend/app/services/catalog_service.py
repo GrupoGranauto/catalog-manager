@@ -3254,6 +3254,23 @@ class CatalogService:
 
         return True
 
+    def _drop_actual_view(self, catalog: dict) -> bool:
+        """Elimina la vista `__actual` de un catalogo con historial por vigencia SOLO si es suya (etiquetas de propiedad y tipo); un objeto ajeno con ese nombre no se toca. Un catalogo `actual` no la tiene:
+        no se consulta nada. Idempotente: si ya no existe no falla. Se llama ANTES de `__calc` y de la tabla de las que depende (una vista que apunta a un objeto borrado queda rota)."""
+
+        if not catalog_vigencia.is_historic(catalog):
+            return False
+
+        view_ref = self._actual_ref(catalog)
+        view = self._fetch_table(view_ref)
+
+        if view is None or not actual_view.is_owned_actual_view(view, catalog["catalogo_id"]):
+            return False
+
+        bigquery_service.client.delete_table(view_ref, not_found_ok=True)
+
+        return True
+
     def _assert_dependents_accept_type(self, fields: list[dict], current: dict, new_type: str) -> None:
         """409 si cambiar el tipo de `current` deja invalida alguna formula que lo usa o cambia el tipo de salida de un campo calculado (no se invalida nada en silencio)."""
 
@@ -4140,7 +4157,9 @@ class CatalogService:
                     raise TableMissingError()
 
                 if bq_table is not None:
-                    # La vista derivada `__calc` (solo si es de este catalogo y la funcion esta encendida) se elimina antes que la tabla de la que depende.
+                    # Orden de dependencia: `__actual` (catalogo historico; se construye sobre `__calc` si existe, si no sobre la tabla), luego `__calc` (solo si es de este catalogo y la funcion esta
+                    # encendida) y al final la tabla. Cada vista se elimina solo si es propia y una vista ausente no es un error. Si un DROP falla el estado sigue DELETING y el reintento continua.
+                    self._drop_actual_view(catalog)
                     self._drop_calculated_view(catalog)
 
                     step("eliminar_tabla")
