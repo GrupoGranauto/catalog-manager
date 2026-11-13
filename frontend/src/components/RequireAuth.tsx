@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
 import AppShell from "@/components/shell/AppShell";
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import { useAuth } from "@/context/AuthContext";
 import { authView, LOGIN_PATH } from "@/lib/accessGate";
 import { auth } from "@/lib/firebase";
@@ -59,9 +60,9 @@ export default function RequireAuth({
 
   if (view === "loading") {
     return (
-      <Splash>
-        <p className="text-sm text-muted">Cargando...</p>
-      </Splash>
+      <main aria-busy="true" className="flex min-h-screen flex-col items-center justify-center bg-background px-6 text-center">
+        <AutoInsightsLoader size="lg" label="Cargando..." />
+      </main>
     );
   }
 

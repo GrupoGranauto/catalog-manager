@@ -1,8 +1,9 @@
 "use client";
 
-import { AlertCircle, Check, Loader2 } from "lucide-react";
+import { AlertCircle, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import { authFetch } from "@/lib/authFetch";
 
@@ -73,7 +74,7 @@ export default function ImageStatus({
   if (!data) {
     return (
       <span className="inline-flex items-center gap-1 text-xs text-muted">
-        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+        <AutoInsightsLoader size="sm" decorative />
         Validando...
       </span>
     );

@@ -12,12 +12,14 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
+import { canSeeDeletionRequests } from "@/lib/deletionRequestsBadge";
 import type { OrganizationColors } from "@/lib/orgColors";
 import {
   ORGANIZATIONS_CHANGED_EVENT,
   toSidebarCatalogs,
   type SidebarCatalog,
 } from "@/lib/sidebarMenu";
+import { useDeletionRequestsCount } from "@/lib/useDeletionRequestsCount";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -50,6 +52,8 @@ interface ShellContextValue {
   setCatalogs: (organizationId: string, list: SidebarCatalog[]) => void;
   // Vuelve a leer los catálogos activos del MISMO endpoint existente y actualiza el submenú. Nunca lanza: un fallo deja la lista como estaba.
   refreshCatalogs: (organizationId: string) => Promise<void>;
+  // Solicitudes de borrado pendientes (solo SUPER_ADMIN; null = sin permiso o sin dato). UNA sola lectura compartida por el menu fijo y el cajon del menu.
+  deletionRequestsCount: number | null;
 }
 
 const ShellContext = createContext<ShellContextValue>({
@@ -60,6 +64,7 @@ const ShellContext = createContext<ShellContextValue>({
   catalogs: {},
   setCatalogs: () => {},
   refreshCatalogs: async () => {},
+  deletionRequestsCount: null,
 });
 
 export function ShellProvider({
@@ -69,7 +74,8 @@ export function ShellProvider({
   children: ReactNode;
   needsOrganizations: boolean;
 }) {
-  const { user } = useAuth();
+  const { user, appUser } = useAuth();
+  const deletionRequestsCount = useDeletionRequestsCount(canSeeDeletionRequests(appUser));
 
   const [organizationNames, setOrganizationNames] = useState<
     Record<string, string>
@@ -195,6 +201,7 @@ export function ShellProvider({
       catalogs,
       setCatalogs,
       refreshCatalogs,
+      deletionRequestsCount,
     }),
     [
       organizationNames,
@@ -204,6 +211,7 @@ export function ShellProvider({
       catalogs,
       setCatalogs,
       refreshCatalogs,
+      deletionRequestsCount,
     ]
   );
 

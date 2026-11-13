@@ -4,6 +4,7 @@ import { ChevronDown, Library } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 
+import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import { catalogHref, shouldAutoExpandCatalogs, type SidebarCatalog } from "@/lib/sidebarMenu";
 
 // Grupo «Catálogos» del menú lateral: la fila principal conserva su ruta de siempre y el chevron solo despliega la lista de catálogos (los mismos que muestra la página de la organización).
@@ -57,6 +58,7 @@ export default function SidebarCatalogsMenu({
         }`}
       >
         <Library className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <LinkPendingHint className="absolute left-0.5 top-1/2 -translate-y-1/2" />
       </Link>
     );
   }
@@ -80,6 +82,7 @@ export default function SidebarCatalogsMenu({
         >
           <Library className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">Catálogos</span>
+          <LinkPendingHint className="ml-auto" />
         </Link>
 
         {hasChildren && (
@@ -126,6 +129,7 @@ export default function SidebarCatalogsMenu({
                     }`}
                   >
                     {catalog.nombre}
+                    <LinkPendingHint className="float-right mt-0.5" />
                   </Link>
                 </li>
               );

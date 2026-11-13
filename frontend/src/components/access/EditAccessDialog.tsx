@@ -1,14 +1,15 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import CatalogPicker from "@/components/access/CatalogPicker";
 import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
-import { btnDanger, btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { btnDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import {
   ASSIGNABLE_ROLES,
   MSG_LAST_ADMIN,
@@ -20,6 +21,7 @@ import {
   type AccessCatalog,
   type AccessUser,
 } from "@/lib/accessAdmin";
+import { createActionGuard } from "@/lib/asyncAction";
 import { AccessApiError, addCatalogs, changeRole, revokeCatalog, revokeOrganization } from "@/services/access";
 
 interface EditAccessDialogProps {
@@ -43,6 +45,9 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   const [roleCatalogIds, setRoleCatalogIds] = useState<string[]>([]);
   const [addIds, setAddIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  // Una sola solicitud activa: un segundo envio mientras dura se ignora. `operation` dice cual de los botones de la ventana es el que esta trabajando.
+  const guard = useRef(createActionGuard());
+  const [operation, setOperation] = useState<"role" | "addCatalogs" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revokeOnly, setRevokeOnly] = useState(mode === "revoke");
   const [pending, setPending] = useState<Pending>(mode === "revoke" ? { kind: "revokeOrganization" } : null);
@@ -52,6 +57,10 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   const roleProblem = validateRoleChange({ from: assignment.rol, to: newRole, catalogIds: roleCatalogIds });
 
   async function run(action: (confirmLastAdmin: boolean) => Promise<unknown>, confirmLastAdmin = false) {
+    if (!guard.current.tryStart()) {
+      return;
+    }
+
     setBusy(true);
     setError(null);
 
@@ -76,6 +85,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
         setRevokeOnly(false);                                      // el error se muestra en el dialogo completo
       }
     } finally {
+      guard.current.finish();
       setBusy(false);
     }
   }
@@ -127,14 +137,17 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
                 </select>
               </FormField>
 
-              <button
-                type="button"
+              <LoadingButton
+                loading={busy && operation === "role"}
+                loadingLabel="Cambiando rol..."
                 disabled={busy || roleProblem !== null}
-                onClick={() => void run(doChangeRole)}
-                className={btnPrimary}
+                onClick={() => {
+                  setOperation("role");
+                  void run(doChangeRole);
+                }}
               >
                 Cambiar rol
-              </button>
+              </LoadingButton>
             </div>
 
             {roleChangeNeedsCatalogs(assignment.rol, newRole) && (
@@ -189,14 +202,18 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
                   />
                 </FormField>
 
-                <button
-                  type="button"
+                <LoadingButton
+                  variant="secondary"
+                  loading={busy && operation === "addCatalogs"}
+                  loadingLabel="Agregando catálogos..."
                   disabled={busy || addIds.length === 0}
-                  onClick={() => void run(() => addCatalogs({ assignmentId: assignment.usuario_organizacion_id, catalogoIds: addIds }))}
-                  className={btnSecondary}
+                  onClick={() => {
+                    setOperation("addCatalogs");
+                    void run(() => addCatalogs({ assignmentId: assignment.usuario_organizacion_id, catalogoIds: addIds }));
+                  }}
                 >
                   Agregar catálogos
-                </button>
+                </LoadingButton>
               </div>
             )}
           </section>
@@ -227,6 +244,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
           ) : undefined
         }
         confirmLabel="Quitar"
+        loading={busy}
+        loadingLabel="Quitando catálogo..."
         onConfirm={() => {
           if (pending?.kind === "revokeCatalog") {
             const { catalog } = pending;
@@ -241,6 +260,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
         title="Revocar acceso a la organización"
         description={`¿Revocar el acceso de ${user.email} a ${assignment.organizacion_nombre}? Perderá su rol y todos sus catálogos en esta organización.`}
         confirmLabel="Revocar"
+        loading={busy}
+        loadingLabel="Revocando acceso..."
         onConfirm={() => void run(doRevokeOrganization)}
         onCancel={() => {
           setPending(null);
@@ -256,6 +277,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
         title="Dejar la organización sin administradores"
         description={`${MSG_LAST_ADMIN} Como SUPER_ADMIN puedes continuar, pero la organización quedará sin administradores. ¿Confirmas?`}
         confirmLabel="Sí, continuar"
+        loading={busy}
+        loadingLabel="Aplicando cambio..."
         onConfirm={() => {
           if (lastAdminRetry) {
             void run(lastAdminRetry, true);

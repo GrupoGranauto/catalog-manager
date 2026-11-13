@@ -82,8 +82,10 @@ test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo h
   assert.match(sidebar, /<ThemedBrandMark className="w-9" onDark \/>/);                                // el menu es negro en ambos temas: isotipo blanco
   assert.doesNotMatch(sidebar, /OrgAvatar|avatarOrganization/);                                         // sin avatar de iniciales en la marca
   assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"/);
-  assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
-  assert.match(sidebar, /title=\{collapsed \? item\.label : undefined\}/);
+  // UI-LOADERS-1: sin pendientes el nombre accesible es la etiqueta de siempre (navLabel); con pendientes la incluye junto al conteo.
+  assert.match(sidebar, /const accessibleName = navLabel\(item\.label, item\.badge\);/);
+  assert.match(sidebar, /aria-label=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
+  assert.match(sidebar, /title=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
 
   // El BrandLogo (logo horizontal) solo esta en la rama expandida.
@@ -327,9 +329,11 @@ test("el boton Reactivar usa la misma ruta de siempre y el refresco existente de
   const shell = source("components/shell/ShellContext.tsx");
 
   assert.match(button, /authFetch\(`\$\{API_URL\}\/catalogs\/\$\{catalogId\}\/reactivate`, \{\s*method: "POST",\s*\}\)/);
-  assert.match(button, /await reactivateCatalog\(/);
+  // UI-LOADERS-1: la misma funcion, ahora dentro de la accion protegida contra doble envio; la recarga de la lista sigue pendiente (loader) hasta que llegan los datos.
+  assert.match(button, /run\(\(\) =>\s*reactivateCatalog\(/);
   assert.match(button, /refreshCatalogs\(organizationId\)/);
-  assert.match(button, /router\.refresh\(\);/);
+  assert.match(button, /useRefreshPending\(\)/);
+  assert.match(button, /refresh\(\);/);
   assert.doesNotMatch(button, /setCatalogs/);                                                                // el backend es la fuente de verdad: nada se inserta a mano
   assert.match(shell, /refreshCatalogs: \(organizationId: string\) => Promise<void>/);
 });

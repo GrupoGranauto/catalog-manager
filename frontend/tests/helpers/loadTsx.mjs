@@ -2,7 +2,7 @@
 //
 // Node ejecuta .ts pero no JSX, asi que se transpila con el TypeScript del proyecto (devDependency) a node_modules/.cache/ui-tests (ignorado por git), reescribiendo los imports
 // del alias "@/" a rutas relativas. Solo para pruebas: nada de esto entra al build.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -55,7 +55,17 @@ function compile(file, done) {
   });
 
   mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, code);
+
+  // Varios archivos de prueba corren en procesos paralelos y compilan los mismos componentes al mismo cache: si el contenido ya es el mismo no se reescribe, y cuando cambia se escribe a un
+  // temporal y se renombra (atomico), para que otro proceso nunca lea un archivo a medias.
+  if (existsSync(target) && readFileSync(target, "utf8") === code) {
+    return;
+  }
+
+  const temporary = `${target}.${process.pid}.tmp`;
+
+  writeFileSync(temporary, code);
+  renameSync(temporary, target);
 }
 
 // Devuelve el modulo ya transpilado e importable. `specifier` como en el codigo: "@/components/ui/LoadingButton".

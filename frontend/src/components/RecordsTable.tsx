@@ -13,6 +13,7 @@ import ImageStatus from "@/components/ImageStatus";
 import VendorStatusToggle from "@/components/VendorStatusToggle";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import Badge from "@/components/ui/Badge";
+import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
@@ -330,6 +331,8 @@ export default function RecordsTable({
         </p>
       )}
 
+      {/* Busqueda, filtros, paginacion y recarga: loader institucional mientras la solicitud real esta en curso (el contenido sigue visible debajo). */}
+      <LoadingOverlay active={loading} label="Cargando registros…">
       <div
         ref={scrollRef}
         aria-busy={loading}
@@ -487,6 +490,7 @@ export default function RecordsTable({
           </tbody>
         </table>
       </div>
+      </LoadingOverlay>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
         <p className="text-sm text-muted" aria-live="polite">

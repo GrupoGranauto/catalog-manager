@@ -4,8 +4,10 @@ import { useState, type FormEvent } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import Modal from "@/components/ui/Modal";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { AccessApiError, createAccessUser } from "@/services/access";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface AddUserDialogProps {
   open: boolean;
@@ -17,6 +19,7 @@ interface AddUserDialogProps {
 export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialogProps) {
   const [email, setEmail] = useState("");
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
   function close() {
@@ -27,6 +30,11 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
@@ -38,6 +46,7 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
     } catch (err) {
       setError(err instanceof AccessApiError ? err.message : "Ocurrió un error inesperado.");
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -66,13 +75,13 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
         {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
         <div className="flex justify-end gap-3 pt-2">
-          <button type="button" onClick={close} className={btnSecondary}>
+          <button type="button" onClick={close} disabled={saving} className={btnSecondary}>
             Cancelar
           </button>
 
-          <button type="submit" disabled={saving || !email.trim()} className={btnPrimary}>
-            {saving ? "Agregando..." : "Agregar usuario"}
-          </button>
+          <LoadingButton type="submit" loading={saving} loadingLabel="Agregando..." disabled={!email.trim()}>
+            Agregar usuario
+          </LoadingButton>
         </div>
       </form>
     </Modal>

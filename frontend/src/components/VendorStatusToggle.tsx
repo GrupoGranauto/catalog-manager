@@ -4,7 +4,11 @@ import { RotateCcw, UserMinus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
+import LoadingButton from "@/components/ui/LoadingButton";
+import { btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface VendorStatusToggleProps {
   catalogId: string;
@@ -29,12 +33,17 @@ export default function VendorStatusToggle({
     new Date().toISOString().slice(0, 10)
   );
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
   async function updateStatus(payload: {
     ESTATUS: boolean;
     FECHA_BAJA: string | null;
   }) {
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
@@ -59,6 +68,7 @@ export default function VendorStatusToggle({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -70,6 +80,7 @@ export default function VendorStatusToggle({
           type="button"
           onClick={() => updateStatus({ ESTATUS: true, FECHA_BAJA: null })}
           disabled={saving}
+          aria-busy={saving || undefined}
           title={
             saving
               ? "Reactivando..."
@@ -78,10 +89,7 @@ export default function VendorStatusToggle({
           aria-label="Reactivar"
           className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-success transition hover:border-success/40 hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-50 lg:px-3"
         >
-          <RotateCcw
-            className={`h-4 w-4 ${saving ? "animate-spin" : ""}`}
-            aria-hidden="true"
-          />
+          {saving ? <AutoInsightsLoader size="sm" decorative /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
           <span className="hidden lg:inline">
             {saving ? "Reactivando..." : "Reactivar"}
           </span>
@@ -122,16 +130,15 @@ export default function VendorStatusToggle({
       />
 
       <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })
-          }
-          disabled={saving}
-          className="min-h-8 rounded-md bg-danger-solid px-3 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-danger-solid-hover disabled:cursor-not-allowed disabled:opacity-50"
+        <LoadingButton
+          variant="dangerSolid"
+          className={btnSmall}
+          loading={saving}
+          loadingLabel="Guardando..."
+          onClick={() => updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })}
         >
-          {saving ? "Guardando..." : "Confirmar"}
-        </button>
+          Confirmar
+        </LoadingButton>
 
         <button
           type="button"

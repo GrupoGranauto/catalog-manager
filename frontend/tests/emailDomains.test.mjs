@@ -90,11 +90,11 @@ test("SUPER_ADMIN: agregar, editar, marcar como principal, activar y desactivar 
   const code = source("components/OrganizationDomains.tsx");
 
   assert.match(code, /\/organizations\/\$\{encodeURIComponent\(organizationId\)\}\/domains/);
-  assert.match(code, /send\(base, "POST", \{ dominio: normalizeEmailDomain\(newDomain\), principal: newPrimary \}\)/);
+  assert.match(code, /send\(base, "POST", \{ dominio: normalizeEmailDomain\(newDomain\), principal: newPrimary \}, "add"\)/);
   assert.match(code, /"PUT", \{ dominio: normalizeEmailDomain\(editing\.text\) \}/);
   assert.match(code, /"PUT", \{ principal: true \}/);
   assert.match(code, /"PUT", \{ activo: true \}/);
-  assert.match(code, /void send\(`\$\{base\}\/\$\{encodeURIComponent\(id\)\}`, "DELETE"\)/);
+  assert.match(code, /void send\(`\$\{base\}\/\$\{encodeURIComponent\(id\)\}`, "DELETE", undefined, "disable"\)/);
   assert.match(code, /authFetch\(/);
   assert.doesNotMatch(code, /\bfetch\(/);
 });

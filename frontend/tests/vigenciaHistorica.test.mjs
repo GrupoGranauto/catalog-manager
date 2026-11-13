@@ -158,7 +158,9 @@ test("la configuracion es de solo lectura e inmutable despues de crear la tabla,
 
   const button = source("components/CreateTableButton.tsx");
 
-  assert.match(button, /disabled=\{creating \|\| blockedReason !== null\}/);
+  // UI-LOADERS-1: LoadingButton; `loading` (solicitud o recarga en curso) lo deshabilita y `disabled` conserva el bloqueo por configuracion.
+  assert.match(button, /loading=\{creating \|\| refreshing\}/);
+  assert.match(button, /disabled=\{blockedReason !== null\}/);
 });
 
 test("la configuracion no ofrece columnas tecnicas", () => {

@@ -1,14 +1,17 @@
 "use client";
 
 import { Globe, Plus } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingButton from "@/components/ui/LoadingButton";
 import SectionCard from "@/components/ui/SectionCard";
-import { btnDanger, btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { btnDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
+import { createActionGuard } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import {
   displayDomain,
@@ -36,6 +39,9 @@ export default function OrganizationDomains({ organizationId }: { organizationId
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [disabling, setDisabling] = useState<OrganizationDomain | null>(null);
   const [busy, setBusy] = useState(false);
+  // Una sola solicitud activa (los envios repetidos se ignoran). `busyKey` dice que boton esta trabajando: «add», «save», «<id>:primary», «<id>:enable», «disable».
+  const guard = useRef(createActionGuard());
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -69,8 +75,13 @@ export default function OrganizationDomains({ organizationId }: { organizationId
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
 
-  async function send(url: string, method: string, body?: unknown) {
+  async function send(url: string, method: string, body?: unknown, key: string | null = null) {
+    if (!guard.current.tryStart()) {
+      return false;
+    }
+
     setBusy(true);
+    setBusyKey(key);
     setError(null);
 
     try {
@@ -95,6 +106,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
 
       return false;
     } finally {
+      guard.current.finish();
       setBusy(false);
     }
   }
@@ -109,7 +121,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
       return;
     }
 
-    if (await send(base, "POST", { dominio: normalizeEmailDomain(newDomain), principal: newPrimary })) {
+    if (await send(base, "POST", { dominio: normalizeEmailDomain(newDomain), principal: newPrimary }, "add")) {
       setNewDomain("");
       setNewPrimary(false);
     }
@@ -125,7 +137,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
       return;
     }
 
-    if (await send(`${base}/${encodeURIComponent(editing.id)}`, "PUT", { dominio: normalizeEmailDomain(editing.text) })) {
+    if (await send(`${base}/${encodeURIComponent(editing.id)}`, "PUT", { dominio: normalizeEmailDomain(editing.text) }, "save")) {
       setEditing(null);
     }
   }
@@ -140,7 +152,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
       {loadError ? (
         <p role="alert" className="text-sm text-danger">{loadError}</p>
       ) : domains === null ? (
-        <p className="text-sm text-muted">Cargando…</p>
+        <AutoInsightsLoader label="Cargando…" />
       ) : (
         <div className="space-y-4">
           {domains.length === 0 ? (
@@ -161,9 +173,9 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                         className={`${inputClass} max-w-xs`}
                       />
 
-                      <button type="button" disabled={busy} onClick={() => void handleSaveEdit()} className={`${btnPrimary} ${btnSmall}`}>
+                      <LoadingButton className={btnSmall} loading={busy && busyKey === "save"} loadingLabel="Guardando..." disabled={busy} onClick={() => void handleSaveEdit()}>
                         Guardar
-                      </button>
+                      </LoadingButton>
 
                       <button type="button" onClick={() => setEditing(null)} className={`${btnSecondary} ${btnSmall}`}>
                         Cancelar
@@ -186,25 +198,29 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                       )}
 
                       {domainActions(domain).includes("make-primary") && (
-                        <button
-                          type="button"
+                        <LoadingButton
+                          variant="secondary"
+                          className={btnSmall}
+                          loading={busy && busyKey === `${domain.domain_id}:primary`}
+                          loadingLabel="Marcando..."
                           disabled={busy}
-                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { principal: true })}
-                          className={`${btnSecondary} ${btnSmall}`}
+                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { principal: true }, `${domain.domain_id}:primary`)}
                         >
                           Marcar como principal
-                        </button>
+                        </LoadingButton>
                       )}
 
                       {domainActions(domain).includes("enable") && (
-                        <button
-                          type="button"
+                        <LoadingButton
+                          variant="secondary"
+                          className={btnSmall}
+                          loading={busy && busyKey === `${domain.domain_id}:enable`}
+                          loadingLabel="Activando..."
                           disabled={busy}
-                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { activo: true })}
-                          className={`${btnSecondary} ${btnSmall}`}
+                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { activo: true }, `${domain.domain_id}:enable`)}
                         >
                           Activar
-                        </button>
+                        </LoadingButton>
                       )}
 
                       {domainActions(domain).includes("disable") && (
@@ -237,10 +253,10 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                 Principal
               </label>
 
-              <button type="submit" disabled={busy || normalizeEmailDomain(newDomain) === "" || addError !== null} className={btnPrimary}>
+              <LoadingButton type="submit" loading={busy && busyKey === "add"} loadingLabel="Agregando..." disabled={busy || normalizeEmailDomain(newDomain) === "" || addError !== null}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Agregar
-              </button>
+              </LoadingButton>
             </form>
           )}
 
@@ -257,12 +273,18 @@ export default function OrganizationDomains({ organizationId }: { organizationId
             : undefined
         }
         confirmLabel="Desactivar"
+        loading={busy && busyKey === "disable"}
+        loadingLabel="Desactivando dominio..."
         onConfirm={() => {
           if (disabling) {
             const id = disabling.domain_id;
 
-            setDisabling(null);
-            void send(`${base}/${encodeURIComponent(id)}`, "DELETE");
+            // El dialogo sigue abierto con el loader hasta la respuesta; despues se cierra y, si fallo, el error real queda visible en la seccion.
+            void send(`${base}/${encodeURIComponent(id)}`, "DELETE", undefined, "disable").then((ok) => {
+              setDisabling(null);
+
+              return ok;
+            });
           }
         }}
         onCancel={() => setDisabling(null)}

@@ -1,5 +1,6 @@
 "use client";
 
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import { Filter } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -435,9 +436,7 @@ function FilterPopover({
               {loadError}
             </p>
           ) : options === null ? (
-            <p className="text-xs text-muted" aria-live="polite">
-              Cargando valores…
-            </p>
+            <AutoInsightsLoader size="sm" label="Cargando valores…" />
           ) : truncated ? (
             <p className="text-xs text-muted">
               Esta columna tiene demasiados valores distintos para listarlos.

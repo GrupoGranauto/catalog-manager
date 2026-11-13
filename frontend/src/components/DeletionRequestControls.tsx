@@ -1,19 +1,15 @@
 "use client";
 
 import { AlertTriangle, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
-import {
-  btnDanger,
-  btnDangerSolid,
-  btnSecondary,
-  btnSmall,
-} from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
+import { btnSmall } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import { parseApiError } from "@/lib/accessAdmin";
+import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import {
   MISSING_TABLE_CONFIRM_LABEL,
@@ -25,6 +21,8 @@ import {
   isMissingTableConflict,
   tableExistsFrom,
 } from "@/lib/deletionApproval";
+import { notifyDeletionRequestsChanged } from "@/lib/deletionRequestsBadge";
+import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 
 interface DeletionRequestControlsProps {
   catalogId: string;
@@ -36,16 +34,35 @@ interface DeletionRequestControlsProps {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+// Mensajes del proceso (mientras dura la solicitud real). No afirman nada que aun no haya terminado.
+const LABEL_REQUESTING = "Solicitando borrado...";
+const LABEL_APPROVING = "Eliminando catálogo...";
+const LABEL_REJECTING = "Rechazando...";
+const DELETE_WAIT_NOTE = "Puede tardar varios segundos. No cierres esta ventana.";
+
+type Operation = "request" | "approve" | "missingTable" | "reject";
+
+async function failureOf(response: Response, fallback: string): Promise<Error> {
+  const body = await response.json().catch(() => null);
+
+  return new Error(parseApiError(response.status, body, fallback).message);
+}
+
 export default function DeletionRequestControls({
   catalogId,
   catalogName,
   borradoSolicitado,
   solicitadoPor,
 }: DeletionRequestControlsProps) {
-  const router = useRouter();
   const { appUser } = useAuth();
 
-  const [busy, setBusy] = useState(false);
+  // Una sola solicitud activa a la vez (los envios repetidos se ignoran) y el loader sigue hasta que la lista nueva llega del servidor (no se apaga entre la respuesta y la recarga).
+  const { run, busy } = useGuardedAction();
+  const { refresh, refreshing } = useRefreshPending();
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const working = busy || refreshing;
+  const active = working ? operation : null;
+
   const [error, setError] = useState<string | null>(null);
 
   const [requestOpen, setRequestOpen] = useState(false);
@@ -56,28 +73,34 @@ export default function DeletionRequestControls({
   const [tableExists, setTableExists] = useState<boolean | null>(null);
   const [missingTableOpen, setMissingTableOpen] = useState(false);
 
+  // La mutacion respondio 2xx. Los dialogos NO se cierran antes: siguen abiertos con el loader hasta que la lista nueva llega del servidor (`finished`), y entonces se ocultan.
+  const [completed, setCompleted] = useState(false);
+  const finished = completed && !working;
+
+  // Termina una mutacion exitosa: avisa al menu lateral (contador de pendientes) y recarga la lista.
+  function succeeded() {
+    setCompleted(true);
+    notifyDeletionRequestsChanged();
+    refresh();
+  }
+
   async function handleRequest() {
-    setRequestOpen(false);
-    setBusy(true);
+    setOperation("request");
+    setCompleted(false);
     setError(null);
 
-    try {
-      const response = await authFetch(
-        `${API_URL}/catalogs/${catalogId}/request-deletion`,
-        { method: "POST" }
-      );
+    const outcome = await run(async () => {
+      const response = await authFetch(`${API_URL}/catalogs/${catalogId}/request-deletion`, { method: "POST" });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo enviar la solicitud");
+        throw await failureOf(response, "No se pudo enviar la solicitud");
       }
+    });
 
-      router.refresh();
-
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
-    } finally {
-      setBusy(false);
+    if (outcome.status === "failed") {
+      setError(errorMessage(outcome.error));      // el dialogo sigue abierto, sin loader y habilitado, con el motivo real
+    } else if (outcome.status === "done") {
+      succeeded();
     }
   }
 
@@ -85,6 +108,8 @@ export default function DeletionRequestControls({
     setDeleteFromBigQuery(false);
     setTypedName("");
     setTableExists(null);
+    setCompleted(false);
+    setError(null);
     setApproveOpen(true);
 
     // Solo informativo: si falla, el dialogo funciona igual y el 409 de A-28 sigue protegiendo.
@@ -94,42 +119,42 @@ export default function DeletionRequestControls({
       .catch(() => setTableExists(null));
   }
 
-  // Envia la aprobacion. Con la tabla fisica ausente y sin constancia, el backend responde el 409 de A-28: se pide confirmacion y se reenvia con
-  // `acknowledge_missing_table`. Cualquier otro error se muestra tal cual.
+  // Envia la aprobacion. Con la tabla fisica ausente y sin constancia, el backend responde el 409 de A-28: se pide confirmacion y se reenvia con `acknowledge_missing_table`. Cualquier
+  // otro error se muestra tal cual. El dialogo no se cierra ni se muestra exito antes de la respuesta.
   async function submitApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
-    setApproveOpen(false);
-    setMissingTableOpen(false);
-    setBusy(true);
+    setOperation(acknowledgeMissingTable ? "missingTable" : "approve");
+    setCompleted(false);
     setError(null);
 
-    try {
-      const response = await authFetch(
-        `${API_URL}/catalogs/${catalogId}/approve-deletion`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(buildApprovalBody(deletePhysicalTable, acknowledgeMissingTable)),
-        }
-      );
+    const outcome = await run(async () => {
+      const response = await authFetch(`${API_URL}/catalogs/${catalogId}/approve-deletion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildApprovalBody(deletePhysicalTable, acknowledgeMissingTable)),
+      });
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-
-        if (!acknowledgeMissingTable && isMissingTableConflict(response.status, errorData)) {
-          setMissingTableOpen(true);
-
-          return;
-        }
-
-        throw new Error(parseApiError(response.status, errorData, "No se pudo completar el borrado").message);
+      if (response.ok) {
+        return "deleted" as const;
       }
 
-      router.refresh();
+      const errorData = await response.json().catch(() => null);
 
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
-    } finally {
-      setBusy(false);
+      if (!acknowledgeMissingTable && isMissingTableConflict(response.status, errorData)) {
+        return "missingTable" as const;
+      }
+
+      throw new Error(parseApiError(response.status, errorData, "No se pudo completar el borrado").message);
+    });
+
+    if (outcome.status === "failed") {
+      setError(errorMessage(outcome.error));      // sin loader, controles habilitados y el motivo real visible en el dialogo
+    } else if (outcome.status === "done") {
+      if (outcome.value === "missingTable") {
+        setApproveOpen(false);
+        setMissingTableOpen(true);
+      } else {
+        succeeded();
+      }
     }
   }
 
@@ -144,52 +169,64 @@ export default function DeletionRequestControls({
   }
 
   async function handleReject() {
-    setBusy(true);
+    setOperation("reject");
     setError(null);
 
-    try {
-      const response = await authFetch(
-        `${API_URL}/catalogs/${catalogId}/deletion-request`,
-        { method: "DELETE" }
-      );
+    const outcome = await run(async () => {
+      const response = await authFetch(`${API_URL}/catalogs/${catalogId}/deletion-request`, { method: "DELETE" });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo rechazar la solicitud");
+        throw await failureOf(response, "No se pudo rechazar la solicitud");
       }
+    });
 
-      router.refresh();
-
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
-    } finally {
-      setBusy(false);
+    if (outcome.status === "failed") {
+      setError(errorMessage(outcome.error));
+    } else if (outcome.status === "done") {
+      notifyDeletionRequestsChanged();
+      refresh();
     }
   }
+
+  const requesting = active === "request";
+  const approving = active === "approve";
+  const acknowledging = active === "missingTable";
 
   if (!borradoSolicitado) {
     return (
       <div>
-        <button
-          type="button"
-          onClick={() => setRequestOpen(true)}
-          disabled={busy}
-          className={`${btnDanger} ${btnSmall}`}
+        <LoadingButton
+          variant="danger"
+          className={btnSmall}
+          disabled={working}
+          onClick={() => {
+            setCompleted(false);
+            setError(null);
+            setRequestOpen(true);
+          }}
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           Borrar definitivamente
-        </button>
+        </LoadingButton>
 
-        {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+        {error && !(requestOpen && !finished) && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
 
         <ConfirmDialog
-          open={requestOpen}
+          open={requestOpen && !finished}
           title="Solicitar borrado definitivo"
           description="¿Solicitar borrado definitivo de este catálogo? Un SUPER_ADMIN deberá aprobarlo."
           confirmLabel="Solicitar borrado"
+          loading={requesting}
+          loadingLabel={LABEL_REQUESTING}
           onConfirm={handleRequest}
           onCancel={() => setRequestOpen(false)}
-        />
+        >
+          {error && (
+            <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              {error}
+            </p>
+          )}
+        </ConfirmDialog>
       </div>
     );
   }
@@ -209,29 +246,26 @@ export default function DeletionRequestControls({
       </p>
 
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={openApprove}
-          disabled={busy}
-          className={`${btnDangerSolid} ${btnSmall}`}
-        >
+        <LoadingButton variant="dangerSolid" className={btnSmall} disabled={working} onClick={openApprove}>
           Aprobar borrado
-        </button>
+        </LoadingButton>
 
-        <button
-          type="button"
+        <LoadingButton
+          variant="secondary"
+          className={btnSmall}
+          loading={active === "reject"}
+          loadingLabel={LABEL_REJECTING}
+          disabled={working}
           onClick={handleReject}
-          disabled={busy}
-          className={`${btnSecondary} ${btnSmall}`}
         >
           Rechazar (dejar en papelera)
-        </button>
+        </LoadingButton>
       </div>
 
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
 
       <ConfirmDialog
-        open={approveOpen}
+        open={approveOpen && !finished}
         title="Aprobar borrado definitivo"
         description={
           <>
@@ -242,6 +276,8 @@ export default function DeletionRequestControls({
         }
         confirmLabel="Borrar definitivamente"
         confirmDisabled={typedName !== catalogName}
+        loading={approving}
+        loadingLabel={LABEL_APPROVING}
         onConfirm={handleApprove}
         onCancel={() => setApproveOpen(false)}
       >
@@ -260,6 +296,7 @@ export default function DeletionRequestControls({
               <input
                 type="checkbox"
                 checked={deleteFromBigQuery}
+                disabled={approving}
                 onChange={(event) => setDeleteFromBigQuery(event.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-line accent-danger"
               />
@@ -288,24 +325,47 @@ export default function DeletionRequestControls({
               id={`confirm-name-${catalogId}`}
               type="text"
               value={typedName}
+              disabled={approving}
               onChange={(event) => setTypedName(event.target.value)}
               data-autofocus
               autoComplete="off"
               placeholder={catalogName}
-              className="min-h-10 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-danger focus:ring-2 focus:ring-danger/20"
+              className="min-h-10 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-danger focus:ring-2 focus:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
+
+          {approving && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
+
+          {error && (
+            <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              {error}
+            </p>
+          )}
         </div>
       </ConfirmDialog>
 
       <ConfirmDialog
-        open={missingTableOpen}
+        open={missingTableOpen && !finished}
         title={MISSING_TABLE_TITLE}
         description={MISSING_TABLE_DESCRIPTION}
         confirmLabel={MISSING_TABLE_CONFIRM_LABEL}
+        loading={acknowledging}
+        loadingLabel={LABEL_APPROVING}
         onConfirm={() => void submitApproval(true, true)}
         onCancel={() => setMissingTableOpen(false)}
-      />
+      >
+        {(acknowledging || error) && (
+          <div className="space-y-2">
+            {acknowledging && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
+
+            {error && (
+              <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -16,7 +16,9 @@ import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
 import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface KeyOption {
   nombre_campo: string;
@@ -60,7 +62,9 @@ export default function ImportRecordsForm({
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+  const templateGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [keyFields, setKeyFields] = useState<string[]>([]);
@@ -120,6 +124,11 @@ export default function ImportRecordsForm({
 
   async function runImport(file: File) {
     setPendingFile(null);
+
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -154,11 +163,16 @@ export default function ImportRecordsForm({
         err instanceof Error ? err.message : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
 
   async function handleDownloadTemplate() {
+    if (!templateGuard.tryStart()) {
+      return;
+    }
+
     setDownloadingTemplate(true);
     setError(null);
 
@@ -188,6 +202,7 @@ export default function ImportRecordsForm({
         err instanceof Error ? err.message : "Ocurrió un error inesperado"
       );
     } finally {
+      templateGuard.finish();
       setDownloadingTemplate(false);
     }
   }
@@ -217,15 +232,10 @@ export default function ImportRecordsForm({
               ejemplo de cada campo.
             </p>
 
-            <button
-              type="button"
-              onClick={handleDownloadTemplate}
-              disabled={downloadingTemplate}
-              className={btnSecondary}
-            >
+            <LoadingButton variant="secondary" onClick={handleDownloadTemplate} loading={downloadingTemplate} loadingLabel="Preparando plantilla...">
               <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-              {downloadingTemplate ? "Generando..." : "Descargar plantilla"}
-            </button>
+              Descargar plantilla
+            </LoadingButton>
           </Card>
 
           {children}
@@ -370,9 +380,9 @@ export default function ImportRecordsForm({
                 Volver al catálogo
               </button>
 
-              <button type="submit" disabled={saving} className={btnPrimary}>
-                {saving ? "Importando..." : historic ? "Importar entidades iniciales" : "Importar registros"}
-              </button>
+              <LoadingButton type="submit" loading={saving} loadingLabel="Importando...">
+                {historic ? "Importar entidades iniciales" : "Importar registros"}
+              </LoadingButton>
             </div>
           </form>
           </LoadingOverlay>

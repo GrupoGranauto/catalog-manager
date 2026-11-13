@@ -6,11 +6,13 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
 import SectionCard from "@/components/ui/SectionCard";
-import { btnDanger, btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
+import { btnDanger, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { LOGO_ACCEPT, announceLogoChanged, bindLogoObjectUrl, logoUrl, validateLogoFile, type BoundLogo } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -26,6 +28,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
   const boundRef = useRef<BoundLogo | null>(null);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -72,6 +75,10 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
       return;
     }
 
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -97,12 +104,17 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
     } catch {
       setError("No se pudo conectar con el servidor.");
     } finally {
+      submitGuard.finish();
       setBusy(false);
     }
   }
 
   async function handleRemove() {
-    setRemoving(false);
+    // El dialogo sigue abierto con el loader hasta la respuesta del backend; se cierra al terminar (con error queda el mensaje real en la pantalla).
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -124,7 +136,9 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
     } catch {
       setError("No se pudo conectar con el servidor.");
     } finally {
+      submitGuard.finish();
       setBusy(false);
+      setRemoving(false);
     }
   }
 
@@ -162,10 +176,10 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
 
           {file && (
             <>
-              <button type="submit" disabled={busy} className={btnPrimary}>
+              <LoadingButton type="submit" loading={busy && !removing} loadingLabel="Subiendo logo...">
                 <ImagePlus className="h-4 w-4" aria-hidden="true" />
                 {hasLogo ? "Reemplazar logo" : "Subir logo"}
-              </button>
+              </LoadingButton>
 
               <button type="button" onClick={reset} disabled={busy} className={btnSecondary}>
                 Cancelar
@@ -190,6 +204,8 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
         title="Eliminar logo"
         description="La organización volverá a utilizar el logo predeterminado de Catalog Manager. Podrás subir otro cuando quieras."
         confirmLabel="Eliminar logo"
+        loading={busy && removing}
+        loadingLabel="Eliminando logo..."
         onConfirm={() => void handleRemove()}
         onCancel={() => setRemoving(false)}
       />

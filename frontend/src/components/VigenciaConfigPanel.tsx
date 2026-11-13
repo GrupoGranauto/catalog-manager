@@ -18,6 +18,7 @@ import {
   type ConfigurableField,
 } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface VigenciaConfigPanelProps {
   catalogId: string;
@@ -40,6 +41,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
   const [keys, setKeys] = useState<string[]>(saved.clave_negocio);
   const [versioned, setVersioned] = useState<string[]>(saved.versionado);
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -68,6 +70,10 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       return;
     }
 
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -88,6 +94,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }

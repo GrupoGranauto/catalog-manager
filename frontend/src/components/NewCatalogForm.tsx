@@ -10,6 +10,7 @@ import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { FOLDER_MAX_LENGTH, folderNameError, folderNameLiveError } from "@/lib/catalogFolder";
@@ -38,6 +39,7 @@ import {
 import { clampInput } from "@/lib/fieldLimits";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -76,6 +78,7 @@ export default function NewCatalogForm({
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [permiteImagenes, setPermiteImagenes] = useState(false);
   // Tipo de catalogo (normal por omision). Se elige AL CREAR y no se puede cambiar despues. Con un archivo adjunto el tipo efectivo es SIEMPRE normal (crear desde archivo = normal).
@@ -209,6 +212,10 @@ export default function NewCatalogForm({
     event.preventDefault();
 
     if (!datasetReady) {
+      return;
+    }
+
+    if (!submitGuard.tryStart()) {
       return;
     }
 
@@ -347,6 +354,7 @@ export default function NewCatalogForm({
           : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -697,13 +705,14 @@ export default function NewCatalogForm({
           Cancelar
         </button>
 
-        <button
+        <LoadingButton
           type="submit"
-          disabled={saving || !datasetReady || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
-          className={btnPrimary}
+          loading={saving}
+          loadingLabel="Creando catálogo..."
+          disabled={!datasetReady || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
         >
-          {saving ? "Creando..." : "Crear catálogo"}
-        </button>
+          Crear catálogo
+        </LoadingButton>
 
       </div>
     </form>

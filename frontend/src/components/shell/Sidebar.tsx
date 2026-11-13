@@ -27,9 +27,11 @@ import { parseShellPath } from "@/components/shell/routes";
 import SettingsDialog from "@/components/shell/SettingsDialog";
 import { useShell } from "@/components/shell/ShellContext";
 import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
+import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
+import { badgeAriaLabel, badgeText, canSeeDeletionRequests, navLabel, shouldShowBadge } from "@/lib/deletionRequestsBadge";
 import { auth } from "@/lib/firebase";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
@@ -40,6 +42,8 @@ interface NavItem {
   active: boolean;
   // El grupo «Catálogos» se dibuja como submenú (misma ruta y misma visibilidad que antes).
   isCatalogs?: boolean;
+  // Pendientes (solo «Solicitudes de borrado»): con 0 o sin dato no se dibuja nada.
+  badge?: number | null;
 }
 
 interface NavSection {
@@ -113,8 +117,9 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const { appUser } = useAuth();
-  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
+  const { organizationNames, labels, catalogs, refreshCatalogs, deletionRequestsCount } = useShell();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Solicitudes de borrado pendientes: el contexto del shell las lee UNA vez (solo SUPER_ADMIN) y las comparten el menu fijo y el cajon; para el resto no hay llamada ni indicador.
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
 
@@ -155,12 +160,13 @@ export default function Sidebar({
   }
 
   // Vistas globales (entre organizaciones): solo SUPER_ADMIN, como en el backend.
-  if (appUser?.is_super_admin) {
+  if (canSeeDeletionRequests(appUser)) {
     sections[0].items.push({
       label: "Solicitudes de borrado",
       href: "/deletion-requests",
       icon: Trash2,
       active: pathname === "/deletion-requests",
+      badge: deletionRequestsCount,
     });
   }
 
@@ -329,14 +335,18 @@ export default function Sidebar({
                   );
                 }
 
+                // Con pendientes, el nombre accesible dice cuantas hay (no depende del color ni del numero dibujado, que es solo visual).
+                const hasBadge = shouldShowBadge(item.badge);
+                const accessibleName = navLabel(item.label, item.badge);
+
                 return (
                   <li key={item.href}>
                     <Link
                       href={item.href}
                       onClick={onNavigate}
                       aria-current={item.active ? "page" : undefined}
-                      aria-label={collapsed ? item.label : undefined}
-                      title={collapsed ? item.label : undefined}
+                      aria-label={collapsed || hasBadge ? accessibleName : undefined}
+                      title={collapsed || hasBadge ? accessibleName : undefined}
                       className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
                         collapsed ? "justify-center" : "gap-3 px-3"
                       } ${
@@ -347,6 +357,23 @@ export default function Sidebar({
                     >
                       <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       {!collapsed && <span className="truncate">{item.label}</span>}
+
+                      {/* Navegacion pendiente de ESTE enlace (entre el clic y la primera respuesta de la ruta). */}
+                      <LinkPendingHint className={`absolute top-1/2 -translate-y-1/2 ${collapsed ? "left-0.5" : "right-2"}`} />
+
+                      {hasBadge && item.badge != null && (
+                        <span
+                          data-pending-badge="true"
+                          aria-hidden="true"
+                          title={badgeAriaLabel(item.badge)}
+                          // En la esquina del icono (expandido y contraido): al final de la fila quitaba espacio a la etiqueta y «Solicitudes de borrado» quedaba truncada.
+                          className={`absolute top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-sidebar ${
+                            collapsed ? "right-1" : "left-[1.625rem]"
+                          }`}
+                        >
+                          {badgeText(item.badge)}
+                        </span>
+                      )}
                     </Link>
                   </li>
                 );

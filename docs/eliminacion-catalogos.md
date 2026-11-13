@@ -116,6 +116,12 @@ genera además el evento operativo de A-24 (`UNHANDLED_ERROR`/`BIGQUERY_FAILURE`
   restauración automática.
 - No relaja permisos, no cambia el frontend ni borra registros sueltos (`DELETE …/records/{id}` es otra operación).
 
+## Interfaz: espera y aviso de pendientes
+
+Desactivar, solicitar, aprobar y rechazar mantienen el diálogo abierto con el loader hasta la respuesta de la API y la recarga de la
+lista, bloquean el doble envío y muestran el motivo real si falla (incluido four-eyes). El menú lateral muestra a SUPER_ADMIN cuántas
+solicitudes hay pendientes. Detalle en [`ui-feedback-de-carga.md`](ui-feedback-de-carga.md).
+
 ## Intervención manual (no editar la metadata a mano como primer paso)
 
 | Situación | Qué hacer |

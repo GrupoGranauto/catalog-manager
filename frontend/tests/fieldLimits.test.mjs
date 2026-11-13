@@ -346,7 +346,8 @@ test("la carpeta de imagenes tambien acota la captura a su maximo", () => {
 test("el formulario no se envia con un campo fuera de limite y muestra el mensaje y el contador", () => {
   const code = source("components/DynamicRecordForm.tsx");
 
-  assert.match(code, /disabled=\{saving \|\| hasFieldErrors\}/);
+  // UI-LOADERS-1: LoadingButton; `loading` lo deshabilita mientras guarda y `disabled` conserva los errores de campo.
+  assert.match(code, /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando\.\.\." disabled=\{hasFieldErrors\}>/);
   assert.match(code, /error=\{fieldError\}/);
   assert.match(code, /stringCounter\(text\)/);
   assert.match(code, /setError\(problems\[0\]\)/);

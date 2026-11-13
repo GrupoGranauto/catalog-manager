@@ -6,7 +6,8 @@ import CatalogPicker from "@/components/access/CatalogPicker";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import Modal from "@/components/ui/Modal";
 import MultiSelect from "@/components/ui/MultiSelect";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { ASSIGNABLE_ROLES, needsCatalogs, type AccessOptions, type AccessUser } from "@/lib/accessAdmin";
 import {
   EMPTY_SELECTION,
@@ -202,9 +203,9 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
               Cancelar
             </button>
 
-            <button type="submit" disabled={saving || plan.problem !== null} className={btnPrimary}>
-              {saving ? "Concediendo..." : "Conceder acceso"}
-            </button>
+            <LoadingButton type="submit" loading={saving} loadingLabel="Concediendo..." disabled={plan.problem !== null}>
+              Conceder acceso
+            </LoadingButton>
           </div>
         </form>
       )}

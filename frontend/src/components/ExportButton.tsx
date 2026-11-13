@@ -4,11 +4,13 @@ import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useRecordsView } from "@/components/RecordsViewProvider";
-import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
+import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportVigenciaParam, type ExportScope } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
   describeFilter,
   isFilterActive,
@@ -40,6 +42,7 @@ export default function ExportButton({
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
   const [scope, setScope] = useState<ExportScope>(DEFAULT_EXPORT_SCOPE);
   const [downloading, setDownloading] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
   const allSelected = selected.length === columns.length;
@@ -93,6 +96,10 @@ export default function ExportButton({
   }
 
   async function handleDownload() {
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setDownloading(true);
     setError(null);
 
@@ -153,6 +160,7 @@ export default function ExportButton({
         err instanceof Error ? err.message : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setDownloading(false);
     }
   }
@@ -342,14 +350,15 @@ export default function ExportButton({
               Cancelar
             </button>
 
-            <button
-              type="button"
+            <LoadingButton
+              className={btnSmall}
               onClick={handleDownload}
-              disabled={downloading || selected.length === 0}
-              className={`${btnPrimary} ${btnSmall}`}
+              loading={downloading}
+              loadingLabel="Preparando exportación..."
+              disabled={selected.length === 0}
             >
-              {downloading ? "Generando..." : "Descargar"}
-            </button>
+              Descargar
+            </LoadingButton>
           </div>
         </div>
       )}

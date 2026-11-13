@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
-import { btnPrimary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface AssignRoleFormProps {
   organizationId: string;
@@ -26,11 +27,16 @@ export default function AssignRoleForm({
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (!submitGuard.tryStart()) {
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -78,6 +84,7 @@ export default function AssignRoleForm({
           : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -116,10 +123,10 @@ export default function AssignRoleForm({
           </select>
         </FormField>
 
-        <button type="submit" disabled={saving} className={btnPrimary}>
+        <LoadingButton type="submit" loading={saving} loadingLabel="Asignando...">
           <UserPlus className="h-4 w-4" aria-hidden="true" />
-          {saving ? "Asignando..." : "Asignar rol"}
-        </button>
+          Asignar rol
+        </LoadingButton>
       </div>
 
       <p className="mt-4 text-sm text-muted">

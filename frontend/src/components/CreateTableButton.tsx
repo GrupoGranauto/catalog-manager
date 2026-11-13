@@ -1,13 +1,13 @@
 "use client";
 
 import { Database, RefreshCw } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_REQUEST_FAILED, parseStructureFailure, requiredTypeName } from "@/lib/structureErrors";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
+import { useRefreshPending, useSubmitGuard } from "@/lib/useGuardedAction";
 
 const MSG_TABLE_FAILED = "No se pudo crear/actualizar la tabla física";
 
@@ -28,15 +28,20 @@ export default function CreateTableButton({
   variant = "primary",
   blockedReason = null,
 }: CreateTableButtonProps) {
-  const router = useRouter();
+  const { refresh, refreshing } = useRefreshPending();
 
   const [creating, setCreating] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   // Catalogo de objetivos incompleto (OBJECTIVE_REQUIREMENTS_UNMET): es una condicion de configuracion, no un error del sistema; lleva los tipos que faltan (`missing_types` del backend).
   const [unmet, setUnmet] = useState<{ message: string; missing: string[] } | null>(null);
 
   async function handleCreate() {
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setCreating(true);
     setError(null);
     setMessage(null);
@@ -73,7 +78,7 @@ export default function CreateTableButton({
           : data.message) + viewNote
       );
 
-      router.refresh();
+      refresh();
       window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la pantalla Campos vuelve a leer el estado real de la tabla
 
     } catch (err) {
@@ -83,6 +88,7 @@ export default function CreateTableButton({
           : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setCreating(false);
     }
   }
@@ -91,25 +97,17 @@ export default function CreateTableButton({
 
   return (
     <div>
-      <button
-        type="button"
+      <LoadingButton
+        variant={variant === "primary" ? "primary" : "secondary"}
         onClick={handleCreate}
-        disabled={creating || blockedReason !== null}
+        loading={creating || refreshing}
+        loadingLabel={tableExists ? "Actualizando tabla..." : "Creando tabla..."}
+        disabled={blockedReason !== null}
         aria-describedby={blockedReason ? "create-table-blocked" : undefined}
-        className={variant === "primary" ? btnPrimary : btnSecondary}
       >
-        <Icon
-          className={`h-4 w-4 ${creating ? "animate-spin" : ""}`}
-          aria-hidden="true"
-        />
-        {creating
-          ? tableExists
-            ? "Actualizando tabla..."
-            : "Creando tabla..."
-          : tableExists
-            ? "Actualizar tabla"
-            : "Crear tabla física"}
-      </button>
+        <Icon className="h-4 w-4" aria-hidden="true" />
+        {tableExists ? "Actualizar tabla" : "Crear tabla física"}
+      </LoadingButton>
 
       {blockedReason && (
         <p id="create-table-blocked" role="note" data-create-table-blocked className="mt-2 max-w-md whitespace-normal text-sm text-muted">

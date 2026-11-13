@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import AccessDenied from "@/components/access/AccessDenied";
 import UserOrganizationAccessList from "@/components/access/UserOrganizationAccessList";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -99,7 +100,7 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
   }
 
   if (loaded === null) {
-    return <p className="py-10 text-center text-sm text-muted">Cargando…</p>;
+    return <div className="flex justify-center py-10"><AutoInsightsLoader label="Cargando…" /></div>;
   }
 
   // Sin usuario (no existe, perdio visibilidad o fallo la carga) tampoco queda en las migas de pan el nombre visto antes.
@@ -167,7 +168,7 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
           </div>
         </Card>
       ) : (
-        <p className="py-6 text-center text-sm text-muted">Cargando organizaciones…</p>
+        <div className="flex justify-center py-6"><AutoInsightsLoader label="Cargando organizaciones…" /></div>
       )}
     </div>
   );

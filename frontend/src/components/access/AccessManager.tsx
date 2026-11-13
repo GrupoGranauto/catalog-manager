@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import AccessDenied from "@/components/access/AccessDenied";
 import AddUserDialog from "@/components/access/AddUserDialog";
+import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -207,7 +208,7 @@ function AccessList() {
             <button type="button" onClick={refresh} className={`${btnSecondary} mt-3`}>Reintentar</button>
           </div>
         ) : loading && users.length === 0 ? (
-          <p className="p-6 text-center text-sm text-muted">Cargando…</p>
+          <div className="flex justify-center p-6"><AutoInsightsLoader label="Cargando…" /></div>
         ) : users.length === 0 ? (
           <EmptyState icon={Users} title="No hay usuarios que coincidan con la búsqueda." />
         ) : (

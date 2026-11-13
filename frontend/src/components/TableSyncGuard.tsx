@@ -10,6 +10,7 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { installBackGuard } from "@/lib/backGuard";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
   LABEL_CANCEL,
   LABEL_CANCEL_BACK,
@@ -65,6 +66,7 @@ export default function TableSyncGuard({
   const [blockedOpen, setBlockedOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const wasPending = useRef(false);
 
@@ -189,7 +191,11 @@ export default function TableSyncGuard({
 
   // Una sola operacion del BACKEND: el frontend NO borra campos ni el catalogo por su cuenta. El backend decide con el estado real de la tabla (borrador o campos pendientes).
   async function handleCancel() {
-    setCancelOpen(false);
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
+    // El dialogo sigue abierto con el loader hasta la respuesta del backend (sin doble confirmacion); se cierra al terminar y, si fallo, el motivo real queda en la alerta.
     setBusy(true);
     setError(null);
 
@@ -221,7 +227,9 @@ export default function TableSyncGuard({
     } catch {
       setError("No se pudo conectar con el servidor.");
     } finally {
+      submitGuard.finish();
       setBusy(false);
+      setCancelOpen(false);
     }
   }
 
@@ -271,6 +279,8 @@ export default function TableSyncGuard({
         description={newCatalog ? MSG_CANCEL_NEW_BODY : status ? cancelFieldsBody(status) : undefined}
         confirmLabel={newCatalog ? LABEL_CANCEL_NEW_CONFIRM : LABEL_CANCEL_FIELDS_CONFIRM}
         cancelLabel={LABEL_CANCEL_BACK}
+        loading={busy}
+        loadingLabel="Cancelando..."
         onConfirm={() => void handleCancel()}
         onCancel={() => setCancelOpen(false)}
       />

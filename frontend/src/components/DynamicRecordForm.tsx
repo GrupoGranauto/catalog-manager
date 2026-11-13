@@ -7,7 +7,8 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import UploadZone from "@/components/ui/UploadZone";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_CALCULATED_NOT_CAPTURED, MSG_CALCULATED_ON_SAVE } from "@/lib/calculatedFields";
 import {
@@ -26,6 +27,7 @@ import {
   stringCounter,
 } from "@/lib/fieldLimits";
 import type { CatalogField } from "@/services/catalogSchema";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface DynamicRecordFormProps {
   organizationId: string;
@@ -71,6 +73,7 @@ export default function DynamicRecordForm({
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   // Historico: fecha efectiva del alta (sin valor por omision: se elige a proposito).
   const [effectiveDate, setEffectiveDate] = useState("");
@@ -150,6 +153,10 @@ export default function DynamicRecordForm({
       if (effectiveDateError(effectiveDate)) {
         return;
       }
+    }
+
+    if (!submitGuard.tryStart()) {
+      return;
     }
 
     setSaving(true);
@@ -359,6 +366,7 @@ export default function DynamicRecordForm({
           : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -648,19 +656,9 @@ export default function DynamicRecordForm({
           Cancelar
         </button>
 
-        <button
-          type="submit"
-          disabled={saving || hasFieldErrors}
-          className={btnPrimary}
-        >
-          {saving
-            ? "Guardando..."
-            : mode === "edit"
-              ? historic
-                ? "Guardar corrección"
-                : "Guardar cambios"
-              : "Guardar"}
-        </button>
+        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors}>
+          {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar"}
+        </LoadingButton>
 
       </div>
     </form>

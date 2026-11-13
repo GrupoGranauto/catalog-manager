@@ -1,12 +1,14 @@
 "use client";
 
 import { UserMinus } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { parseApiError } from "@/lib/accessAdmin";
+import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
+import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 
 interface RevokeRoleButtonProps {
   usuarioOrganizacionId: string;
@@ -15,72 +17,77 @@ interface RevokeRoleButtonProps {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+// Revocar un rol. El dialogo se queda abierto con el loader «Revocando rol...» mientras dura la solicitud real y la recarga; si falla, el motivo real queda en el dialogo.
 export default function RevokeRoleButton({
   usuarioOrganizacionId,
 }: RevokeRoleButtonProps) {
-  const router = useRouter();
+  const { run, busy } = useGuardedAction();
+  const { refresh, refreshing } = useRefreshPending();
+  const working = busy || refreshing;
 
-  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const finished = completed && !working;
+  const dialogOpen = confirmOpen && !finished;
 
   async function handleRevoke() {
-    setConfirmOpen(false);
-    setRemoving(true);
+    setCompleted(false);
     setError(null);
 
-    try {
-      const response = await authFetch(
-        `${API_URL}/users/roles/${usuarioOrganizacionId}`,
-        { method: "DELETE" }
-      );
+    const outcome = await run(async () => {
+      const response = await authFetch(`${API_URL}/users/roles/${usuarioOrganizacionId}`, { method: "DELETE" });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
 
-        throw new Error(
-          parseApiError(response.status, errorData, "No se pudo revocar el rol").message
-        );
+        throw new Error(parseApiError(response.status, errorData, "No se pudo revocar el rol").message);
       }
+    });
 
-      router.refresh();
-
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Ocurrió un error inesperado"
-      );
-    } finally {
-      setRemoving(false);
+    if (outcome.status === "failed") {
+      setError(errorMessage(outcome.error));
+    } else if (outcome.status === "done") {
+      setCompleted(true);
+      refresh();
     }
   }
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => setConfirmOpen(true)}
-        disabled={removing}
-        className="inline-flex items-center gap-1.5 min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-danger transition-colors duration-100 hover:border-danger-border hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
+      <LoadingButton
+        variant="danger"
+        disabled={working}
+        onClick={() => {
+          setCompleted(false);
+          setError(null);
+          setConfirmOpen(true);
+        }}
       >
         <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
-        {removing ? "Revocando..." : "Revocar"}
-      </button>
+        Revocar
+      </LoadingButton>
 
-      {error && (
-        <p className="mt-1 text-xs text-danger">{error}</p>
+      {error && !dialogOpen && (
+        <p role="alert" className="mt-1 text-xs text-danger">{error}</p>
       )}
 
       <ConfirmDialog
-        open={confirmOpen}
+        open={dialogOpen}
         title="Revocar rol"
         description="¿Revocar este rol? La persona perderá acceso a esta organización."
         confirmLabel="Revocar"
+        loading={working}
+        loadingLabel="Revocando rol..."
         onConfirm={handleRevoke}
         onCancel={() => setConfirmOpen(false)}
-      />
+      >
+        {error && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

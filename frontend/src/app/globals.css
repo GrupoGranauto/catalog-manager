@@ -217,6 +217,23 @@ body {
   animation: ai-loader-tile 1.8s ease-in-out infinite;
 }
 
+/* Carga de pagina (navegacion): el indicador aparece con un fundido breve y solo si la espera se nota; una pagina que llega al instante no provoca un destello. No simula progreso: el
+   indicador se quita en cuanto llega la pagina. */
+@keyframes ai-delayed-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.ai-delayed-appear {
+  opacity: 0;
+  animation: ai-delayed-appear 150ms ease-out 200ms forwards;
+}
+
 /* Con prefers-reduced-motion los estados cambian de inmediato. */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -22,6 +22,7 @@ import {
 import { postClose, postNewVersion, postReactivate } from "@/lib/temporalApi";
 import { needsReload, type TemporalFailure } from "@/lib/temporalErrors";
 import { displayValue, parseAll, textOf, type ValueField } from "@/lib/temporalValues";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 export type EntityActionKind = "version" | "close" | "reactivate";
 
@@ -98,6 +99,7 @@ export default function EntityActionDialog({
     Object.fromEntries(versionedFields.map((field) => [field.nombre_campo, textOf(field.tipo, currentValues[field.nombre_campo])])),
   );
   const [submitting, setSubmitting] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
 
@@ -125,6 +127,11 @@ export default function EntityActionDialog({
       return;
     }
 
+
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -135,6 +142,7 @@ export default function EntityActionDialog({
           ? await postClose(catalogId, entityId, buildClosePayload({ closeDate: date, expectedVersion }))
           : await postReactivate(catalogId, entityId, buildReactivatePayload({ startDate: date, expectedVersion, values: changes }));
 
+    submitGuard.finish();
     setSubmitting(false);
 
     if (result.ok) {

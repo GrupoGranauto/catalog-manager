@@ -6,11 +6,13 @@ import { FormEvent, useState } from "react";
 import OrganizationAppearanceFields, { MSG_INVALID_COLOR } from "@/components/OrganizationAppearanceFields";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { btnSecondary } from "@/components/ui/buttons";
+import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
 import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
 import type { Organization } from "@/types/organization";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface OrganizationFormProps {
   organization?: Organization;
@@ -26,6 +28,7 @@ export default function OrganizationForm({
   const isEdit = Boolean(organization);
 
   const [saving, setSaving] = useState(false);
+  const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
   // Colores del icono: solo estado del formulario hasta pulsar Guardar (restablecer tampoco guarda).
@@ -42,6 +45,10 @@ export default function OrganizationForm({
 
     if (!background || !text) {
       setError(`Color del icono no válido. ${MSG_INVALID_COLOR}`);
+      return;
+    }
+
+    if (!submitGuard.tryStart()) {
       return;
     }
 
@@ -94,6 +101,7 @@ export default function OrganizationForm({
         err instanceof Error ? err.message : "Ocurrió un error inesperado"
       );
     } finally {
+      submitGuard.finish();
       setSaving(false);
     }
   }
@@ -210,13 +218,9 @@ export default function OrganizationForm({
           Cancelar
         </button>
 
-        <button type="submit" disabled={saving} className={btnPrimary}>
-          {saving
-            ? "Guardando..."
-            : isEdit
-              ? "Guardar cambios"
-              : "Crear organización"}
-        </button>
+        <LoadingButton type="submit" loading={saving} loadingLabel={isEdit ? "Guardando..." : "Creando organización..."}>
+          {isEdit ? "Guardar cambios" : "Crear organización"}
+        </LoadingButton>
       </div>
     </form>
   );
