@@ -7,6 +7,7 @@ from io import BytesIO
 
 from app.config import settings
 from app.environments import LOCAL_FTP_HOST
+from app.utils import perf
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +227,11 @@ class FTPService:
     # --- Conexion ----------------------------------------------------------
 
     def connect(self):
+        # PERF-1: handshake completo (TCP + AUTH TLS + login + PROT P).
+        with perf.span(perf.CAT_STORAGE, "ftp_connect", backend="ftps"):
+            return self._connect()
+
+    def _connect(self):
         """Abre la conexion al FTP.
 
         Por defecto (FTP_SECURITY=tls) usa FTPS explicito (AUTH TLS) validando
@@ -314,12 +320,13 @@ class FTPService:
         ftp = self.connect()
 
         try:
-            ftp.cwd(folder.path)
+            with perf.span(perf.CAT_STORAGE, "ftp_list", backend="ftps"):
+                ftp.cwd(folder.path)
 
-            return [
-                item for item in ftp.nlst()
-                if item not in [".", ".."]
-            ]
+                return [
+                    item for item in ftp.nlst()
+                    if item not in [".", ".."]
+                ]
 
         finally:
             try:
@@ -338,9 +345,10 @@ class FTPService:
         ftp = self.connect()
 
         try:
-            ftp.cwd(folder.path)
+            with perf.span(perf.CAT_STORAGE, "ftp_exists_check", backend="ftps"):
+                ftp.cwd(folder.path)
 
-            files = ftp.nlst()
+                files = ftp.nlst()
 
             return filename in files
 

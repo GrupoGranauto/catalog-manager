@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     # (app/environments.py). Un valor desconocido impide arrancar.
     environment: Environment = Environment.TEST if UNDER_TEST else Environment.DEVELOPMENT
 
+    # PERF-1: medicion de latencia por peticion (solo observabilidad). Server-Timing y el detalle por operacion son opt-in.
+    perf_timing_enabled: bool = True
+    perf_server_timing: bool = False
+    perf_log_operations: bool = False
+
     google_cloud_project: str = "base-maestra-gn"
     catalog_manager_dataset: str = "catalog_manager"
     # Proyecto de Firebase Auth (audiencia/emisor del token). Vacio = el mismo que GOOGLE_CLOUD_PROJECT.

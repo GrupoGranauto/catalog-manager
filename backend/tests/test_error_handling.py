@@ -262,10 +262,11 @@ class UnexpectedError(AppWithProbes):
         with self.assertLogs("app", level="INFO") as logs:
             _, headers, _ = get("/__a10/boom-logging")
 
-        ids = {r.request_id for r in logs.records}
+        records = [r for r in logs.records if r.name != "app.perf"]   # PERF-1: el log de latencia es aparte
+        ids = {r.request_id for r in records}
 
         self.assertEqual(ids, {headers["x-request-id"]})
-        self.assertEqual(len(logs.records), 2)               # el log de la ruta + el del error
+        self.assertEqual(len(records), 2)                    # el log de la ruta + el del error
 
     def test_error_dentro_de_un_flujo_en_segundo_plano_tambien_es_seguro(self):
         # run_in_threadpool (como las importaciones de A-08) propaga la excepcion a la ruta.

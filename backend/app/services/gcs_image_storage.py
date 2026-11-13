@@ -36,6 +36,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.config import settings as app_settings
 from app.environments import Environment
+from app.utils import perf
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,8 @@ class GcsImageStorage:
 
     def _request(self, method: str, url: str, **kwargs):
         try:
-            return self._http().request(method, url, timeout=self.timeout, **kwargs)
+            with perf.span(perf.CAT_STORAGE, f"gcs_{method.lower()}", backend="gcs"):
+                return self._http().request(method, url, timeout=self.timeout, **kwargs)
         except (google_exceptions.GoogleAuthError, requests.RequestException, OSError) as error:
             logger.error("Almacenamiento de imagenes: fallo de red o credenciales (%s)", type(error).__name__)
             raise StorageError("No se pudo acceder al almacenamiento.")

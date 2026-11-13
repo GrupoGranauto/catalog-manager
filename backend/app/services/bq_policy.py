@@ -17,12 +17,15 @@ paginacion protege la memoria y el tiempo de respuesta.
 
 import logging
 import re
+import time
 
 from fastapi import HTTPException
 from google.api_core import exceptions as google_exceptions
 from google.cloud import bigquery
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.utils import perf
 
 logger = logging.getLogger(__name__)
 
@@ -205,14 +208,127 @@ def statement_kind(sql: str) -> str:
     return "read"
 
 
+def _job_stats(job) -> dict:
+    """PERF-1: estadisticas del job ya terminado (solo lectura de campos locales; sin llamadas de red)."""
+
+    stats = {}
+
+    try:
+        processed = getattr(job, "total_bytes_processed", None)
+        stats["bytes_processed"] = int(processed) if isinstance(processed, (int, float)) else None
+        stats["cache_hit"] = bool(getattr(job, "cache_hit", False))
+        started, ended = getattr(job, "started", None), getattr(job, "ended", None)
+
+        if started is not None and ended is not None:
+            stats["bq_server_ms"] = round((ended - started).total_seconds() * 1000.0, 1)
+    except Exception:
+        pass
+
+    return stats
+
+
+class _TimedRows:
+    """PERF-1: delega TODO en el iterador de filas real; solo mide el tiempo que `next()` tarda en traer paginas (llamadas de red).
+    Los `next()` rapidos (filas ya en memoria) no generan intervalos."""
+
+    SLOW_FETCH_SECONDS = 0.001
+
+    def __init__(self, rows, entry: dict):
+        self._rows = rows
+        self._entry = entry
+
+    def __iter__(self):
+        timing = perf.current()
+        iterator = iter(self._rows)
+
+        while True:
+            start = time.perf_counter()
+
+            try:
+                row = next(iterator)
+            except StopIteration:
+                self._account(timing, start)
+                return
+
+            self._account(timing, start)
+
+            yield row
+
+    def _account(self, timing, start: float) -> None:
+        end = time.perf_counter()
+
+        if timing is None or end - start < self.SLOW_FETCH_SECONDS:
+            return
+
+        timing.add_interval(perf.CAT_BIGQUERY, start, end)
+        self._entry["rows_ms"] = round(self._entry.get("rows_ms", 0.0) + (end - start) * 1000.0, 1)
+        self._entry["duration_ms"] = round(self._entry.get("duration_ms", 0.0) + (end - start) * 1000.0, 1)
+
+    def __getattr__(self, name):
+        return getattr(self._rows, name)
+
+
 class GovernedJob:
     """Delega en el job real; `result()` traduce el exceso de presupuesto a un error controlado."""
 
-    def __init__(self, job, operation: str):
+    def __init__(self, job, operation: str, timing_entry: dict | None = None):
         self._job = job
         self._operation = operation
+        self._timing_entry = timing_entry
 
     def result(self, *args, **kwargs):
+        # PERF-1: tiempo de espera del resultado (no altera la semantica de result()).
+        wait_start = time.perf_counter()
+        ok = True
+
+        try:
+            rows = self._result_checked(*args, **kwargs)
+        except BaseException:
+            ok = False
+            raise
+        finally:
+            self._record_wait(wait_start, ok)
+
+        # La primera pagina de filas se descarga al ITERAR (otra ida y vuelta): se mide sin cambiar lo que se devuelve.
+        if self._timing_entry is not None and perf.current() is not None and rows is not None:
+            return _TimedRows(rows, self._timing_entry)
+
+        return rows
+
+    def _record_wait(self, wait_start: float, ok: bool) -> None:
+        # Medir nunca rompe una consulta: cualquier fallo de la propia medicion se ignora.
+        try:
+            self._record_wait_unsafe(wait_start, ok)
+        except Exception:
+            pass
+
+    def _record_wait_unsafe(self, wait_start: float, ok: bool) -> None:
+        timing = perf.current()
+        entry = self._timing_entry
+
+        if timing is None or entry is None or entry.get("waited"):
+            return
+
+        entry["waited"] = True
+        now = time.perf_counter()
+        timing.add_interval(perf.CAT_BIGQUERY, wait_start, now)
+        entry["wait_ms"] = round((now - wait_start) * 1000.0, 1)
+        entry["duration_ms"] = round(entry["submit_ms"] + entry["wait_ms"], 1)
+        entry["ok"] = entry["ok"] and ok
+
+        if not ok:
+            timing.bump("bq_errors")
+
+        stats = _job_stats(self._job)
+        entry.update(stats)
+
+        if stats.get("bytes_processed"):
+            timing.bump("bq_bytes_processed", stats["bytes_processed"])
+
+        if stats.get("cache_hit"):
+            timing.bump("bq_cache_hits")
+
+    def _result_checked(self, *args, **kwargs):
         try:
             return self._job.result(*args, **kwargs)
         except google_exceptions.GoogleAPICallError as error:
@@ -247,7 +363,16 @@ class GovernedClient:
         if self._ref_guard is not None and isinstance(table, str):
             self._ref_guard(table)
 
-        return self._client.get_table(table, *args, **kwargs)
+        with perf.span(perf.CAT_BIGQUERY, "get_table", kind="api"):
+            self._count_api_call()
+            return self._client.get_table(table, *args, **kwargs)
+
+    @staticmethod
+    def _count_api_call() -> None:
+        timing = perf.current()
+
+        if timing is not None:
+            timing.bump("bq_queries")
 
     def get_dataset(self, dataset_ref, *args, **kwargs):
         """F-A: solo se consulta un dataset del entorno activo (no hay guardia = bloqueado). El orden de validacion
@@ -258,7 +383,9 @@ class GovernedClient:
 
         self._dataset_guard(dataset_ref)
 
-        return self._client.get_dataset(dataset_ref, *args, **kwargs)
+        with perf.span(perf.CAT_BIGQUERY, "get_dataset", kind="api"):
+            self._count_api_call()
+            return self._client.get_dataset(dataset_ref, *args, **kwargs)
 
     def list_datasets(self, *args, **kwargs):
         """F-A: el listado de datasets de un proyecto queda BLOQUEADO (expondria datasets ajenos al entorno). Las
@@ -272,7 +399,9 @@ class GovernedClient:
         if self._ref_guard is not None and isinstance(table, str):
             self._ref_guard(table)
 
-        return self._client.delete_table(table, *args, **kwargs)
+        with perf.span(perf.CAT_BIGQUERY, "delete_table", kind="api"):
+            self._count_api_call()
+            return self._client.delete_table(table, *args, **kwargs)
 
     def query(self, query, job_config=None, **kwargs):
         if self._sql_guard is not None:
@@ -310,7 +439,76 @@ class GovernedClient:
         labels["operation"] = safe_label_value(operation) or "unknown"
         config.labels = labels
 
-        return GovernedJob(self._client.query(query, job_config=config, **kwargs), operation)
+        try:
+            entry = self._timing_start(query, config, operation, kind)
+        except Exception:
+            entry = None
+
+        submit_start = time.perf_counter()
+
+        try:
+            job = self._client.query(query, job_config=config, **kwargs)
+        except BaseException:
+            self._timing_submitted(entry, submit_start, ok=False)
+            raise
+
+        self._timing_submitted(entry, submit_start, ok=True)
+
+        return GovernedJob(job, operation, entry)
+
+    def _timing_start(self, query, config, operation, kind) -> dict | None:
+        """PERF-1: registra la consulta (nombre logico + huellas del SQL; nunca el SQL ni los valores)."""
+
+        timing = perf.current()
+
+        if timing is None:
+            return None
+
+        try:
+            shape, exact = perf.sql_digest(query, getattr(config, "query_parameters", None))
+        except Exception:
+            shape = exact = "-"
+
+        timing.bump("bq_queries")
+        timing.count_exact(exact)
+
+        entry = {
+            "category": perf.CAT_BIGQUERY,
+            "name": safe_label_value(operation) or "unknown",
+            "kind": kind,
+            "target": "metadata" if self._metadata_mark in query else "data",
+            "shape": shape,
+            "exact": exact,
+            "submit_ms": 0.0,
+            "ok": True,
+        }
+        timing.add_operation(entry)
+
+        return entry
+
+    @staticmethod
+    def _timing_submitted(entry, submit_start: float, ok: bool) -> None:
+        try:
+            GovernedClient._timing_submitted_unsafe(entry, submit_start, ok)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _timing_submitted_unsafe(entry, submit_start: float, ok: bool) -> None:
+        timing = perf.current()
+
+        if timing is None or entry is None:
+            return
+
+        now = time.perf_counter()
+        timing.add_interval(perf.CAT_BIGQUERY, submit_start, now)
+        entry["submit_ms"] = round((now - submit_start) * 1000.0, 1)
+        entry["duration_ms"] = entry["submit_ms"]
+
+        if not ok:
+            entry["ok"] = False
+            entry["waited"] = True
+            timing.bump("bq_errors")
 
     def __getattr__(self, name):
         return getattr(self._client, name)

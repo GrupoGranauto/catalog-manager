@@ -23,6 +23,7 @@ from app.services.token_revocation import (
     TokenRevoked,
     revocation_checker,
 )
+from app.utils import perf
 from app.utils.cache import user_cache
 from google.cloud import bigquery
 
@@ -381,6 +382,7 @@ class AuthService:
         cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
 
         hit, cached = user_cache.get(cache_key)
+        perf.cache_event("user", hit)
 
         if hit:
             return copy.deepcopy(cached)
@@ -391,7 +393,9 @@ class AuthService:
         # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles
         # de organizaciones activas -> acceso efectivo a la plataforma. El dominio
         # solo da elegibilidad: sin autorizacion en Catalog Manager es 403.
-        claims = self.verify_token(token)
+        with perf.span(perf.CAT_AUTH, "token_verify"):
+            claims = self.verify_token(token)
+
         email = self.validate_identity(claims)
         self.check_revocation(claims)
 
@@ -400,7 +404,8 @@ class AuthService:
 
         is_super_admin = email in settings.super_admin_emails_list
 
-        user = self.get_registered_user(email)
+        with perf.span(perf.CAT_AUTH, "user_lookup"):
+            user = self.get_registered_user(email)
 
         if user is None:
             if not is_super_admin:
@@ -416,11 +421,17 @@ class AuthService:
         else:
             user = self.complete_pending_name(user, email, nombre)
 
-        roles = self.get_user_roles(user["usuario_id"])
+        with perf.span(perf.CAT_AUTH, "roles"):
+            roles = self.get_user_roles(user["usuario_id"])
 
         # Solo VIEWER/EDITOR dependen de catalogos asignados; un ADMIN/SUPER_ADMIN no paga esta consulta.
         needs_grants = any(str(role.get("rol") or "").upper() in ("VIEWER", "EDITOR") for role in roles)
-        catalog_grants = self.get_user_catalog_grants(user["usuario_id"]) if needs_grants else []
+
+        catalog_grants = []
+
+        if needs_grants:
+            with perf.span(perf.CAT_AUTH, "catalog_grants"):
+                catalog_grants = self.get_user_catalog_grants(user["usuario_id"])
 
         resolved = {
             "usuario_id": user["usuario_id"],

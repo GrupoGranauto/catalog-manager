@@ -10,6 +10,7 @@ Este modulo solo usa la API publica de `ftp_service` (`connect`, `remote_path` s
 import re
 from io import BytesIO
 
+from app.utils import perf
 from app.services.ftp_service import OrgFolder, UnsafeFtpFilename, UnsafeFtpPath, ftp_service, organization_root, safe_directory
 
 BRANDING_DIR = "_branding"
@@ -131,7 +132,10 @@ def read_logo(folder: OrgFolder, filename: str, max_bytes: int, service=None) ->
     ftp = service.connect()
 
     try:
-        if not _enter(ftp, service, folder, create=False) or filename not in ftp.nlst():
+        with perf.span(perf.CAT_STORAGE, "logo_locate", backend="ftps"):
+            found = _enter(ftp, service, folder, create=False) and filename in ftp.nlst()
+
+        if not found:
             return None
 
         buffer = bytearray()
@@ -142,7 +146,8 @@ def read_logo(folder: OrgFolder, filename: str, max_bytes: int, service=None) ->
             if len(buffer) > max_bytes:
                 raise LogoFileTooLarge()
 
-        ftp.retrbinary(f"RETR {filename}", collect)
+        with perf.span(perf.CAT_STORAGE, "logo_download", backend="ftps"):
+            ftp.retrbinary(f"RETR {filename}", collect)
 
         return bytes(buffer)
     finally:

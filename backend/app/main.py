@@ -29,6 +29,7 @@ from app.services.tabular_file_service import (
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
 from app.utils.rate_limited import enforce_rate_limit
+from app.utils.timing_middleware import TimingMiddleware
 from app.utils.security_headers import SecurityHeadersMiddleware
 from app.utils.error_handling import (
     REQUEST_ID_HEADER,
@@ -120,6 +121,15 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=[REQUEST_ID_HEADER],
+)
+
+# PERF-1: mide cada peticion (por dentro de RequestId: reutiliza su id; por fuera de CORS: ve la respuesta final).
+app.add_middleware(
+    TimingMiddleware,
+    enabled=settings.perf_timing_enabled,
+    server_timing=settings.perf_server_timing,
+    log_operations=settings.perf_log_operations,
+    allowed_origins=settings.cors_origins_list,
 )
 
 # A-10: el mas externo, para que X-Request-ID salga en todas las respuestas (200, 401, 413,

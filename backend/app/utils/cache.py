@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Any, Callable
 
+from app.utils import perf
+
 
 class TTLCache:
 
@@ -110,6 +112,7 @@ def cached_metadata(func: Callable) -> Callable:
         key = (func.__qualname__, args, tuple(sorted(kwargs.items())))
 
         hit, value = metadata_cache.get(key)
+        perf.cache_event("metadata", hit)
 
         if hit:
             return copy.deepcopy(value)

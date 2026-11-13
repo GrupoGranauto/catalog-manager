@@ -3,6 +3,7 @@ import re
 from fastapi import Depends, Header, HTTPException, Request
 
 from app.services.auth_service import auth_service, unauthorized
+from app.utils import perf
 from app.utils.rate_limit import client_ip, guard_auth_failures, record_auth_failure
 
 # Un ID token de Firebase mide ~1-2 KB; por encima de esto no se procesa.
@@ -47,7 +48,8 @@ def get_current_user(request: Request, authorization: str | None = Header(defaul
     guard_auth_failures(ip, auth_service.is_token_cached(token))
 
     try:
-        return auth_service.resolve_current_user(token)
+        with perf.span(perf.CAT_AUTH, "resolve_current_user"):
+            return auth_service.resolve_current_user(token)
     except HTTPException as error:
         if error.status_code in (401, 403):
             record_auth_failure(ip)

@@ -34,6 +34,7 @@ from fastapi import HTTPException
 
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_service import catalog_service
+from app.utils import perf
 from app.utils.ops_events import OpsEvent, Severity, emit
 from app.utils.rate_limit import rate_limiter
 
@@ -234,12 +235,13 @@ def authorize_catalog(
     """Autoriza sobre el catalogo usando SU organizacion real. `organization_id` es opcional y solo sirve
     para exigir coherencia cuando una ruta recibe ambos: si no coincide con la real, se deniega."""
 
-    if load_catalog:
-        catalog = catalog_service.get_catalog(catalog_id)          # 404 si no existe
-        real_organization = catalog["organizacion_id"]
-    else:
-        catalog = None
-        real_organization = catalog_service.get_catalog_organization_id(catalog_id)
+    with perf.span(perf.CAT_AUTH, "authorize_catalog_lookup"):
+        if load_catalog:
+            catalog = catalog_service.get_catalog(catalog_id)          # 404 si no existe
+            real_organization = catalog["organizacion_id"]
+        else:
+            catalog = None
+            real_organization = catalog_service.get_catalog_organization_id(catalog_id)
 
     if organization_id is not None and organization_id != real_organization:
         raise _deny(user, real_organization, catalog_id, permission)
