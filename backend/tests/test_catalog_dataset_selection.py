@@ -3,6 +3,7 @@
     python -m unittest discover -s tests -p "test_catalog_dataset_selection.py" -v
 """
 
+import identity_script
 import asyncio
 import inspect
 import re
@@ -65,6 +66,10 @@ class World:
         self.writes = []
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         text = " ".join(sql.split())
 
         if "organization_catalog_datasets" in text:

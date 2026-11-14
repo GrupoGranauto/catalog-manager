@@ -4,6 +4,7 @@ enrutamiento de las subidas y permisos. Sin red y sin tocar el FTPS real.
     python -m unittest discover -s tests -v
 """
 
+import identity_script
 import asyncio
 import ftplib
 import json
@@ -362,6 +363,10 @@ class CatalogClient:
         self.fail_insert = fail_insert
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         text = " ".join(sql.split())
 
         if text.startswith("INSERT INTO") and "catalogos`" in text and "catalogos_campos" not in text:

@@ -9,6 +9,7 @@ ajena, NO se ejecuta ningun SELECT/INSERT/UPDATE/DELETE/ALTER/DROP.
     python -m unittest discover -s tests -v
 """
 
+import identity_script
 import os
 import re
 import unittest
@@ -94,6 +95,10 @@ class FakeBQ:
         del self.tables[ref]
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         text = " ".join(sql.split())
         self.statements.append(text)
         head = text.split()[0].upper()

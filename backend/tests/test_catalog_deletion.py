@@ -5,6 +5,7 @@ orden exacto de las operaciones. Nada toca GCP real ni borra datos reales.
 """
 
 import importlib.util
+import identity_script
 import inspect
 import sys
 import unittest
@@ -15,6 +16,7 @@ from fastapi import HTTPException
 from google.api_core.exceptions import NotFound
 
 from app.routes import catalogs as routes
+from app.services import catalog_identity
 from app.services import catalog_service as mod
 from app.services.bq_policy import GovernedClient
 from app.services.catalog_service import (
@@ -115,6 +117,10 @@ class World:
         del self.tables[ref]
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         text = " ".join(sql.split())
         params = {p.name: p.value for p in (job_config.query_parameters if job_config else [])}
 
@@ -624,7 +630,8 @@ class ReactivationClearsRequest(Base):
         self.assertEqual(self.writes(), ["reactivate"])
 
     def test_usa_la_misma_convencion_que_rechazar(self):
-        reactivate = " ".join(inspect.getsource(mod.CatalogService.reactivate_catalog).split())
+        # El UPDATE de reactivar vive ahora en el script de identidad (misma sentencia, dentro de la transaccion de unicidad).
+        reactivate = " ".join((inspect.getsource(mod.CatalogService.reactivate_catalog) + inspect.getsource(catalog_identity.reactivation_script)).split())
         reject = " ".join(inspect.getsource(mod.CatalogService.reject_permanent_deletion).split())
 
         for assignment in ("borrado_solicitado = FALSE", "borrado_solicitado_por = NULL"):
@@ -1474,7 +1481,8 @@ class SafeDeletionEndToEnd(Base):
 
     def test_los_update_de_rechazar_y_reactivar_condicionan_el_estado(self):
         for function in (mod.CatalogService.reject_permanent_deletion, mod.CatalogService.reactivate_catalog):
-            source = " ".join(inspect.getsource(function).split())
+            extra = inspect.getsource(catalog_identity.reactivation_script) if function is mod.CatalogService.reactivate_catalog else ""
+            source = " ".join((inspect.getsource(function) + extra).split())
 
             self.assertIn("AND borrado_estado IS NULL", source, function.__name__)
             self.assertIn("self._assert_not_deleting(catalog_id)", source, function.__name__)           # el precheck se conserva

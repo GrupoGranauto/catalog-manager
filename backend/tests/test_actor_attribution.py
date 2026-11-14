@@ -8,6 +8,7 @@
     python -m unittest discover -s tests -p "test_actor_attribution.py" -v
 """
 
+import identity_script
 import asyncio
 import inspect
 import io
@@ -81,6 +82,10 @@ class Service(unittest.TestCase):
         raise NotFound(ref)
 
     def query(self, sql, job_config=None, **kwargs):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         params = {p.name: getattr(p, "value", None) for p in (job_config.query_parameters if job_config else [])}
         self.statements.append((" ".join(sql.split()), params))
 

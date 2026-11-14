@@ -4,6 +4,7 @@ inmutabilidad. Sin red. Los requisitos minimos de objetivos (STRING + DATE + NUM
     python -m unittest discover -s tests -p "test_catalog_type.py" -v
 """
 
+import identity_script
 import asyncio
 import inspect
 import re
@@ -244,6 +245,10 @@ class Reading(unittest.TestCase):
                 self.row = row
 
             def query(self, sql, job_config=None):
+                scripted = identity_script.execute(self.query, sql, job_config)
+
+                if scripted is not identity_script.NOT_SCRIPT:
+                    return scripted
                 return mock.Mock(result=lambda: [mock.Mock(items=lambda: self.row.items())] if self.row else [])
 
         for stored, expected in ((None, "normal"), ("normal", "normal"), ("objetivos", "objetivos")):

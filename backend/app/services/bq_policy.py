@@ -104,6 +104,7 @@ OP_RECORD_DELETE = "record-delete"
 OP_IMPORT_INSERT = "import-insert"
 OP_IMPORT_UPDATE = "import-update"
 OP_FIELD_BATCH = "field-batch-create"     # transaccion de la creacion de campos por lote
+OP_CATALOG_IDENTITY = "catalog-identity"  # transaccion de unicidad de identidad: crear / reactivar un catalogo
 OP_DML = "dml"
 OP_DDL = "ddl"
 

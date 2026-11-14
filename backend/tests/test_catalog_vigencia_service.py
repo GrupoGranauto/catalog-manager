@@ -4,6 +4,7 @@ escritura y NO regresion de los catalogos `actual`. BigQuery SIMULADO en memoria
     python -m unittest discover -s tests -p "test_catalog_vigencia_service.py" -v
 """
 
+import identity_script
 import re
 import unittest
 from unittest import mock
@@ -35,6 +36,10 @@ class ColumnBQ(FakeBQ):
     """FakeBQ que guarda las columnas de un CREATE TABLE y las etiquetas de un CREATE VIEW (para comprobar sincronizacion y propiedad)."""
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         text = " ".join(sql.split())
 
         if text.upper().startswith("CREATE TABLE"):

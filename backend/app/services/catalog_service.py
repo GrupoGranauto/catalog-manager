@@ -1,6 +1,8 @@
 import json
 import logging
+import random
 import re
+import time
 import uuid
 
 from fastapi import HTTPException
@@ -8,7 +10,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import actual_view, calculated_fields, calculated_view, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
+from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
@@ -16,6 +18,7 @@ from app.services.bq_policy import (
     MAX_DISTINCT_VALUES,
     MAX_EXPORT_CELLS,
     MAX_OFFSET,
+    OP_CATALOG_IDENTITY,
     OP_COUNT,
     OP_DETAIL,
     OP_DISTINCT,
@@ -2016,44 +2019,28 @@ class CatalogService:
             tabla_bigquery
         )
 
-        existing = bigquery_service.client.query(
-            f"""
-            SELECT nombre, tabla_bigquery
-            FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-            WHERE organizacion_id = @organizacion_id
-              AND activo = TRUE
-              AND (
-                LOWER(nombre) = LOWER(@nombre)
-                OR LOWER(tabla_bigquery) = LOWER(@tabla_bigquery)
-              )
-            """,
-            job_config=bigquery.QueryJobConfig(
-                query_parameters=[
-                    bigquery.ScalarQueryParameter(
-                        "organizacion_id", "STRING", organization_id
-                    ),
-                    bigquery.ScalarQueryParameter(
-                        "nombre", "STRING", nombre
-                    ),
-                    bigquery.ScalarQueryParameter(
-                        "tabla_bigquery", "STRING", table
-                    ),
-                ]
-            ),
-        ).result()
+        # Lectura RAPIDA y NO autoritativa (corta los duplicados evidentes ANTES de tocar el FTPS). La garantia real es la transaccion de mas abajo (CONTROL -> COMPROBAR -> INSERTAR):
+        # entre esta lectura y el INSERT puede colarse otra peticion, y la transaccion es lo que lo impide.
+        identity_params = [
+            bigquery.ScalarQueryParameter("organizacion_id", "STRING", organization_id),
+            bigquery.ScalarQueryParameter("nombre", "STRING", nombre),
+            bigquery.ScalarQueryParameter("tabla_bigquery", "STRING", table),
+            bigquery.ScalarQueryParameter("proyecto_bigquery", "STRING", project),
+            bigquery.ScalarQueryParameter("dataset_bigquery", "STRING", dataset),
+        ]
 
-        for row in existing:
-            if row["nombre"].lower() == nombre.lower():
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Ya existe un catalogo con el nombre '{nombre}' en esta organizacion",
-                )
+        def precheck_conflict() -> str | None:
+            rows = bigquery_service.client.query(
+                catalog_identity.precheck_sql(f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"),
+                job_config=bigquery.QueryJobConfig(query_parameters=identity_params),
+            ).result()
 
-            if row["tabla_bigquery"].lower() == table.lower():
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Ya existe un catalogo usando la tabla '{table}' en esta organizacion",
-                )
+            return catalog_identity.classify_precheck_rows([dict(row.items()) for row in rows], organization_id, nombre, table, project, dataset)
+
+        code = precheck_conflict()
+
+        if code is not None:
+            raise catalog_identity.conflict(code, nombre, table)
 
         # A-06: un catalogo nuevo solo puede usar un nombre de tabla libre; si ya
         # existe en el dataset (p. ej. una tabla de BI) no se adopta.
@@ -2072,9 +2059,9 @@ class CatalogService:
                 organization, carpeta_imagenes, self._image_catalogs(organization_id)
             )
 
-        query = f"""
-        INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-        (
+        # Columnas y valores de la fila principal. NO es un INSERT suelto: `catalog_identity.creation_script` los arma como `INSERT ... SELECT ... WHERE NOT EXISTS (identidad)` DENTRO de la
+        # transaccion de unicidad (ver mas abajo); nunca se envian por separado.
+        catalog_columns = """
             catalogo_id,
             organizacion_id,
             nombre,
@@ -2093,9 +2080,8 @@ class CatalogService:
             fecha_creacion,
             fecha_actualizacion,
             creado_por
-        )
-        VALUES
-        (
+        """
+        catalog_values = """
             @catalogo_id,
             @organizacion_id,
             @nombre,
@@ -2114,7 +2100,6 @@ class CatalogService:
             CURRENT_TIMESTAMP(),
             CURRENT_TIMESTAMP(),
             @creado_por
-        )
         """
 
         job_config = bigquery.QueryJobConfig(
@@ -2192,21 +2177,24 @@ class CatalogService:
             ]
         )
 
-        try:
-            # La fila de control se crea CON el catalogo y ANTES de su fila principal: nunca se crea de forma perezosa en la primera modificacion de campos (eso reintroduciria una carrera de
-            # creacion). Una fila de control huerfana (si el INSERT del catalogo falla) es inofensiva; un catalogo sin fila de control no puede recibir campos.
-            bigquery_service.client.query(
-                f"INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.{FIELD_CONTROL_TABLE}` (catalogo_id, version, updated_at) VALUES (@catalogo_id, 0, CURRENT_TIMESTAMP())",
-                job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id)]),
-            ).result()
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        control_insert = f"INSERT INTO `{base}.{FIELD_CONTROL_TABLE}` (catalogo_id, version, updated_at) VALUES (@catalogo_id, 0, CURRENT_TIMESTAMP())"
 
-            bigquery_service.client.query(
-                query,
-                job_config=job_config,
-            ).result()
-        except Exception:
-            # Compensacion: si el registro no se pudo guardar, la carpeta que creo ESTA operacion se retira solo si esta vacia (nunca una preexistente).
-            if folder_plan is not None:
+        try:
+            # UNA transaccion: CONTROL de identidad -> COMPROBAR K1/K2/K3 -> fila de control de campos -> fila principal -> COMMIT. Si pierde la carrera, o falla algo, no queda NADA en la metadata
+            # (ni siquiera la fila de control de campos, que antes podia quedar huerfana). La fila de control de campos se crea CON el catalogo y ANTES de su fila principal: nunca de forma perezosa.
+            self._run_identity_transaction(
+                catalog_identity.creation_script(base, control_insert, catalog_columns, catalog_values),
+                job_config.query_parameters,
+                recheck=precheck_conflict,
+                nombre=nombre,
+                table=table,
+                organization_id=organization_id,
+            )
+        except Exception as error:
+            # Compensacion: si el registro no se pudo guardar, la carpeta que creo ESTA operacion se retira solo si esta vacia (nunca una preexistente). Si perdio la carrera de identidad,
+            # la carpeta puede ser la del ganador (se reutilizo): solo se retira si NINGUN catalogo la referencia.
+            if folder_plan is not None and not self._folder_referenced(organization_id, folder_plan):
                 catalog_folder_service.rollback(folder_plan)
 
             raise
@@ -2215,41 +2203,52 @@ class CatalogService:
         campo_imagen_creado = False
         next_orden = 1
 
-        if permite_imagenes and campo_nombre_imagen:
-            self.create_catalog_field(
-                catalog_id=catalog_id,
-                nombre_campo=campo_nombre_imagen,
-                etiqueta="Nombre de imagen",
-                tipo="STRING",
-                obligatorio=False,
-                orden=next_orden,
-                user=user,
-                check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
-                fresh_catalog=True,            # su id aun no es conocido por nadie mas: sin escritor concurrente posible (ver create_catalog_field)
-            )
+        try:
 
-            campo_nombre_imagen_creado = True
-            next_orden += 1
+            if permite_imagenes and campo_nombre_imagen:
+                self.create_catalog_field(
+                    catalog_id=catalog_id,
+                    nombre_campo=campo_nombre_imagen,
+                    etiqueta="Nombre de imagen",
+                    tipo="STRING",
+                    obligatorio=False,
+                    orden=next_orden,
+                    user=user,
+                    check_physical=False,          # catalogo recien creado: aun no tiene tabla fisica
+                    fresh_catalog=True,            # su id aun no es conocido por nadie mas: sin escritor concurrente posible (ver create_catalog_field)
+                )
 
-        # Un catalogo que permite imagenes necesita un campo de tipo IMAGEN
-        # (sin el, no se puede crear la tabla fisica): se crea por defecto.
-        if permite_imagenes and create_image_field:
-            image_field_name = (
-                "FOTO_IMAGEN" if campo_nombre_imagen == "FOTO" else "FOTO"
-            )
+                campo_nombre_imagen_creado = True
+                next_orden += 1
 
-            self.create_catalog_field(
-                catalog_id=catalog_id,
-                nombre_campo=image_field_name,
-                etiqueta="Foto",
-                tipo="IMAGEN",
-                obligatorio=False,
-                orden=next_orden,
-                user=user,
-                fresh_catalog=True,            # catalogo recien creado: sin escritor concurrente posible (ver create_catalog_field)
-            )
+            # Un catalogo que permite imagenes necesita un campo de tipo IMAGEN
+            # (sin el, no se puede crear la tabla fisica): se crea por defecto.
+            if permite_imagenes and create_image_field:
+                image_field_name = (
+                    "FOTO_IMAGEN" if campo_nombre_imagen == "FOTO" else "FOTO"
+                )
 
-            campo_imagen_creado = True
+                self.create_catalog_field(
+                    catalog_id=catalog_id,
+                    nombre_campo=image_field_name,
+                    etiqueta="Foto",
+                    tipo="IMAGEN",
+                    obligatorio=False,
+                    orden=next_orden,
+                    user=user,
+                    fresh_catalog=True,            # catalogo recien creado: sin escritor concurrente posible (ver create_catalog_field)
+                )
+
+                campo_imagen_creado = True
+        except Exception:
+            # La fila principal ya esta confirmada pero los campos por defecto fallaron: se retira lo que ESTA operacion creo (su id nadie mas lo conoce) para no dejar un catalogo con imagenes
+            # sin su campo de imagen, y despues la carpeta. Un fallo de la compensacion se registra y no oculta el error original.
+            self._discard_fresh_catalog(catalog_id)
+
+            if folder_plan is not None and not self._folder_referenced(organization_id, folder_plan):
+                catalog_folder_service.rollback(folder_plan)
+
+            raise
 
         return {
             "status": "ok",
@@ -2262,6 +2261,88 @@ class CatalogService:
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
             "campo_imagen_creado": campo_imagen_creado,
         }
+
+    # --- Identidad unica de un catalogo (crear / reactivar): contrato en catalog_identity.py y docs/catalog-identity-uniqueness.md ---
+
+    IDENTITY_MAX_ATTEMPTS = 6          # intentos de la transaccion cuando BigQuery la aborta por una modificacion concurrente de la tabla de control
+
+    @staticmethod
+    def _pause_before_retry(attempt: int) -> None:
+        """Espera corta con jitter entre intentos (tras abortar, otra transaccion esta confirmando: no tiene sentido reintentar al instante)."""
+
+        time.sleep(0.3 * attempt + random.uniform(0, 0.6))
+
+    def _run_identity_transaction(
+        self,
+        script: str,
+        query_parameters: list,
+        *,
+        recheck=None,
+        nombre: str | None = None,
+        table: str | None = None,
+        organization_id: str | None = None,
+    ) -> None:
+        """Ejecuta un script de identidad. Errores: nuestros RAISE -> 409 estable (CatalogIdentityConflict); aborto de BigQuery por modificacion concurrente (la transaccion ya se revirtio) ->
+        se vuelve a intentar un numero acotado de veces (un perdedor de una carrera de OTRA identidad si debe poder crear) y, antes de cada reintento, `recheck` (lectura barata y no
+        autoritativa) corta de inmediato a quien ya sabe que su identidad esta tomada; agotados los intentos -> 409 CATALOG_CREATION_BUSY. Cualquier otro error se propaga igual que antes."""
+
+        for attempt in range(1, self.IDENTITY_MAX_ATTEMPTS + 1):
+            try:
+                bigquery_service.client.query(
+                    script,
+                    job_config=build_job_config(OP_CATALOG_IDENTITY, query_parameters=query_parameters, kind="dml", organization_id=organization_id),
+                ).result()
+
+                return
+            except GoogleAPICallError as error:
+                code = catalog_identity.code_from_error(error)
+
+                if code == catalog_identity.CODE_CONTROL_MISSING:
+                    logging.getLogger(__name__).error("Falta la fila de control de identidad de catalogos (catalog_identity_control): no se creo ni reactivo nada")
+
+                if code is not None:
+                    raise catalog_identity.conflict(code, nombre, table) from error
+
+                if not catalog_identity.is_serialization_abort(error):
+                    raise
+
+                if recheck is not None:
+                    taken = recheck()
+
+                    if taken is not None:
+                        raise catalog_identity.conflict(taken, nombre, table) from error
+
+                if attempt >= self.IDENTITY_MAX_ATTEMPTS:
+                    raise catalog_identity.conflict(catalog_identity.CODE_BUSY) from error
+
+                self._pause_before_retry(attempt)
+
+    def _folder_referenced(self, organization_id: str, plan) -> bool:
+        """True si algun catalogo de la organizacion ya apunta a la carpeta del plan (p. ej. el que gano una carrera de identidad y la reutilizo): en ese caso NO se retira."""
+
+        try:
+            for other in self._image_catalogs(organization_id):
+                if other.get("ruta_imagenes") and other["ruta_imagenes"] == plan.reference:
+                    return True
+        except Exception:
+            # Sin poder comprobarlo es mas seguro dejar la carpeta (vacia) que retirar la de otro catalogo.
+            logging.getLogger(__name__).warning("No se pudo comprobar si la carpeta de imagenes esta referenciada; no se retira", exc_info=True)
+
+            return True
+
+        return False
+
+    def _discard_fresh_catalog(self, catalog_id: str) -> None:
+        """Compensacion de un catalogo recien creado cuyo alta de campos por defecto fallo: borra campos, fila de control y fila principal (en ese orden: la principal AL FINAL, como A-28)."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        params = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id)])
+
+        try:
+            for table in ("catalogos_campos", FIELD_CONTROL_TABLE, "catalogos"):
+                bigquery_service.client.query(f"DELETE FROM `{base}.{table}` WHERE catalogo_id = @catalog_id", job_config=params).result()
+        except Exception:
+            logging.getLogger(__name__).error("No se pudo retirar un catalogo recien creado tras un fallo (queda para limpieza manual): %s", catalog_id, exc_info=True)
 
     def _image_catalogs(self, organization_id: str) -> list[dict]:
         """Catalogos de la organizacion con imagenes (activos o no: un catalogo desactivado puede reactivarse y conserva su carpeta)."""
@@ -3813,43 +3894,34 @@ class CatalogService:
 
         self._assert_not_deleting(catalog_id)
 
-        query = f"""
-        UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-        SET
-            activo = TRUE,
-            borrado_solicitado = FALSE,
-            borrado_solicitado_por = NULL,
-            fecha_actualizacion = CURRENT_TIMESTAMP()
-        WHERE catalogo_id = @catalogo_id
-          AND activo = FALSE
-          AND borrado_estado IS NULL
-        """
+        # Reactivar vuelve a hacer ACTIVA una identidad (nombre y tabla): debe pasar por el MISMO control que crear (si no, un catalogo inactivo podia reactivarse junto a otro activo con su
+        # mismo nombre o tabla y quedar duplicado). Una sola transaccion: CONTROL -> COMPROBAR -> UPDATE -> COMMIT. Nada se escribe si hay choque.
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "catalogo_id",
-                    "STRING",
-                    catalog_id,
-                ),
-            ]
-        )
+        try:
+            self._run_identity_transaction(
+                catalog_identity.reactivation_script(base),
+                [bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id)],
+            )
+        except catalog_identity.CatalogIdentityConflict as conflict:
+            # El mensaje de nombre/tabla nombra la identidad del catalogo que se intentaba reactivar (se lee solo en este camino de error).
+            if conflict.code in (catalog_identity.CODE_NAME_EXISTS, catalog_identity.CODE_TABLE_EXISTS):
+                row = self.get_catalog_any_status(catalog_id) or {}
 
-        job = bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        )
+                raise catalog_identity.conflict(conflict.code, row.get("nombre"), row.get("tabla_bigquery")) from conflict
 
-        job.result()
+            raise
+        except GoogleAPICallError as error:
+            if catalog_identity.NOT_REACTIVATABLE_MARK.lower() not in str(error).lower():
+                raise
 
-        if job.num_dml_affected_rows == 0:
             # 0 filas puede ser que una aprobacion marcara la eliminacion en curso entre el precheck y este UPDATE (el WHERE ya no coincide): se vuelve a leer.
             self._assert_not_deleting(catalog_id)
 
             raise HTTPException(
                 status_code=404,
                 detail="Catalogo no encontrado o ya esta activo",
-            )
+            ) from error
 
         return {
             "status": "ok",

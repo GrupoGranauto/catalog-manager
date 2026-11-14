@@ -1,6 +1,7 @@
 """Al crear un catalogo que permite imagenes se crean por defecto el campo que
 nombra la imagen y el campo FOTO (tipo IMAGEN). Sin BigQuery: cliente falso."""
 
+import identity_script
 import os
 import unittest
 from types import SimpleNamespace
@@ -29,6 +30,10 @@ class FakeClient:
         self.calls = []
 
     def query(self, sql, job_config=None):
+        scripted = identity_script.execute(self.query, sql, job_config)
+
+        if scripted is not identity_script.NOT_SCRIPT:
+            return scripted
         self.calls.append((" ".join(sql.split()), {p.name: p.value for p in (job_config.query_parameters if job_config else [])}))
 
         return FakeJob()
