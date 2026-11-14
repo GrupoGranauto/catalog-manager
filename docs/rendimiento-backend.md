@@ -111,9 +111,13 @@ Mediana sobre 193 consultas SQL en frío: **envío del job ≈ 434 ms, `result()
 - **Caché de metadatos (30 s):** `get_organization`, `get_catalog_organization_id`, `get_catalog`, `get_catalog_fields`, `table_exists` y la comprobación de la columna `calculo` están cacheados; por eso, en caliente, `/catalogs/{id}`, `/schema` y los listados de metadatos bajan a 3–6 ms. NO están cacheados, y por tanto pagan el viaje completo en cada petición: el conteo y la lista de registros (`/records` ≈ 2 s en caliente), `/table-status` (≈ 1,4 s, 3 llamadas; su propósito es leer el estado real), `/organizations/{id}/logo` (≈ 1 s, 1 consulta) y `/admin/deletion-requests` (≈ 1 s, 1 consulta). La caché se vacía entera tras cualquier petición que no sea GET/HEAD/OPTIONS, así que la proporción de peticiones en frío en producción depende de cuántas escrituras haya.
 - **Serial vs. paralelo:** todo es serial (la unión de intervalos coincide con la suma). Contar y listar registros no se solapan.
 - **Peso de GCS/FTP:** no medible en DEV. La instrumentación queda lista (`ftp_connect`, `ftp_list`, `ftp_exists_check`, `logo_locate`, `logo_download`, `gcs_*`). Las cifras de navegador de la auditoría previa (logo ≈ 2,6 s, `images/exists` 1,1–3,4 s) sugieren que el FTPS pesa en esos dos endpoints; hay que confirmarlo con `storage_ms` en producción. NOT VERIFIED.
-- **Opciones para PERF-2 (solo propuesta, sin implementar; ver la tarea de Notion):** reducir viajes seriales en la ruta de registros (conteo + lista), reducir lecturas de metadatos en frío (p. ej. una sola lectura de `catalogos`), y revisar qué lecturas sin caché de solo lectura admiten un TTL corto respetando la invalidación por escritura. Ninguna se ha implementado ni probado; la elección debe apoyarse en `request_timing` de producción.
+- **Opciones para PERF-2 (propuesta original; la opción A ya está implementada tras la bandera, ver «PERF-2: lecturas de un solo viaje»; las demás siguen sin implementar):** reducir viajes seriales en la ruta de registros (conteo + lista), reducir lecturas de metadatos en frío (p. ej. una sola lectura de `catalogos`), y revisar qué lecturas sin caché de solo lectura admiten un TTL corto respetando la invalidación por escritura. Ninguna se ha implementado ni probado; la elección debe apoyarse en `request_timing` de producción.
 
-## Diseño de PERF-2 (propuesta; NO implementada)
+## PERF-2: lecturas de un solo viaje (implementado tras la bandera `BQ_SINGLE_ROUND_TRIP_READS`, APAGADA por omisión)
+
+Estado: implementación local validada en DEV; **no desplegada y bandera apagada en todos los entornos** hasta que se autorice (ver la sección «Implementación y resultados» más abajo). El texto de diseño que sigue se conserva como contexto.
+
+## Diseño de PERF-2 (propuesta original)
 
 **Problema.** Toda lectura de BigQuery del backend cuesta ≈ 1 s de latencia fija, de la que solo ≈ 83 ms (≈ 8 %) es ejecución en BigQuery. Los endpoints de datos encadenan de 1 a 7 de estas lecturas en serie (`/records`: 5,2 s en frío con 7 llamadas; 2,0 s en caliente con 2).
 
@@ -140,7 +144,47 @@ Mediana sobre 193 consultas SQL en frío: **envío del job ≈ 434 ms, `result()
 
 **Rollback.** Apagar la variable o revertir el commit; no hay migración de datos ni cambio de esquema.
 
-**Orden recomendado.** (1) Autorizar el commit de PERF-1; (2) autorizar su release para obtener `request_timing` real de producción (incluido FTPS/GCS, hoy NOT VERIFIED); (3) PERF-2 en una rama aparte.
+**Orden recomendado.** (1) Autorizar el commit de PERF-1; (2) autorizar su release para obtener `request_timing` real de producción (incluido FTPS/GCS, hoy NOT VERIFIED); (3) PERF-2 en una rama aparte. (Los pasos 1 y 2 ya se hicieron; el 3 es esta implementación.)
+
+## Implementación y resultados de PERF-2
+
+**Arquitectura.** Todo queda encapsulado en `app/services/bq_policy.py`; ningún llamador cambia (los ~64 puntos de llamada usan `client.query(sql, job_config=...)` y `result()` sin argumentos).
+- `GovernedClient(..., single_round_trip_reads=False)`: con la bandera encendida, `query()` devuelve un `GovernedSingleTripJob` para las lecturas elegibles; `result()` ejecuta `Client.query_and_wait()` (un solo viaje) con el MISMO `job_config` ya preparado (etiquetas, `maximum_bytes_billed`, parámetros) y los valores por omisión de `retry`, `job_retry` y timeouts (en el cliente 3.45.0 coinciden con los de `query()`; no se pasa `job_retry=None`). `query()` no sale a la red; cada `result()` ejecuta la consulta. El exceso de presupuesto se traduce a `QueryBudgetExceeded` (422) igual que antes; el resto de errores se propaga sin cambios.
+- Configuración: `BQ_SINGLE_ROUND_TRIP_READS` (`settings.bq_single_round_trip_reads`, **False** por omisión). Con la bandera apagada el camino es exactamente el anterior.
+
+**Lista blanca estricta** (`is_strict_single_select`; NO usa `statement_kind`, que clasifica como lectura `BEGIN TRANSACTION`, `DECLARE`, `CALL` y `EXPORT DATA`). Solo es elegible una sentencia de tipo lectura que, tras enmascarar comentarios (`--`, `#`, `/* */`), cadenas (simples, dobles y triples) e identificadores con comillas inversas, no contiene `;` y empieza por `SELECT`, o por `WITH` cuya sentencia principal (la primera palabra de nivel 0 tras el último CTE) es `SELECT`. Cualquier ambigüedad (cadena sin cerrar, cadenas `raw` o de bytes, entrada que no es texto, argumentos de `query()` distintos de `location`/`project`, `result()` con argumentos o un cliente sin `query_and_wait`) usa el camino actual.
+
+**Exclusiones (siguen por el camino actual):** INSERT, UPDATE, DELETE, MERGE, CREATE, DROP, ALTER, TRUNCATE, DDL, DML, scripts, transacciones (`BEGIN TRANSACTION`, `COMMIT`, `ROLLBACK`), `DECLARE`, `CALL`, `EXPORT DATA`, sentencias múltiples y los casos ambiguos; `get_table`, `get_dataset`, `delete_table` y demás llamadas que no son consultas de lectura no cambian.
+
+**Observabilidad (PERF-1).** El camino nuevo sigue alimentando `request_timing`: una sola operación por consulta (`bigquery_queries` no cambia), un intervalo BigQuery, bytes procesados (`total_bytes_processed` del iterador), huellas SQL y el nombre lógico; la operación lleva `path=single_trip`. **Se pierden** `cache_hit` (`bigquery_cache_hits` no cuenta en este camino) y `bq_server_ms`, porque el iterador de `query_and_wait` no los expone y recuperarlos costaría un viaje extra (no se hace). Ningún registro incluye SQL ni valores de parámetros.
+
+**Pruebas.** `tests/test_single_round_trip_reads.py` (43 pruebas, sin red): clasificador (SELECT/CTE legítimos, palabras clave dentro de cadenas/comentarios/identificadores, escrituras, DDL, scripts, transacciones, multisentencia, comentario + script, mayúsculas/minúsculas, espacios, ambiguos), bandera apagada (mismas llamadas y errores; nunca `query_and_wait`), bandera encendida (un solo viaje, mismas etiquetas, presupuesto y parámetros que el camino actual, `location`/`project`, caídas al camino actual, errores y presupuesto), exclusiones, observabilidad y seguridad. Suite completa del backend: 3356 pruebas OK (3313 + 43).
+
+**Resultados en DEV** (backend real contra `catalog_manager_dev`, catálogo sintético de 25 registros, arnés de PERF-1: 5 muestras por endpoint, frío y tibio; ms, mediana):
+
+| Endpoint (frío) | OFF | ON | Mejora | Nº BQ |
+|---|---:|---:|---:|---:|
+| `/organizations` | 987 | 679 | 31 % | 1 |
+| `/catalogs?organization_id` | 1006 | 459 | 54 % | 1 |
+| `/catalogs/{id}` | 914 | 445 | 51 % | 1 |
+| `/catalogs/{id}/schema` | 1798 | 890 | 50 % | 2 |
+| `/catalogs/{id}/records` | 5305 | 2814 | 47 % | 7 |
+| `/catalogs/{id}/table-status` | 3575 | 2033 | 43 % | 5 |
+| `/images/…/exists` (400) | 2912 | 1363 | 53 % | 3 |
+| `/admin/deletion-requests` | 986 | 625 | 37 % | 1 |
+
+| Endpoint (tibio, lo que no usa caché) | OFF | ON | Mejora | Nº BQ |
+|---|---:|---:|---:|---:|
+| `/catalogs/{id}/records` | 1868 | 1032 | 45 % | 2 |
+| `/catalogs/{id}/table-status` | 1313 | 912 | 31 % | 3 |
+| `/organizations/{id}/logo` (404) | 947 | 466 | 51 % | 1 |
+| `/admin/deletion-requests` | 929 | 461 | 50 % | 1 |
+
+**Mediana por consulta: 925 ms (OFF) → 452 ms (ON), −51 %** (objetivo ≤ 600 ms cumplido). Los endpoints servidos desde la caché de 30 s (3–6 ms) no cambian. Mismo número de consultas BigQuery por endpoint en ambos modos.
+
+**Paridad** (13 endpoints, frío y tibio): mismo código de estado y mismo hash del cuerpo JSON en todos, incluidos los 400/404. Contra BigQuery real (DEV, solo lectura): con la bandera apagada y encendida, el exceso de presupuesto da `QueryBudgetExceeded` 422, la tabla inexistente `NotFound`, el error de sintaxis `BadRequest`, la consulta parametrizada devuelve la misma fila; el job creado por `query_and_wait` lleva las mismas etiquetas y el mismo `maximum_bytes_billed` que se configuraron.
+
+**Límites.** Medición en DEV desde el equipo de desarrollo (los milisegundos absolutos de producción serán distintos; la proporción es transferible); 5 muestras por endpoint; la autenticación del arnés está sustituida por un usuario sintético; no se midió FTPS/GCS (no cambian). Encender la bandera en producción requiere autorización y observación con `request_timing`; no se ha hecho.
 
 ## Validación de PERF-1
 

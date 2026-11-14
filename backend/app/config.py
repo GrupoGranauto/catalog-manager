@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     perf_timing_enabled: bool = True
     perf_server_timing: bool = False
     perf_log_operations: bool = False
+    # PERF-2: lecturas BigQuery SELECT/WITH de una sola sentencia en un solo viaje (query_and_wait). Apagado por omision:
+    # con False el camino de consulta es exactamente el anterior. NO se enciende en produccion sin autorizacion.
+    bq_single_round_trip_reads: bool = False
 
     google_cloud_project: str = "base-maestra-gn"
     catalog_manager_dataset: str = "catalog_manager"

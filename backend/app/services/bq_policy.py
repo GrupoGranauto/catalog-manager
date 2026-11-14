@@ -208,6 +208,141 @@ def statement_kind(sql: str) -> str:
     return "read"
 
 
+# --- PERF-2: clasificacion ESTRICTA de lecturas de un solo viaje ---------------------------------
+# `statement_kind` no sirve como criterio: clasifica como "read" cualquier cosa que no sea DML/DDL (BEGIN
+# TRANSACTION, DECLARE, CALL, EXPORT DATA, scripts...). La ruta de un solo viaje solo se usa cuando la sentencia es
+# inequivocamente UNA sola SELECT o WITH ... SELECT. Ante cualquier ambiguedad se devuelve False (camino actual).
+
+_SQL_TOKEN_RE = re.compile(r"\(|\)|[A-Za-z_][A-Za-z_0-9]*|[^\s]")
+
+
+def _mask_sql(sql: str) -> str | None:
+    """Sustituye comentarios, cadenas y identificadores entre comillas inversas por marcadores neutros (para que un
+    ';' o una palabra como DELETE dentro de ellos no se confunda con SQL). None = ambiguo (literal sin cerrar,
+    cadena `raw`...): quien llama debe usar el camino actual."""
+
+    out = []
+    i, n = 0, len(sql)
+
+    while i < n:
+        char = sql[i]
+
+        if char == "#" or sql.startswith("--", i):
+            end = sql.find("\n", i)
+            i = n if end == -1 else end
+            out.append(" ")
+            continue
+
+        if sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+
+            if end == -1:
+                return None
+
+            i = end + 2
+            out.append(" ")
+            continue
+
+        if char in ("'", '"'):
+            # Prefijos r/R (cadenas raw) o pegados a un identificador: no se interpretan (ambiguo).
+            if i > 0 and (sql[i - 1].isalnum() or sql[i - 1] == "_"):
+                return None
+
+            triple = char * 3
+
+            if sql.startswith(triple, i):
+                j = i + 3
+
+                while j < n and not sql.startswith(triple, j):
+                    j += 2 if sql[j] == "\\" else 1
+
+                if j >= n:
+                    return None
+
+                i = j + 3
+            else:
+                j = i + 1
+
+                while j < n and sql[j] != char:
+                    if sql[j] == "\n":
+                        return None
+
+                    j += 2 if sql[j] == "\\" else 1
+
+                if j >= n:
+                    return None
+
+                i = j + 1
+
+            out.append(" S ")
+            continue
+
+        if char == "`":
+            j = i + 1
+
+            while j < n and sql[j] != "`":
+                j += 2 if sql[j] == "\\" else 1
+
+            if j >= n:
+                return None
+
+            i = j + 1
+            out.append(" _ ")
+            continue
+
+        out.append(char)
+        i += 1
+
+    return "".join(out)
+
+
+def is_strict_single_select(sql) -> bool:
+    """True solo si `sql` es UNA sentencia SELECT o WITH ... SELECT (sin `;`, sin scripts, sin transacciones, sin
+    DML/DDL). Cualquier duda -> False (camino actual)."""
+
+    if not isinstance(sql, str) or not sql.strip():
+        return False
+
+    try:
+        text = _mask_sql(sql)
+
+        if text is None or ";" in text:
+            return False
+
+        head = re.match(r"[\s(]*([A-Za-z_]+)", text)
+
+        if head is None:
+            return False
+
+        first = head.group(1).upper()
+
+        if first == "SELECT":
+            return True
+
+        if first != "WITH" or not text.lstrip().upper().startswith("WITH"):
+            return False
+
+        # WITH ...: la sentencia principal es la primera palabra de nivel 0 que sigue a un ")" (fin de un CTE); debe ser SELECT.
+        depth, previous = 0, ""
+
+        for token in _SQL_TOKEN_RE.findall(text):
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+
+                if depth < 0:
+                    return False
+            elif depth == 0 and previous == ")" and token[0].isalpha() and token.upper() != "AS":
+                return token.upper() == "SELECT"
+
+            previous = token
+
+        return False
+    except Exception:
+        return False
+
+
 def _job_stats(job) -> dict:
     """PERF-1: estadisticas del job ya terminado (solo lectura de campos locales; sin llamadas de red)."""
 
@@ -344,12 +479,114 @@ class GovernedJob:
         return getattr(self._job, name)
 
 
+class GovernedSingleTripJob:
+    """PERF-2: lectura de UN SOLO viaje (`Client.query_and_wait`) con la misma interfaz que usan los llamadores de un
+    SELECT: `result()` sin argumentos. `query()` no sale a la red; `result()` ejecuta la consulta (mismo SQL, misma
+    configuracion: etiquetas, maximum_bytes_billed, parametros; `retry`/`job_retry`/timeout por omision, iguales a los
+    de `query()`). Cada `result()` ejecuta de nuevo la consulta (no se cachea). Con argumentos en `result()` o ante
+    cualquier otra necesidad se usa el camino actual. Sin `cache_hit` ni tiempos internos del job: obtenerlos
+    costaria un viaje extra y no se hace (PERF-1 los omite en este camino)."""
+
+    def __init__(self, client, query: str, config, kwargs: dict, operation: str, timing_entry: dict | None, governed: "GovernedClient"):
+        self._client = client
+        self._query = query
+        self._config = config
+        self._kwargs = kwargs
+        self._operation = operation
+        self._timing_entry = timing_entry
+        self._governed = governed
+
+    def result(self, *args, **kwargs):
+        if args or kwargs:
+            return self._classic_result(*args, **kwargs)
+
+        start = time.perf_counter()
+
+        try:
+            rows = self._client.query_and_wait(self._query, job_config=self._config, **self._kwargs)
+        except google_exceptions.GoogleAPICallError as error:
+            self._record(start, ok=False, rows=None)
+
+            if is_budget_error(error):
+                # El detalle (bytes, SQL, ids) solo va al log del servidor.
+                logger.warning("Consulta rechazada por presupuesto de bytes (operacion=%s): %s", self._operation, error)
+                raise QueryBudgetExceeded() from error
+
+            raise
+        except BaseException:
+            self._record(start, ok=False, rows=None)
+            raise
+
+        self._record(start, ok=True, rows=rows)
+
+        if self._timing_entry is not None and perf.current() is not None and rows is not None:
+            return _TimedRows(rows, self._timing_entry)
+
+        return rows
+
+    def _classic_result(self, *args, **kwargs):
+        entry = self._timing_entry
+        submit_start = time.perf_counter()
+
+        try:
+            job = self._client.query(self._query, job_config=self._config, **self._kwargs)
+        except BaseException:
+            GovernedClient._timing_submitted(entry, submit_start, ok=False)
+            raise
+
+        GovernedClient._timing_submitted(entry, submit_start, ok=True)
+
+        return GovernedJob(job, self._operation, entry).result(*args, **kwargs)
+
+    def _record(self, start: float, ok: bool, rows) -> None:
+        # Medir nunca rompe una consulta: cualquier fallo de la propia medicion se ignora.
+        try:
+            timing = perf.current()
+            entry = self._timing_entry
+
+            if timing is None or entry is None or entry.get("waited"):
+                return
+
+            entry["waited"] = True
+            now = time.perf_counter()
+            timing.add_interval(perf.CAT_BIGQUERY, start, now)
+            entry["wait_ms"] = round((now - start) * 1000.0, 1)
+            entry["duration_ms"] = entry["wait_ms"]
+            entry["path"] = "single_trip"
+            entry["ok"] = entry["ok"] and ok
+
+            if not ok:
+                timing.bump("bq_errors")
+                return
+
+            processed = getattr(rows, "total_bytes_processed", None)
+
+            if isinstance(processed, (int, float)):
+                entry["bytes_processed"] = int(processed)
+
+                if processed:
+                    timing.bump("bq_bytes_processed", int(processed))
+        except Exception:
+            pass
+
+    def __getattr__(self, name):
+        # Un SELECT no usa otras propiedades del job (solo DML las usa, y no pasa por esta ruta).
+        raise AttributeError(f"'{name}' no esta disponible en una lectura de un solo viaje")
+
+
+# Argumentos de `query()` que `query_and_wait()` acepta con el mismo significado; cualquier otro -> camino actual.
+_SINGLE_TRIP_KWARGS = {"location", "project"}
+
+
 class GovernedClient:
     """Envuelve bigquery.Client. Toda `query()` sale con maximum_bytes_billed y etiquetas; lo
     ya configurado por el llamador (operacion, presupuesto especifico) se respeta."""
 
-    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None, dataset_guard=None):
+    def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None, dataset_guard=None,
+                 single_round_trip_reads: bool = False):
         self._client = client
+        # PERF-2: lecturas SELECT/WITH de una sola sentencia en un solo viaje (apagado por omision = camino actual exacto).
+        self._single_round_trip_reads = bool(single_round_trip_reads)
         # F-A: guardia de `get_dataset` (recibe la referencia `proyecto.dataset`); sin ella se falla cerrado.
         self._dataset_guard = dataset_guard
         # A-25: etiquetas de baja cardinalidad para atribuir costos (application, environment); nunca ids ni PII.
@@ -444,6 +681,9 @@ class GovernedClient:
         except Exception:
             entry = None
 
+        if self._use_single_trip(query, kind, kwargs):
+            return GovernedSingleTripJob(self._client, query, config, kwargs, operation, entry, self)
+
         submit_start = time.perf_counter()
 
         try:
@@ -455,6 +695,18 @@ class GovernedClient:
         self._timing_submitted(entry, submit_start, ok=True)
 
         return GovernedJob(job, operation, entry)
+
+    def _use_single_trip(self, query, kind: str, kwargs: dict) -> bool:
+        """PERF-2: solo con la bandera encendida, lectura, UNA sentencia SELECT/WITH...SELECT inequivoca, argumentos
+        equivalentes y un cliente que expone `query_and_wait`. Todo lo demas sigue por el camino actual."""
+
+        return (
+            self._single_round_trip_reads
+            and kind == "read"
+            and not (set(kwargs) - _SINGLE_TRIP_KWARGS)
+            and is_strict_single_select(query)
+            and callable(getattr(self._client, "query_and_wait", None))
+        )
 
     def _timing_start(self, query, config, operation, kind) -> dict | None:
         """PERF-1: registra la consulta (nombre logico + huellas del SQL; nunca el SQL ni los valores)."""
