@@ -79,7 +79,14 @@ class Case(unittest.TestCase):
     def run_with(self, bq_table, fields, func, catalog=CATALOG):
         self.client = Client(bq_table)
 
+        def row_any_status(cid):        # PERF-3: table_sync_status lee la fila de la lectura cacheada (cualquier estado); 404 si no existe
+            if not catalog:
+                raise HTTPException(status_code=404, detail="Catalogo no encontrado")
+
+            return dict(catalog)
+
         with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(catalog) if catalog else None), \
+                mock.patch.object(catalog_service, "get_catalog_row_any_status", row_any_status), \
                 mock.patch.object(catalog_service, "get_catalog", lambda cid: dict(catalog)), \
                 mock.patch.object(catalog_service, "get_catalog_fields", lambda cid: [dict(f) for f in fields]), \
                 mock.patch.object(cs_mod.bigquery_service, "client", self.client):

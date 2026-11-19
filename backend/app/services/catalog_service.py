@@ -1,6 +1,8 @@
+import copy
 import json
 import logging
 import random
+import threading
 import re
 import time
 import uuid
@@ -35,6 +37,7 @@ from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.record_filters import build_condition, key_expression, referenced_fields, where_clause
 from app.services.field_limits import validate_field_value
 from app.services.record_filters import column as column_sql
+from app.utils import parallel, perf
 from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
 from app.utils.sql_identifiers import (
     MSG_RESERVED_FIELD,
@@ -104,6 +107,27 @@ def deletion_plan(delete_physical_table: bool, state: str | None) -> list[str]:
         steps += ["marcar_eliminando"]
 
     return steps + ["eliminar_campos", "eliminar_catalogo"]
+
+
+class TableFetches:
+    """PERF-3: lecturas de tabla fisica (`get_table`) de UNA sola peticion. Varias comprobaciones previas de la misma peticion (propiedad de la tabla, columnas requeridas)
+    comparten UN viaje a BigQuery en vez de repetirlo; si dos hilos piden la misma tabla a la vez, el segundo espera al primero. No es una cache entre peticiones: vive lo que dura
+    la lectura de registros que la crea, asi que no puede mostrar un estado mas viejo que esa misma peticion. Un error al leer no se guarda (el siguiente intento vuelve a leer)."""
+
+    def __init__(self, fetch):
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._tables: dict = {}
+
+    def get(self, table_ref: str):
+        with self._lock:
+            if table_ref in self._tables:
+                return self._tables[table_ref]
+
+            table = self._fetch(table_ref)
+            self._tables[table_ref] = table
+
+            return table
 
 
 class ExportTooLarge(HTTPException):
@@ -404,28 +428,90 @@ class CatalogService:
 
         return [dict(row.items()) for row in rows]
 
-    @cached_metadata
-    def get_catalog_organization_id(self, catalog_id: str) -> str:
+    # PERF-3: UNA sola lectura de `catalogos` (y, con campos calculados encendidos, tambien de `catalogos_campos`) alimenta `get_catalog_organization_id`, `get_catalog` y
+    # `get_catalog_fields`. Antes eran 2-3 consultas seriales sobre las mismas filas (~0.5 s cada una, en frio). La fila se lee SIN filtrar por `activo` (la organizacion de un catalogo
+    # inactivo se sigue resolviendo, como antes) y `get_catalog` aplica `activo = TRUE` despues, con el mismo 404. Los campos viajan CRUDOS y se interpretan en `get_catalog_fields`
+    # (un error de interpretacion, p. ej. calculados deshabilitados, nunca debe romper la autorizacion). Se cachea con el mismo TTL y la misma invalidacion que el resto de la metadata.
+    _CATALOG_COLUMNS = """
+            c.catalogo_id,
+            c.organizacion_id,
+            c.nombre,
+            c.descripcion,
+            c.proyecto_bigquery,
+            c.dataset_bigquery,
+            c.tabla_bigquery,
+            c.permite_imagenes,
+            COALESCE(c.tipo_catalogo, 'normal') AS tipo_catalogo,
+            COALESCE(c.modo_vigencia, 'actual') AS modo_vigencia,
+            c.storage_id,
+            c.ruta_imagenes,
+            c.url_publica_imagenes,
+            c.campo_nombre_imagen,
+            c.activo"""
+
+    def _field_columns(self, read_calculo: bool, alias: str = "") -> str:
+        prefix = f"{alias}." if alias else ""
+        calculo_column = f",\n            TO_JSON_STRING({prefix}calculo) AS calculo" if read_calculo else ""
+
+        return f"""
+            {prefix}campo_id,
+            {prefix}catalogo_id,
+            {prefix}nombre_campo,
+            {prefix}etiqueta,
+            {prefix}tipo,
+            {prefix}obligatorio,
+            {prefix}orden,
+            {prefix}activo,
+            COALESCE({prefix}clave_negocio, FALSE) AS clave_negocio,
+            COALESCE({prefix}versionado, FALSE) AS versionado{calculo_column}"""
+
+    def _catalog_bundle(self, catalog_id: str) -> dict:
+        """{"row": fila del catalogo (cualquier estado), "fields": filas crudas de campos activos o None}. 404 si el catalogo no existe (no se cachea)."""
+
+        key = ("catalog_bundle", catalog_id)
+        hit, value = metadata_cache.get(key)
+        perf.cache_event("metadata", hit)
+
+        if hit:
+            return copy.deepcopy(value)
+
+        # Con campos calculados encendidos la lectura de campos no necesita ninguna comprobacion previa (get_table): va en la MISMA consulta. Apagado: solo la fila (los campos
+        # se leen aparte, con su comprobacion de la columna `calculo`, como siempre).
+        with_fields = calculated_fields_enabled()
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        with_clause = ""
+        fields_select = ""
+        fields_join = ""
+
+        if with_fields:
+            # BigQuery no admite subconsultas correlacionadas contra otra tabla: los campos se agregan en un CTE (un arreglo ordenado por `orden`) y se unen con LEFT JOIN.
+            # Un catalogo sin campos activos trae `campos` NULL (se interpreta como lista vacia).
+            with_clause = f"""WITH campos_activos AS (
+            SELECT catalogo_id, ARRAY_AGG(STRUCT({self._field_columns(True)}) ORDER BY orden) AS campos
+            FROM `{base}.catalogos_campos`
+            WHERE catalogo_id = @catalog_id
+              AND activo = TRUE
+            GROUP BY catalogo_id
+        )
+        """
+            fields_select = ",\n            f.campos AS campos"
+            fields_join = "LEFT JOIN campos_activos f ON f.catalogo_id = c.catalogo_id"
+
         query = f"""
-        SELECT organizacion_id
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-        WHERE catalogo_id = @catalog_id
+        {with_clause}SELECT{self._CATALOG_COLUMNS}{fields_select}
+        FROM `{base}.catalogos` c
+        {fields_join}
+        WHERE c.catalogo_id = @catalog_id
         LIMIT 1
         """
 
         job_config = bigquery.QueryJobConfig(
             query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "catalog_id", "STRING", catalog_id
-                ),
+                bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
             ]
         )
 
-        rows = list(
-            bigquery_service.client.query(
-                query, job_config=job_config
-            ).result()
-        )
+        rows = list(bigquery_service.client.query(query, job_config=job_config).result())
 
         if not rows:
             raise HTTPException(
@@ -433,79 +519,47 @@ class CatalogService:
                 detail="Catalogo no encontrado",
             )
 
-        return rows[0]["organizacion_id"]
+        row = dict(rows[0].items())
+        campos = row.pop("campos", None) if with_fields else None
+        bundle = {"row": row, "fields": [dict(field) for field in (campos or [])] if with_fields else None}
+        metadata_cache.set(key, copy.deepcopy(bundle))
 
-    @cached_metadata
+        return bundle
+
+    def get_catalog_organization_id(self, catalog_id: str) -> str:
+        return self._catalog_bundle(catalog_id)["row"]["organizacion_id"]
+
     def get_catalog(self, catalog_id: str):
-        query = f"""
-        SELECT
-            catalogo_id,
-            organizacion_id,
-            nombre,
-            descripcion,
-            proyecto_bigquery,
-            dataset_bigquery,
-            tabla_bigquery,
-            permite_imagenes,
-            COALESCE(tipo_catalogo, 'normal') AS tipo_catalogo,
-            COALESCE(modo_vigencia, 'actual') AS modo_vigencia,
-            storage_id,
-            ruta_imagenes,
-            url_publica_imagenes,
-            campo_nombre_imagen,
-            activo
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos`
-        WHERE catalogo_id = @catalog_id
-          AND activo = TRUE
-        LIMIT 1
-        """
+        row = self._catalog_bundle(catalog_id)["row"]
 
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[
-                bigquery.ScalarQueryParameter(
-                    "catalog_id",
-                    "STRING",
-                    catalog_id,
-                )
-            ]
-        )
-
-        rows = bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        ).result()
-
-        result = [dict(row.items()) for row in rows]
-
-        if not result:
+        if not row.get("activo"):
             raise HTTPException(
                 status_code=404,
                 detail="Catalogo no encontrado",
             )
 
-        return result[0]
+        return row
 
-    @cached_metadata
-    def get_catalog_fields(self, catalog_id: str):
-        # `calculo` (JSON) se lee como texto con TO_JSON_STRING: no depende de como el cliente de Python represente el tipo JSON.
-        # Bandera ENCENDIDA: siempre se lee. Bandera APAGADA: solo si el esquema ya tiene la columna (se comprueba y se cachea) para poder detectar campos calculados y NO
-        # tratarlos como normales; un esquema sin migrar (produccion hoy) mantiene la consulta de siempre, que no menciona `calculo`.
-        calculated = calculated_fields_enabled()
-        read_calculo = calculated or self._has_calculo_column()
-        calculo_column = ",\n            TO_JSON_STRING(calculo) AS calculo" if read_calculo else ""
+    def get_catalog_row_any_status(self, catalog_id: str) -> dict:
+        """Fila del catalogo en cualquier estado (activo o inactivo), de la misma lectura cacheada. 404 si no existe."""
+
+        return self._catalog_bundle(catalog_id)["row"]
+
+    def _bundled_field_rows(self, catalog_id: str):
+        """Filas crudas de campos ya leidas junto con el catalogo (o None si no estan disponibles: se leen aparte)."""
+
+        hit, value = metadata_cache.get(("catalog_bundle", catalog_id))
+
+        if hit and value.get("fields") is not None:
+            return copy.deepcopy(value["fields"])
+
+        return None
+
+    def _query_field_rows(self, catalog_id: str, read_calculo: bool) -> list[dict]:
+        """Filas crudas de campos activos de un catalogo (consulta propia: la lectura de siempre)."""
 
         query = f"""
-        SELECT
-            campo_id,
-            catalogo_id,
-            nombre_campo,
-            etiqueta,
-            tipo,
-            obligatorio,
-            orden,
-            activo,
-            COALESCE(clave_negocio, FALSE) AS clave_negocio,
-            COALESCE(versionado, FALSE) AS versionado{calculo_column}
+        SELECT{self._field_columns(read_calculo)}
         FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
         WHERE catalogo_id = @catalog_id
           AND activo = TRUE
@@ -527,7 +581,23 @@ class CatalogService:
             job_config=job_config,
         ).result()
 
-        fields = [dict(row.items()) for row in rows]
+        return [dict(row.items()) for row in rows]
+
+    @cached_metadata
+    def get_catalog_fields(self, catalog_id: str):
+        # `calculo` (JSON) se lee como texto con TO_JSON_STRING: no depende de como el cliente de Python represente el tipo JSON.
+        # Bandera ENCENDIDA: siempre se lee. Bandera APAGADA: solo si el esquema ya tiene la columna (se comprueba y se cachea) para poder detectar campos calculados y NO
+        # tratarlos como normales; un esquema sin migrar (produccion hoy) mantiene la consulta de siempre, que no menciona `calculo`.
+        calculated = calculated_fields_enabled()
+        bundled = self._bundled_field_rows(catalog_id) if calculated else None
+
+        if bundled is not None:
+            # PERF-3: ya se leyeron junto con el catalogo (misma consulta): no se vuelve a consultar BigQuery.
+            read_calculo = True
+            fields = bundled
+        else:
+            read_calculo = calculated or self._has_calculo_column()
+            fields = self._query_field_rows(catalog_id, read_calculo)
 
         if read_calculo:
             for field in fields:
@@ -589,7 +659,7 @@ class CatalogService:
             and labels.get(CATALOG_ID_LABEL) == str(catalog["catalogo_id"]).strip().lower()
         )
 
-    def assert_managed_table(self, catalog: dict, fresh: bool = False):
+    def assert_managed_table(self, catalog: dict, fresh: bool = False, fetches=None):
         """Punto unico de control: la tabla fisica del catalogo debe existir y
         llevar managed_by=catalog-manager Y catalogo_id igual al del catalogo.
 
@@ -598,6 +668,8 @@ class CatalogService:
         - `fresh=True` consulta BigQuery siempre (operaciones destructivas); si no,
           un resultado positivo se reutiliza hasta 30 s (el cache de metadatos se
           vacia con cualquier escritura).
+        - `fetches` (PERF-3, opcional): lecturas de tabla de UNA peticion (`TableFetches`); varias comprobaciones de la misma peticion comparten UN `get_table` en vez de repetirlo.
+          Solo se pasa en lecturas de registros; las operaciones destructivas no lo usan.
         Se llama justo antes de cada SELECT/INSERT/UPDATE/DELETE/ALTER/DROP sobre
         la tabla de un catalogo, nunca despues.
         """
@@ -615,7 +687,7 @@ class CatalogService:
             if hit:
                 return None
 
-        bq_table = self._fetch_table(table_ref)
+        bq_table = fetches.get(table_ref) if fetches is not None else self._fetch_table(table_ref)
 
         if bq_table is None:
             raise HTTPException(
@@ -637,7 +709,7 @@ class CatalogService:
 
         return list(dict.fromkeys(name for name in names if str(name).upper() not in physical))
 
-    def assert_physical_columns(self, catalog: dict, columns, reading: bool = False) -> None:
+    def assert_physical_columns(self, catalog: dict, columns, reading: bool = False, fetches=None) -> None:
         """Preflight: las columnas que se van a escribir (o a referenciar en una lectura) deben existir en la tabla fisica. Si falta alguna: 409 `table_out_of_sync` ANTES de
         ejecutar la consulta (si no, BigQuery la rechaza y el usuario ve un 500). Ademas comprueba la propiedad de la tabla (como assert_managed_table): sin tabla, 404.
         Un resultado positivo se reutiliza hasta 30 s (el cache de metadatos se vacia con 'Actualizar tabla' y con cualquier cambio de campos). `reading` solo cambia el
@@ -650,7 +722,7 @@ class CatalogService:
         if hit:
             return
 
-        bq_table = self.assert_managed_table(catalog, fresh=True)
+        bq_table = self.assert_managed_table(catalog, fresh=True, fetches=fetches) if fetches is not None else self.assert_managed_table(catalog, fresh=True)
         missing = self._missing_columns(self._physical_types(bq_table), wanted)
 
         if missing:
@@ -658,7 +730,7 @@ class CatalogService:
 
         metadata_cache.set(key, True)
 
-    def _assert_readable(self, catalog: dict, fields=(), internal=()) -> None:
+    def _assert_readable(self, catalog: dict, fields=(), internal=(), fetches=None) -> None:
         """Preflight de LECTURA por columnas requeridas: la tabla debe existir (404) y tener las columnas fisicas de los `fields` que la consulta referencia (busqueda, filtros,
         valores distintos, columnas exportadas) y las `internal` que usa (p. ej. el ORDER BY). Un campo calculado no tiene columna fisica (su valor sale de la vista `__calc`):
         no se exige. Un `SELECT *` sin referencias dinamicas no pide nada mas que sus columnas internas: un catalogo con campos pendientes de sincronizar sigue listando."""
@@ -667,10 +739,10 @@ class CatalogService:
         names.extend(internal)
 
         if not names:
-            self.assert_managed_table(catalog)
+            self.assert_managed_table(catalog) if fetches is None else self.assert_managed_table(catalog, fetches=fetches)
             return
 
-        self.assert_physical_columns(catalog, names, reading=True)
+        self.assert_physical_columns(catalog, names, reading=True) if fetches is None else self.assert_physical_columns(catalog, names, reading=True, fetches=fetches)
 
     def assert_table_name_free(self, project: str, dataset: str, table: str) -> None:
         """Un catalogo nuevo no puede adoptar una tabla que ya existe."""
@@ -718,14 +790,27 @@ class CatalogService:
         siempre nullable; la obligatoriedad se valida en la aplicacion), asi que cambiarlas no deja la tabla pendiente.
         Funciona para catalogos activos e inactivos."""
 
-        catalog = self.get_catalog_any_status(catalog_id)
-
-        if not catalog:
-            raise HTTPException(status_code=404, detail="Catalogo no encontrado")
+        # PERF-3: la fila del catalogo sale de la misma lectura (cacheada, cualquier estado) que la autorizacion y los campos; 404 si no existe. Lo que SIEMPRE se consulta a BigQuery
+        # en cada llamada sigue siendo el estado real de la tabla fisica y de las vistas.
+        catalog = self.get_catalog_row_any_status(catalog_id)
 
         # Los campos calculados no tienen columna fisica: no cuentan para la sincronizacion de la tabla (si para la de la vista).
         all_fields = self.get_catalog_fields(catalog_id)
         fields = [field for field in all_fields if not is_calculated(field)]
+
+        # PERF-3: la tabla fisica y las vistas son lecturas INDEPENDIENTES (solo dependen del catalogo): se piden a la vez. Las vistas son especulativas: si la tabla ni existe o es ajena
+        # se descartan (antes ni se leian en ese caso) y su error no cambia la respuesta; si se usan, un error se relanza en el mismo punto que antes.
+        view = parallel.submit(self._fetch_table, self._view_ref(catalog)) if calculated_fields_enabled() else None
+        actual = parallel.submit(self._fetch_table, self._actual_ref(catalog)) if catalog_vigencia.is_historic(catalog) else None
+
+        try:
+            return self._sync_status(catalog, all_fields, fields, view.get if view is not None else None, actual.get if actual is not None else None)
+        finally:
+            for pending_read in (view, actual):
+                if pending_read is not None:
+                    pending_read.wait()          # ninguna lectura lanzada sobrevive a la peticion
+
+    def _sync_status(self, catalog: dict, all_fields: list[dict], fields: list[dict], view_fetch, actual_fetch) -> dict:
         bq_table = self._fetch_table(self._table_ref(catalog))
 
         if bq_table is None:
@@ -736,7 +821,7 @@ class CatalogService:
                 "missing_columns": [],
                 "type_mismatches": [],
                 "physical_fields": [],
-            }, catalog, all_fields, None)
+            }, catalog, all_fields, None, view_fetch=view_fetch)
 
         if not self._is_managed(bq_table, catalog):
             raise UnmanagedTableError()
@@ -770,14 +855,15 @@ class CatalogService:
             "missing_columns": missing,
             "type_mismatches": mismatches,
             "physical_fields": physical_fields,
-        }, catalog, all_fields, bq_table)
+        }, catalog, all_fields, bq_table, view_fetch=view_fetch, actual_fetch=actual_fetch)
 
-    def _with_view_status(self, status: dict, catalog: dict, fields: list[dict], bq_table) -> dict:
+    def _with_view_status(self, status: dict, catalog: dict, fields: list[dict], bq_table, view_fetch=None, actual_fetch=None) -> dict:
         """Con la funcion encendida suma el estado de la vista `__calc` (view_required / view_exists / view_synced / view_pending); una vista pendiente deja la tabla
-        'pendiente' (se resuelve con 'Actualizar tabla'). Apagada: el contrato es el de siempre."""
+        'pendiente' (se resuelve con 'Actualizar tabla'). Apagada: el contrato es el de siempre.
+        `view_fetch` / `actual_fetch` (PERF-3, opcionales): lectura de la vista ya lanzada (en paralelo con la de la tabla); sin ellas cada vista se lee aqui, como antes."""
 
         if calculated_fields_enabled():
-            view = self.view_status(catalog, fields, bq_table)
+            view = self.view_status(catalog, fields, bq_table, **({"fetch_view": view_fetch} if view_fetch is not None else {}))
             status.update(view)
 
             if view["view_pending"]:
@@ -786,7 +872,7 @@ class CatalogService:
 
         # Catalogo historico: tambien la vista `__actual` (con tabla fisica): una vista pendiente deja la tabla 'pendiente'.
         if bq_table is not None and catalog_vigencia.is_historic(catalog):
-            actual = self.actual_view_status(catalog, fields, bq_table)
+            actual = self.actual_view_status(catalog, fields, bq_table, **({"fetch_view": actual_fetch} if actual_fetch is not None else {}))
             status.update(actual)
 
             if actual["actual_view_pending"]:
@@ -1203,7 +1289,12 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"))      # el ORDER BY usa las dos
+        return self._page_rows(catalog, table_ref, condition, referenced, limit, offset)
+
+    def _page_rows(self, catalog: dict, table_ref: str, condition, referenced, limit: int, offset: int, fetches=None) -> list[dict]:
+        """UNA pagina (comprobacion previa + consulta). Es la mitad de `get_records` que no depende de nada mas que de lo ya resuelto, para poder lanzarla junto al conteo."""
+
+        self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"), **({"fetches": fetches} if fetches is not None else {}))      # el ORDER BY usa las dos
 
         query = f"""
         SELECT *
@@ -1236,7 +1327,15 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        self._assert_readable(catalog, referenced)
+        return self._count_rows(catalog, table_ref, condition, referenced)
+
+    def _count_rows(self, catalog: dict, table_ref: str, condition, referenced, fetches=None, after_preflight=None) -> dict:
+        """Conteo (comprobacion previa + consulta); la otra mitad de `list_records_page`. `after_preflight` (PERF-3, opcional) se llama cuando la comprobacion previa ya paso y antes de la consulta."""
+
+        self._assert_readable(catalog, referenced, **({"fetches": fetches} if fetches is not None else {}))
+
+        if after_preflight is not None:
+            after_preflight()
 
         if condition:
             query = f"SELECT COUNT(*) AS total, COUNTIF({condition.sql}) AS matching FROM `{table_ref}`"
@@ -1261,15 +1360,34 @@ class CatalogService:
         filters: list | None = None,
         vigencia: str | None = None,
     ) -> dict:
-        """Pagina + conteos. Si el offset ya queda fuera del resultado no se consulta la pagina."""
+        """Pagina + conteos. Si el offset ya queda fuera del resultado la pagina no forma parte de la respuesta.
+
+        PERF-3: catalogo, fuente de lectura y filtros se resuelven UNA vez (antes cada consulta lo repetia; la segunda ya salia de la cache) y las dos comprobaciones previas comparten UN
+        `get_table` (`TableFetches`). Ademas, en el listado SIN busqueda ni filtros y desde el principio (offset 0) la pagina se lanza a la vez que el conteo, en cuanto el conteo pasa su
+        comprobacion previa: ahi la pagina es necesaria siempre que la tabla tenga filas, asi que no cuesta bytes que antes no se pagaran (con la tabla vacia no hay nada que leer). Con
+        busqueda/filtros, o con offset > 0, la pagina sigue ejecutandose DESPUES del conteo y solo si el offset cae dentro del resultado (un filtro sin coincidencias o una pagina fuera de
+        rango no pagan un `SELECT *` de mas). Con `PERF_PARALLEL_READS=false` todo es en serie, como antes."""
 
         limit, offset = self.validate_paging(limit, offset)
-        counts = self.count_records(catalog_id, search, filters, vigencia)
+        catalog = self.get_catalog(catalog_id)
+        table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))
+        condition, referenced = self._record_filter(catalog_id, search, filters)
+        fetches = TableFetches(self._fetch_table)
+        speculative = {}
 
-        data = []
+        def launch_page():
+            speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches)
 
-        if offset < counts["matching"]:
-            data = self.get_records(catalog_id, limit, offset, search, filters, vigencia)
+        try:
+            counts = self._count_rows(catalog, table_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None)
+
+            data = []
+
+            if offset < counts["matching"]:
+                data = speculative["page"].get() if "page" in speculative else self._page_rows(catalog, table_ref, condition, referenced, limit, offset, fetches)
+        finally:
+            if "page" in speculative:
+                speculative["page"].wait()          # ninguna lectura lanzada sobrevive a la peticion (sus escrituras en la cache de metadatos podrian llegar despues de una invalidacion)
 
         return {
             "total": counts["matching"],
@@ -3043,11 +3161,12 @@ class CatalogService:
         except calculated_view.CalculatedViewError as error:
             raise CalculatedFieldRejection(409, str(error), error.code) from error
 
-    def view_status(self, catalog: dict, fields: list[dict], physical_table) -> dict:
-        """Estado de la vista `__calc` frente a la metadata actual: requerida / existe / sincronizada / pendiente. Consulta BigQuery (sin cache). `physical_table` puede ser None."""
+    def view_status(self, catalog: dict, fields: list[dict], physical_table, fetch_view=None) -> dict:
+        """Estado de la vista `__calc` frente a la metadata actual: requerida / existe / sincronizada / pendiente. Consulta BigQuery (sin cache). `physical_table` puede ser None.
+        `fetch_view` (PERF-3, opcional): devuelve la vista ya pedida; sin ella se lee aqui."""
 
         calculated = [field for field in fields if is_calculated(field) and field.get("activo", True)]
-        existing = self._fetch_table(self._view_ref(catalog))
+        existing = fetch_view() if fetch_view is not None else self._fetch_table(self._view_ref(catalog))
         owned = existing is not None and calculated_view.is_owned_view(existing, catalog["catalogo_id"])
 
         if existing is not None and not owned:
@@ -3240,10 +3359,10 @@ class CatalogService:
         except calculated_view.CalculatedViewError as error:
             raise CalculatedFieldRejection(409, str(error), error.code) from error
 
-    def actual_view_status(self, catalog: dict, fields: list[dict], physical_table) -> dict:
-        """Estado de `__actual` frente a la metadata actual: existe / sincronizada / pendiente (consulta BigQuery, sin cache)."""
+    def actual_view_status(self, catalog: dict, fields: list[dict], physical_table, fetch_view=None) -> dict:
+        """Estado de `__actual` frente a la metadata actual: existe / sincronizada / pendiente (consulta BigQuery, sin cache). `fetch_view` (PERF-3, opcional): la vista ya pedida."""
 
-        existing = self._fetch_table(self._actual_ref(catalog))
+        existing = fetch_view() if fetch_view is not None else self._fetch_table(self._actual_ref(catalog))
         owned = existing is not None and actual_view.is_owned_actual_view(existing, catalog["catalogo_id"])
 
         if existing is not None and not owned:

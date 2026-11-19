@@ -186,6 +186,58 @@ Estado: implementación local validada en DEV; **no desplegada y bandera apagada
 
 **Límites.** Medición en DEV desde el equipo de desarrollo (los milisegundos absolutos de producción serán distintos; la proporción es transferible); 5 muestras por endpoint; la autenticación del arnés está sustituida por un usuario sintético; no se midió FTPS/GCS (no cambian). Encender la bandera en producción requiere autorización y observación con `request_timing`; no se ha hecho.
 
+## PERF-3: menos lecturas seriales de BigQuery (records, table-status, schema)
+
+PERF-2 bajó el costo de CADA consulta (≈ 0,9 → ≈ 0,5 s). PERF-3 ataca lo que queda: el NÚMERO de viajes y que se hacían en serie aunque no dependieran entre sí. Prioridad aplicada: eliminar > reutilizar > consolidar > paralelizar > cachear.
+
+### Call graph ANTES (DEV, PERF-2 activo, caché fría; cada línea espera a la anterior)
+
+| Endpoint | Secuencia | Operaciones | Total (mediana) |
+|---|---|---:|---:|
+| `GET /catalogs/{id}/records` | org (autorización) → catálogo → campos → `get_table` (propiedad) → conteo → `get_table` (otra vez) → página | 7 | ≈ 2,9 s |
+| `GET /catalogs/{id}/table-status` | org → `SELECT *` del catálogo → campos → `get_table` tabla → `get_table` vista `__calc` | 5 | ≈ 2,1 s |
+| `GET /catalogs/{id}/schema` | catálogo → campos | 2 | ≈ 1,0 s |
+
+### Qué se hizo con cada llamada
+
+| Llamada | Decisión | Detalle |
+|---|---|---|
+| organización + catálogo + campos (3 lecturas de las mismas filas) | **reutilizar / consolidar** | UNA consulta (`catalogos` + CTE de `catalogos_campos` con `LEFT JOIN`) alimenta `get_catalog_organization_id`, `get_catalog` y `get_catalog_fields` (misma caché de 30 s y misma invalidación). La fila se lee sin filtrar por `activo` (la organización de un catálogo inactivo se resuelve como antes) y `get_catalog` aplica `activo = TRUE` después con el mismo 404. Los campos viajan crudos y se interpretan en `get_catalog_fields`: un error de interpretación (calculados deshabilitados) nunca rompe la autorización. Con campos calculados apagados solo se unifica la fila. BigQuery no admite la subconsulta correlacionada contra otra tabla (se descubrió en la prueba real): por eso el CTE agregado |
+| `get_table` repetido en `records` | **eliminar** | `TableFetches`: lecturas de tabla de UNA petición (no es caché entre peticiones); la comprobación previa del conteo y la de la página comparten un solo `get_table`; con dos hilos, el segundo espera al primero |
+| conteo + página de `records` | **paralelizar (acotado)** | solo con `offset = 0` y SIN búsqueda/filtros: la página siempre se necesita (salvo tabla vacía, sin bytes) y se lanza en cuanto el conteo pasa su comprobación previa. Con búsqueda/filtros u offset > 0 sigue en serie: el contrato de costo existente («si el offset queda fuera no se consulta la página»; un filtro sin coincidencias no paga un `SELECT *`) se conserva |
+| fila del catálogo en `table-status` | **reutilizar** | sale de la lectura única cacheada (cualquier estado, mismo 404) en vez de un `SELECT *` propio |
+| tabla física + vistas en `table-status` | **paralelizar** | lecturas reales (sin caché) e independientes entre sí: tabla, vista `__calc` y, si el catálogo es histórico, `__actual`. Las vistas son especulativas: si la tabla no existe o es ajena se descartan y su error no cambia la respuesta |
+| `schema` | **consolidar** | catálogo + campos en una sola consulta |
+| deletion-requests | sin cambio | ya es una consulta |
+
+### Paralelismo (`app/utils/parallel.py`, interruptor `PERF_PARALLEL_READS`, por omisión `true`)
+
+- Solo lecturas. Pool acotado (16 hilos) y ninguna tarea del pool lanza otras (sin bloqueos por agotamiento). El contexto de la medición PERF-1 viaja al hilo; `bigquery_ms` es la UNIÓN de intervalos (no la suma).
+- Errores: se relanza la excepción que habría salido en serie; el error de una lectura especulativa descartada no cambia la respuesta. Cada lectura conserva sus reintentos y límites de tiempo; no se añade espera.
+- Ninguna lectura lanzada sobrevive a la petición (`wait()` en `finally`): sus escrituras en la caché de metadatos no pueden llegar después de una invalidación (lo detectó la suite completa al principio).
+- Con `PERF_PARALLEL_READS=false` todo se ejecuta en serie y en el mismo orden que antes (la parte «eliminar/reutilizar» no depende del interruptor).
+
+### Resultado (DEV real, A/B intercalado, n = 8, ms, mediana / p95)
+
+| Endpoint | modo | ANTES | DESPUÉS | Mejora | Op. BQ antes → después |
+|---|---|---:|---:|---:|---|
+| `records` | frío | 2907 / 3098 | 1336 / 1576 | 54 % | 7 → 4 |
+| `records` (búsqueda) | frío | 3044 / 3253 | 1790 / 2262 | 41 % | 7 → 4 |
+| `records` (offset 5) | frío | 3021 / 3593 | 1822 / 2484 | 40 % | 7 → 4 |
+| `records` | tibio | 1002 / 1272 | 501 / 876 | 50 % | 2 → 2 (a la vez) |
+| `table-status` | frío | 2054 / 2207 | 793 / 999 | 61 % | 5 → 3 |
+| `table-status` | tibio | 1047 / 1492 | 286 / 414 | 73 % | 3 → 2 (a la vez) |
+| `schema` | frío | 1045 / 1378 | 581 / 776 | 44 % | 2 → 1 |
+| `deletion-requests` (control, sin cambios) | frío / tibio | 491 / 497 | 499 / 607 | ruido ± 20 % | 1 → 1 |
+
+`records` con búsqueda u offset > 0 en tibio no cambia (en serie por el contrato de costo). El control sin cambios fluctúa hasta ≈ 20 %: las mejoras por debajo de eso no se atribuyen.
+
+**Costo BigQuery (facturado, `INFORMATION_SCHEMA.JOBS_BY_USER`, DEV):** la lectura única factura ≈ 20 MB en 1 job (mínimo de 10 MB por tabla referenciada) frente a 3 jobs y ≈ 28 MB de las tres lecturas anteriores. Las consultas de conteo y de página no cambiaron de forma ni de bytes.
+
+**Paridad (DEV real, 90 casos = 5 catálogos × 9 rutas × frío/tibio):** mismo status y mismo hash de cuerpo en todos (catálogo normal, sin tabla física, sin campos, inactivo, inexistente; búsqueda, filtro, offset fuera de rango, límite inválido; 200/400/404).
+
+**Límites.** Medido desde el equipo de desarrollo (los milisegundos absolutos de producción serán distintos; la proporción es transferible); la autenticación del arnés está sustituida por un SUPER_ADMIN sintético (la autorización por rol no se modificó y sus pruebas siguen verdes). En producción, `request_timing` mostrará menos `bigquery_queries` y `bigquery_ms` menor que la suma de las operaciones.
+
 ## Validación de PERF-1
 
 - Suite completa del backend: 3313 pruebas OK (3288 de la base + 25 de `tests/test_perf_timing.py`). Las pruebas de rutas usan llamadas ASGI directas porque `TestClient` requiere `httpx2`, que no está instalado.

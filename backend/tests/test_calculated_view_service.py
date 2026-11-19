@@ -140,6 +140,7 @@ class World(unittest.TestCase):
             mock.patch.object(mod.bigquery_service, "client", self.client),
             mock.patch.object(catalog_service, "get_catalog", lambda cid: dict(CATALOG)),
             mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(CATALOG)),
+            mock.patch.object(catalog_service, "get_catalog_row_any_status", lambda cid: dict(CATALOG)),      # PERF-3: el estado de la tabla lee la fila cacheada
             mock.patch.object(catalog_service, "get_catalog_fields", lambda cid: [dict(f) for f in self.fields if f["activo"]]),
         ]
 
@@ -913,7 +914,8 @@ class FlagOffSafety(unittest.TestCase):
             ):
                 metadata_cache.clear()
 
-                with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(CATALOG)):
+                with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(CATALOG)), \
+                        mock.patch.object(catalog_service, "get_catalog_row_any_status", lambda cid: dict(CATALOG)):
                     with self.assertRaises(CalculatedFieldsDisabledError):
                         call()
 

@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # PERF-2: lecturas BigQuery SELECT/WITH de una sola sentencia en un solo viaje (query_and_wait). Apagado por omision:
     # con False el camino de consulta es exactamente el anterior. NO se enciende en produccion sin autorizacion.
     bq_single_round_trip_reads: bool = False
+    # PERF-3: lecturas independientes de un mismo endpoint (p. ej. conteo + pagina de registros, tabla fisica + vistas) a la vez. Interruptor de seguridad: con False todo se ejecuta
+    # en serie y en el mismo orden que antes (el resto de PERF-3, que elimina lecturas redundantes, no depende de este valor).
+    perf_parallel_reads: bool = True
 
     google_cloud_project: str = "base-maestra-gn"
     catalog_manager_dataset: str = "catalog_manager"

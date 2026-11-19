@@ -156,7 +156,8 @@ class TableCreation(HistoricBase):
     def test_estado_de_la_tabla_incluye_las_tecnicas_y_la_vista(self):
         catalog_service.create_physical_table(CAT_A)
 
-        with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(self.catalog)):
+        with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(self.catalog)), \
+                mock.patch.object(catalog_service, "get_catalog_row_any_status", lambda cid: dict(self.catalog)):
             status = catalog_service.table_sync_status(CAT_A)
 
         self.assertTrue(status["synchronized"])
@@ -166,7 +167,8 @@ class TableCreation(HistoricBase):
     def test_una_tabla_historica_sin_columnas_tecnicas_queda_pendiente(self):
         self.bq.tables[REF] = FakeTable({"managed_by": "catalog-manager", "catalogo_id": CAT_A}, ["registro_id", "ID", "NOMBRE", "AGENCIA", "fecha_creacion", "fecha_actualizacion", "creado_por", "actualizado_por"])
 
-        with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(self.catalog)):
+        with mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(self.catalog)), \
+                mock.patch.object(catalog_service, "get_catalog_row_any_status", lambda cid: dict(self.catalog)):
             status = catalog_service.table_sync_status(CAT_A)
 
         self.assertFalse(status["synchronized"])

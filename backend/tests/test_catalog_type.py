@@ -237,6 +237,9 @@ class Reading(unittest.TestCase):
             with self.subTest(method=method):
                 source = inspect.getsource(getattr(cs_mod.CatalogService, method))
 
+                if method == "get_catalog":
+                    source = cs_mod.CatalogService._CATALOG_COLUMNS          # PERF-3: la lista de columnas de la lectura unica del catalogo
+
                 self.assertRegex(source, r"COALESCE\((c\.)?tipo_catalogo, 'normal'\) AS tipo_catalogo")
 
     def test_select_star_de_cualquier_estado_aplica_el_tipo_efectivo(self):

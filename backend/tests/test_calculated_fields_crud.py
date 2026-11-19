@@ -564,6 +564,7 @@ class RecordGuards(World):
 
         with mock.patch.object(catalog_service, "_fetch_table", lambda ref: table if ref == "p.d.t" else None), \
                 mock.patch.object(catalog_service, "get_catalog_any_status", lambda cid: dict(CATALOG)), \
+                mock.patch.object(catalog_service, "get_catalog_row_any_status", lambda cid: dict(CATALOG)), \
                 mock.patch.object(catalog_service, "_is_managed", lambda t, c: True):
             status = catalog_service.table_sync_status(CAT)
 
