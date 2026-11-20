@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import Can from "@/components/Can";
 import CatalogFieldsTable from "@/components/CatalogFieldsTable";
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Card from "@/components/ui/Card";
@@ -19,7 +20,8 @@ import { isObjectivesCatalog } from "@/lib/catalogType";
 import { createTableBlockedReason, isHistoricCatalog } from "@/lib/catalogVigencia";
 import { combinedFieldProtection } from "@/lib/objectiveProtection";
 import { isRedirectError } from "@/services/api";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { settle } from "@/lib/catalogAvailability";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getTableStatus } from "@/services/catalogs";
 
 interface CatalogFieldsPageProps {
@@ -34,14 +36,32 @@ export default async function CatalogFieldsPage({
 }: CatalogFieldsPageProps) {
   const { organizationId, catalogId } = await params;
 
-  let schema: Awaited<ReturnType<typeof getCatalogSchema>>;
+  // Esquema y estado de la tabla se piden a la vez. El estado se espera sin que su rechazo corte la espera del esquema: para un catálogo inactivo o inexistente ambos fallan y debe decidir el esquema.
+  const [lookup, statusResult] = await Promise.all([
+    lookupCatalogSchema(organizationId, catalogId),
+    settle(getTableStatus(catalogId)),
+  ]);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico.
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  const schema = lookup.schema;
   let tableStatus: Awaited<ReturnType<typeof getTableStatus>>;
 
   try {
-    [schema, tableStatus] = await Promise.all([
-      getCatalogSchema(catalogId),
-      getTableStatus(catalogId),
-    ]);
+    if (!statusResult.ok) {
+      throw statusResult.error;
+    }
+
+    tableStatus = statusResult.value;
   } catch (error) {
     if (isRedirectError(error)) {
       throw error;

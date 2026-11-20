@@ -1,3 +1,4 @@
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import ImportRecordsForm from "@/components/ImportRecordsForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
@@ -6,7 +7,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import SectionCard from "@/components/ui/SectionCard";
 import { calculatedFieldsOf, importableFields } from "@/lib/calculatedFields";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 
 interface ImportRecordsPageProps {
   params: Promise<{
@@ -20,7 +21,20 @@ export default async function ImportRecordsPage({
 }: ImportRecordsPageProps) {
   const { organizationId, catalogId } = await params;
 
-  const schema = await getCatalogSchema(catalogId);
+  const lookup = await lookupCatalogSchema(organizationId, catalogId);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico.
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  const schema = lookup.schema;
 
   const activeFields = schema.fields
     .filter((field) => field.activo)

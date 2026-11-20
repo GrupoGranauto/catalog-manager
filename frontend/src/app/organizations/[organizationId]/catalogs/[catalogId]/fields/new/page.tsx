@@ -1,3 +1,4 @@
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import FieldsAccessDenied from "@/components/FieldsAccessDenied";
 import NewCatalogFieldForm from "@/components/NewCatalogFieldForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -5,7 +6,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import PageHeader from "@/components/ui/PageHeader";
 import { isRedirectError } from "@/services/api";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getTableStatus } from "@/services/catalogs";
 
 interface NewCatalogFieldPageProps {
@@ -20,7 +21,20 @@ export default async function NewCatalogFieldPage({
 }: NewCatalogFieldPageProps) {
   const { organizationId, catalogId } = await params;
 
-  const schema = await getCatalogSchema(catalogId);
+  const lookup = await lookupCatalogSchema(organizationId, catalogId);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico.
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  const schema = lookup.schema;
 
   // Administrar campos es de ADMIN y SUPER_ADMIN: el backend responde 403 a VIEWER y EDITOR (table-status exige MANAGE_FIELDS) y aqui se muestra una pantalla funcional.
   try {

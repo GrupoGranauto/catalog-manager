@@ -2,6 +2,7 @@ import { Columns3, Database, Plus, TableProperties, Upload } from "lucide-react"
 import Link from "next/link";
 
 import Can from "@/components/Can";
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import ExportButton from "@/components/ExportButton";
 import RecordsTable from "@/components/RecordsTable";
@@ -16,7 +17,7 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getRecords, type RecordsResponse } from "@/services/records";
 import { isRedirectError } from "@/services/api";
 
@@ -35,14 +36,27 @@ export default async function CatalogPage({
 
   // Esquema y registros se piden a la vez (antes iban uno tras otro). Un error
   // de los registros se captura aparte para decidir abajo qué hacer con él; un
-  // error del esquema sigue yendo directo a error.tsx.
-  const [schemaResponse, recordsResult] = await Promise.all([
-    getCatalogSchema(catalogId),
+  // error del esquema (salvo el 404 de un catálogo no disponible) sigue yendo directo a error.tsx.
+  const [lookup, recordsResult] = await Promise.all([
+    lookupCatalogSchema(organizationId, catalogId),
     getRecords(catalogId, { limit: RECORDS_PAGE_SIZE }).then(
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null as RecordsResponse | null, error })
     ),
   ]);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico (los registros ya no importan).
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  const schemaResponse = lookup.schema;
 
   let recordsResponse: RecordsResponse | null = recordsResult.data;
   let tableMissing = false;

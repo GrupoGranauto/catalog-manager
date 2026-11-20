@@ -1,9 +1,11 @@
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import DynamicRecordForm from "@/components/DynamicRecordForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { settle } from "@/lib/catalogAvailability";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getRecord } from "@/services/records";
 
 interface EditRecordPageProps {
@@ -23,14 +25,35 @@ export default async function EditRecordPage({
     registroId,
   } = await params;
 
-  const [schema, record] =
+  // El registro se espera sin que su rechazo corte la espera del esquema: para un catálogo inactivo o inexistente ambos fallan (404) y debe decidir el esquema.
+  const [lookup, recordResult] =
     await Promise.all([
-      getCatalogSchema(catalogId),
-      getRecord(
-        catalogId,
-        registroId
+      lookupCatalogSchema(organizationId, catalogId),
+      settle(
+        getRecord(
+          catalogId,
+          registroId
+        )
       ),
     ]);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico.
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  if (!recordResult.ok) {
+    throw recordResult.error;
+  }
+
+  const schema = lookup.schema;
+  const record = recordResult.value;
 
   return (
     <PageContainer medium>

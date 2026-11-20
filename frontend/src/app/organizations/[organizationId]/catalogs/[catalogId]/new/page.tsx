@@ -1,9 +1,10 @@
+import CatalogUnavailable from "@/components/CatalogUnavailable";
 import DynamicRecordForm from "@/components/DynamicRecordForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
-import { getCatalogSchema } from "@/services/catalogSchema";
+import { lookupCatalogSchema } from "@/services/catalogAvailability";
 
 interface NewRecordPageProps {
   params: Promise<{
@@ -18,8 +19,20 @@ export default async function NewRecordPage({
   const { organizationId, catalogId } =
     await params;
 
-  const schema =
-    await getCatalogSchema(catalogId);
+  const lookup = await lookupCatalogSchema(organizationId, catalogId);
+
+  // URL directa de un catálogo inactivo, inexistente o fuera de alcance: pantalla propia en lugar del error genérico.
+  if (lookup.status !== "ok") {
+    return (
+      <CatalogUnavailable
+        organizationId={organizationId}
+        catalogId={catalogId}
+        inactiveName={lookup.status === "inactive" ? lookup.name : undefined}
+      />
+    );
+  }
+
+  const schema = lookup.schema;
 
   return (
     <PageContainer medium>

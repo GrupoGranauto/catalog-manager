@@ -40,7 +40,9 @@ function compile(file, done) {
   });
 
   const target = outputOf(file);
-  const code = outputText.replace(/(from\s+["'])(@\/[^"']+)(["'])/g, (_match, open, specifier, close) => {
+  // Node ESM no resuelve "next/link" ni "next/navigation" sin extension (Next los publica como carpetas con CommonJS); se apuntan a su archivo.
+  const withNextEntryPoints = outputText.replace(/(from\s+["'])(next\/(?:link|navigation))(["'])/g, "$1$2.js$3");
+  const code = withNextEntryPoints.replace(/(from\s+["'])(@\/[^"']+)(["'])/g, (_match, open, specifier, close) => {
     const dependency = sourceOf(specifier);
 
     compile(dependency, done);

@@ -6,6 +6,8 @@ interface EmptyStateProps {
   title: string;
   description?: ReactNode;
   action?: ReactNode;
+  // Etiqueta del titulo. Por omision un párrafo (estados vacios dentro de una pagina); una pantalla que ocupa toda la pagina usa un encabezado.
+  titleAs?: "p" | "h1" | "h2";
 }
 
 export default function EmptyState({
@@ -13,6 +15,7 @@ export default function EmptyState({
   title,
   description,
   action,
+  titleAs: Title = "p",
 }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center px-6 py-12 text-center">
@@ -20,7 +23,7 @@ export default function EmptyState({
         <Icon className="h-8 w-8" strokeWidth={1.75} aria-hidden="true" />
       </span>
 
-      <p className="mt-4 text-lg font-semibold text-ink">{title}</p>
+      <Title className="mt-4 text-lg font-semibold text-ink">{title}</Title>
 
       {description && (
         <p className="mt-1 max-w-md text-sm text-secondary">{description}</p>
