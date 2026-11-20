@@ -15,7 +15,7 @@ import { FieldProtectionBadge } from "@/components/ui/FieldProtection";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import MoveButtons from "@/components/ui/MoveButtons";
-import { btnSecondary } from "@/components/ui/buttons";
+import { btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdMutedClass, theadClass, thClass } from "@/components/ui/table";
 import { authFetch } from "@/lib/authFetch";
 import { viewNotice, type BatchView } from "@/lib/fieldBuilder";
@@ -23,6 +23,7 @@ import { dropOn, hasOrderChanges, idsByOrder, loadedKey, moveById, reconcileOrde
 import type { FieldProtection } from "@/lib/imageProtection";
 import { can } from "@/lib/uiPermissions";
 import { useListReorder } from "@/lib/useListReorder";
+import Alert from "@/components/ui/Alert";
 
 // Datos ya resueltos por la pagina (servidor): el componente no calcula nada de negocio, solo dibuja y ordena.
 export interface FieldTableRow {
@@ -317,7 +318,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                             href={`/organizations/${organizationId}/catalogs/${catalogId}/fields/${field.campo_id}/edit`}
                             title="Editar campo"
                             aria-label={`Editar campo ${field.nombre_campo}`}
-                            className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
+                            className={btnRowPrimary}
                           >
                             <Pencil className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                             <span className="hidden lg:inline">Editar</span>
@@ -368,12 +369,9 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
           )}
 
           {message && (
-            <div
-              role="alert"
-              className={`rounded-lg border p-3 text-sm ${status === "conflict" ? "border-warning-border bg-warning-soft text-warning" : "border-danger/30 bg-danger-soft text-danger"}`}
-            >
+            <Alert tone={status === "conflict" ? "warning" : "danger"} role="alert">
               {message}
-            </div>
+            </Alert>
           )}
         </div>
       )}

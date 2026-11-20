@@ -274,9 +274,9 @@ test("el mensaje del ultimo administrador es el acordado", () => {
 test("el estado de error de la lista permite reintentar y los errores de las acciones se muestran en el dialogo", () => {
   assert.match(source("components/access/AccessManager.tsx"), /Reintentar/);
   assert.match(source("components/access/AccessManager.tsx"), /role="alert"/);
-  assert.match(source("components/access/EditAccessDialog.tsx"), /role="alert"/);
-  assert.match(source("components/access/GrantAccessDialog.tsx"), /role="alert"/);
-  assert.match(source("components/access/AddUserDialog.tsx"), /role="alert"/);
+  assert.match(source("components/access/EditAccessDialog.tsx"), /role="alert"|<Alert tone="danger"/);
+  assert.match(source("components/access/GrantAccessDialog.tsx"), /role="alert"|<Alert tone="danger"/);
+  assert.match(source("components/access/AddUserDialog.tsx"), /role="alert"|<Alert tone="danger"/);
 });
 
 // --- acciones y confirmaciones -----------------------------------------------------------------------------------------------

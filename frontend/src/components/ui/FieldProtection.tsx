@@ -2,6 +2,7 @@ import { Lock } from "lucide-react";
 
 import { fieldTypeLabel } from "@/lib/fieldTypes";
 import type { FieldProtection } from "@/lib/imageProtection";
+import Alert from "@/components/ui/Alert";
 
 // Senal visual de un campo PROTEGIDO (no se puede eliminar). Solo representa la proteccion que el backend ya aplica (imageProtection.ts); no define reglas. Pensado para crecer: un campo
 // protegido por un requisito del catalogo (p. ej. un catalogo de objetivos) usa el mismo componente con su mensaje y, si aplica, el tipo requerido.
@@ -20,7 +21,7 @@ export function FieldProtectionBadge({ protection }: { protection: FieldProtecti
 // Aviso con el motivo completo (pantalla de edicion).
 export function FieldProtectionNotice({ protection }: { protection: FieldProtection }) {
   return (
-    <div role="note" className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+    <Alert tone="warning" role="note">
       <Lock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
 
       <div className="space-y-1">
@@ -29,6 +30,6 @@ export function FieldProtectionNotice({ protection }: { protection: FieldProtect
         {protection.requiredType && <p>Tipo requerido: {fieldTypeLabel(protection.requiredType)}.</p>}
         {protection.reason === "objective_required_field" && <p>Tampoco se puede cambiar a un tipo que deje sin cumplir ese requisito.</p>}
       </div>
-    </div>
+    </Alert>
   );
 }

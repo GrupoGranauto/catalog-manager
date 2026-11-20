@@ -23,6 +23,7 @@ import { postClose, postNewVersion, postReactivate } from "@/lib/temporalApi";
 import { needsReload, type TemporalFailure } from "@/lib/temporalErrors";
 import { displayValue, parseAll, textOf, type ValueField } from "@/lib/temporalValues";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 export type EntityActionKind = "version" | "close" | "reactivate";
 
@@ -203,9 +204,9 @@ export default function EntityActionDialog({
           </FormField>
 
           {date && kindOfDate === "pasada" && kind !== "close" && (
-            <p role="note" data-retroactive-warning className="rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+            <Alert tone="warning" role="note" data-retroactive-warning>
               {MSG_RETROACTIVE_WARNING}
-            </p>
+            </Alert>
           )}
 
           {date && kindOfDate === "futura" && kind !== "close" && (
@@ -298,9 +299,9 @@ export default function EntityActionDialog({
           </div>
 
           {shownError && (
-            <p role="alert" data-action-error className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            <Alert tone="danger" data-action-error>
               {shownError}
-            </p>
+            </Alert>
           )}
 
           <div className="flex flex-wrap justify-end gap-3">

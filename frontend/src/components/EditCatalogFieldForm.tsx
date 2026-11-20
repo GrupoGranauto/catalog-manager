@@ -34,6 +34,7 @@ import { blockedTypeChanges } from "@/lib/objectiveRequirements";
 import { requiredTypeName } from "@/lib/structureErrors";
 import type { FieldProtection } from "@/lib/imageProtection";
 import type { CatalogField } from "@/services/catalogSchema";
+import Alert from "@/components/ui/Alert";
 
 interface EditCatalogFieldFormProps {
   organizationId: string;
@@ -253,15 +254,15 @@ export default function EditCatalogFieldForm({
       </LoadingOverlay>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <Alert tone="danger">
           {error}
-        </div>
+        </Alert>
       )}
 
       {saved && (
-        <div role="status" className="rounded-lg border border-success-border bg-success-soft p-4 text-sm text-success">
+        <Alert tone="success">
           Cambios guardados. Volviendo a la lista de campos...
-        </div>
+        </Alert>
       )}
 
       <div className="flex justify-end gap-3">

@@ -10,6 +10,7 @@ import LoadingButton from "@/components/ui/LoadingButton";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface AssignRoleFormProps {
   organizationId: string;
@@ -147,9 +148,9 @@ export default function AssignRoleForm({
       )}
 
       {error && (
-        <p className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
+        <Alert tone="danger" className="mt-4">
           {error}
-        </p>
+        </Alert>
       )}
     </form>
   );

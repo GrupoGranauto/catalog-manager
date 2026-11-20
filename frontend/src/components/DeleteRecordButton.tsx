@@ -7,6 +7,8 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
+import { btnIconDanger } from "@/components/ui/buttons";
 
 interface DeleteRecordButtonProps {
   catalogId: string;
@@ -67,7 +69,7 @@ export default function DeleteRecordButton({
         aria-busy={working || undefined}
         title={working ? "Eliminando registro..." : "Eliminar registro"}
         aria-label="Eliminar registro"
-        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-danger transition hover:border-danger/40 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
+        className={btnIconDanger}
       >
         <Trash2
           className={`h-4 w-4 ${working ? "animate-pulse" : ""}`}
@@ -92,9 +94,9 @@ export default function DeleteRecordButton({
         onCancel={() => setConfirmOpen(false)}
       >
         {error && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          <Alert tone="danger">
             {error}
-          </p>
+          </Alert>
         )}
       </ConfirmDialog>
     </div>

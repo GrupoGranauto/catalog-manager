@@ -23,6 +23,7 @@ import {
 } from "@/lib/accessAdmin";
 import { createActionGuard } from "@/lib/asyncAction";
 import { AccessApiError, addCatalogs, changeRole, revokeCatalog, revokeOrganization } from "@/services/access";
+import Alert from "@/components/ui/Alert";
 
 interface EditAccessDialogProps {
   user: AccessUser;
@@ -169,9 +170,9 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             ) : (
               <div className="mt-2 space-y-3">
                 {assignment.catalog_count === 0 ? (
-                  <p role="status" className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+                  <Alert tone="warning">
                     {MSG_NO_CATALOGS}. Sin al menos un catálogo no tiene acceso efectivo.
-                  </p>
+                  </Alert>
                 ) : (
                   <ul className="divide-y divide-line rounded-lg border border-line">
                     {assignment.catalogs.map((catalog) => (
@@ -218,7 +219,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             )}
           </section>
 
-          {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+          {error && <Alert tone="danger">{error}</Alert>}
 
           <div className="flex flex-wrap justify-between gap-3 border-t border-line pt-4">
             <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>

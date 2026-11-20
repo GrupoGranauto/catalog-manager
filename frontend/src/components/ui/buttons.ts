@@ -20,3 +20,12 @@ export const btnSmall = "min-h-8 px-3 text-[13px]";
 // Botón cuadrado solo con icono (acciones por fila, etc.). Siempre con aria-label.
 export const btnIconDanger =
   "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-danger transition-colors duration-100 hover:border-danger-border hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50";
+
+// Acción de fila de tabla / tarjeta (32 px, texto 13 px, solo icono en pantallas angostas y icono + texto desde `lg`). Una variante por intención: primary (abrir, editar), success
+// (reactivar) y danger (dar de baja). Sustituye a las cadenas de clases repetidas en cada tabla.
+const rowAction =
+  "inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-surface px-2 text-[13px] font-medium transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 lg:px-3";
+
+export const btnRowPrimary = `${rowAction} text-primary hover:border-primary-soft-border hover:bg-primary-soft`;
+export const btnRowSuccess = `${rowAction} text-success hover:border-success-border hover:bg-success-soft`;
+export const btnRowDanger = `${rowAction} text-danger hover:border-danger-border hover:bg-danger-soft`;

@@ -281,7 +281,7 @@ test("el boton de eliminar confirma, muestra «Eliminando campo...», bloquea el
   assert.match(success, /TABLE_CHANGED_EVENT/);
   assert.doesNotMatch(button.replace(success, ""), /TABLE_CHANGED_EVENT\)\)/, "el aviso de estructura solo tras el exito");
   assert.match(button, /setError\(result\.message\)/);
-  assert.match(button, /\{error && \(\s*<p role="alert"[^>]*>\s*\{error\}/, "el error se muestra dentro del dialogo");
+  assert.match(button, /\{error && \(\s*<Alert tone="danger"[^>]*>\s*\{error\}/, "el error se muestra dentro del dialogo");
   assert.doesNotMatch(button, /setTimeout|setInterval/);
 });
 

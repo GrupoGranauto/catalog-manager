@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import LoadingButton from "@/components/ui/LoadingButton";
-import { btnSmall } from "@/components/ui/buttons";
+import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 
@@ -87,7 +87,7 @@ export default function VendorStatusToggle({
               : `Reactivar (inactivo${fechaBaja ? ` desde ${fechaBaja}` : ""})`
           }
           aria-label="Reactivar"
-          className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-success transition hover:border-success/40 hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-50 lg:px-3"
+          className={btnRowSuccess}
         >
           {saving ? <AutoInsightsLoader size="sm" decorative /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
           <span className="hidden lg:inline">
@@ -111,7 +111,7 @@ export default function VendorStatusToggle({
         onClick={() => setShowForm(true)}
         title="Dar de baja"
         aria-label="Dar de baja"
-        className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-danger transition hover:border-danger/40 hover:bg-danger-soft lg:px-3"
+        className={btnRowDanger}
       >
         <UserMinus className="h-4 w-4" aria-hidden="true" />
         <span className="hidden lg:inline">Dar de baja</span>

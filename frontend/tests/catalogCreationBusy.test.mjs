@@ -112,6 +112,6 @@ test("BUSY se evalua ANTES que el dataset y el error general, en la importacion 
   assert.match(source, /\{busyAttempt > 0 && <CatalogCreationBusyNotice key=\{busyAttempt\}/);
 });
 
-test("el error general tambien se anuncia: role=alert", () => {
-  assert.match(source, /<div role="alert" className="rounded-lg border border-danger\/30/);
+test("el error general usa Alert (danger), que se anuncia con role=alert", () => {
+  assert.match(source, /\{error && \(\s*<Alert tone="danger">/);          // Alert (danger) lleva role="alert" por omision
 });

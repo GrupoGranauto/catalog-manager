@@ -453,7 +453,7 @@ test("crear tabla: objetivo incompleto muestra el mensaje y los faltantes (missi
   assert.match(button, /setUnmet\(\{ message: failure\.message, missing: failure\.missingTypes \}\)/);
   assert.match(button, /<p className="mt-1">Falta:<\/p>/);
   assert.match(button, /requiredTypeName\(type\)/);
-  assert.match(button, /role="status"/);
+  assert.match(button, /<Alert tone="warning"[^>]*data-objective-unmet/);
   assert.doesNotMatch(button, /data\.detail \|\|/, "ya no se lanza el objeto detail como texto");
 
   const failure = parseStructureFailure(409, unmetBody);

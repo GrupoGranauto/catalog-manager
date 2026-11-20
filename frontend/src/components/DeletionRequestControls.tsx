@@ -23,6 +23,7 @@ import {
 } from "@/lib/deletionApproval";
 import { notifyDeletionRequestsChanged } from "@/lib/deletionRequestsBadge";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface DeletionRequestControlsProps {
   catalogId: string;
@@ -222,9 +223,9 @@ export default function DeletionRequestControls({
           onCancel={() => setRequestOpen(false)}
         >
           {error && (
-            <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            <Alert tone="danger">
               {error}
-            </p>
+            </Alert>
           )}
         </ConfirmDialog>
       </div>
@@ -284,13 +285,13 @@ export default function DeletionRequestControls({
         <div className="space-y-4">
           {tableExists === false ? (
             // La tabla no existe: no hay nada fisico que borrar, asi que no se ofrece la casilla; solo se elimina la metadata.
-            <div role="status" className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+            <Alert tone="warning">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 <strong>{TABLE_MISSING_WARNING_TITLE}</strong>{" "}
                 {TABLE_MISSING_WARNING_BODY}
               </span>
-            </div>
+            </Alert>
           ) : (
             <label className="flex items-start gap-2 text-sm text-ink">
               <input
@@ -337,9 +338,9 @@ export default function DeletionRequestControls({
           {approving && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
 
           {error && (
-            <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+            <Alert tone="danger">
               {error}
-            </p>
+            </Alert>
           )}
         </div>
       </ConfirmDialog>
@@ -359,9 +360,9 @@ export default function DeletionRequestControls({
             {acknowledging && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
 
             {error && (
-              <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              <Alert tone="danger">
                 {error}
-              </p>
+              </Alert>
             )}
           </div>
         )}

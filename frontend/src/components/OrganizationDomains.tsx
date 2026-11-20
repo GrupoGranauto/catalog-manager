@@ -21,6 +21,7 @@ import {
   type OrganizationDomain,
   type OrganizationDomainsResponse,
 } from "@/lib/emailDomains";
+import Alert from "@/components/ui/Alert";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -260,7 +261,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
             </form>
           )}
 
-          {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+          {error && <Alert tone="danger">{error}</Alert>}
         </div>
       )}
 

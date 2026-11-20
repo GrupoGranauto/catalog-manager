@@ -190,7 +190,7 @@ test("el editor muestra el error del servidor del nombre junto al control, sin d
 
   const general = editor({ ...row, errorField: undefined });
 
-  assert.match(general, /role="alert"[^>]*>Ya existe un campo con el nombre/);
+  assert.match(general, /role="alert"[\s\S]*?Ya existe un campo con el nombre/);
   assert.doesNotMatch(general, /aria-invalid="true"/);
 });
 

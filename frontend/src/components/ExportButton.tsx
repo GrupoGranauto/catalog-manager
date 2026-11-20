@@ -16,6 +16,7 @@ import {
   isFilterActive,
   type FilterableColumn,
 } from "@/lib/columnFilters";
+import Alert from "@/components/ui/Alert";
 
 interface ExportButtonProps {
   catalogId: string;
@@ -335,9 +336,9 @@ export default function ExportButton({
           )}
 
           {error && (
-            <p className="mt-3 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger">
+            <Alert tone="danger" className="mt-3">
               {error}
-            </p>
+            </Alert>
           )}
 
           <div className="mt-4 flex justify-end gap-2">

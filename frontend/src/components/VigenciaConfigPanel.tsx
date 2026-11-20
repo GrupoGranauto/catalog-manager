@@ -19,6 +19,7 @@ import {
 } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface VigenciaConfigPanelProps {
   catalogId: string;
@@ -107,10 +108,10 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       <LoadingOverlay active={saving} label="Guardando configuración…">
         <div className="space-y-4" data-vigencia-config data-editable={editable}>
           {tableExists ? (
-            <div role="note" data-config-locked className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+            <Alert tone="warning" role="note" data-config-locked>
               <Lock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <p>{MSG_CONFIG_IMMUTABLE}</p>
-            </div>
+            </Alert>
           ) : (
             <p className="text-sm text-muted">
               {canEdit
@@ -192,9 +193,9 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
               )}
 
               {error && (
-                <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+                <Alert tone="danger">
                   {error}
-                </p>
+                </Alert>
               )}
 
               {notice && !error && (

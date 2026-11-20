@@ -9,6 +9,7 @@ import { btnIconDanger } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { submitFieldDelete } from "@/lib/fieldEdit";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
+import Alert from "@/components/ui/Alert";
 
 interface DeleteCatalogFieldButtonProps {
   catalogId: string;
@@ -99,9 +100,9 @@ export default function DeleteCatalogFieldButton({
         onCancel={handleCancel}
       >
         {error && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          <Alert tone="danger">
             {error}
-          </p>
+          </Alert>
         )}
       </ConfirmDialog>
     </div>

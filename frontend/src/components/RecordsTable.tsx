@@ -43,6 +43,7 @@ import { isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
 import { canDeleteRecords, canEditRecords, canManageCatalog, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
+import { btnRowPrimary } from "@/components/ui/buttons";
 
 interface RecordsTableProps {
   organizationId: string;
@@ -454,7 +455,7 @@ export default function RecordsTable({
                           href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
                           title="Editar registro"
                           aria-label="Editar registro"
-                          className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft lg:px-3"
+                          className={btnRowPrimary}
                         >
                           <Pencil className="h-4 w-4" aria-hidden="true" />
                           <span className="hidden lg:inline">Editar</span>
@@ -569,7 +570,7 @@ function HistoricCells({ record, today, label, onOpen }: { record: Record<string
             type="button"
             onClick={() => onOpen(entidadId, label)}
             aria-label={`Ver historial de ${label}`}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft"
+            className={btnRowPrimary}
           >
             <History className="h-4 w-4" aria-hidden="true" />
             Ver historial
@@ -605,7 +606,7 @@ function HistoricRowActions({
 }) {
   const { entidadId, registroId } = entityRowOf(record);
   const quick = canWrite && scope === "actual" && status === "vigente";
-  const small = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-xs font-semibold text-primary transition hover:border-primary/40 hover:bg-primary-soft";
+  const small = btnRowPrimary;
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">

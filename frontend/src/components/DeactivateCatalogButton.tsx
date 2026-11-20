@@ -9,6 +9,7 @@ import { btnSmall } from "@/components/ui/buttons";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface DeactivateCatalogButtonProps {
   catalogId: string;
@@ -89,9 +90,9 @@ export default function DeactivateCatalogButton({
         onCancel={() => setConfirmOpen(false)}
       >
         {error && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          <Alert tone="danger">
             {error}
-          </p>
+          </Alert>
         )}
       </ConfirmDialog>
     </div>

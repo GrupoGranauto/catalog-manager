@@ -702,7 +702,7 @@ test("un campo ya creado o en guardado no se puede editar; un error del servidor
   assert.match(done, /<input id="nombre-1"[^>]*disabled=""/);
   assert.match(done, /<select id="tipo-1"[^>]*disabled=""/);
 
-  assert.match(editor({ ...named(1, 1, "A"), status: "error", error: "Ya existe un campo" }), /role="alert"[^>]*>Ya existe un campo/);
+  assert.match(editor({ ...named(1, 1, "A"), status: "error", error: "Ya existe un campo" }), /role="alert"[\s\S]*?Ya existe un campo/);
   assert.match(editor(named(1, 1, "A"), { disabled: true }), /<input id="etiqueta-1"[^>]*disabled=""/);
 });
 

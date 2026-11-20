@@ -209,7 +209,7 @@ test("exito cierra y refresca; error parcial deja abierto lo que fallo y refresc
   assert.match(grant, /if \(summary\.kind === "success"\) \{\s*onDone\(summary\.message\);\s*return;\s*\}/);
   assert.match(grant, /summary\.succeededIds\.reduce\(\(state, id\) => removeOrganization\(state, id\), previous\)/);   // lo ya concedido no se repite al reintentar
   assert.match(grant, /onPartial\?\.\(\);/);
-  assert.match(grant, /role="alert"[\s\S]*?outcome\.failed\.map/);
+  assert.match(grant, /<Alert tone="danger"[\s\S]*?outcome\.failed\.map/);
   assert.doesNotMatch(grant.slice(grant.indexOf("setOutcome(summary)"), grant.indexOf("return (\n    <Modal")), /setSelection\(EMPTY_SELECTION\)|setRol\(|clearCatalogs/);   // total: no se borra nada
   assert.match(userDialog, /onDone=\{\(message\) => \{\s*setGrantOpen\(false\);\s*setNotice\(message\);\s*onChanged\(\);/);
   assert.match(userDialog, /onPartial=\{onChanged\}/);

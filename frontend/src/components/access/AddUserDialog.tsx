@@ -8,6 +8,7 @@ import { btnSecondary } from "@/components/ui/buttons";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { AccessApiError, createAccessUser } from "@/services/access";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface AddUserDialogProps {
   open: boolean;
@@ -72,7 +73,7 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
           />
         </FormField>
 
-        {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        {error && <Alert tone="danger">{error}</Alert>}
 
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={close} disabled={saving} className={btnSecondary}>

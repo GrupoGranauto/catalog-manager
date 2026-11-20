@@ -8,6 +8,7 @@ import { authFetch } from "@/lib/authFetch";
 import { MSG_REQUEST_FAILED, parseStructureFailure, requiredTypeName } from "@/lib/structureErrors";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 import { useRefreshPending, useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 const MSG_TABLE_FAILED = "No se pudo crear/actualizar la tabla física";
 
@@ -122,7 +123,7 @@ export default function CreateTableButton({
       )}
 
       {unmet && (
-        <div role="status" data-objective-unmet className="mt-2 max-w-md whitespace-normal rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+        <Alert tone="warning" data-objective-unmet className="mt-2 max-w-md whitespace-normal">
           <p className="font-medium">{unmet.message}</p>
 
           {unmet.missing.length > 0 && (
@@ -136,7 +137,7 @@ export default function CreateTableButton({
               </ul>
             </>
           )}
-        </div>
+        </Alert>
       )}
 
       {error && (

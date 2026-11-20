@@ -169,7 +169,7 @@ test("aprobar borrado: si el backend falla se quita el loader, se habilita todo 
   const code = source("components/DeletionRequestControls.tsx");
 
   assert.match(code, /if \(outcome\.status === "failed"\) \{\s*setError\(errorMessage\(outcome\.error\)\);/);
-  assert.match(code, /\{error && \(\s*<p role="alert" className="rounded-lg border border-danger\/30 bg-danger-soft p-3 text-sm text-danger">/);
+  assert.match(code, /\{error && \(\s*<Alert tone="danger">/);
 
   // El 409 de «tabla fisica ausente» sigue pidiendo confirmacion DESPUES de la respuesta y sin bucle.
   assert.match(code, /!acknowledgeMissingTable && isMissingTableConflict/);

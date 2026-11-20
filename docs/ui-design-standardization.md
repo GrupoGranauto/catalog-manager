@@ -1,0 +1,69 @@
+# UI-DESIGN-STANDARDIZATION — auditoría y matriz (2026-11-20)
+
+Alcance: solo frontend (presentación). Backend, CSP (`csp.ts`, `proxy.ts`), auth y permisos intactos. Sistema vigente: **AI DS v1.0** (Maven Pro, Lucide, paleta corporativa por tokens `--ai-*`, bordes de 1 px, elevación `shadow-ai-1/2`, modo claro/oscuro real con `data-theme`, `prefers-reduced-motion` en loaders).
+
+## 1. Hallazgos de la auditoría (antes de editar)
+
+| Medida | Resultado |
+|---|---|
+| Estilos en línea (`style=`) | 2, ambos posicionamiento dinámico de menús flotantes (`ColumnHeaderFilter`, `ExportButton`); se conservan. Ningún componente base los usa |
+| Colores hex sueltos | Solo el logo de Google (login, 4 SVG fills) y los colores por defecto de organización (`orgColors.ts`, dato de negocio); se conservan |
+| Valores arbitrarios (`text-[13px]`, `max-w-[12rem]`…) | 14 tipos, ya acotados (anchos de menús/tooltips y 4 tamaños tipográficos de píldoras); sin cambio |
+| Sombras | Solo tokens `shadow-ai-1/2` (+4 `shadow-` de utilidades base) |
+| Radios | `rounded-lg` (cards, inputs, avisos), `rounded-md` (botones), `rounded-full` (píldoras), `rounded-ai-lg` (modales): jerarquía coherente del AI DS |
+| Iconos | Lucide en todo el producto; únicos `<svg>` propios: marca de Google y `AutoInsightsLoader` |
+| **Avisos hechos a mano** | **~45 cajas** con 5 variantes de padding/radio (`p-3`, `p-4`, `px-3 py-2`, `rounded-lg`/`rounded-md`) y bordes con opacidad (`border-danger/30`, 19 usos) que no siguen los tokens `-border` ni el modo oscuro |
+| **Acciones de fila duplicadas** | 7 cadenas idénticas `inline-flex h-8 … rounded-lg border border-line px-2 text-xs font-semibold text-{primary,success,danger} … hover:border-*/40` (+ 1 botón de icono repetido de `btnIconDanger`) |
+| Botones sin `btn*` | 61 `<button>`: en su mayoría controles de menú/pestaña/ítems con semántica propia; los de acción de fila se consolidaron |
+| Inputs | `inputClass` (71 usos) como patrón único; los 78 `<input>` restantes son checkbox/radio/file/hidden o ya heredan de `FormField` |
+
+## 2. Matriz de pantallas (ruta → componentes principales)
+
+| Pantalla | Ruta | Componentes principales | Estado |
+|---|---|---|---|
+| Login | `/login` | brand, botón Google, aviso | Alert adoptado |
+| Inicio / organizaciones | `/`, `/organizations/new`, `/organizations/[id]/edit` | `OrganizationsGrid`, `OrganizationForm`, `PageHeader` | Alert adoptado |
+| Organización / catálogos activos | `/organizations/[id]` | `PageHeader`, `OrganizationTabs`, `Badge`, `EmptyState` | Ya estandarizado |
+| Catálogos inactivos | `/organizations/[id]/catalogs/inactive` | tabla, `DeletionRequestControls`, `ReactivateCatalogButton` | Alert + btnRow* |
+| Crear catálogo | `/organizations/[id]/catalogs/new` | `NewCatalogForm`, `CatalogDatasetSelector`, `CatalogCreationBusyNotice` | Alert adoptado |
+| Catálogo raíz / registros | `/organizations/[id]/catalogs/[id]` | `RecordsTable`, `ColumnHeaderFilter`, `ExportButton`, `Pagination` | btnRow* + Alert |
+| Registro nuevo / edición, importación | `…/new`, `…/records/[id]/edit`, `…/import` | `DynamicRecordForm`, `ImportRecordsForm` | Alert adoptado |
+| Campos (lista/nuevo/edición) | `…/fields`, `…/fields/new`, `…/fields/[id]/edit` | `CatalogFieldsTable`, `NewCatalogFieldForm`, `EditCatalogFieldForm`, `TableSyncGuard` | Alert + btnRow* |
+| Solicitudes de eliminación (Four-Eyes) | `/deletion-requests` | `DeletionRequestControls` | Alert adoptado (lógica intacta) |
+| Accesos / usuarios / roles | `/accesos`, `/accesos/[id]`, `…/roles`, `…/audit` | `AccessManager`, `GrantAccessDialog`, `EditAccessDialog`, `AddUserDialog`, `AuditLog` | Alert adoptado |
+| Errores / 404 / inactivo / acceso denegado | `error.tsx`, `not-found.tsx`, `CatalogUnavailable`, `/acceso-denegado` | `EmptyState`, `PageHeader` | Ya estandarizado |
+| Loaders / vacíos | global | `AutoInsightsLoader`, `LoadingButton`, `EmptyState` | Ya estandarizado (sin cambios, CSP intacta) |
+
+## 3. Matriz de componentes
+
+| Componente | Estado antes | Acción |
+|---|---|---|
+| Button (`buttons.ts`, `LoadingButton`) | Estandarizado salvo acciones de fila | + `btnRowPrimary/Success/Danger`; `btnIconDanger` reutilizado |
+| Input / Select / Textarea / FormField | Estandarizado (`inputClass`, AI DS 12) | Sin cambio |
+| Checkbox / Switch / SegmentedControl | Estandarizado | Sin cambio |
+| Card / SectionCard / StatCard | Estandarizado | Sin cambio |
+| Table (`table.ts`) | Estandarizado (AI DS 14/17/18) | Sin cambio |
+| Modal / ConfirmDialog | Estandarizado (AI DS 24) | Sin cambio |
+| **Alert** | **Inexistente (ad-hoc, ~45 duplicados)** | **Nuevo `ui/Alert.tsx`: 4 tonos, icono Lucide, rol por tono, `title`, `actions`** |
+| EmptyState | Estandarizado | Sin cambio |
+| Badge / VigenciaBadge / CatalogTypeBadge | Estandarizado | Sin cambio |
+| Loader (`AutoInsightsLoader`) | Estandarizado, CSP-safe | Sin cambio |
+| PageHeader / Breadcrumb / Sidebar / AppShell | Estandarizado | Sin cambio |
+| Pagination / SearchInput / UploadZone / MultiSelect | Estandarizado | Sin cambio |
+| Toast / Tabs genérico | No existen (no se crean) | — |
+
+## 4. Matriz before/after
+
+| Área | Estado actual | Problema | Objetivo | Acción |
+|---|---|---|---|---|
+| Avisos de error/éxito/advertencia | 45 cajas manuales | 5 densidades, opacidad en bordes, sin icono, sin modo oscuro fiable | `Alert` | 42 sitios migrados (incluye BUSY, dataset, tabla pendiente, historial, importación, Four-Eyes) |
+| Acciones de fila | 7 cadenas repetidas | Radio/borde/hover distintos a `btn*` | `btnRow*` | Migradas (`RecordsTable`, `CatalogFieldsTable`, `VendorStatusToggle`) |
+| Botón de eliminar registro | Clases propias | Duplicaba `btnIconDanger` | `btnIconDanger` | Migrado |
+| Tipografía, spacing, tokens de color, sombras | Coherentes (AI DS) | — | — | Sin cambio (sin churn) |
+| Estilos en línea / CSP | 2 dinámicos | Legítimos | — | Sin cambio; guardas de prueba |
+| Dark mode / reduced motion | Soportados | — | — | Verificado en `Alert` y botones; sin toggle nuevo |
+
+## 5. Pendientes visuales residuales
+- Avisos de campo en línea (`<p role="alert" className="mt-1 text-xs text-danger">`) se conservan: son ayuda de campo, no avisos en bloque.
+- QA visual con arnés estático (CSS del build) en 1440/1024/768/375 claro y oscuro; no se recorrió cada pantalla autenticada.
+- Lector de pantalla NOT VERIFIED.

@@ -116,7 +116,7 @@ test("tras cancelar: borrador a la lista de catalogos de la organizacion; campos
 });
 
 test("Cancelar solo se dibuja cuando hay algo que cancelar", () => {
-  assert.match(source("components/TableSyncGuard.tsx"), /\{canCancelPending\(status\) && \(/);
+  assert.match(source("components/TableSyncGuard.tsx"), /canCancelPending\(status\) && \(/);
 });
 
 test("las acciones de auditoria nuevas tienen etiqueta", () => {

@@ -13,6 +13,7 @@ import { authFetch } from "@/lib/authFetch";
 import { LOGO_ACCEPT, announceLogoChanged, bindLogoObjectUrl, logoUrl, validateLogoFile, type BoundLogo } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -195,7 +196,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
           )}
         </form>
 
-        {error && <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        {error && <Alert tone="danger">{error}</Alert>}
         {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
       </div>
 

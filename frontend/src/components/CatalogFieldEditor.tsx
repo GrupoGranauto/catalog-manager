@@ -6,6 +6,7 @@ import SegmentedControl from "@/components/ui/SegmentedControl";
 import type { CalculableField } from "@/lib/calculatedFields";
 import { KIND_LABEL, withKind, type FieldKind, type FieldRow, type RowProblems } from "@/lib/fieldBuilder";
 import { FIELD_TYPES, fieldTypeLabel } from "@/lib/fieldTypes";
+import Alert from "@/components/ui/Alert";
 
 interface CatalogFieldEditorProps {
   row: FieldRow;
@@ -49,9 +50,9 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
 
       {/* Un error del servidor asociado a un control sale junto a ese control; el que no se puede asociar, aqui, completo. */}
       {generalError && (
-        <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+        <Alert tone="danger">
           {generalError}
-        </p>
+        </Alert>
       )}
 
       <section aria-labelledby={`info-title-${row.id}`} className="space-y-5">

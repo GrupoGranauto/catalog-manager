@@ -1,9 +1,9 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import Alert from "@/components/ui/Alert";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import Modal from "@/components/ui/Modal";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
@@ -239,35 +239,27 @@ export default function TableSyncGuard({
     <>
       {pending && status && (
         <div className="mx-auto w-full max-w-7xl px-4 pt-6 sm:px-8">
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning">
-            <div className="flex min-w-0 items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-
-              <div>
-                <p className="font-semibold">{MSG_PENDING_TITLE}</p>
-                <p>{pendingMessage(status)}</p>
-                {error && <p className="mt-1 font-medium text-danger">{error}</p>}
-              </div>
-            </div>
-
-            {canCancelPending(status) && (
-              <button type="button" onClick={() => setCancelOpen(true)} disabled={busy} className={btnSecondary}>
-                {LABEL_CANCEL}
-              </button>
-            )}
-          </div>
+          <Alert
+            tone="warning"
+            role="alert"
+            title={MSG_PENDING_TITLE}
+            actions={
+              canCancelPending(status) && (
+                <button type="button" onClick={() => setCancelOpen(true)} disabled={busy} className={btnSecondary}>
+                  {LABEL_CANCEL}
+                </button>
+              )
+            }
+          >
+            <p>{pendingMessage(status)}</p>
+            {error && <p className="font-medium text-danger">{error}</p>}
+          </Alert>
         </div>
       )}
 
       {!pending && justSynced && (
         <div className="mx-auto w-full max-w-7xl px-4 pt-6 sm:px-8">
-          <div role="status" className="flex items-center gap-2 rounded-lg border border-success/30 bg-success-soft px-4 py-3 text-sm text-success">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              <span aria-hidden="true">✓ </span>
-              {MSG_SYNCED}
-            </span>
-          </div>
+          <Alert tone="success">{MSG_SYNCED}</Alert>
         </div>
       )}
 

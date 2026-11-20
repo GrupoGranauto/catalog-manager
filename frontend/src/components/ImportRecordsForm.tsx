@@ -19,6 +19,7 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface KeyOption {
   nombre_campo: string;
@@ -357,7 +358,7 @@ export default function ImportRecordsForm({
 
             <div role="alert">
             {error && (
-              <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+              <Alert tone="danger">
                 {error}
 
                 {errorDetails.length > 0 && (
@@ -367,7 +368,7 @@ export default function ImportRecordsForm({
                     ))}
                   </ul>
                 )}
-              </div>
+              </Alert>
             )}
             </div>
 

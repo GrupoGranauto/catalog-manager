@@ -25,6 +25,7 @@ import {
 import { fetchHistory } from "@/lib/temporalApi";
 import { type TemporalFailure } from "@/lib/temporalErrors";
 import { displayValue } from "@/lib/temporalValues";
+import Alert from "@/components/ui/Alert";
 
 export interface DrawerField extends ActionField {
   etiqueta: string;
@@ -145,25 +146,21 @@ export default function EntityHistoryDrawer({
         <LoadingOverlay active={loading} label="Cargando historial…">
           <div className="min-h-[8rem] space-y-4" data-entity-history>
             {notice && (
-              <p
-                role={notice.tone === "warning" ? "alert" : "status"}
-                data-history-notice={notice.tone}
-                className={`rounded-lg border p-3 text-sm ${notice.tone === "warning" ? "border-warning-border bg-warning-soft text-warning" : "border-success-border bg-success-soft text-success"}`}
-              >
+              <Alert tone={notice.tone === "warning" ? "warning" : "success"} role={notice.tone === "warning" ? "alert" : "status"} data-history-notice={notice.tone}>
                 {notice.text}
-              </p>
+              </Alert>
             )}
 
             {error && (
-              <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              <Alert tone="danger">
                 {error}
-              </p>
+              </Alert>
             )}
 
             {history && !history.consistente && (
-              <p role="alert" className="rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+              <Alert tone="warning" role="alert">
                 El historial de este registro tiene inconsistencias. No hagas cambios y avisa a un administrador.
-              </p>
+              </Alert>
             )}
 
             {history && state && canWrite && (canChangeEntity(state) || canCloseEntity(state) || canReactivateEntity(state)) && (

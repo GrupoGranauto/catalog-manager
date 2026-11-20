@@ -181,8 +181,9 @@ test("el dialogo dice lo acordado y solo ofrece volver a Campos", () => {
 test("la alerta es ambar suave con AlertTriangle y SIN boton de crear/actualizar tabla (eso vive solo en el boton principal); al sincronizar muestra 'Tabla actualizada'", () => {
   const code = source("components/TableSyncGuard.tsx");
 
-  assert.match(code, /bg-warning-soft/);
-  assert.match(code, /AlertTriangle/);
+  assert.match(code, /<Alert[\s\S]*?tone="warning"/);                                   // aviso ambar del sistema (Alert): fondo warning-soft e icono TriangleAlert
+  assert.match(source("components/ui/Alert.tsx"), /border-warning-border bg-warning-soft text-warning/);
+  assert.match(source("components/ui/Alert.tsx"), /TriangleAlert/);
   assert.doesNotMatch(code, /ctaLabel|create-table|Crear tabla|Actualizar tabla/);
   assert.match(code, /MSG_SYNCED/);
   assert.match(code, /MSG_PENDING_TITLE/);

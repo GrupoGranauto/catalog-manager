@@ -1,5 +1,6 @@
 import { CircleAlert, Lock } from "lucide-react";
 
+import Alert from "@/components/ui/Alert";
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
@@ -34,16 +35,19 @@ export default function CatalogDatasetSelector({ state, onChange, onRetry, disab
         {state.status === "loading" && <AutoInsightsLoader size="sm" label={MSG_DATASET_LOADING} />}
 
         {(state.status === "error" || state.status === "forbidden") && (
-          <div data-dataset-error role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
-            <CircleAlert className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="min-w-0 flex-1">{message}</span>
-
-            {state.status === "error" && (
-              <button type="button" onClick={onRetry} disabled={disabled} className={btnSecondary}>
-                Reintentar
-              </button>
-            )}
-          </div>
+          <Alert
+            tone="danger"
+            data-dataset-error
+            actions={
+              state.status === "error" && (
+                <button type="button" onClick={onRetry} disabled={disabled} className={btnSecondary}>
+                  Reintentar
+                </button>
+              )
+            }
+          >
+            {message}
+          </Alert>
         )}
 
         {state.status === "empty" && (

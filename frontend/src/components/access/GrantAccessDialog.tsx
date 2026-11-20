@@ -25,6 +25,7 @@ import {
   type GrantSummary,
 } from "@/lib/grantMultiple";
 import { AccessApiError, grantOrganization } from "@/services/access";
+import Alert from "@/components/ui/Alert";
 
 interface GrantAccessDialogProps {
   user: Pick<AccessUser, "usuario_id" | "email"> | null;
@@ -183,7 +184,7 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
             {plan.problem && !noOrganization && <p className="text-xs text-muted">{plan.problem}</p>}
 
             {outcome && (
-              <div role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
+              <Alert tone="danger">
                 <p className="font-medium">{outcome.message}</p>
 
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">
@@ -194,7 +195,7 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Alert>
             )}
           </div>
 

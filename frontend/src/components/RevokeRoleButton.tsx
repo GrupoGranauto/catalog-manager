@@ -9,6 +9,7 @@ import { parseApiError } from "@/lib/accessAdmin";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface RevokeRoleButtonProps {
   usuarioOrganizacionId: string;
@@ -83,9 +84,9 @@ export default function RevokeRoleButton({
         onCancel={() => setConfirmOpen(false)}
       >
         {error && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+          <Alert tone="danger">
             {error}
-          </p>
+          </Alert>
         )}
       </ConfirmDialog>
     </div>

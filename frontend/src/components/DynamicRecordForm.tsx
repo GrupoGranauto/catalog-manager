@@ -28,6 +28,7 @@ import {
 } from "@/lib/fieldLimits";
 import type { CatalogField } from "@/services/catalogSchema";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface DynamicRecordFormProps {
   organizationId: string;
@@ -640,9 +641,9 @@ export default function DynamicRecordForm({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <Alert tone="danger">
           {error}
-        </div>
+        </Alert>
       )}
 
       <div className="flex justify-end gap-3">

@@ -16,6 +16,7 @@ import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { ACCESS_DENIED_MESSAGE, shouldLeaveLogin } from "@/lib/accessGate";
 import { auth, googleProvider } from "@/lib/firebase";
+import Alert from "@/components/ui/Alert";
 
 const HIGHLIGHTS = [
   { icon: Building2, label: "Organiza" },
@@ -171,18 +172,15 @@ export default function LoginPage() {
           </button>
 
           {denied && !error && (
-            <p
-              role="alert"
-              className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger"
-            >
+            <Alert tone="danger" className="mt-4">
               {ACCESS_DENIED_MESSAGE}
-            </p>
+            </Alert>
           )}
 
           {error && (
-            <p className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">
+            <Alert tone="danger" className="mt-4">
               {error}
-            </p>
+            </Alert>
           )}
         </div>
       </section>

@@ -42,6 +42,7 @@ import { clampInput } from "@/lib/fieldLimits";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface NewCatalogFormProps {
   organizationId: string;
@@ -719,9 +720,9 @@ export default function NewCatalogForm({
       {busyAttempt > 0 && <CatalogCreationBusyNotice key={busyAttempt} organizationId={organizationId} retrying={saving} onRetry={handleRetry} />}
 
       {error && (
-        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <Alert tone="danger">
           {error}
-        </div>
+        </Alert>
       )}
 
       <div className="flex justify-end gap-3">

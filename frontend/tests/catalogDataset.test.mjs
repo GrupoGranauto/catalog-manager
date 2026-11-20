@@ -378,7 +378,7 @@ test("accesibilidad: etiquetas asociadas y sin ancho fijo que cause scroll horiz
   const component = source("components/CatalogDatasetSelector.tsx");
 
   assert.doesNotMatch(component, /\bw-\[\d+px\]|min-w-\[|\bwidth:\s*\d/);
-  assert.match(component, /flex-wrap/);
+  assert.match(source("components/ui/Alert.tsx"), /flex-wrap/);                    // el aviso de error (Alert) acomoda sus acciones sin desbordar
   assert.doesNotMatch(component, /#[0-9a-fA-F]{3,8}\b|rgb\(/, "solo tokens del sistema de diseno");
 });
 

@@ -13,6 +13,7 @@ import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
 import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
 import type { Organization } from "@/types/organization";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import Alert from "@/components/ui/Alert";
 
 interface OrganizationFormProps {
   organization?: Organization;
@@ -203,9 +204,9 @@ export default function OrganizationForm({
       />
 
       {error && (
-        <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <Alert tone="danger">
           {error}
-        </div>
+        </Alert>
       )}
 
       <div className="flex justify-end gap-3">

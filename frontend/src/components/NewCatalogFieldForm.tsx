@@ -33,6 +33,7 @@ import {
 import type { MoveDirection } from "@/lib/fieldOrder";
 import { useListReorder } from "@/lib/useListReorder";
 import type { CatalogField } from "@/services/catalogSchema";
+import Alert from "@/components/ui/Alert";
 
 interface NewCatalogFieldFormProps {
   organizationId: string;
@@ -54,11 +55,6 @@ interface FocusRequest {
 }
 
 type Notice = { tone: "warning" | "info"; text: string };
-
-const NOTICE_CLASS: Record<Notice["tone"], string> = {
-  warning: "border-warning-border bg-warning-soft text-warning",
-  info: "border-line bg-surface-alt text-secondary",
-};
 
 // Mensajes de la operacion de conflicto. Nunca hay reintento automatico: se recarga la estructura y se pide revisar.
 const MSG_CONFLICT_RELOADED =
@@ -302,33 +298,36 @@ export default function NewCatalogFieldForm({
       </LoadingOverlay>
 
       {notice && (
-        <div role="alert" className={`rounded-lg border p-4 text-sm ${NOTICE_CLASS[notice.tone]}`}>
+        <Alert tone={notice.tone === "warning" ? "warning" : "info"} role="alert">
           {notice.text}
-        </div>
+        </Alert>
       )}
 
       {generalError && (
-        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <Alert tone="danger">
           {generalError}
-        </div>
+        </Alert>
       )}
 
       {createdNotice && (
-        <div role="status" className={`space-y-3 rounded-lg border p-4 text-sm ${NOTICE_CLASS[createdNotice.tone]}`}>
-          <p className="font-medium">Campos creados correctamente.</p>
+        <Alert
+          tone={createdNotice.tone === "warning" ? "warning" : "success"}
+          title="Campos creados correctamente."
+          actions={
+            <button
+              type="button"
+              onClick={() => {
+                router.push(fieldsPath);
+                router.refresh();
+              }}
+              className={btnPrimary}
+            >
+              Ir a los campos
+            </button>
+          }
+        >
           <p>{createdNotice.text}</p>
-
-          <button
-            type="button"
-            onClick={() => {
-              router.push(fieldsPath);
-              router.refresh();
-            }}
-            className={btnPrimary}
-          >
-            Ir a los campos
-          </button>
-        </div>
+        </Alert>
       )}
 
       {!createdNotice && (
