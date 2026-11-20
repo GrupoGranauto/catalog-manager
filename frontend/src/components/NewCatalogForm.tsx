@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
+import CatalogCreationBusyNotice from "@/components/CatalogCreationBusyNotice";
 import CatalogDatasetSelector from "@/components/CatalogDatasetSelector";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
@@ -25,6 +26,7 @@ import {
   imagesAllowed,
   type CatalogType,
 } from "@/lib/catalogType";
+import { isCatalogCreationBusy, nextBusyAttempt } from "@/lib/catalogCreationBusy";
 import { appendDataset, canSubmitDataset, datasetFailure } from "@/lib/catalogDataset";
 import {
   VIGENCIA_MODES,
@@ -80,6 +82,9 @@ export default function NewCatalogForm({
   const [saving, setSaving] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
+  // Contencion temporal (409 CATALOG_CREATION_BUSY): numero del intento que la produjo (0 = ninguna). Es un aviso propio, no el error general; el formulario no se desmonta y conserva sus datos.
+  const [busyAttempt, setBusyAttempt] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
   const [permiteImagenes, setPermiteImagenes] = useState(false);
   // Tipo de catalogo (normal por omision). Se elige AL CREAR y no se puede cambiar despues. Con un archivo adjunto el tipo efectivo es SIEMPRE normal (crear desde archivo = normal).
   const [catalogType, setCatalogType] = useState<CatalogType>("normal");
@@ -224,6 +229,9 @@ export default function NewCatalogForm({
     setDatasetError(null);
     setImportResult(null);
 
+    // El aviso de contencion anterior sigue visible (con el reintento deshabilitado) hasta que llega la respuesta de ESTE intento; al terminar se decide de nuevo.
+    let busyOutcome = false;
+
     try {
       const form = event.currentTarget;
       const formData = new FormData(form);
@@ -275,6 +283,13 @@ export default function NewCatalogForm({
 
         if (!response.ok) {
           const errorData = await response.json().catch(() => null);
+
+          if (isCatalogCreationBusy(response.status, errorData)) {
+            busyOutcome = true;
+
+            return;
+          }
+
           const datasetMessage = handleDatasetFailure(errorData);
 
           if (datasetMessage !== null) {
@@ -322,6 +337,13 @@ export default function NewCatalogForm({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
+
+        if (isCatalogCreationBusy(response.status, errorData)) {
+          busyOutcome = true;
+
+          return;
+        }
+
         const datasetMessage = handleDatasetFailure(errorData);
 
         if (datasetMessage !== null) {
@@ -356,7 +378,13 @@ export default function NewCatalogForm({
     } finally {
       submitGuard.finish();
       setSaving(false);
+      setBusyAttempt((attempt) => nextBusyAttempt(attempt, busyOutcome));
     }
+  }
+
+  // Reintento MANUAL: reenvia el mismo formulario por el mismo camino de siempre (validacion nativa, guarda de envio, dataset, archivo). No hay logica paralela ni temporizadores.
+  function handleRetry() {
+    formRef.current?.requestSubmit();
   }
 
   if (importResult) {
@@ -421,7 +449,7 @@ export default function NewCatalogForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
       <SectionCard title="Tipo de catálogo" description="Se elige al crear el catálogo y no se puede cambiar después.">
         <div className="space-y-3">
           <SegmentedControl<CatalogType>
@@ -688,8 +716,10 @@ export default function NewCatalogForm({
         </div>
       </SectionCard>
 
+      {busyAttempt > 0 && <CatalogCreationBusyNotice key={busyAttempt} organizationId={organizationId} retrying={saving} onRetry={handleRetry} />}
+
       {error && (
-        <div className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+        <div role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
           {error}
         </div>
       )}
