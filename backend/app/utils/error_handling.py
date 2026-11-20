@@ -27,6 +27,7 @@ from google.api_core import exceptions as google_exceptions
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
+from app.utils.access_log import install_access_log_filter
 from app.utils.ops_events import emit_error
 
 MSG_INTERNAL_ERROR = "Ocurrió un error interno"
@@ -66,6 +67,7 @@ def configure_logging() -> None:
     Los logs salen por stderr (Cloud Run los recoge). No registra cuerpos ni cabeceras."""
 
     _install_record_factory()
+    install_access_log_filter()
 
     app_logger = logging.getLogger("app")
 
