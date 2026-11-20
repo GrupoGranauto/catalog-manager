@@ -129,6 +129,12 @@ class TableFetches:
 
             return table
 
+    def peek(self, table_ref: str):
+        """La tabla ya leida en ESTA peticion, o None si aun no se leyo (nunca hace una lectura nueva)."""
+
+        with self._lock:
+            return self._tables.get(table_ref)
+
 
 class ExportTooLarge(HTTPException):
     """La exportacion supera el maximo de filas permitido (400)."""
@@ -1376,10 +1382,15 @@ class CatalogService:
         speculative = {}
 
         def launch_page():
+            # Un catalogo que se sabe (probablemente) vacio no lanza la pagina a ciegas: solo se pide despues del conteo y solo si el conteo encuentra filas.
+            if self._probably_empty(catalog, fetches):
+                return
+
             speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches)
 
         try:
             counts = self._count_rows(catalog, table_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None)
+            self._remember_emptiness(catalog, counts["total"])
 
             data = []
 
@@ -1396,6 +1407,32 @@ class CatalogService:
             "offset": offset,
             "data": data,
         }
+
+    @staticmethod
+    def _empty_hint_key(catalog: dict) -> tuple:
+        return ("records_empty_hint", catalog["catalogo_id"])
+
+    def _probably_empty(self, catalog: dict, fetches: TableFetches) -> bool:
+        """PISTA (nunca la respuesta) de que la tabla fisica esta vacia, para no lanzar la pagina especulativa de un catalogo vacio (SPECULATIVE-EMPTY-CATALOG-PAGE).
+
+        Dos fuentes, ambas gratuitas: lo que el conteo de la ultima lectura de este catalogo encontro (cache de metadatos, 30 s, se vacia con cualquier cambio de metadatos) y el
+        `num_rows` de la tabla que el preflight de ESTA peticion ya leyo. Ninguna decide la respuesta: el total y la pagina salen siempre del conteo exacto de esta peticion. Una pista
+        equivocada solo cambia CUANDO se lanza la pagina: si dice «vacio» y hay filas, la pagina va despues del conteo (como antes de PERF-3); si dice «hay filas» y esta vacio, se
+        paga la pagina especulativa de siempre."""
+
+        hit, remembered = metadata_cache.get(self._empty_hint_key(catalog))
+
+        if hit and remembered is True:
+            return True
+
+        table = fetches.peek(self._table_ref(catalog))
+
+        return isinstance(getattr(table, "num_rows", None), int) and table.num_rows == 0
+
+    def _remember_emptiness(self, catalog: dict, total: int) -> None:
+        """Guarda lo que el conteo exacto acaba de encontrar (solo es una pista: ver `_probably_empty`)."""
+
+        metadata_cache.set(self._empty_hint_key(catalog), total == 0)
 
     def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None) -> dict:
         """Valores distintos de UNA columna con su conteo (para el filtro de cabecera), hasta
