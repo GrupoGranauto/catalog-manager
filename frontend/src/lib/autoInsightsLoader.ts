@@ -54,6 +54,7 @@ export const LOADER_SIZE_CLASS: Record<LoaderSize, string> = {
 // El ancho sale de la proporcion del isotipo (512 : 452); asi ningun tamano lo deforma ni lo recorta.
 export const LOADER_ASPECT = LOADER_VIEWBOX_WIDTH / LOADER_VIEWBOX_HEIGHT;
 
+// Fuente de verdad de los retrasos escalonados. NO se aplica en linea (la CSP descarta `style=`): globals.css los reproduce con `.ai-loader-tile:nth-child(n)` y una prueba verifica que coinciden.
 export function moduleDelay(index: number): string {
   return `${index * LOADER_STEP_MS}ms`;
 }

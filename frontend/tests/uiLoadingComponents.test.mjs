@@ -117,13 +117,31 @@ test("viewBox del PNG oficial (512 x 452): el isotipo queda completo, sin recort
   assert.ok(LOADER_VIEWBOX_WIDTH - Math.max(...xs) < 6 && LOADER_VIEWBOX_HEIGHT - Math.max(...ys) < 6, "margen pequeno abajo/derecha");
 });
 
-test("los modulos se resaltan en secuencia: cada uno con su retraso", () => {
-  const markup = html(AutoInsightsLoader({}));
+test("CSP: el loader no genera ningun atributo style ni retraso en linea (style-src-attr los descarta)", () => {
+  for (const props of [{}, { size: "sm" }, { size: "lg", label: "Guardando..." }, { decorative: true }]) {
+    const markup = html(AutoInsightsLoader(props));
+
+    assert.doesNotMatch(markup, /\sstyle=/, JSON.stringify(props));
+    assert.doesNotMatch(markup, /animation-delay|animationDelay/i);
+    assert.equal(count(markup, 'class="ai-loader-tile"'), 6);
+  }
+
+  const component = source("components/ui/AutoInsightsLoader.tsx");
+
+  assert.doesNotMatch(component, /style=|CSSProperties|animationDelay/);
+});
+
+test("los modulos se resaltan en secuencia: cada tesela tiene su retraso por :nth-child en globals.css (index * LOADER_STEP_MS)", () => {
+  const css = source("app/globals.css");
 
   LOADER_MODULE_PATHS.forEach((_module, index) => {
-    assert.ok(markup.includes(`animation-delay:${moduleDelay(index)}`), `modulo ${index + 1}`);
+    const rule = css.match(new RegExp(`\\.ai-loader-tile:nth-child\\(${index + 1}\\) \\{([^}]*)\\}`));
+
+    assert.ok(rule, `regla nth-child(${index + 1})`);
+    assert.match(rule[1], new RegExp(`animation-delay: ${moduleDelay(index)};`), `modulo ${index + 1}`);
   });
 
+  assert.doesNotMatch(css, /\.ai-loader-tile:nth-child\(7\)/, "solo seis modulos");
   assert.equal(moduleDelay(0), "0ms");
   assert.equal(moduleDelay(5), `${5 * LOADER_STEP_MS}ms`);
   assert.ok(LOADER_STEP_MS * LOADER_MODULE_PATHS.length < LOADER_CYCLE_MS, "todos se resaltan antes de terminar el ciclo");
