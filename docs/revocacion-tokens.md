@@ -1,9 +1,10 @@
 # Revocación de tokens (A-31)
 
-Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **BLOQUEADO — IAM efectivo del runtime no demostrado**. La implementación y las pruebas están listas
-y apagadas por defecto; la activación (`TOKEN_REVOCATION_CHECK=enforce`) espera confirmar el acceso efectivo a `firebaseauth.users.get` de la identidad de runtime.
+Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; riesgo: ventana de 1 h tras una baja. Estado: **permiso efectivo de la identidad de runtime NO demostrado** (el allow de `roles/viewer` está observado). El código tiene tres modos (`off`, `observe`, `enforce`); producción está en `off`. `observe` permite demostrar el permiso y medir la latencia sin bloquear a nadie; la activación de `enforce` espera esa evidencia.
 
 > **Registro del 2026-10-29 (Railway): `TOKEN_REVOCATION_CHECK=off`.** Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; el valor actual de `TOKEN_REVOCATION_CHECK` en producción permanece **NOT VERIFIED** en este documento. En ese registro el backend lo advertía al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (el permiso `firebaseauth.users.get` de la cuenta de runtime no está demostrado con su identidad real; ver «Evidencia IAM»). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
+
+> **Estado actual (2026-11-21, Coolify): `TOKEN_REVOCATION_CHECK=off`.** Verificado por el aviso de arranque del contenedor desplegado («TOKEN_REVOCATION_CHECK=off en produccion…»), que solo se emite en producción con la revocación apagada. La producción corre en Coolify; las referencias a Railway de este documento son registros históricos del 2026-10-29.
 
 ## Flujo real
 
@@ -38,6 +39,59 @@ Nunca se imprimen ni se guardan tokens (logs, auditoría A-16, errores A-10).
 
 Un ID token es un JWT sin estado: sin la consulta online, un token robado o de una cuenta dada de baja sigue siendo válido hasta `exp` (hasta 1 h).
 
+## Modos de `TOKEN_REVOCATION_CHECK`
+
+| Modo | Consulta a Identity Toolkit | Efecto sobre la autenticación | Uso |
+|---|---|---|---|
+| `off` (por defecto) | **No** (ninguna llamada, ninguna latencia añadida) | Solo validación offline | Estado actual de producción |
+| `observe` | **Sí**, la misma que `enforce` (misma URL, cuerpo, timeout y reglas) | **Nunca bloquea**: continúa siempre; registra una línea JSON con `mode`, `result` y `latency_ms` | Demostrar el permiso efectivo y medir la latencia reales antes de `enforce` |
+| `enforce` | **Sí** | Bloqueante: 401 uniforme si revocada, deshabilitada o eliminada; 503 si el proveedor no responde (falla cerrada) | Protección efectiva |
+
+Cualquier otro valor (`on`, `true`, `1`, `0`, `OBSERVE`, `ENFORCE`, `shadow`, vacío...) hace que el backend **no arranque**: nunca queda «desactivado» en silencio.
+
+**`observe` solo vuelve no bloqueante la comprobación remota.** Los controles locales siguen igual: firma, `exp`, `aud`, `iss`, proveedor Google, correo verificado, dominio, usuario registrado y `activo = true`, roles y autorización por ruta. Un error de la propia comprobación (timeout, permisos, red, credenciales, respuesta ilegible, error inesperado) jamás produce 401, 403 ni 503: la identidad se resuelve igual que con `off`.
+
+### Telemetría de `observe`
+
+Una línea JSON por consulta, en el logger `app.services.token_revocation` (INFO si `ok`, WARNING en cualquier otro resultado):
+
+```json
+{"event":"token_revocation_observe","latency_ms":212.4,"mode":"observe","result":"ok"}
+```
+
+`http_status` se añade solo cuando el proveedor respondió con un código distinto de 200. Nunca se registra el token, el correo, el uid, credenciales ni cabeceras. La latencia usa reloj monotónico y cubre la consulta completa.
+
+| `result` | Significado (categoría estable) | Qué habría hecho `enforce` |
+|---|---|---|
+| `ok` | Sesión vigente | permitir |
+| `would_reject_revoked` | `iat` < `validSince` (sesión revocada) | 401 |
+| `would_reject_disabled` | Cuenta de Firebase deshabilitada | 401 |
+| `would_reject_not_found` | Cuenta de Firebase inexistente | 401 |
+| `would_reject_invalid_claims` | Sin `sub` o `iat` utilizables | 401 |
+| `timeout` | `requests.Timeout` (por defecto 3 s) | 503 |
+| `credentials_error` | Credenciales ausentes o no refrescables (`GoogleAuthError`, llave inválida) | 503 (500 si la llave es inválida: ver nota) |
+| `network_error` | Otro error de red o de E/S | 503 |
+| `permission_error` | El proveedor respondió 401 o 403 (permiso insuficiente) | 503 |
+| `remote_error` | El proveedor respondió otro código distinto de 200 | 503 |
+| `invalid_response` | Respuesta o `validSince` ilegibles | 503 |
+| `unexpected_error` | Excepción no prevista (solo el tipo queda en el log) | (no aplica) |
+
+Nota: con `enforce`, una llave de cuenta de servicio inválida (`CredentialsError`) no se traduce a 503 sino a un error interno 500; sigue siendo falla cerrada (no hay acceso) y no se modificó en este bloque.
+
+Para agregar después: cuántas verificaciones (líneas), cuántas `ok`, cuántas `would_reject_*`, cuántos errores por categoría y la distribución de `latency_ms`.
+
+### Caché y costo (idéntico para `observe` y `enforce`)
+
+La consulta ocurre en el camino de «cache miss» de `resolve_current_user`: clave = SHA-256 del token, TTL = 60 s (nunca más allá de `exp`), por instancia. Con `observe` el resultado de la identidad se cachea igual que con `off` (incluso si la comprobación remota falló), por lo que hay como máximo **una consulta por token cada 60 s por instancia**, no por petición. La consulta es **síncrona** (sin hilos ni tareas en segundo plano): en un fallo del proveedor, la petición cuyo token no estaba en caché espera como máximo el timeout (3 s). La latencia real de Identity Toolkit sigue **NOT VERIFIED** hasta el rollout.
+
+### Rollout futuro (NO ejecutado; se decide en un bloque posterior)
+
+1. Publicar el código con `TOKEN_REVOCATION_CHECK=off` (comportamiento actual intacto).
+2. Pasar a `observe` (cambio de variable en Coolify y nuevo deployment de la API) y revisar la telemetría durante una ventana suficiente para cubrir el uso normal y las renovaciones de token. La duración la decide el bloque de rollout; no es un requisito técnico fijo.
+3. Si `permission_error`, `credentials_error`, `timeout` y `remote_error` son cero o aceptables y la latencia es razonable, pasar a `enforce` y hacer un QA con una cuenta de pruebas no privilegiada (revocar sus sesiones y comprobar 401 en ≤ 60 s).
+
+**Rollback:** poner `TOKEN_REVOCATION_CHECK=off` y redesplegar la API. No hace falta revertir código. Aplica igual desde `observe` o `enforce`.
+
 ## Mecanismo de revocación (A-31)
 
 Reproduce `verify_id_token(check_revoked=True)` del Admin SDK de Firebase (semántica verificada en su código fuente):
@@ -46,13 +100,13 @@ Reproduce `verify_id_token(check_revoked=True)` del Admin SDK de Firebase (semá
 2. Sin usuario (cuenta eliminada) → rechazo. `disabled` → rechazo.
 3. `iat` del token < `validSince` (`tokensValidAfterTime`, que fija `revokeRefreshTokens`) → rechazo. Un token emitido **después** (nueva autenticación) pasa: no hay lista negra por uid.
 
-No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con la **misma credencial que BigQuery** (`load_credentials`): en producción (documentado en Railway al 2026-10-29), la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`;
+No se agrega `firebase-admin`: la consulta usa `google-auth` (ya fijado) con la **misma credencial que BigQuery** (`load_credentials`): en producción (Coolify), la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`;
 en desarrollo, ADC. El módulo no lee ni parsea llaves por sí mismo, no usa `GOOGLE_APPLICATION_CREDENTIALS` a un archivo ni `credenciales-json` de Secret Manager. El módulo es `app/services/token_revocation.py`.
 
 ### Activación
 
-- Variables: `TOKEN_REVOCATION_CHECK` = `off` (por defecto) | `enforce` (otro valor impide arrancar) y `TOKEN_REVOCATION_TIMEOUT_SECONDS` (3 por defecto, máximo 10).
-  **El valor que activa es `enforce`**: `on`, `true`, `1`, `0`, `ENFORCE` o vacío **no existen** y hacen que el backend no arranque (probado), nunca quedan como "apagado" en silencio.
+- Variables: `TOKEN_REVOCATION_CHECK` = `off` (por defecto) | `observe` | `enforce` (otro valor impide arrancar) y `TOKEN_REVOCATION_TIMEOUT_SECONDS` (3 por defecto, máximo 10).
+  **Los valores que consultan al proveedor son `observe` y `enforce`**: `on`, `true`, `1`, `0`, `ENFORCE`, `OBSERVE` o vacío **no existen** y hacen que el backend no arranque (probado), nunca quedan como "apagado" en silencio.
 - Permiso: la identidad que consulta necesita `firebaseauth.users.get`. En producción es la cuenta de servicio de la llave de `GOOGLE_SERVICE_ACCOUNT_JSON` (`autoinsights@base-maestra-gn.iam.gserviceaccount.com`), que **ya tiene un allow a nivel
   proyecto mediante el rol básico `roles/viewer`, el cual incluye `firebaseauth.users.get`** (sin condición IAM; ver «Evidencia IAM»). **No se debe conceder `roles/firebaseauth.viewer` automáticamente** mientras el permiso ya esté cubierto por `roles/viewer`;
   nunca Editor/Owner/Firebase Admin. En desarrollo local se usan las credenciales de usuario ADC (`gcloud auth application-default login` con una cuenta que tenga el permiso).
@@ -102,7 +156,7 @@ cachea (el siguiente intento vuelve a consultar). `/health` y `/` no usan este c
 | Policy Troubleshooter | **no se ejecutó**: `policytroubleshooter.googleapis.com` está deshabilitado en `base-maestra-gn` y no se habilitó (decisión: no cambiar el proyecto compartido) |
 | Política IAM de la organización (`754725890456`) | **no visible** para `bdccenter` (herencia, grupos y Principal Access Boundary sin analizar) |
 | Impersonación de la cuenta desde `bdccenter` | `PERMISSION_DENIED` (no se concedió ningún permiso para forzarlo) |
-| Sonda `accounts:lookup` dentro del contenedor de producción | **No ejecutada**: Railway SSH exige confiar en la huella de `ssh.railway.com` y Railway no publica una huella verificable por un canal oficial |
+| Sonda `accounts:lookup` dentro del contenedor de producción (registro histórico de Railway) | **No ejecutada**: Railway SSH exige confiar en la huella de `ssh.railway.com` y Railway no publica una huella verificable por un canal oficial |
 
 Estado del permiso efectivo: **UNKNOWN** — el allow a nivel proyecto está **observado**, pero el acceso **efectivo** de la identidad de runtime **no está demostrado**. Ninguna consulta llegó a Identity Toolkit.
 
@@ -113,7 +167,7 @@ Mientras tanto **no activar `enforce`**.
 **Requisitos antes de activar (pendientes, no se hicieron):**
 
 1. **Permiso IAM efectivo, aún NO demostrado**: `firebaseauth.users.get` para la cuenta de servicio de la llave de `GOOGLE_SERVICE_ACCOUNT_JSON`. Hay evidencia de un allow (ver «Evidencia IAM»), pero la evaluación efectiva con la identidad real sigue
-   **INCONCLUSA**. Sin el permiso efectivo, `enforce` deja a **todos** los usuarios con 503. Esa cuenta es compartida con otro proyecto de Railway: cualquier concesión la afecta también y se decide por separado.
+   **INCONCLUSA**. Sin el permiso efectivo, `enforce` deja a **todos** los usuarios con 503. Es la misma cuenta que usa BigQuery en producción (Coolify): cualquier concesión la afecta también y se decide por separado.
 2. **Valor correcto**: `TOKEN_REVOCATION_CHECK=enforce` (no `on`).
 3. **QA controlado** con una cuenta de pruebas explícita (nunca `bdccenter`, `gduran` ni un SUPER_ADMIN): revocar sus sesiones y comprobar 401 en ≤ 60 s. Fase aparte.
 4. **Activación** por el flujo del runbook (`docs/runbook-despliegue.md`): cambio de variable staged → revisar → aplicar → un deployment → esperar `SUCCESS` → smoke autenticado.
@@ -160,7 +214,7 @@ No incluir credenciales ni tokens en tickets o chats.
 
 ## Límites
 
-- `TOKEN_REVOCATION_CHECK=enforce` no está aplicado y el permiso `firebaseauth.users.get` no está demostrado con la identidad real: sin `enforce` solo hay validación offline + baja local (≤ 60 s). **Por eso A-31 queda PARCIAL (bloqueado hasta demostrar el permiso).**
+- `TOKEN_REVOCATION_CHECK` está en `off` (ni `observe` ni `enforce` aplicados) y el permiso `firebaseauth.users.get` no está demostrado con la identidad real: sin `enforce` solo hay validación offline + baja local (≤ 60 s). **Por eso A-31 queda PARCIAL (bloqueado hasta demostrar el permiso).**
 - No se probó contra cuentas reales (no se revocó ni deshabilitó ninguna): las pruebas usan dobles del proveedor y siguen la semántica del Admin SDK.
 - La consulta no es instantánea: hasta 60 s por instancia (decisión de costo y disponibilidad; una consulta por petición añadiría latencia y una dependencia externa en cada endpoint).
 - El ID token también viaja en la cookie `session` (httpOnly, 1 h) para las páginas de servidor; revocar el token invalida también esa cookie.

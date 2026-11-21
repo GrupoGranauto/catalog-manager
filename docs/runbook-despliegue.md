@@ -208,9 +208,11 @@ errores de chunks y de hidratación.
 
 ### Aviso conocido: A-31 (pendiente separado)
 
-El backend de producción tiene `TOKEN_REVOCATION_CHECK=off` y lo advierte al arrancar. Es el pendiente **A-31** (revocación
+El backend de producción (Coolify) tiene `TOKEN_REVOCATION_CHECK=off` y lo advierte al arrancar. Es el pendiente **A-31** (revocación
 de tokens, `docs/revocacion-tokens.md`): **no es un error del deployment** ni se corrige como parte de un release. No
-ocultarlo ni tratarlo como fallo.
+ocultarlo ni tratarlo como fallo. El valor admite `off`, `observe` (consulta no bloqueante con telemetría) y `enforce`; el paso
+`off → observe → enforce` es un bloque de rollout aparte y su rollback es `TOKEN_REVOCATION_CHECK=off` + redeploy de la API (sin revertir código).
+Con `observe`, el aviso de arranque cambia a «observe… NO se bloquea».
 
 ## 7. Variables de entorno
 

@@ -184,9 +184,7 @@ Por tanto:
 
 La clave existe actualmente en Coolify.
 
-Su valor:
-
-**NOT VERIFIED**
+Su valor efectivo es `off` (**VERIFIED el 2026-11-21**): el aviso de arranque del contenedor desplegado («TOKEN_REVOCATION_CHECK=off en produccion…») solo se emite en producción con la revocación apagada. El valor no se lee de Coolify (la herramienta devuelve todas las variables). Valores válidos: `off`, `observe`, `enforce`.
 
 ## Firebase
 

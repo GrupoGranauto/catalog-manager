@@ -398,7 +398,7 @@ class OffMatrix(Base):
 
 
 class EnvironmentParsing(unittest.TestCase):
-    """TOKEN_REVOCATION_CHECK se lee del entorno con el parser actual (Literal): solo `off` y `enforce`; cualquier otro valor impide arrancar."""
+    """TOKEN_REVOCATION_CHECK se lee del entorno con el parser actual (Literal): solo `off`, `observe` y `enforce`; cualquier otro valor impide arrancar."""
 
     def build(self, value):
         env = {} if value is None else {"TOKEN_REVOCATION_CHECK": value}
