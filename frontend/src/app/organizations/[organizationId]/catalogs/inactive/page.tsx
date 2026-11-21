@@ -38,7 +38,21 @@ export default async function InactiveCatalogsPage({
     <PageContainer>
       <PageHeader
         title="Catálogos inactivos"
-        description="Catálogos desactivados. Sus tablas físicas y datos en BigQuery siguen intactos."
+        status={<Badge tone="neutral">{response.total === 1 ? "1 inactivo" : `${response.total} inactivos`}</Badge>}
+        description="Catálogos desactivados: no se ven en Catálogos, pero sus tablas físicas y datos en BigQuery siguen intactos."
+        meta={
+          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+            <ul className="space-y-1 text-sm text-muted">
+              <li>
+                <strong className="font-semibold text-success">Reactivar</strong> devuelve el catálogo a Catálogos de inmediato, sin pedir confirmación.
+              </li>
+
+              <li>
+                <strong className="font-semibold text-danger">Borrar definitivamente</strong> solo registra una solicitud: la elimina un SUPER_ADMIN distinto de quien la pide.
+              </li>
+            </ul>
+          </Can>
+        }
       />
 
       <Card padded={false} className="overflow-hidden">
@@ -102,10 +116,13 @@ export default async function InactiveCatalogsPage({
                     </td>
 
                     <td className={tdWrapClass}>
-                      <div className="flex flex-wrap items-start gap-2">
+                      <div className="flex flex-wrap items-start gap-3">
                         <ReactivateCatalogButton
                           catalogId={catalog.catalogo_id}
                         />
+
+                        {/* Reactivar es la acción normal; la solicitud de borrado (destructiva) va separada. */}
+                        <span className="mt-1 hidden h-6 w-px bg-line sm:block" aria-hidden="true" />
 
                         <DeletionRequestControls
                           catalogId={catalog.catalogo_id}

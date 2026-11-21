@@ -8,6 +8,7 @@ import SectionCard from "@/components/ui/SectionCard";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnSecondary } from "@/components/ui/buttons";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_CALCULATED_NOT_CAPTURED, MSG_CALCULATED_ON_SAVE } from "@/lib/calculatedFields";
@@ -646,7 +647,7 @@ export default function DynamicRecordForm({
         </Alert>
       )}
 
-      <div className="flex justify-end gap-3">
+      <FormActions>
 
         <button
           type="button"
@@ -661,7 +662,7 @@ export default function DynamicRecordForm({
           {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar"}
         </LoadingButton>
 
-      </div>
+      </FormActions>
     </form>
   );
 }

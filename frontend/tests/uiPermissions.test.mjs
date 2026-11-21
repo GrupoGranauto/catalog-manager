@@ -168,7 +168,7 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
 test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADMIN (no basta con deshabilitarlo)", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<div className="border-t border-line px-5 py-3">\s*<DeactivateCatalogButton/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<span className="mx-1 h-5 w-px bg-line" aria-hidden="true" \/>\s*<DeactivateCatalogButton/);
   assert.doesNotMatch(source("components/DeactivateCatalogButton.tsx"), /disabled=\{[^}]*role/i);
 });
 
@@ -182,14 +182,16 @@ test("el codigo de la organizacion y su bloque completo solo se dibujan para ADM
 test("Nuevo catalogo y Catalogos inactivos son de ADMIN y SUPER_ADMIN", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/new`\}/g) ?? []).length, 2);
+  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link href=\{newCatalogHref\}/g) ?? []).length, 2);
   assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/inactive`\}/);
 });
 
 test("pagina del catalogo: Importar y Nuevo registro solo para quien puede modificar registros; Crear tabla solo para administradores", () => {
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
-  assert.match(page, /capability="IMPORT_RECORDS">\s*<Link\s+href=\{`[^`]*\/import`\}/);
+  // Importar vive en la navegacion contextual del catalogo, con la misma regla de visibilidad que el menu lateral.
+  assert.match(page, /<CatalogSubNav organizationId=\{organizationId\} catalogId=\{catalogId\} current="records" \/>/);
+  assert.match(source("components/CatalogSubNav.tsx"), /if \(canImportRecords\(role\)\) \{\s*items\.push\(\{ label: "Importar"/);
   assert.equal((page.match(/capability="WRITE_RECORDS">\s*<Link\s+href=\{`[^`]*\/new`\}/g) ?? []).length, 2);
   assert.match(page, /capability="MANAGE_CATALOG">\s*<CreateTableButton/);
 });
@@ -278,8 +280,8 @@ test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderi
   const page = source("app/organizations/[organizationId]/page.tsx");
 
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<div className="mt-3">\s*<Badge tone=\{catalog\.permite_imagenes/);
-  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 6);                // Activa (encabezado), Configurar, Codigo, Estado, Informacion administrativa y Permite imagenes
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<td className=\{tdClass\}>\s*<Badge tone=\{catalog\.permite_imagenes/);
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 7);                // Activa (encabezado), Configurar, columna y celda Imagenes, Codigo, Estado e Informacion administrativa
   assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
 });
 
@@ -294,9 +296,9 @@ test("el catalogo oculta el enlace Campos a VIEWER y el menu lateral tambien", (
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(page, /capability="VIEW_FIELD_CONFIGURATION">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`\}/);
+  assert.match(source("components/CatalogSubNav.tsx"), /if \(canViewFieldConfiguration\(role\)\) \{\s*items\.push\(\{ label: "Campos"/);
   assert.match(sidebar, /canViewFieldConfiguration\(effectiveRole\(appUser, orgId\)\)/);
-  assert.equal((page.match(/\/fields`/g) ?? []).length, 1);                                          // ningun otro enlace a Campos sin guarda
+  assert.equal((page.match(/\/fields`/g) ?? []).length, 0);                                          // la pagina ya no enlaza a Campos: solo la navegacion contextual (con guarda)
 });
 
 test("la pantalla Campos para VIEWER muestra acceso restringido (el backend responde 403) en lugar de la configuracion", () => {
@@ -311,7 +313,7 @@ test("la pantalla Campos para VIEWER muestra acceso restringido (el backend resp
 test("la rejilla de organizaciones solo dibuja el codigo si el backend lo envio", () => {
   const grid = source("components/OrganizationsGrid.tsx");
 
-  assert.match(grid, /\{organization\.codigo !== undefined && \(/);
+  assert.match(grid, /organizations\.some\(\(organization\) => organization\.codigo !== undefined\)/);
   assert.match(grid, /\(value \?\? ""\)\.toLowerCase\(\)\.includes\(term\)/);
 });
 

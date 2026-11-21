@@ -1,8 +1,9 @@
-import { Columns3, Plus, ShieldAlert } from "lucide-react";
+import { Columns3, Database, Plus, ShieldAlert, TableProperties } from "lucide-react";
 import Link from "next/link";
 
 import Can from "@/components/Can";
 import CatalogFieldsTable from "@/components/CatalogFieldsTable";
+import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -14,6 +15,7 @@ import VigenciaBadge from "@/components/ui/VigenciaBadge";
 import VigenciaConfigPanel from "@/components/VigenciaConfigPanel";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import PageHeader from "@/components/ui/PageHeader";
+import PageMeta from "@/components/ui/PageMeta";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
 import { isObjectivesCatalog } from "@/lib/catalogType";
@@ -112,12 +114,29 @@ export default async function CatalogFieldsPage({
 
       <PageHeader
         title={`Campos de ${schema.catalog.nombre}`}
-        description={
-          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-            Define la estructura del catálogo antes de crear la tabla física.
+        status={
+          <>
             <CatalogTypeBadge catalog={schema.catalog} />
             <VigenciaBadge catalog={schema.catalog} />
-          </span>
+          </>
+        }
+        description="Define la estructura del catálogo antes de crear la tabla física."
+        meta={
+          <PageMeta
+            items={[
+              { icon: Database, label: "Tabla", value: schema.catalog.tabla_bigquery },
+              {
+                icon: Columns3,
+                label: "Campos",
+                value: `${fields.length} ${fields.length === 1 ? "campo" : "campos"}`,
+              },
+              {
+                icon: TableProperties,
+                label: "Tabla física",
+                value: tableStatus.exists ? "Creada" : "Pendiente de crear",
+              },
+            ]}
+          />
         }
         actions={
           <>
@@ -141,6 +160,7 @@ export default async function CatalogFieldsPage({
             </Can>
           </>
         }
+        nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="fields" />}
       />
 
       {/* Catalogo de objetivos: cumplimiento de los campos minimos (guia, no bloqueo). Se calcula con los campos activos actuales; la proteccion de cada campo se deriva del mismo estado. */}
@@ -165,8 +185,8 @@ export default async function CatalogFieldsPage({
         </Can>
       )}
 
-      <Card padded={false} className="overflow-hidden">
-        {fields.length === 0 ? (
+      {fields.length === 0 ? (
+        <Card padded={false}>
           <EmptyState
             icon={Columns3}
             title="Este catálogo todavía no tiene campos."
@@ -180,28 +200,26 @@ export default async function CatalogFieldsPage({
               </Can>
             }
           />
-        ) : (
-          <div className="p-4">
-            {/* La MISMA lista se reordena (arrastrando o con las flechas) para quien administra campos: sin un panel de orden aparte ni numeros que escribir. */}
-            <CatalogFieldsTable
-              organizationId={organizationId}
-              catalogId={catalogId}
-              fields={fields.map((field) => ({
-                campo_id: field.campo_id,
-                nombre_campo: field.nombre_campo,
-                etiqueta: field.etiqueta,
-                tipo: field.tipo,
-                obligatorio: field.obligatorio,
-                orden: field.orden,
-                calculado: field.calculado === true,
-                // La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`).
-                formulaText: field.calculo ? formulaSummary(field.calculo, nameOf) : null,
-                protection: combinedFieldProtection(schema.catalog, fields, field),
-              }))}
-            />
-          </div>
-        )}
-      </Card>
+        </Card>
+      ) : (
+        /* La MISMA lista se reordena (arrastrando o con las flechas) para quien administra campos: sin un panel de orden aparte ni numeros que escribir. */
+        <CatalogFieldsTable
+          organizationId={organizationId}
+          catalogId={catalogId}
+          fields={fields.map((field) => ({
+            campo_id: field.campo_id,
+            nombre_campo: field.nombre_campo,
+            etiqueta: field.etiqueta,
+            tipo: field.tipo,
+            obligatorio: field.obligatorio,
+            orden: field.orden,
+            calculado: field.calculado === true,
+            // La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`).
+            formulaText: field.calculo ? formulaSummary(field.calculo, nameOf) : null,
+            protection: combinedFieldProtection(schema.catalog, fields, field),
+          }))}
+        />
+      )}
     </PageContainer>
   );
 }

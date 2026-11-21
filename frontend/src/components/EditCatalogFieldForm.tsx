@@ -7,6 +7,7 @@ import CalculatedFormulaEditor from "@/components/CalculatedFormulaEditor";
 import FieldAdditionalSettings from "@/components/FieldAdditionalSettings";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import SectionCard from "@/components/ui/SectionCard";
@@ -265,7 +266,7 @@ export default function EditCatalogFieldForm({
         </Alert>
       )}
 
-      <div className="flex justify-end gap-3">
+      <FormActions>
 
         <button
           type="button"
@@ -280,7 +281,7 @@ export default function EditCatalogFieldForm({
           Guardar cambios
         </LoadingButton>
 
-      </div>
+      </FormActions>
     </form>
   );
 }

@@ -21,7 +21,7 @@ test("la pagina de la organizacion ya no muestra las tarjetas de dominios ni de 
   assert.doesNotMatch(page, /OrganizationDomains|OrganizationLogoManager|DomainSettings|LogoSettings/);
   assert.doesNotMatch(page, /hasTechnicalMetadata/);
   assert.match(page, /response\.data\.map\(\(catalog: Catalog\)/);                            // el area de catalogos se conserva
-  assert.match(page, /Catálogos \(\$\{response\.total\}\)/);
+  assert.match(page, /Catálogos <span className="font-normal text-muted">\(\{response\.total\}\)<\/span>/);
 });
 
 test("Editar organizacion solo se renderiza con capacidad administrativa (no deshabilitado) y lleva a la ruta de edicion existente", () => {
@@ -56,7 +56,7 @@ test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, s
 test("la informacion administrativa conserva su guarda de capacidad y la presencia del campo", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section className="rounded-lg border border-line bg-table-head">/);
+  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section>\s*<h2 className="text-base font-semibold text-ink">Información administrativa/);
 
   for (const field of ["proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base"]) {
     assert.match(page, new RegExp(`organization\\.${field} !== undefined && \\(`));

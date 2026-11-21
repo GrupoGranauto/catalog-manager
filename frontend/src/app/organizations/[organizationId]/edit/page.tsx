@@ -27,7 +27,7 @@ export default async function EditOrganizationPage({
   }
 
   return (
-    <PageContainer narrow>
+    <PageContainer medium>
       <PageHeader
         leading={<OrgAvatar organization={organization} />}
         title="Configuración de la organización"

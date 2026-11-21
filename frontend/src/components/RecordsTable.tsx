@@ -3,7 +3,7 @@
 import { History, Pencil, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
@@ -18,6 +18,7 @@ import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
 import SegmentedControl from "@/components/ui/SegmentedControl";
+import Toolbar from "@/components/ui/Toolbar";
 import {
   tableClass,
   tbodyClass,
@@ -56,6 +57,8 @@ interface RecordsTableProps {
   hasEstadoFields: boolean;
   // Catalogo con historial por vigencia (`modo_vigencia = historico`, nunca inferido): la lista muestra el estado actual por omision, con acciones de historial en lugar de eliminar.
   historic?: boolean;
+  // Acciones del lado derecho de la barra de herramientas (exportar, nuevo registro...): las dibuja la página, que decide cuáles aplican.
+  toolbarActions?: ReactNode;
 }
 
 const API_URL =
@@ -118,6 +121,7 @@ export default function RecordsTable({
   pageSize,
   hasEstadoFields,
   historic = false,
+  toolbarActions,
 }: RecordsTableProps) {
   const { search, setSearch, filters, setFilters } = useRecordsView();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -294,34 +298,41 @@ export default function RecordsTable({
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
-        {historic && (
-          <SegmentedControl<ListScope>
-            ariaLabel="Qué mostrar"
-            value={listScope}
-            onChange={setListScope}
-            options={(["actual", "todos"] as const).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
-          />
-        )}
+      <Toolbar
+        ariaLabel="Búsqueda y acciones de los registros"
+        className="border-b border-line bg-table-head px-4 py-3"
+        start={
+          <>
+            {historic && (
+              <SegmentedControl<ListScope>
+                ariaLabel="Qué mostrar"
+                value={listScope}
+                onChange={setListScope}
+                options={(["actual", "todos"] as const).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
+              />
+            )}
 
-        <SearchInput
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Buscar en todos los campos..."
-          aria-label="Buscar en todos los campos"
-          className="max-w-md flex-1"
-        />
+            <SearchInput
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Buscar en todos los campos..."
+              aria-label="Buscar en todos los campos"
+              className="max-w-md flex-1"
+            />
 
-        {activeFilterCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setFilters([])}
-            className="text-sm font-semibold text-primary underline-offset-2 hover:underline"
-          >
-            Limpiar filtros ({activeFilterCount})
-          </button>
-        )}
-      </div>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setFilters([])}
+                className="text-sm font-semibold text-primary underline-offset-2 hover:underline"
+              >
+                Limpiar filtros ({activeFilterCount})
+              </button>
+            )}
+          </>
+        }
+        end={toolbarActions}
+      />
 
       {error && (
         <p

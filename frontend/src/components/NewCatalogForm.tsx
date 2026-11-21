@@ -11,6 +11,7 @@ import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
@@ -725,7 +726,7 @@ export default function NewCatalogForm({
         </Alert>
       )}
 
-      <div className="flex justify-end gap-3">
+      <FormActions>
 
         <button
           type="button"
@@ -745,7 +746,7 @@ export default function NewCatalogForm({
           Crear catálogo
         </LoadingButton>
 
-      </div>
+      </FormActions>
     </form>
   );
 }

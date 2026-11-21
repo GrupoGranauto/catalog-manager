@@ -552,10 +552,10 @@ test("importacion historica: limite de 5,000 filas visible, fecha comun obligato
   assert.match(form, /useState\(""\)/);
   assert.match(form, /MSG_HISTORIC_IMPORT_LIMIT/);
   assert.match(form, /MSG_HISTORIC_IMPORT_ONLY_NEW/);
-  assert.match(form, /\{historic \? \(\s*<SectionCard title="Fecha efectiva"/);                                              // en historico: fecha, no duplicados
+  assert.match(form, /\{historic \? \(\s*<SectionCard title="3\. Fecha efectiva"/);                                              // en historico: fecha, no duplicados
 
   // En historico no se ofrece actualizar, upsert ni deteccion de duplicados.
-  const historicBranch = form.match(/\{historic \? \(\s*<SectionCard title="Fecha efectiva"[\s\S]*?\) : \(/)[0];
+  const historicBranch = form.match(/\{historic \? \(\s*<SectionCard title="3\. Fecha efectiva"[\s\S]*?\) : \(/)[0];
 
   assert.doesNotMatch(historicBranch, /on_duplicate|Actualizarlo|key_fields/);
   assert.match(form, /if \(historic\) \{\s*uploadData\.append\("fecha_efectiva"/);

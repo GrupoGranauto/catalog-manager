@@ -120,7 +120,7 @@ test("la tarjeta de organizacion y el buscador no usan el proyecto de BigQuery s
 test("la pagina de registros solo dibuja la tabla si llego", () => {
   const code = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
-  assert.match(code, /\{tablaBigquery && \(/);
+  assert.match(code, /value: tablaBigquery/);                                  // PageMeta omite los datos vacios: sin la tabla no queda fila ni hueco
 });
 
 test("la metadata tecnica no se oculta con CSS: nada de hidden / display:none / sr-only junto a campos tecnicos", () => {
@@ -144,6 +144,7 @@ const CLASSIFIED = {
   "components/OrganizationsGrid.tsx": "compartido: dibuja solo si el campo llego",
   "app/organizations/[organizationId]/page.tsx": "compartido: dibuja solo si el campo llego",
   "app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx": "compartido: dibuja solo si el campo llego",
+  "app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx": "compartido: PageMeta omite el dato si no llego",
   "components/OrganizationForm.tsx": "SUPER_ADMIN (alta y edicion de organizaciones; ruta protegida en el backend)",
   "components/NewCatalogForm.tsx": "ADMIN (alta de catalogos: MANAGE_CATALOG en el backend)",
   "lib/catalogDataset.ts": "ADMIN (opciones y payload de dataset al crear/importar; GET catalog-datasets exige MANAGE_CATALOG en el backend)",

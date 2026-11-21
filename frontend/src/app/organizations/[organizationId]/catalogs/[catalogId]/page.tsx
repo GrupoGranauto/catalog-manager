@@ -1,19 +1,23 @@
-import { Columns3, Database, Plus, TableProperties, Upload } from "lucide-react";
+import { Database, Plus, TableProperties } from "lucide-react";
 import Link from "next/link";
 
 import Can from "@/components/Can";
+import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import ExportButton from "@/components/ExportButton";
 import RecordsTable from "@/components/RecordsTable";
 import { RecordsViewProvider } from "@/components/RecordsViewProvider";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
+import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
+import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import EmptyState from "@/components/ui/EmptyState";
 import VigenciaBadge from "@/components/ui/VigenciaBadge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import PageMeta from "@/components/ui/PageMeta";
+import { btnPrimary } from "@/components/ui/buttons";
 
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
@@ -109,94 +113,40 @@ export default async function CatalogPage({
       <PageContainer>
         <PageHeader
           title={schemaResponse.catalog.nombre}
+          status={
+            <>
+              <Badge tone="success">Activo</Badge>
+
+              <CatalogTypeBadge catalog={schemaResponse.catalog} />
+
+              {historic && <VigenciaBadge catalog={schemaResponse.catalog} />}
+            </>
+          }
           description={
             <>
               {schemaResponse.catalog.descripcion ||
                 "Administración de registros del catálogo."}
 
               {historic && (
-                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted/90">
-                  <VigenciaBadge catalog={schemaResponse.catalog} />
+                <span className="mt-1 block text-xs text-muted">
                   Se muestra el estado actual: una fila por registro vigente hoy.
                 </span>
               )}
-
-              {(tablaBigquery || recordsResponse) && (
-                <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted/90">
-                  {tablaBigquery && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                      Tabla: {tablaBigquery}
-                    </span>
-                  )}
-
-                  {recordsResponse && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <TableProperties
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                      {recordsResponse.total_unfiltered.toLocaleString("es-MX")}{" "}
-                      registros
-                    </span>
-                  )}
-                </span>
-              )}
             </>
           }
-          actions={
-            <>
-              {!tableMissing && !viewStale && (
-                <ExportButton
-                  catalogId={catalogId}
-                  catalogName={schemaResponse.catalog.nombre}
-                  historic={historic}
-                  columns={fields.map((field) => ({
-                    nombre_campo: field.nombre_campo,
-                    etiqueta: field.etiqueta,
-                    tipo: field.tipo,
-                    calculado: field.calculado,
-                  }))}
-                />
-              )}
-
-              {/* Campos es configuración del catálogo: VIEWER solo ve y descarga los datos. */}
-              <Can organizationId={organizationId} capability="VIEW_FIELD_CONFIGURATION">
-                <Link
-                  href={`/organizations/${organizationId}/catalogs/${catalogId}/fields`}
-                  className={btnSecondary}
-                >
-                  <Columns3 className="h-4 w-4" aria-hidden="true" />
-                  Campos
-                </Link>
-              </Can>
-
-              {/* VIEWER es solo lectura: importar y crear registros se dibujan solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
-              {!tableMissing && !viewStale && (
-                <Can organizationId={organizationId} capability="IMPORT_RECORDS">
-                  <Link
-                    href={`/organizations/${organizationId}/catalogs/${catalogId}/import`}
-                    className={btnSecondary}
-                  >
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                    Importar
-                  </Link>
-                </Can>
-              )}
-
-              {!tableMissing && !viewStale && (
-                <Can organizationId={organizationId} capability="WRITE_RECORDS">
-                  <Link
-                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                    className={btnPrimary}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Nuevo registro
-                  </Link>
-                </Can>
-              )}
-            </>
+          meta={
+            <PageMeta
+              items={[
+                { icon: Database, label: "Tabla", value: tablaBigquery },
+                {
+                  icon: TableProperties,
+                  label: "Registros",
+                  value: recordsResponse ? `${recordsResponse.total_unfiltered.toLocaleString("es-MX")} registros` : null,
+                },
+              ]}
+            />
           }
+          nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="records" />}
         />
 
         <Card padded={false} className="overflow-hidden">
@@ -261,6 +211,32 @@ export default async function CatalogPage({
               pageSize={RECORDS_PAGE_SIZE}
               hasEstadoFields={hasEstadoFields && !historic}
               historic={historic}
+              toolbarActions={
+                <>
+                  <ExportButton
+                    catalogId={catalogId}
+                    catalogName={schemaResponse.catalog.nombre}
+                    historic={historic}
+                    columns={fields.map((field) => ({
+                      nombre_campo: field.nombre_campo,
+                      etiqueta: field.etiqueta,
+                      tipo: field.tipo,
+                      calculado: field.calculado,
+                    }))}
+                  />
+
+                  {/* VIEWER es solo lectura: crear registros se dibuja solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
+                  <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                    <Link
+                      href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                      className={btnPrimary}
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      Nuevo registro
+                    </Link>
+                  </Can>
+                </>
+              }
             />
           ) : null}
         </Card>

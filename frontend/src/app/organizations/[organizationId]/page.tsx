@@ -21,8 +21,20 @@ import EmptyState from "@/components/ui/EmptyState";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import { LogoSurface } from "@/components/ui/OrganizationLogoSurface";
 import PageContainer from "@/components/ui/PageContainer";
+import PageHeader from "@/components/ui/PageHeader";
+import Toolbar from "@/components/ui/Toolbar";
 import ThemedWordmark from "@/components/ui/ThemedWordmark";
-import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { btnPrimary, btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
+import {
+  tableClass,
+  tbodyClass,
+  tdClass,
+  tdMutedClass,
+  tdWrapClass,
+  theadClass,
+  thClass,
+  trClass,
+} from "@/components/ui/table";
 import { getCatalogs } from "@/services/catalogs";
 import { getOrganizations } from "@/services/organizations";
 import { isRedirectError } from "@/services/api";
@@ -114,41 +126,47 @@ export default async function OrganizationPage({
 
   const organizationName = organization?.nombre || "Organización";
 
+  const newCatalogHref = `/organizations/${organizationId}/catalogs/new`;
+
+  // La tabla física es infraestructura: solo la envía el backend a ADMIN y SUPER_ADMIN; la columna existe solo si llegó (sin columna vacía para VIEWER y EDITOR).
+  const showTable = response.data.some((catalog) => catalog.tabla_bigquery !== undefined);
+
   const catalogsPanel = (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-ink">
-            {`Catálogos (${response.total})`}
-          </h2>
+      <Toolbar
+        ariaLabel="Acciones de los catálogos"
+        start={
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-ink">
+              Catálogos <span className="font-normal text-muted">({response.total})</span>
+            </h2>
 
-          <p className="mt-0.5 text-sm text-muted">
-            Administra los catálogos disponibles para esta organización.
-          </p>
-        </div>
+            <p className="mt-0.5 text-sm text-muted">
+              Administra los catálogos disponibles para esta organización.
+            </p>
+          </div>
+        }
+        end={
+          <>
+            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+              <Link
+                href={`/organizations/${organizationId}/catalogs/inactive`}
+                className={btnSecondary}
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                Catálogos inactivos
+              </Link>
+            </Can>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-            <Link
-              href={`/organizations/${organizationId}/catalogs/inactive`}
-              className={btnSecondary}
-            >
-              <Archive className="h-4 w-4" aria-hidden="true" />
-              Catálogos inactivos
-            </Link>
-          </Can>
-
-          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-            <Link
-              href={`/organizations/${organizationId}/catalogs/new`}
-              className={btnPrimary}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Nuevo catálogo
-            </Link>
-          </Can>
-        </div>
-      </div>
+            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+              <Link href={newCatalogHref} className={btnPrimary}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nuevo catálogo
+              </Link>
+            </Can>
+          </>
+        }
+      />
 
       {response.total === 0 ? (
         <Card padded={false}>
@@ -158,10 +176,7 @@ export default async function OrganizationPage({
             description="Crea el primero para empezar a administrar sus registros."
             action={
               <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                <Link
-                  href={`/organizations/${organizationId}/catalogs/new`}
-                  className={btnPrimary}
-                >
+                <Link href={newCatalogHref} className={btnPrimary}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   Nuevo catálogo
                 </Link>
@@ -170,65 +185,87 @@ export default async function OrganizationPage({
           />
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {response.data.map((catalog: Catalog) => (
-            <div
-              key={catalog.catalogo_id}
-              className="flex flex-col rounded-lg border border-line bg-surface transition hover:border-primary-soft-border hover:shadow-ai-1"
-            >
-              <Link
-                href={`/organizations/${organizationId}/catalogs/${catalog.catalogo_id}`}
-                className="group flex flex-1 gap-4 p-5"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                  <Database className="h-5 w-5" aria-hidden="true" />
-                </span>
-
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-base font-semibold text-ink">
-                    {catalog.nombre}
-                  </h3>
-
-                  <p className="mt-1 line-clamp-2 text-sm text-muted">
-                    {catalog.descripcion || "Sin descripción"}
-                  </p>
-
-                  {catalog.tabla_bigquery !== undefined && (
-                    <p
-                      className="mt-3 truncate text-xs text-muted/80"
-                      title={catalog.tabla_bigquery}
-                    >
-                      Tabla: {catalog.tabla_bigquery}
-                    </p>
-                  )}
-
+        <Card padded={false} className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className={tableClass}>
+              <thead className={theadClass}>
+                <tr>
+                  <th className={thClass}>Catálogo</th>
+                  {showTable && <th className={thClass}>Tabla</th>}
                   {/* "Permite imágenes" describe la configuración del catálogo: solo ADMIN y SUPER_ADMIN. (La foto de un registro sí la ve quien puede ver el registro.) */}
                   <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-                    <div className="mt-3">
-                      <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>
-                        {catalog.permite_imagenes
-                          ? "Permite imágenes"
-                          : "Sin imágenes"}
-                      </Badge>
-                    </div>
+                    <th className={thClass}>Imágenes</th>
                   </Can>
-                </div>
+                  <th className={`${thClass} text-right`}>Acciones</th>
+                </tr>
+              </thead>
 
-                <ChevronRight
-                  className="h-4 w-4 shrink-0 text-muted/60 transition group-hover:translate-x-0.5 group-hover:text-primary"
-                  aria-hidden="true"
-                />
-              </Link>
+              <tbody className={tbodyClass}>
+                {response.data.map((catalog: Catalog) => {
+                  const href = `/organizations/${organizationId}/catalogs/${catalog.catalogo_id}`;
 
-              {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). */}
-              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                <div className="border-t border-line px-5 py-3">
-                  <DeactivateCatalogButton catalogId={catalog.catalogo_id} />
-                </div>
-              </Can>
-            </div>
-          ))}
-        </div>
+                  return (
+                    <tr key={catalog.catalogo_id} className={`${trClass} align-middle`}>
+                      <td className={tdWrapClass}>
+                        <Link href={href} className="group flex items-center gap-3">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                            <Database className="h-[18px] w-[18px]" aria-hidden="true" />
+                          </span>
+
+                          <span className="min-w-0">
+                            <span className="block font-medium text-ink group-hover:text-primary">
+                              {catalog.nombre}
+                            </span>
+
+                            <span className="mt-0.5 block max-w-md truncate text-xs text-muted">
+                              {catalog.descripcion || "Sin descripción"}
+                            </span>
+                          </span>
+                        </Link>
+                      </td>
+
+                      {showTable && (
+                        <td className={tdMutedClass}>
+                          <span className="block max-w-[14rem] truncate" title={catalog.tabla_bigquery}>
+                            {catalog.tabla_bigquery ?? "—"}
+                          </span>
+                        </td>
+                      )}
+
+                      <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                        <td className={tdClass}>
+                          <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>
+                            {catalog.permite_imagenes ? "Permite imágenes" : "Sin imágenes"}
+                          </Badge>
+                        </td>
+                      </Can>
+
+                      <td className={tdWrapClass}>
+                        <div className="flex items-center justify-end gap-2">
+                          <Link
+                            href={href}
+                            aria-label={`Abrir ${catalog.nombre}`}
+                            className={btnRowPrimary}
+                          >
+                            <span className="hidden lg:inline">Abrir</span>
+                            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                          </Link>
+
+                          {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va separado de las acciones normales. */}
+                          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                            <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+
+                            <DeactivateCatalogButton catalogId={catalog.catalogo_id} />
+                          </Can>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
     </>
   );
@@ -237,12 +274,10 @@ export default async function OrganizationPage({
   const generalPanel = organization ? (
     <>
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_16rem] lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section className="rounded-lg border border-line bg-surface">
-          <div className="border-b border-line px-5 py-4">
-            <h2 className="text-lg font-semibold text-ink">Información general</h2>
-          </div>
+        <section>
+          <h2 className="text-base font-semibold text-ink">Información general</h2>
 
-          <dl className="divide-y divide-line px-5">
+          <dl className="mt-3 divide-y divide-line border-y border-line">
             <InfoRow label="Nombre" value={organization.nombre} />
 
             {/* Código y estado: metadata administrativa, solo ADMIN y SUPER_ADMIN (VIEWER y EDITOR no los reciben; no queda fila vacía). */}
@@ -263,16 +298,14 @@ export default async function OrganizationPage({
           </dl>
         </section>
 
-        <section className="rounded-lg border border-line bg-surface">
-          <div className="border-b border-line px-5 py-4">
-            <h2 className="text-lg font-semibold text-ink">Identidad</h2>
+        <section>
+          <h2 className="text-base font-semibold text-ink">Identidad</h2>
 
-            <p className="mt-0.5 text-sm text-muted">
-              Logotipo y elementos visuales de la organización.
-            </p>
-          </div>
+          <p className="mt-0.5 text-sm text-muted">
+            Logotipo y elementos visuales de la organización.
+          </p>
 
-          <div className="p-5">
+          <div className="mt-3">
             <OrganizationLogo
               organizationId={organizationId}
               organizationName={organization.nombre}
@@ -289,12 +322,10 @@ export default async function OrganizationPage({
 
       {/* Información administrativa: solo ADMIN y SUPER_ADMIN, y solo lo que el backend envió (presencia del campo). */}
       <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-        <section className="rounded-lg border border-line bg-table-head">
-          <div className="border-b border-line px-5 py-4">
-            <h2 className="text-lg font-semibold text-ink">Información administrativa</h2>
-          </div>
+        <section>
+          <h2 className="text-base font-semibold text-ink">Información administrativa</h2>
 
-          <dl className="divide-y divide-line px-5">
+          <dl className="mt-3 divide-y divide-line border-y border-line">
             {organization.proyecto_bigquery !== undefined && (
               <InfoRow
                 label="Proyecto BigQuery"
@@ -328,49 +359,37 @@ export default async function OrganizationPage({
         catalogs={response.data.map(({ catalogo_id, nombre }) => ({ catalogo_id, nombre }))}
       />
 
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 items-center gap-4">
+      <PageHeader
+        title={organizationName}
+        description="Administración de la organización y sus catálogos."
+        leading={
           <OrganizationLogo
             organizationId={organizationId}
             organizationName={organizationName}
             variant="header"
             fallback={<OrgAvatar organization={organization ?? { nombre: organizationName }} size="lg" />}
           />
-
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="truncate text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-                {organizationName}
-              </h1>
-
-              {/* Estado (Activa/Inactiva): metadata administrativa, solo ADMIN y SUPER_ADMIN; sin badge no queda hueco en el encabezado. */}
-              {organization && (
-                <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-                  <Badge tone={organization.activo ? "success" : "neutral"}>
-                    {organization.activo ? "Activa" : "Inactiva"}
-                  </Badge>
-                </Can>
-              )}
-            </div>
-
-            <p className="mt-1 text-sm text-muted sm:text-[15px]">
-              Administración de la organización y sus catálogos.
-            </p>
-          </div>
-        </div>
-
-        {organization && (
-          <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-            <Link
-              href={`/organizations/${organizationId}/edit`}
-              className="inline-flex shrink-0 items-center justify-center gap-2 self-start whitespace-nowrap min-h-10 rounded-md border border-primary-soft-border bg-surface px-4 text-sm font-medium text-primary transition-colors duration-100 hover:bg-primary-soft"
-            >
-              <Settings className="h-4 w-4" aria-hidden="true" />
-              Configurar organización
-            </Link>
-          </Can>
-        )}
-      </div>
+        }
+        status={
+          organization ? (
+            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+              <Badge tone={organization.activo ? "success" : "neutral"}>
+                {organization.activo ? "Activa" : "Inactiva"}
+              </Badge>
+            </Can>
+          ) : undefined
+        }
+        actions={
+          organization ? (
+            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+              <Link href={`/organizations/${organizationId}/edit`} className={btnSecondary}>
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                Configurar organización
+              </Link>
+            </Can>
+          ) : undefined
+        }
+      />
 
       {/* Dominios de correo y logo se administran en «Configurar organización», no aquí. */}
 

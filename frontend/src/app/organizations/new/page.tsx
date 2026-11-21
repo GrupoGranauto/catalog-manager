@@ -4,7 +4,7 @@ import PageHeader from "@/components/ui/PageHeader";
 
 export default function NewOrganizationPage() {
   return (
-    <PageContainer narrow>
+    <PageContainer medium>
       <PageHeader
         title="Nueva organización"
         description="Solo SUPER_ADMIN puede crear organizaciones."

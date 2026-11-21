@@ -555,7 +555,8 @@ test("QA visual: la vista desactualizada (409) no se presenta como catalogo sin 
   assert.match(page, /viewStale = true/);
   assert.match(page, /Los campos calculados no están al día/);
   assert.match(page, /<CreateTableButton catalogId=\{catalogId\} tableExists \/>/);
-  assert.match(page, /!tableMissing && !viewStale && \(\s*<ExportButton/);
+  // Exportar vive en la barra de herramientas de la tabla, que solo se dibuja cuando hay registros (nunca con la tabla sin crear ni la vista desactualizada).
+  assert.match(page, /\) : recordsResponse \? \(\s*<RecordsTable[\s\S]*?toolbarActions=\{[\s\S]*?<ExportButton/);
   assert.match(page, /viewStale = true;\s*\} else \{\s*tableMissing = true;/);
 });
 

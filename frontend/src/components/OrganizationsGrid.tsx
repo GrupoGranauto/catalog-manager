@@ -9,9 +9,20 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import SearchInput from "@/components/ui/SearchInput";
-import { btnSecondary, btnSmall } from "@/components/ui/buttons";
+import Toolbar from "@/components/ui/Toolbar";
+import { btnRowPrimary } from "@/components/ui/buttons";
+import {
+  tableClass,
+  tbodyClass,
+  tdMutedClass,
+  tdWrapClass,
+  theadClass,
+  thClass,
+  trClass,
+} from "@/components/ui/table";
 import type { Organization } from "@/types/organization";
 
+// Listado de organizaciones (tabla compacta, no tarjetas): una fila por organización con su identidad, código y proyecto, y la acción de abrir como acción principal.
 export default function OrganizationsGrid({
   organizations,
 }: {
@@ -29,13 +40,30 @@ export default function OrganizationsGrid({
       )
     : organizations;
 
+  // El código y el proyecto son metadata administrativa: las columnas solo existen si el backend los envió (SUPER_ADMIN / ADMIN de esa organización).
+  const showCode = organizations.some((organization) => organization.codigo !== undefined);
+  const showProject = organizations.some((organization) => organization.proyecto_bigquery !== undefined);
+
   return (
-    <div className="space-y-5">
-      <SearchInput
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        placeholder="Buscar organización..."
-        aria-label="Buscar organización"
+    <div className="space-y-4">
+      <Toolbar
+        ariaLabel="Buscar organizaciones"
+        start={
+          <SearchInput
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Buscar organización..."
+            aria-label="Buscar organización"
+            className="max-w-md flex-1"
+          />
+        }
+        end={
+          <p className="text-sm text-muted" aria-live="polite">
+            {visible.length === organizations.length
+              ? `${organizations.length} ${organizations.length === 1 ? "organización" : "organizaciones"}`
+              : `${visible.length} de ${organizations.length} organizaciones`}
+          </p>
+        }
       />
 
       {visible.length === 0 ? (
@@ -55,62 +83,75 @@ export default function OrganizationsGrid({
           />
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {visible.map((organization) => (
-            <Card
-              key={organization.organizacion_id}
-              padded={false}
-              className="flex flex-col transition hover:border-primary-soft-border hover:shadow-ai-1"
-            >
-              <Link
-                href={`/organizations/${organization.organizacion_id}`}
-                className="group flex flex-1 items-center gap-4 p-5"
-              >
-                <OrgAvatar organization={organization} />
+        <Card padded={false} className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className={tableClass}>
+              <thead className={theadClass}>
+                <tr>
+                  <th className={thClass}>Organización</th>
+                  {showCode && <th className={thClass}>Código</th>}
+                  {showProject && <th className={`${thClass} hidden md:table-cell`}>Proyecto BigQuery</th>}
+                  <th className={`${thClass} text-right`}>Acciones</th>
+                </tr>
+              </thead>
 
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-base font-semibold text-ink">
-                    {organization.nombre}
-                  </h3>
+              <tbody className={tbodyClass}>
+                {visible.map((organization) => (
+                  <tr key={organization.organizacion_id} className={`${trClass} align-middle`}>
+                    <td className={tdWrapClass}>
+                      <Link
+                        href={`/organizations/${organization.organizacion_id}`}
+                        className="group flex items-center gap-3"
+                      >
+                        <OrgAvatar organization={organization} />
 
-                  {/* El codigo es metadata administrativa: solo se dibuja si el backend lo envio (SUPER_ADMIN / ADMIN de esa organizacion). */}
-                  {organization.codigo !== undefined && (
-                    <p className="mt-0.5 text-sm font-medium text-muted">
-                      {organization.codigo}
-                    </p>
-                  )}
+                        <span className="min-w-0 truncate font-medium text-ink group-hover:text-primary">
+                          {organization.nombre}
+                        </span>
+                      </Link>
+                    </td>
 
-                  {/* Solo se dibuja si el backend lo envió (SUPER_ADMIN / ADMIN de la organización). */}
-                  {organization.proyecto_bigquery !== undefined && (
-                    <p
-                      className="mt-1 truncate text-xs text-muted/80"
-                      title={organization.proyecto_bigquery}
-                    >
-                      {organization.proyecto_bigquery}
-                    </p>
-                  )}
-                </div>
+                    {showCode && (
+                      <td className={tdMutedClass}>{organization.codigo ?? "—"}</td>
+                    )}
 
-                <ChevronRight
-                  className="h-4 w-4 shrink-0 text-muted/60 transition group-hover:translate-x-0.5 group-hover:text-primary"
-                  aria-hidden="true"
-                />
-              </Link>
+                    {showProject && (
+                      <td className={`${tdMutedClass} hidden md:table-cell`}>
+                        <span className="block max-w-[16rem] truncate" title={organization.proyecto_bigquery}>
+                          {organization.proyecto_bigquery ?? "—"}
+                        </span>
+                      </td>
+                    )}
 
-              <SuperAdminOnly>
-                <div className="border-t border-line px-5 py-3">
-                  <Link
-                    href={`/organizations/${organization.organizacion_id}/edit`}
-                    className={`${btnSecondary} ${btnSmall}`}
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    Editar
-                  </Link>
-                </div>
-              </SuperAdminOnly>
-            </Card>
-          ))}
-        </div>
+                    <td className={tdWrapClass}>
+                      <div className="flex items-center justify-end gap-2">
+                        <SuperAdminOnly>
+                          <Link
+                            href={`/organizations/${organization.organizacion_id}/edit`}
+                            aria-label={`Editar ${organization.nombre}`}
+                            className={btnRowPrimary}
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <span className="hidden lg:inline">Editar</span>
+                          </Link>
+                        </SuperAdminOnly>
+
+                        <Link
+                          href={`/organizations/${organization.organizacion_id}`}
+                          aria-label={`Abrir ${organization.nombre}`}
+                          className={btnRowPrimary}
+                        >
+                          <span className="hidden lg:inline">Abrir</span>
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import ImportRecordsForm from "@/components/ImportRecordsForm";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -63,7 +64,8 @@ export default async function ImportRecordsPage({
 
       <PageHeader
         title="Importar registros"
-        description={schema.catalog.nombre}
+        description={`Carga varios registros de ${schema.catalog.nombre} desde un archivo.`}
+        nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="import" />}
       />
 
       <ImportRecordsForm
@@ -82,7 +84,7 @@ export default async function ImportRecordsPage({
         }))}
       >
         <SectionCard
-          title="Columnas esperadas"
+          title="1. Revisa las columnas esperadas"
           description={`El archivo debe traer estas ${requiredCount} columnas, con estos nombres y en este orden:`}
         >
           <ol className="flex flex-wrap gap-2">

@@ -192,7 +192,7 @@ test("cada catalogo enlaza a la misma ruta que su tarjeta", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
   assert.equal(catalogHref("org1", "cat9"), "/organizations/org1/catalogs/cat9");
-  assert.match(page, /href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalog\.catalogo_id\}`\}/);
+  assert.match(page, /const href = `\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalog\.catalogo_id\}`;/);
   assert.match(source("components/shell/SidebarCatalogsMenu.tsx"), /href=\{catalogHref\(organizationId, catalog\.catalogo_id\)\}/);
 });
 

@@ -11,6 +11,7 @@ import { btnSecondary } from "@/components/ui/buttons";
 import {
   tableClass,
   tbodyClass,
+  tdClass,
   tdMutedClass,
   tdWrapClass,
   theadClass,
@@ -59,7 +60,23 @@ export default async function DeletionRequestsPage() {
     <PageContainer>
       <PageHeader
         title="Solicitudes de borrado definitivo"
-        description="Catálogos inactivos cuyo borrado definitivo está pendiente de aprobación, de todas las organizaciones. Al aprobar puedes borrar también la tabla física en BigQuery; al rechazar, el catálogo se queda en Catálogos inactivos."
+        status={
+          <Badge tone={response.total > 0 ? "warning" : "neutral"}>
+            {response.total === 1 ? "1 pendiente" : `${response.total} pendientes`}
+          </Badge>
+        }
+        description="Catálogos inactivos cuyo borrado definitivo espera la aprobación de un SUPER_ADMIN distinto de quien lo solicitó, de todas las organizaciones."
+        meta={
+          <ul className="space-y-1 text-sm text-muted">
+            <li>
+              <strong className="font-semibold text-danger">Aprobar</strong> elimina el catálogo y, si lo eliges, también su tabla física en BigQuery. No se puede deshacer.
+            </li>
+
+            <li>
+              <strong className="font-semibold text-ink">Rechazar</strong> cancela la solicitud: el catálogo se queda en Catálogos inactivos.
+            </li>
+          </ul>
+        }
       />
 
       <Card padded={false} className="overflow-hidden">
@@ -79,6 +96,7 @@ export default async function DeletionRequestsPage() {
                   <th className={thClass}>Tabla</th>
                   <th className={thClass}>Solicitada por</th>
                   <th className={thClass}>Fecha</th>
+                  <th className={thClass}>Estado</th>
                   <th className={thClass}>Acciones</th>
                 </tr>
               </thead>
@@ -124,6 +142,10 @@ export default async function DeletionRequestsPage() {
                       {request.fecha_actualizacion
                         ? request.fecha_actualizacion.slice(0, 10)
                         : "—"}
+                    </td>
+
+                    <td className={tdClass}>
+                      <Badge tone="warning">Pendiente</Badge>
                     </td>
 
                     <td className={tdWrapClass}>

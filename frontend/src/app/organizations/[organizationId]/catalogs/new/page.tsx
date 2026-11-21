@@ -14,7 +14,7 @@ export default async function NewCatalogPage({
   const { organizationId } = await params;
 
   return (
-    <PageContainer narrow>
+    <PageContainer medium>
       <PageHeader
         title="Nuevo catálogo"
         description="Define la metadata del catálogo. Los campos y la tabla física se configuran después."

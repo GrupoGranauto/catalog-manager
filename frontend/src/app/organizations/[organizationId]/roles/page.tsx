@@ -65,7 +65,7 @@ export default async function RolesPage({
         </Card>
       ) : (
         <>
-          <SectionCard title="Asignar rol a un usuario">
+          <SectionCard title="Asignar rol a un usuario" layout="stack">
             <AssignRoleForm organizationId={organizationId} />
           </SectionCard>
 

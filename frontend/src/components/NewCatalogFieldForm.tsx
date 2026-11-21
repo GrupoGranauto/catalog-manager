@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import CatalogFieldEditor from "@/components/CatalogFieldEditor";
 import CatalogFieldList from "@/components/CatalogFieldList";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
@@ -331,7 +332,7 @@ export default function NewCatalogFieldForm({
       )}
 
       {!createdNotice && (
-        <div className="flex justify-end gap-3">
+        <FormActions>
 
           <button
             type="button"
@@ -346,7 +347,7 @@ export default function NewCatalogFieldForm({
             Crear campos
           </LoadingButton>
 
-        </div>
+        </FormActions>
       )}
     </form>
   );

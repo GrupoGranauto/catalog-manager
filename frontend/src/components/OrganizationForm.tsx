@@ -7,6 +7,7 @@ import OrganizationAppearanceFields, { MSG_INVALID_COLOR } from "@/components/Or
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import { btnSecondary } from "@/components/ui/buttons";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
@@ -209,7 +210,7 @@ export default function OrganizationForm({
         </Alert>
       )}
 
-      <div className="flex justify-end gap-3">
+      <FormActions>
         <button
           type="button"
           onClick={() => router.back()}
@@ -222,7 +223,7 @@ export default function OrganizationForm({
         <LoadingButton type="submit" loading={saving} loadingLabel={isEdit ? "Guardando..." : "Creando organización..."}>
           {isEdit ? "Guardar cambios" : "Crear organización"}
         </LoadingButton>
-      </div>
+      </FormActions>
     </form>
   );
 }

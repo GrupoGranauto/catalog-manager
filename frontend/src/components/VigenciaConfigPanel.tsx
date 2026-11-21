@@ -102,6 +102,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
 
   return (
     <SectionCard
+      layout="stack"
       title="Vigencia del catálogo"
       description="Define qué identifica a cada registro y qué campos generan una nueva vigencia cuando cambian."
     >

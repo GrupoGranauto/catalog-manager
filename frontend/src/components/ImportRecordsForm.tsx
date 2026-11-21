@@ -4,7 +4,6 @@ import { FileSpreadsheet } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState, type ReactNode } from "react";
 
-import Card from "@/components/ui/Card";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
@@ -16,6 +15,7 @@ import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
 import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -222,39 +222,42 @@ export default function ImportRecordsForm({
         onCancel={() => setPendingFile(null)}
       />
 
-      <Stepper steps={["Subir archivo", "Resultado"]} current={result ? 1 : 0} />
+      <Stepper steps={["Revisar y subir archivo", "Resultado"]} current={result ? 1 : 0} />
 
       {!result ? (
         <>
-          <Card className="flex flex-wrap items-center justify-between gap-3 bg-primary-soft/40">
-            <p className="max-w-xl text-sm text-muted">
+          <Alert
+            tone="info"
+            icon={FileSpreadsheet}
+            actions={
+              <LoadingButton variant="secondary" onClick={handleDownloadTemplate} loading={downloadingTemplate} loadingLabel="Preparando plantilla...">
+                Descargar plantilla
+              </LoadingButton>
+            }
+          >
+            <p>
               ¿Primera vez? Descarga la plantilla: trae las cabeceras en el
               orden correcto y una hoja &quot;Guía&quot; con el formato y un
               ejemplo de cada campo.
             </p>
-
-            <LoadingButton variant="secondary" onClick={handleDownloadTemplate} loading={downloadingTemplate} loadingLabel="Preparando plantilla...">
-              <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-              Descargar plantilla
-            </LoadingButton>
-          </Card>
+          </Alert>
 
           {children}
 
           {calculatedFields.length > 0 && (
-            <Card className="bg-info-soft/40">
-              <p className="text-sm text-ink">
+            <Alert tone="info">
+              <p>
                 {MSG_IMPORT_CALCULATED_NOTE}{" "}
-                <span className="text-muted">
+                <span className="text-secondary">
                   Campos calculados de este catálogo: {calculatedFields.map((field) => field.nombre_campo).join(", ")}.
                 </span>
               </p>
-            </Card>
+            </Alert>
           )}
 
           <LoadingOverlay active={saving} label={historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
           <form onSubmit={handleSubmit} className="space-y-6">
-            <SectionCard title="Archivo">
+            <SectionCard title="2. Sube el archivo" description="Acepta CSV y XLSX. Se valida al enviarlo.">
               <label htmlFor="archivo" className="sr-only">
                 Archivo (.csv o .xlsx)
               </label>
@@ -269,7 +272,7 @@ export default function ImportRecordsForm({
             </SectionCard>
 
             {historic ? (
-              <SectionCard title="Fecha efectiva" description="Primer día de vigencia de todas las entidades que se creen con este archivo.">
+              <SectionCard title="3. Fecha efectiva" description="Primer día de vigencia de todas las entidades que se creen con este archivo.">
                 <div className="space-y-3" data-historic-import>
                   <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. Es una sola fecha para todo el archivo.`}>
                     <input
@@ -294,7 +297,7 @@ export default function ImportRecordsForm({
               </SectionCard>
             ) : (
             <SectionCard
-              title="Detectar duplicados por (opcional)"
+              title="3. Detectar duplicados (opcional)"
               description="Elige el campo (o varios) que identifica a un registro, por ejemplo el ID. Si no eliges ninguno, todas las filas se agregan y pueden quedar duplicadas."
             >
               <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -372,7 +375,7 @@ export default function ImportRecordsForm({
             )}
             </div>
 
-            <div className="flex justify-end gap-3">
+            <FormActions>
               <button
                 type="button"
                 onClick={backToCatalog}
@@ -384,7 +387,7 @@ export default function ImportRecordsForm({
               <LoadingButton type="submit" loading={saving} loadingLabel="Importando...">
                 {historic ? "Importar entidades iniciales" : "Importar registros"}
               </LoadingButton>
-            </div>
+            </FormActions>
           </form>
           </LoadingOverlay>
         </>
@@ -463,7 +466,7 @@ export default function ImportRecordsForm({
             </SectionCard>
           )}
 
-          <div className="flex justify-end gap-3">
+          <FormActions>
             <button
               type="button"
               onClick={() => {
@@ -478,7 +481,7 @@ export default function ImportRecordsForm({
             <button type="button" onClick={backToCatalog} className={btnPrimary}>
               Volver al catálogo
             </button>
-          </div>
+          </FormActions>
         </div>
       )}
     </div>

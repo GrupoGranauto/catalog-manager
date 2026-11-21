@@ -70,7 +70,7 @@ export default async function EditCatalogFieldPage({
   const typeLock = typeLockOf(field.nombre_campo, status);
 
   return (
-    <PageContainer narrow>
+    <PageContainer medium>
       <BreadcrumbLabel
         labelKey={`catalog:${catalogId}`}
         label={schema.catalog.nombre}
