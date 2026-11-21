@@ -21,15 +21,10 @@ export function FieldProtectionBadge({ protection }: { protection: FieldProtecti
 // Aviso con el motivo completo (pantalla de edicion).
 export function FieldProtectionNotice({ protection }: { protection: FieldProtection }) {
   return (
-    <Alert tone="warning" role="note">
-      <Lock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-
-      <div className="space-y-1">
-        <p className="font-medium">Campo protegido: no se puede eliminar.</p>
-        <p>{protection.message}</p>
-        {protection.requiredType && <p>Tipo requerido: {fieldTypeLabel(protection.requiredType)}.</p>}
-        {protection.reason === "objective_required_field" && <p>Tampoco se puede cambiar a un tipo que deje sin cumplir ese requisito.</p>}
-      </div>
+    <Alert tone="warning" role="note" icon={Lock} title="Campo protegido: no se puede eliminar.">
+      <p>{protection.message}</p>
+      {protection.requiredType && <p>Tipo requerido: {fieldTypeLabel(protection.requiredType)}.</p>}
+      {protection.reason === "objective_required_field" && <p>Tampoco se puede cambiar a un tipo que deje sin cumplir ese requisito.</p>}
     </Alert>
   );
 }

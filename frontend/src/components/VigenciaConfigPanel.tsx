@@ -108,8 +108,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       <LoadingOverlay active={saving} label="Guardando configuración…">
         <div className="space-y-4" data-vigencia-config data-editable={editable}>
           {tableExists ? (
-            <Alert tone="warning" role="note" data-config-locked>
-              <Lock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <Alert tone="warning" role="note" icon={Lock} data-config-locked>
               <p>{MSG_CONFIG_IMMUTABLE}</p>
             </Alert>
           ) : (

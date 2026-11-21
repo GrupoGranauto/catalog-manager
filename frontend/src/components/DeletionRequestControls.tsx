@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import Badge from "@/components/ui/Badge";
@@ -286,7 +286,6 @@ export default function DeletionRequestControls({
           {tableExists === false ? (
             // La tabla no existe: no hay nada fisico que borrar, asi que no se ofrece la casilla; solo se elimina la metadata.
             <Alert tone="warning">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 <strong>{TABLE_MISSING_WARNING_TITLE}</strong>{" "}
                 {TABLE_MISSING_WARNING_BODY}

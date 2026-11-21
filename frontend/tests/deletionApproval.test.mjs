@@ -100,7 +100,7 @@ test("table-status previo: si la tabla no existe se avisa y no se ofrece borrarl
   assert.match(code, /\{tableExists === false \? \(/);
   assert.match(code, /TABLE_MISSING_WARNING_TITLE/);
   assert.match(code, /TABLE_MISSING_WARNING_BODY/);
-  assert.match(code, /AlertTriangle/);
+  assert.match(code, /\{tableExists === false \? \(\s*(?:\/\/[^\n]*\n\s*)?<Alert tone="warning">/);                  // la advertencia es un Alert de tono warning (su icono es el del tono, ya no uno propio)
   assert.match(code, /type="checkbox"/);                                                              // la casilla sigue existiendo cuando hay tabla o no se pudo saber
   assert.match(code, /\.catch\(\(\) => setTableExists\(null\)\)/);                                    // la comprobacion previa es solo ayuda
 });

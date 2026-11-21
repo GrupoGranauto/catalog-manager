@@ -19,13 +19,15 @@ interface AlertProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
   title?: ReactNode;
   // Acciones junto al aviso (botones o enlaces); en pantallas angostas pasan debajo del texto.
   actions?: ReactNode;
+  // Icono propio del concepto (p. ej. un candado para «protegido») EN LUGAR del icono del tono; nunca se suma a el: un aviso muestra siempre un solo icono.
+  icon?: LucideIcon;
   children?: ReactNode;
 }
 
 // `role` por omision: `alert` para el error (se anuncia de inmediato) y `status` para el resto. Se puede cambiar (p. ej. `note` para una nota fija que no cambia).
-export default function Alert({ tone = "info", title, actions, role, className = "", children, ...rest }: AlertProps) {
+export default function Alert({ tone = "info", title, actions, icon, role, className = "", children, ...rest }: AlertProps) {
   const style = TONES[tone];
-  const Icon = style.icon;
+  const Icon = icon ?? style.icon;
 
   return (
     <div role={role ?? style.role} className={`flex flex-wrap items-start gap-x-2 gap-y-3 rounded-lg border p-3 text-sm ${style.box} ${className}`.trim()} {...rest}>

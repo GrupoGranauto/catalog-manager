@@ -135,3 +135,47 @@ test("el aviso de creacion BUSY y los de tabla/dataset/historial ya usan Alert",
     assert.match(read(path.join(SRC, `components/${name}.tsx`)), /import Alert from "@\/components\/ui\/Alert"/, name);
   }
 });
+
+// --- iconos duplicados (correccion previa al release) --------------------------------------------------------------------------------
+
+const { FieldProtectionNotice } = await loadTsx("@/components/ui/FieldProtection");
+
+test("Alert: un aviso muestra siempre UN solo icono; `icon` sustituye al del tono (nunca se suma)", async () => {
+  const { Lock } = await import("lucide-react");
+
+  const byTone = render({ tone: "warning" });
+  const withIcon = renderToStaticMarkup(createElement(Alert, { tone: "warning", icon: Lock }, "Texto"));
+
+  assert.equal((byTone.match(/<svg/g) ?? []).length, 1);
+  assert.equal((withIcon.match(/<svg/g) ?? []).length, 1);
+  assert.match(withIcon, /lucide-lock/);
+  assert.doesNotMatch(withIcon, /lucide-triangle-alert/);
+  assert.match(byTone, /lucide-triangle-alert/);
+});
+
+test("FieldProtectionNotice usa Alert con el candado como UNICO icono, conserva titulo, rol y textos", () => {
+  const html = renderToStaticMarkup(createElement(FieldProtectionNotice, { protection: { reason: "objective_required_field", message: "Es requerido por el catalogo.", requiredType: "STRING" } }));
+
+  assert.equal((html.match(/<svg/g) ?? []).length, 1);
+  assert.match(html, /lucide-lock/);
+  assert.match(html, /role="note"/);
+  assert.match(html, /border-warning-border bg-warning-soft text-warning/);
+  assert.match(html, /Campo protegido: no se puede eliminar\./);
+  assert.match(html, /Es requerido por el catalogo\./);
+  assert.match(html, /Tipo requerido: /);
+});
+
+test("ningun Alert contiene su propio icono Lucide dentro del contenido (el tono o `icon` ya lo aportan)", () => {
+  const offenders = tsxFiles.filter((file) => /<Alert\b[^>]*>\s*<[A-Z][A-Za-z0-9]*\s+className="[^"]*\bh-[34]\b[^"]*\bw-[34]\b/.test(read(file))).map((file) => path.relative(SRC, file).split(path.sep).join("/"));
+
+  assert.deepEqual(offenders, []);
+
+  // Los tres casos del preflight, uno por uno.
+  const deletion = read(path.join(SRC, "components/DeletionRequestControls.tsx"));
+  const vigencia = read(path.join(SRC, "components/VigenciaConfigPanel.tsx"));
+
+  assert.doesNotMatch(deletion, /AlertTriangle/);
+  assert.match(deletion, /<Alert tone="warning">\s*<span>/);
+  assert.match(vigencia, /<Alert tone="warning" role="note" icon=\{Lock\} data-config-locked>\s*<p>\{MSG_CONFIG_IMMUTABLE\}<\/p>/);
+  assert.match(read(path.join(SRC, "components/ui/FieldProtection.tsx")), /<Alert tone="warning" role="note" icon=\{Lock\} title=/);
+});
