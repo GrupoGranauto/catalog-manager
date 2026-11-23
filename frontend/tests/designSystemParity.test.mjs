@@ -53,7 +53,7 @@ test("Menu movil: el drawer es el menu expandido de 280 px sobre un overlay comp
   assert.match(shell, /fixed inset-0 z-50 lg:hidden/);
   assert.match(shell, /absolute inset-0 bg-overlay/);
   assert.match(shell, /absolute inset-y-0 left-0 w-70 max-w-\[85vw\] shadow-ai-2/);
-  assert.match(shell, /<Sidebar onNavigate=\{\(\) => setDrawerOpen\(false\)\} \/>/);               // sin `collapsed`: siempre expandido
+  assert.match(shell, /<Sidebar onNavigate=\{closeDrawer\} \/>/);                                   // sin `collapsed`: siempre expandido
   assert.match(shell, /aria-label="Cerrar menú"/);
   assert.match(shell, /event\.key === "Escape"/);
 });

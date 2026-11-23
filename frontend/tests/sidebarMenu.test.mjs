@@ -49,13 +49,13 @@ test("AI DS: sin preferencia guardada, de 1024 a 1279 px el menu arranca colapsa
   assert.match(shell, /window\.addEventListener\("resize", onChange\)/);
   assert.match(shell, /resolveCollapsed\(window\.localStorage\.getItem\(SIDEBAR_COLLAPSED_KEY\), window\.innerWidth\)/);
 });
-test("anchos: expandido 240 px y contraido 68 px, con transicion de ancho solo tras pulsar el control", () => {
-  assert.equal(SIDEBAR_EXPANDED_WIDTH, "w-60");                                                        // 240 px (AI DS)
-  assert.equal(SIDEBAR_COLLAPSED_WIDTH, "w-[68px]");
+test("anchos: expandido 256 px y contraido 80 px (tokens del AI DS), con transicion de 300 ms solo tras pulsar el control", () => {
+  assert.equal(SIDEBAR_EXPANDED_WIDTH, "w-(--ai-sidebar-expanded)");                                    // 256 px (AI DS e4f0568)
+  assert.equal(SIDEBAR_COLLAPSED_WIDTH, "w-(--ai-sidebar-collapsed)");                                  // 80 px
 
   const shell = source("components/shell/AppShell.tsx");
 
-  assert.match(shell, /transition-\[width\] duration-200 ease-in-out/);
+  assert.match(shell, /transition-\[width\] duration-\(--ai-duration-sidebar\) ease-in-out/);
   assert.match(shell, /useSyncExternalStore\(subscribeCollapsed, readCollapsed, \(\) => false\)/);   // el servidor siempre dibuja expandido
   assert.match(shell, /window\.localStorage\.setItem\(SIDEBAR_COLLAPSED_KEY/);
   assert.doesNotMatch(shell, /fetch\(|authFetch|\/api\//);                                           // nada de backend para la preferencia
@@ -64,15 +64,19 @@ test("anchos: expandido 240 px y contraido 68 px, con transicion de ancho solo t
 test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca se contrae", () => {
   const shell = source("components/shell/AppShell.tsx");
   const sidebar = source("components/shell/Sidebar.tsx");
+  const topbar = source("components/shell/Topbar.tsx");
 
-  assert.match(shell, /<Sidebar collapsed=\{collapsed\} onToggleCollapsed=\{toggleCollapsed\} \/>/);
-  assert.match(shell, /<Sidebar onNavigate=\{\(\) => setDrawerOpen\(false\)\} \/>/);                  // el drawer no recibe collapsed
-  assert.match(shell, /className=\{`sticky top-0 z-40 hidden h-screen shrink-0 lg:block/);   // el aside de escritorio sigue oculto bajo lg
-  assert.match(sidebar, /PanelLeftClose/);
-  assert.match(sidebar, /PanelLeftOpen/);
-  assert.match(sidebar, /"Expandir menú" : "Contraer menú"/);
-  assert.match(sidebar, /aria-expanded=\{!collapsed\}/);
-  assert.match(sidebar, /aria-controls="app-sidebar"/);
+  assert.match(shell, /<Sidebar collapsed=\{collapsed\} \/>/);                                         // el control ya no vive en el menu
+  assert.match(shell, /<Sidebar onNavigate=\{closeDrawer\} \/>/);                                       // el drawer no recibe collapsed
+  assert.match(shell, /className=\{`sticky top-0 z-\(--ai-z-sidebar\) hidden h-screen shrink-0 lg:block/);   // el aside de escritorio sigue oculto bajo lg
+  assert.match(shell, /onToggleCollapsed=\{toggleCollapsed\}/);                                         // el Header recibe el control
+  // AI DS: el boton de contraer/expandir es del Header (a la izquierda), no un boton flotante del menu.
+  assert.match(topbar, /PanelLeftClose/);
+  assert.match(topbar, /PanelLeftOpen/);
+  assert.match(topbar, /"Expandir menú" : "Contraer menú"/);
+  assert.match(topbar, /aria-expanded=\{!collapsed\}/);
+  assert.match(topbar, /aria-controls="app-sidebar"/);
+  assert.doesNotMatch(sidebar, /PanelLeft|ToggleButton|onToggleCollapsed/);
   assert.doesNotMatch(sidebar, /localStorage|sessionStorage/);                                        // la preferencia vive en AppShell
 });
 
@@ -81,7 +85,7 @@ test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo h
 
   assert.match(sidebar, /<ThemedBrandMark className="w-9" onDark \/>/);                                // el menu es negro en ambos temas: isotipo blanco
   assert.doesNotMatch(sidebar, /OrgAvatar|avatarOrganization/);                                         // sin avatar de iniciales en la marca
-  assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"/);
+  assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-4" : "justify-center px-4 pb-4"/);
   // UI-LOADERS-1: sin pendientes el nombre accesible es la etiqueta de siempre (navLabel); con pendientes la incluye junto al conteo.
   assert.match(sidebar, /const accessibleName = navLabel\(item\.label, item\.badge\);/);
   assert.match(sidebar, /aria-label=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
@@ -114,12 +118,12 @@ test("el isotipo contraido usa los archivos oficiales claro/oscuro sin filtros, 
   assert.match(sidebar, /text-sidebar-title">\s*Catalog Manager\s*<\/span>/);
 });
 
-test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar; el boton de contraer sale del flujo para no desplazarlos", () => {
+test("expandido, el logo y CATALOG MANAGER van centrados en el sidebar (sin boton flotante que los desplace)", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
   assert.match(sidebar, /className="flex min-w-0 flex-col items-center"/);
   assert.match(sidebar, /pl-\[0\.25em\] text-center/);                                                  // compensa el espaciado de letras para centrar el texto
-  assert.match(sidebar, /collapsed \? "left-1\/2 top-\[76px\] -translate-x-1\/2" : "-right-\[18px\] top-6"/);
+  assert.doesNotMatch(sidebar, /-right-\[18px\]|top-\[76px\]/);                                        // el boton flotante legado ya no existe
 });
 
 test("la marca queda fija y solo la navegacion se desplaza", () => {
@@ -129,12 +133,11 @@ test("la marca queda fija y solo la navegacion se desplaza", () => {
   assert.match(sidebar, /min-h-0 flex-1 space-y-6 overflow-y-auto pb-6/);
 });
 
-test("teclado: el boton de contraer es un unico elemento en ambos estados, asi el foco no se pierde al contraer o expandir", () => {
-  const sidebar = source("components/shell/Sidebar.tsx");
+test("teclado: el boton de contraer del Header es un unico <button> en ambos estados, asi el foco no se pierde al contraer o expandir", () => {
+  const topbar = source("components/shell/Topbar.tsx");
 
-  assert.equal((sidebar.match(/<ToggleButton\b/g) ?? []).length, 1);                                  // una sola instancia, fuera de la rama colapsada/expandida
-  assert.match(sidebar, /<ToggleButton collapsed=\{collapsed\} onToggle=\{onToggleCollapsed\} \/>/);
-  assert.match(sidebar, /<button\s+type="button"\s+onClick=\{onToggle\}/);                            // un <button> nativo: Enter y Espacio funcionan
+  assert.equal((topbar.match(/onClick=\{onToggleCollapsed\}/g) ?? []).length, 1);                     // una sola instancia: solo cambian el icono y la etiqueta
+  assert.match(topbar, /<button\s+type="button"\s+onClick=\{onToggleCollapsed\}/);                    // un <button> nativo: Enter y Espacio funcionan
   assert.match(source("components/shell/SidebarCatalogsMenu.tsx"), /<button\s+type="button"\s+onClick=\{\(\) => setOpen/);
 });
 

@@ -8,8 +8,6 @@ import {
   KeyRound,
   Library,
   LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
   Settings,
   Table2,
   Trash2,
@@ -27,6 +25,7 @@ import { parseShellPath } from "@/components/shell/routes";
 import SettingsDialog from "@/components/shell/SettingsDialog";
 import { useShell } from "@/components/shell/ShellContext";
 import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
+import SidebarUser from "@/components/shell/SidebarUser";
 import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
@@ -49,29 +48,6 @@ interface NavItem {
 interface NavSection {
   title?: string;
   items: NavItem[];
-}
-
-// Control flotante discreto para contraer/expandir el menú (solo escritorio). Expandido: sobre el borde derecho del menú (mitad dentro, mitad fuera); contraído: dentro del menú,
-// bajo el avatar. Es SIEMPRE el mismo elemento (solo cambian sus clases de posición), con un único <button> nativo: Enter y Espacio funcionan y el foco no se pierde.
-function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
-  const label = collapsed ? "Expandir menú" : "Contraer menú";
-
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label={label}
-      title={label}
-      aria-expanded={!collapsed}
-      aria-controls="app-sidebar"
-      className={`absolute z-10 flex h-9 w-9 items-center justify-center rounded-md border border-line bg-surface text-primary shadow-ai-1 transition-colors duration-100 hover:bg-primary-soft ${
-        collapsed ? "left-1/2 top-[76px] -translate-x-1/2" : "-right-[18px] top-6"
-      }`}
-    >
-      <Icon className="h-4 w-4" aria-hidden="true" />
-    </button>
-  );
 }
 
 // Acción del pie del menú (Ajustes, Cerrar sesión): como un elemento de navegación; contraído, solo el icono con tooltip y etiqueta accesible.
@@ -105,15 +81,14 @@ function FooterButton({
   );
 }
 
+// El control de contraer/expandir vive en el Header (AI DS: botón del sidebar a la izquierda del header), no en el menú.
 export default function Sidebar({
   onNavigate,
   collapsed = false,
-  onToggleCollapsed,
 }: {
   onNavigate?: () => void;
   // Solo escritorio: el menú del móvil nunca se contrae.
   collapsed?: boolean;
-  onToggleCollapsed?: () => void;
 }) {
   const pathname = usePathname();
   const { appUser } = useAuth();
@@ -269,11 +244,11 @@ export default function Sidebar({
 
   return (
     <div className="relative h-full">
-      <div data-sidebar-surface className="flex h-full flex-col overflow-hidden border-r border-sidebar-line bg-sidebar text-sidebar-fg">
+      <div data-sidebar-surface className="flex h-full flex-col overflow-hidden bg-sidebar-gradient text-sidebar-fg">
         {/* Tres zonas: marca (fija), navegación (con scroll) y pie (fijo). */}
         <div
           className={`flex shrink-0 pt-5 ${
-            collapsed ? "flex-col items-center px-2 pb-16" : "justify-center px-4 pb-4"
+            collapsed ? "flex-col items-center px-2 pb-4" : "justify-center px-4 pb-4"
           }`}
         >
           {collapsed ? (
@@ -389,12 +364,12 @@ export default function Sidebar({
 
           <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => void signOut(auth)} />
         </div>
-      </div>
 
-      {/* Mismo elemento en ambos estados: solo cambian sus clases (posición), así el foco del teclado no se pierde al contraer o expandir. */}
-      {onToggleCollapsed && (
-        <ToggleButton collapsed={collapsed} onToggle={onToggleCollapsed} />
-      )}
+        {/* Usuario al pie (AI DS): divisor + avatar con isotipo + nombre y rol. */}
+        <div className={`shrink-0 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
+          <SidebarUser collapsed={collapsed} />
+        </div>
+      </div>
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>

@@ -2,7 +2,7 @@
 
 import { X } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import Sidebar from "@/components/shell/Sidebar";
 import { ShellProvider } from "@/components/shell/ShellContext";
@@ -43,6 +43,9 @@ function readCollapsed(): boolean {
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // El control que abrió el cajón (☰ del header): al cerrarlo el foco vuelve ahí. El cajón recibe el foco al abrirse.
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
   const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   // La transición solo corre cuando la persona pulsa el control (no al cargar con el menú ya contraído).
   const [animate, setAnimate] = useState(false);
@@ -59,47 +62,109 @@ export default function AppShell({ children }: { children: ReactNode }) {
     window.dispatchEvent(new Event(SIDEBAR_COLLAPSED_EVENT));
   }
 
+  function closeDrawer() {
+    setDrawerOpen(false);
+  }
+
+  // Al cerrarse el cajón el foco vuelve al ☰ que lo abrió. Se hace DESPUÉS de renderizar (con el contenido ya sin `inert`): antes, el navegador rechazaría el foco.
+  const wasDrawerOpen = useRef(false);
+
+  useEffect(() => {
+    if (drawerOpen) {
+      wasDrawerOpen.current = true;
+
+      return;
+    }
+
+    if (wasDrawerOpen.current) {
+      wasDrawerOpen.current = false;
+      menuButtonRef.current?.focus();
+    }
+  }, [drawerOpen]);
+
+  // Cajón abierto: Escape cierra, Tab se queda dentro del cajón, el cuerpo no se desplaza y el foco entra al cajón. El contenido de atrás queda `inert` (no recibe clics ni foco).
   useEffect(() => {
     if (!drawerOpen) {
       return;
     }
 
+    const root = document.documentElement;
+    const drawer = drawerRef.current;
+
+    root.classList.add("overflow-hidden");
+
+    const focusable = () =>
+      Array.from(drawer?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []);
+
+    focusable()[0]?.focus();
+
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setDrawerOpen(false);
+
+        return;
+      }
+
+      if (event.key !== "Tab") {
+        return;
+      }
+
+      const items = focusable();
+
+      if (items.length === 0) {
+        return;
+      }
+
+      const first = items[0];
+      const last = items[items.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     }
 
     window.addEventListener("keydown", handleKey);
 
-    return () => window.removeEventListener("keydown", handleKey);
+    return () => {
+      root.classList.remove("overflow-hidden");
+      window.removeEventListener("keydown", handleKey);
+    };
   }, [drawerOpen]);
 
   return (
     <ShellProvider needsOrganizations={pathname.startsWith("/organizations/")}>
+      {/* Primer elemento enfocable de la página (AI DS App Shell): aparece al recibir el foco y salta directo al contenido. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-on-primary"
+      >
+        Saltar al contenido
+      </a>
+
       <div className="flex min-h-screen">
         <aside
           id="app-sidebar"
-          className={`sticky top-0 z-40 hidden h-screen shrink-0 lg:block ${
+          className={`sticky top-0 z-(--ai-z-sidebar) hidden h-screen shrink-0 lg:block ${
             collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
-          } ${animate ? "transition-[width] duration-200 ease-in-out" : ""}`}
+          } ${animate ? "transition-[width] duration-(--ai-duration-sidebar) ease-in-out" : ""}`}
         >
-          <Sidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
+          <Sidebar collapsed={collapsed} />
         </aside>
 
         {drawerOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden">
-            <div
-              className="absolute inset-0 bg-overlay"
-              onClick={() => setDrawerOpen(false)}
-            />
+          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menú de navegación">
+            <div className="absolute inset-0 bg-overlay" onClick={closeDrawer} />
 
-            <aside className="absolute inset-y-0 left-0 w-70 max-w-[85vw] shadow-ai-2">
-              <Sidebar onNavigate={() => setDrawerOpen(false)} />
+            <aside ref={drawerRef} className="absolute inset-y-0 left-0 w-70 max-w-[85vw] shadow-ai-2">
+              <Sidebar onNavigate={closeDrawer} />
 
               <button
                 type="button"
-                onClick={() => setDrawerOpen(false)}
+                onClick={closeDrawer}
                 aria-label="Cerrar menú"
                 className="absolute right-3 top-4 rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
               >
@@ -109,10 +174,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar onOpenMenu={() => setDrawerOpen(true)} />
+        {/* Con el cajón abierto el contenido queda `inert`: no recibe clics ni foco. */}
+        <div className="flex min-w-0 flex-1 flex-col" inert={drawerOpen}>
+          <Topbar
+            collapsed={collapsed}
+            onToggleCollapsed={toggleCollapsed}
+            onOpenMenu={() => setDrawerOpen(true)}
+            menuButtonRef={menuButtonRef}
+          />
 
-          <div className="app-content flex-1">{children}</div>
+          <main id="main-content" tabIndex={-1} className="app-content flex-1 focus:outline-none">
+            {children}
+          </main>
         </div>
       </div>
     </ShellProvider>

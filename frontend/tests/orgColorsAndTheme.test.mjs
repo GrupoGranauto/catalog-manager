@@ -101,15 +101,18 @@ test("la edicion de los colores sigue siendo solo de quien edita la informacion 
 
 // --- sidebar claro, boton y pie ----------------------------------------------------------------------------------------------------------
 
-test("AI DS: sidebar negro (ai-bg-sidebar) en ambos temas, con tokens (no hex repetidos en componentes) e indicador Citron", () => {
+test("AI DS e4f0568: sidebar con degradado #321D5C → #51368D en ambos temas, con tokens (no hex repetidos en componentes) e indicador Citron", () => {
   const css = source("app/globals.css");
   const sidebar = source("components/shell/Sidebar.tsx");
   const catalogs = source("components/shell/SidebarCatalogsMenu.tsx");
 
-  assert.match(css, /--ai-sidebar: #1c1c19;/);                                                         // Eerie Black, tambien en el tema claro
-  assert.match(css, /--ai-sidebar-active: #34304f;/);
-  assert.match(css, /--ai-sidebar-hover: #2a2a26;/);
-  assert.match(sidebar, /bg-sidebar text-sidebar-fg/);
+  assert.match(css, /--ai-sidebar-from: #321d5c;/);                                                    // extremos oficiales del degradado, tambien en el tema claro
+  assert.match(css, /--ai-sidebar-to: #51368d;/);
+  assert.match(css, /--ai-sidebar-item-active: rgb\(255 255 255 \/ 0\.16\);/);                           // activo: blanco 16 %
+  assert.match(css, /--ai-sidebar-item-hover: rgb\(255 255 255 \/ 0\.08\);/);                            // hover: blanco 8 %
+  assert.match(css, /linear-gradient\(to right, var\(--ai-sidebar-from\), var\(--ai-sidebar-to\)\)/);     // direccion horizontal del sistema
+  assert.doesNotMatch(css, /#1c1c19;\s*\n\s*--ai-sidebar|#34304f|#2a2a26|#0b0b0a/);                       // sin los valores negros legados
+  assert.match(sidebar, /bg-sidebar-gradient text-sidebar-fg/);
   assert.doesNotMatch(sidebar, /bg-brand-gradient|text-white|bg-white|#[0-9a-fA-F]{3,6}\b/);
   assert.doesNotMatch(catalogs, /text-white|bg-white|#[0-9a-fA-F]{3,6}\b/);
 
@@ -119,17 +122,15 @@ test("AI DS: sidebar negro (ai-bg-sidebar) en ambos temas, con tokens (no hex re
   assert.doesNotMatch(sidebar + catalogs, /before:bg-primary/);
 });
 
-test("boton de contraer: expandido sobre el borde exterior, contraido dentro, y SIEMPRE el mismo elemento", () => {
+test("boton de contraer: vive en el Header (AI DS), no flota sobre el borde del menu, y SIEMPRE es el mismo elemento", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
+  const topbar = source("components/shell/Topbar.tsx");
 
-  assert.match(sidebar, /collapsed \? "left-1\/2 top-\[76px\] -translate-x-1\/2" : "-right-\[18px\] top-6"/);
-  assert.match(sidebar, /absolute z-10 flex h-9 w-9 items-center justify-center rounded-md border border-line bg-surface text-primary shadow-ai-1/);
-  assert.equal((sidebar.match(/<ToggleButton\b/g) ?? []).length, 1);                                  // una sola instancia: el foco se conserva
-  assert.match(sidebar, /"Expandir menú" : "Contraer menú"/);
-  assert.match(sidebar, /aria-expanded=\{!collapsed\}/);
-
-  // El boton queda FUERA del contenedor con overflow-hidden (si no, el borde exterior se recortaria) y el aside ya no recorta.
-  assert.ok(sidebar.indexOf("<ToggleButton") > sidebar.lastIndexOf("overflow-hidden border-r"));
+  assert.doesNotMatch(sidebar, /ToggleButton|-right-\[18px\]|top-\[76px\]|PanelLeft/);                 // sin el boton flotante legado
+  assert.equal((topbar.match(/onClick=\{onToggleCollapsed\}/g) ?? []).length, 1);                     // una sola instancia: el foco se conserva
+  assert.match(topbar, /"Expandir menú" : "Contraer menú"/);
+  assert.match(topbar, /aria-expanded=\{!collapsed\}/);
+  assert.doesNotMatch(sidebar, /overflow-hidden border-r/);                                           // sin borde derecho: el sistema no lo define
   assert.doesNotMatch(source("components/shell/AppShell.tsx"), /h-screen shrink-0 overflow-hidden/);
 });
 
@@ -162,7 +163,7 @@ test("el pie esta disponible para todo usuario autenticado y el drawer movil tam
   const shell = source("components/shell/AppShell.tsx");
 
   assert.doesNotMatch(sidebar.slice(sidebar.indexOf("Pie fijo")), /<Can|canManage|appUser|effectiveRole/);
-  assert.match(shell, /<Sidebar onNavigate=\{\(\) => setDrawerOpen\(false\)\} \/>/);                  // el drawer no recibe collapsed: siempre expandido
+  assert.match(shell, /<Sidebar onNavigate=\{closeDrawer\} \/>/);                                      // el drawer no recibe collapsed: siempre expandido
 });
 
 // --- tema -----------------------------------------------------------------------------------------------------------------------------------------
@@ -253,9 +254,12 @@ test("el tema oscuro redefine tokens (no un dark: caotico) y no deja colores fij
   assert.match(css, /:root\[data-theme="dark"\] \{/);
   assert.match(css, /@custom-variant dark/);
 
-  for (const token of ["--ai-background", "--ai-white", "--ai-black", "--ai-line", "--ai-primary-soft", "--ai-sidebar", "--ai-sidebar-hover", "--ai-overlay", "--ai-hover"]) {
+  for (const token of ["--ai-background", "--ai-white", "--ai-black", "--ai-line", "--ai-primary-soft", "--ai-overlay", "--ai-hover"]) {
     assert.ok(css.split(':root[data-theme="dark"]')[1].includes(`${token}:`), `dark ${token}`);
   }
+
+  // AI DS e4f0568: el menu lateral conserva el MISMO degradado en oscuro (el sistema no define otro): el bloque oscuro no redefine ningun token ai-sidebar-*.
+  assert.doesNotMatch(css.split(':root[data-theme="dark"]')[1].split("@theme")[0], /--ai-sidebar/);
 
   for (const path of ["components/UserBadge.tsx", "components/shell/Topbar.tsx", "components/ui/Badge.tsx", "components/ui/table.ts", "components/ui/FormField.tsx", "components/ui/Modal.tsx", "components/ui/ConfirmDialog.tsx"]) {
     assert.doesNotMatch(source(path), /bg-gray-|border-zinc-|bg-ink\/|bg-white/, path);

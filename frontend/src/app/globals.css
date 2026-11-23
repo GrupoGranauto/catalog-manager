@@ -47,15 +47,24 @@
   --ai-elevation-1: 0 1px 2px rgb(28 28 25 / 0.06), 0 1px 3px rgb(28 28 25 / 0.04);
   --ai-elevation-2: 0 8px 24px rgb(28 28 25 / 0.12), 0 2px 6px rgb(28 28 25 / 0.06);
 
-  /* Menú lateral: negro en TODOS los productos (ai-bg-sidebar), también en el tema claro. */
-  --ai-sidebar: #1c1c19;
-  --ai-sidebar-fg: #ffffff; /* texto del ítem activo */
-  --ai-sidebar-muted: #cacac4; /* texto de ítems */
-  --ai-sidebar-title: #a3a39d; /* títulos de grupo */
-  --ai-sidebar-line: #33332f;
-  --ai-sidebar-hover: #2a2a26;
-  --ai-sidebar-active: #34304f;
-  --ai-sidebar-active-fg: #ffffff;
+  /* Menú lateral (AI DS v1.0 @ e4f0568): degradado horizontal #321D5C → #51368D, IGUAL en claro y oscuro (el sistema no define otro). Nombres del sistema:
+     ai-sidebar-from/to, ai-sidebar-text(-muted/-active), ai-sidebar-item-hover/active, ai-sidebar-divider, ai-avatar-bg. */
+  --ai-sidebar-from: #321d5c;
+  --ai-sidebar-to: #51368d; /* Tekhelet */
+  --ai-sidebar-text: #e4def5; /* texto de ítems */
+  --ai-sidebar-text-muted: #c9bfea; /* títulos de grupo */
+  --ai-sidebar-text-active: #ffffff;
+  --ai-sidebar-item-hover: rgb(255 255 255 / 0.08);
+  --ai-sidebar-item-active: rgb(255 255 255 / 0.16);
+  --ai-sidebar-divider: rgb(255 255 255 / 0.16);
+  --ai-avatar-bg: #493f91; /* Marian Blue: fondo del avatar con isotipo */
+
+  /* Medidas y movimiento del shell (ai-sidebar-expanded/collapsed, ai-header-height, ai-duration-sidebar, ai-z-sidebar). */
+  --ai-sidebar-expanded: 256px;
+  --ai-sidebar-collapsed: 80px;
+  --ai-header-height: 64px;
+  --ai-duration-sidebar: 300ms;
+  --ai-z-sidebar: 50;
 
   color-scheme: light;
 }
@@ -99,10 +108,7 @@
   --ai-elevation-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --ai-elevation-2: 0 8px 24px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
 
-  --ai-sidebar: #0b0b0a;
-  --ai-sidebar-hover: #1b1b19;
-  --ai-sidebar-active: #2a2547;
-  --ai-sidebar-line: #262623;
+  /* El menú lateral conserva el degradado oficial en oscuro (e4f0568 no define otro): sin redefinir los tokens ai-sidebar-*. */
 
   color-scheme: dark;
 }
@@ -144,14 +150,17 @@
   --color-info-soft: var(--ai-info-soft);
   --color-info-border: var(--ai-info-border);
 
-  --color-sidebar: var(--ai-sidebar);
-  --color-sidebar-fg: var(--ai-sidebar-fg);
-  --color-sidebar-muted: var(--ai-sidebar-muted);
-  --color-sidebar-title: var(--ai-sidebar-title);
-  --color-sidebar-line: var(--ai-sidebar-line);
-  --color-sidebar-hover: var(--ai-sidebar-hover);
-  --color-sidebar-active: var(--ai-sidebar-active);
-  --color-sidebar-active-fg: var(--ai-sidebar-active-fg);
+  /* Utilidades del menú lateral sobre los tokens del sistema: `text-sidebar-fg` blanco (activo/hover), `text-sidebar-muted` ítems, `text-sidebar-title` títulos de grupo,
+     `text-sidebar` (extremo oscuro del degradado) para texto sobre el acento Citron, `bg-avatar` fondo del avatar. */
+  --color-sidebar: var(--ai-sidebar-from);
+  --color-sidebar-fg: var(--ai-sidebar-text-active);
+  --color-sidebar-muted: var(--ai-sidebar-text);
+  --color-sidebar-title: var(--ai-sidebar-text-muted);
+  --color-sidebar-line: var(--ai-sidebar-divider);
+  --color-sidebar-hover: var(--ai-sidebar-item-hover);
+  --color-sidebar-active: var(--ai-sidebar-item-active);
+  --color-sidebar-active-fg: var(--ai-sidebar-text-active);
+  --color-avatar: var(--ai-avatar-bg);
 
   /* Radios del sistema: 6 controles (rounded-md), 8 cards (rounded-lg), 10 modales (rounded-ai-lg), 999 badges. */
   --radius-ai-lg: 10px;
@@ -167,6 +176,12 @@
 
 /* Variante `dark:` ligada al atributo del tema (solo para alternar imágenes como el logotipo). */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Superficie del menú lateral (AI DS Sidebar): `bg-gradient-to-r from-[#321d5c] to-[#51368d]` del sistema, con los colores tomados de los tokens. Es una clase, no un estilo en línea. */
+@utility bg-sidebar-gradient {
+  background-color: var(--ai-sidebar-from);
+  background-image: linear-gradient(to right, var(--ai-sidebar-from), var(--ai-sidebar-to));
+}
 
 /* Degradado oscuro de marca (panel del login). */
 @utility bg-brand-gradient {
@@ -186,9 +201,9 @@
     outline-offset: 2px;
   }
 
-  /* El menú lateral es negro en ambos temas: el anillo de foco claro (Marian Blue no alcanza contraste sobre negro). */
+  /* El menú lateral es un degradado morado oscuro en ambos temas: anillo de foco blanco (Marian Blue no alcanza contraste sobre #51368D). */
   [data-sidebar-surface] :focus-visible {
-    outline-color: var(--ai-sidebar-fg);
+    outline-color: var(--ai-sidebar-text-active);
   }
 }
 

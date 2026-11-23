@@ -10,10 +10,10 @@ interface PageLoadingProps {
 // instante (aparece con un fundido breve si la espera se nota); no simula progreso.
 export default function PageLoading({ label = "Cargando…" }: PageLoadingProps) {
   return (
-    <main className="flex min-h-[60vh] items-center justify-center px-6 py-16" aria-busy="true">
+    <div className="flex min-h-[60vh] items-center justify-center px-6 py-16" aria-busy="true">
       <div className="ai-delayed-appear">
         <AutoInsightsLoader size="lg" label={label} />
       </div>
-    </main>
+    </div>
   );
 }

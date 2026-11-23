@@ -4,6 +4,7 @@ import { signOut } from "firebase/auth";
 import { ChevronDown, LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import UserAvatar from "@/components/ui/UserAvatar";
 import { useAuth } from "@/context/AuthContext";
 import { auth } from "@/lib/firebase";
 
@@ -33,7 +34,6 @@ export default function UserBadge() {
   }
 
   const email = user.email || "";
-  const initial = (user.displayName || email || "?").charAt(0).toUpperCase();
 
   return (
     <div className="relative">
@@ -42,13 +42,12 @@ export default function UserBadge() {
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={email ? `Menú de usuario, ${email}` : "Menú de usuario"}
         className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 text-sm hover:bg-hover"
       >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-on-primary">
-          {initial}
-        </span>
+        <UserAvatar />
 
-        <span className="hidden max-w-[14rem] truncate text-ink sm:block">
+        <span className="hidden max-w-[14rem] truncate text-ink lg:block">
           {email}
         </span>
 
