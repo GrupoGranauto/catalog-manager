@@ -7,9 +7,9 @@ import { useState } from "react";
 import SuperAdminOnly from "@/components/SuperAdminOnly";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
+import FilterBar from "@/components/ui/FilterBar";
 import OrgAvatar from "@/components/ui/OrgAvatar";
-import SearchInput from "@/components/ui/SearchInput";
-import Toolbar from "@/components/ui/Toolbar";
+import RowActionsMenu, { RowMenuLink } from "@/components/ui/RowActionsMenu";
 import { btnRowPrimary } from "@/components/ui/buttons";
 import {
   tableClass,
@@ -22,7 +22,8 @@ import {
 } from "@/components/ui/table";
 import type { Organization } from "@/types/organization";
 
-// Listado de organizaciones (tabla compacta, no tarjetas): una fila por organización con su identidad, código y proyecto, y la acción de abrir como acción principal.
+// Listado de organizaciones: tabla desde 768 px y, por debajo, una tarjeta por organización (AI DS DataTable: < 768 px la fila pasa a card; la página nunca desborda). Acción directa: Abrir;
+// el resto (Editar, solo SUPER_ADMIN) va en el menú ⋮ de la fila.
 export default function OrganizationsGrid({
   organizations,
 }: {
@@ -46,23 +47,13 @@ export default function OrganizationsGrid({
 
   return (
     <div className="space-y-4">
-      <Toolbar
+      <FilterBar
         ariaLabel="Buscar organizaciones"
-        start={
-          <SearchInput
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Buscar organización..."
-            aria-label="Buscar organización"
-            className="max-w-md flex-1"
-          />
-        }
-        end={
-          <p className="text-sm text-muted" aria-live="polite">
-            {visible.length === organizations.length
-              ? `${organizations.length} ${organizations.length === 1 ? "organización" : "organizaciones"}`
-              : `${visible.length} de ${organizations.length} organizaciones`}
-          </p>
+        search={{ value: search, onChange: setSearch, placeholder: "Buscar organización...", label: "Buscar organización" }}
+        summary={
+          visible.length === organizations.length
+            ? `${organizations.length} ${organizations.length === 1 ? "organización" : "organizaciones"}`
+            : `${visible.length} de ${organizations.length} organizaciones`
         }
       />
 
@@ -80,18 +71,72 @@ export default function OrganizationsGrid({
                 ? "Aquí aparecerán las organizaciones a las que tienes acceso."
                 : "Ninguna organización coincide con tu búsqueda."
             }
+            action={
+              organizations.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="text-sm font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  Limpiar búsqueda
+                </button>
+              ) : undefined
+            }
           />
         </Card>
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className={tableClass}>
+          {/* Móvil (< 768 px): tarjetas, sin scroll horizontal. */}
+          <ul className="divide-y divide-line md:hidden">
+            {visible.map((organization) => (
+              <li key={organization.organizacion_id} className="flex items-center gap-3 p-4">
+                <Link
+                  href={`/organizations/${organization.organizacion_id}`}
+                  className="group flex min-w-0 flex-1 items-center gap-3"
+                >
+                  <OrgAvatar organization={organization} />
+
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-ink group-hover:text-primary">
+                      {organization.nombre}
+                    </span>
+
+                    {showCode && organization.codigo && (
+                      <span className="block truncate text-xs text-muted">{organization.codigo}</span>
+                    )}
+                  </span>
+                </Link>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <Link
+                    href={`/organizations/${organization.organizacion_id}`}
+                    aria-label={`Abrir ${organization.nombre}`}
+                    className={btnRowPrimary}
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+
+                  <SuperAdminOnly>
+                    <RowActionsMenu label={`Acciones de ${organization.nombre}`}>
+                      <RowMenuLink href={`/organizations/${organization.organizacion_id}/edit`} icon={Pencil}>
+                        Editar
+                      </RowMenuLink>
+                    </RowActionsMenu>
+                  </SuperAdminOnly>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Tablet y escritorio. */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className={tableClass} aria-label="Organizaciones">
               <thead className={theadClass}>
                 <tr>
-                  <th className={thClass}>Organización</th>
-                  {showCode && <th className={thClass}>Código</th>}
-                  {showProject && <th className={`${thClass} hidden md:table-cell`}>Proyecto BigQuery</th>}
-                  <th className={`${thClass} text-right`}>Acciones</th>
+                  <th scope="col" className={thClass}>Organización</th>
+                  {showCode && <th scope="col" className={thClass}>Código</th>}
+                  {showProject && <th scope="col" className={`${thClass} hidden lg:table-cell`}>Proyecto BigQuery</th>}
+                  <th scope="col" className={`${thClass} text-right`}>Acciones</th>
                 </tr>
               </thead>
 
@@ -116,7 +161,7 @@ export default function OrganizationsGrid({
                     )}
 
                     {showProject && (
-                      <td className={`${tdMutedClass} hidden md:table-cell`}>
+                      <td className={`${tdMutedClass} hidden lg:table-cell`}>
                         <span className="block max-w-[16rem] truncate" title={organization.proyecto_bigquery}>
                           {organization.proyecto_bigquery ?? "—"}
                         </span>
@@ -125,17 +170,6 @@ export default function OrganizationsGrid({
 
                     <td className={tdWrapClass}>
                       <div className="flex items-center justify-end gap-2">
-                        <SuperAdminOnly>
-                          <Link
-                            href={`/organizations/${organization.organizacion_id}/edit`}
-                            aria-label={`Editar ${organization.nombre}`}
-                            className={btnRowPrimary}
-                          >
-                            <Pencil className="h-4 w-4" aria-hidden="true" />
-                            <span className="hidden lg:inline">Editar</span>
-                          </Link>
-                        </SuperAdminOnly>
-
                         <Link
                           href={`/organizations/${organization.organizacion_id}`}
                           aria-label={`Abrir ${organization.nombre}`}
@@ -144,6 +178,14 @@ export default function OrganizationsGrid({
                           <span className="hidden lg:inline">Abrir</span>
                           <ChevronRight className="h-4 w-4" aria-hidden="true" />
                         </Link>
+
+                        <SuperAdminOnly>
+                          <RowActionsMenu label={`Acciones de ${organization.nombre}`}>
+                            <RowMenuLink href={`/organizations/${organization.organizacion_id}/edit`} icon={Pencil}>
+                              Editar
+                            </RowMenuLink>
+                          </RowActionsMenu>
+                        </SuperAdminOnly>
                       </div>
                     </td>
                   </tr>

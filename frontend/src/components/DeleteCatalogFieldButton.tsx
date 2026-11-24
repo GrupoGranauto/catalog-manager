@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btnIconDanger } from "@/components/ui/buttons";
+import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import { authFetch } from "@/lib/authFetch";
 import { submitFieldDelete } from "@/lib/fieldEdit";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
@@ -14,6 +15,8 @@ import Alert from "@/components/ui/Alert";
 interface DeleteCatalogFieldButtonProps {
   catalogId: string;
   campoId: string;
+  // Dentro de un RowActionsMenu: el disparador es un ítem del menú (misma confirmación, mismos textos, misma llamada).
+  asMenuItem?: boolean;
 }
 
 const API_URL =
@@ -24,6 +27,7 @@ const API_URL =
 export default function DeleteCatalogFieldButton({
   catalogId,
   campoId,
+  asMenuItem = false,
 }: DeleteCatalogFieldButtonProps) {
   const router = useRouter();
 
@@ -65,23 +69,37 @@ export default function DeleteCatalogFieldButton({
   }
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => {
-          setError(null);
-          setConfirmOpen(true);
-        }}
-        disabled={deleting}
-        title={deleting ? "Eliminando campo..." : "Eliminar campo"}
-        aria-label="Eliminar campo"
-        className={btnIconDanger}
-      >
-        <Trash2
-          className={`h-4 w-4 ${deleting ? "animate-pulse" : ""}`}
-          aria-hidden="true"
-        />
-      </button>
+    <div role={asMenuItem ? "none" : undefined}>
+      {asMenuItem ? (
+        <RowMenuItem
+          icon={Trash2}
+          danger
+          disabled={deleting}
+          onSelect={() => {
+            setError(null);
+            setConfirmOpen(true);
+          }}
+        >
+          Eliminar
+        </RowMenuItem>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setConfirmOpen(true);
+          }}
+          disabled={deleting}
+          title={deleting ? "Eliminando campo..." : "Eliminar campo"}
+          aria-label="Eliminar campo"
+          className={btnIconDanger}
+        >
+          <Trash2
+            className={`h-4 w-4 ${deleting ? "animate-pulse" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      )}
 
       {error && !confirmOpen && (
         <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">

@@ -8,6 +8,7 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import {
   tableClass,
   tbodyClass,
@@ -63,19 +64,66 @@ export default async function InactiveCatalogsPage({
             description="Los catálogos que desactives aparecerán aquí y podrás reactivarlos."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className={tableClass}>
+          <>
+          {/* Móvil (< 768 px): una tarjeta por catálogo con su estado y sus acciones, sin scroll horizontal. */}
+          <ul className="divide-y divide-line md:hidden">
+            {response.data.map((catalog: Catalog) => (
+              <li key={catalog.catalogo_id} className="space-y-2 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink">{catalog.nombre}</p>
+
+                    <p className="mt-0.5 text-xs text-muted">{catalog.descripcion || "Sin descripción"}</p>
+                  </div>
+
+                  <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                    <div className="flex shrink-0 items-center gap-2">
+                      <ReactivateCatalogButton catalogId={catalog.catalogo_id} />
+
+                      <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                        <DeletionRequestControls
+                          catalogId={catalog.catalogo_id}
+                          catalogName={catalog.nombre}
+                          borradoSolicitado={Boolean(catalog.borrado_solicitado)}
+                          solicitadoPor={catalog.borrado_solicitado_por ?? null}
+                          asMenuItem
+                        />
+                      </RowActionsMenu>
+                    </div>
+                  </Can>
+                </div>
+
+                <p className="text-xs text-muted">
+                  Última actualización: {catalog.fecha_actualizacion ? catalog.fecha_actualizacion.slice(0, 10) : "—"}
+                </p>
+
+                <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                  {catalog.borrado_solicitado ? (
+                    <Badge tone="warning">
+                      Solicitada
+                      {catalog.borrado_solicitado_por ? ` por ${catalog.borrado_solicitado_por}` : ""}
+                    </Badge>
+                  ) : (
+                    <Badge tone="neutral">Sin solicitud</Badge>
+                  )}
+                </Can>
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className={tableClass} aria-label="Catálogos inactivos">
               <thead className={theadClass}>
                 <tr>
-                  <th className={thClass}>Catálogo</th>
+                  <th scope="col" className={thClass}>Catálogo</th>
                   {/* Tabla física, solicitud de borrado y acciones son administración del catálogo: solo ADMIN y SUPER_ADMIN. */}
                   <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                    <th className={thClass}>Tabla</th>
+                    <th scope="col" className={thClass}>Tabla</th>
                   </Can>
-                  <th className={thClass}>Última actualización</th>
+                  <th scope="col" className={thClass}>Última actualización</th>
                   <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                    <th className={thClass}>Solicitud de eliminación</th>
-                    <th className={thClass}>Acciones</th>
+                    <th scope="col" className={thClass}>Solicitud de eliminación</th>
+                    <th scope="col" className={thClass}>Acciones</th>
                   </Can>
                 </tr>
               </thead>
@@ -116,20 +164,21 @@ export default async function InactiveCatalogsPage({
                     </td>
 
                     <td className={tdWrapClass}>
-                      <div className="flex flex-wrap items-start gap-3">
+                      <div className="flex items-center gap-2">
+                        {/* Reactivar es la acción directa; la solicitud de borrado (destructiva) va en el menú ⋮, al final. */}
                         <ReactivateCatalogButton
                           catalogId={catalog.catalogo_id}
                         />
 
-                        {/* Reactivar es la acción normal; la solicitud de borrado (destructiva) va separada. */}
-                        <span className="mt-1 hidden h-6 w-px bg-line sm:block" aria-hidden="true" />
-
-                        <DeletionRequestControls
-                          catalogId={catalog.catalogo_id}
-                          catalogName={catalog.nombre}
-                          borradoSolicitado={Boolean(catalog.borrado_solicitado)}
-                          solicitadoPor={catalog.borrado_solicitado_por ?? null}
-                        />
+                        <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                          <DeletionRequestControls
+                            catalogId={catalog.catalogo_id}
+                            catalogName={catalog.nombre}
+                            borradoSolicitado={Boolean(catalog.borrado_solicitado)}
+                            solicitadoPor={catalog.borrado_solicitado_por ?? null}
+                            asMenuItem
+                          />
+                        </RowActionsMenu>
                       </div>
                     </td>
                     </Can>
@@ -138,6 +187,7 @@ export default async function InactiveCatalogsPage({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
     </PageContainer>

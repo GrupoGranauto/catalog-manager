@@ -72,7 +72,7 @@ test("el total y la pagina vienen del servidor por usuario: la pantalla no vuelv
   const manager = source("components/access/AccessManager.tsx");
 
   assert.match(manager, /usersRangeLabel\(\{ page: loaded\.data\.page, pageSize: loaded\.data\.page_size, total: loaded\.data\.total, shown: users\.length \}\)/);
-  assert.match(manager, /<Pagination page=\{loaded\.data\.page\} totalPages=\{loaded\.data\.total_pages\}/);
+  assert.match(manager, /<TableFooter\s+page=\{loaded\.data\.page\}\s+pageSize=\{loaded\.data\.page_size\}\s+total=\{loaded\.data\.total\}/);
   assert.doesNotMatch(manager, /\.flatMap\(|\.slice\(|reduce\(/);                                          // ninguna reagrupacion en el cliente
 });
 
@@ -84,10 +84,10 @@ test("una sola fila por usuario con tres columnas: Usuario, Organizaciones y Acc
   assert.equal((manager.match(/<tr key=\{user\.usuario_id\}/g) ?? []).length, 1);                           // una fila por usuario
   assert.equal((manager.match(/<th /g) ?? []).length, 3);
   for (const heading of ["Usuario", "Organizaciones", "Acción"]) {
-    assert.match(manager, new RegExp(`<th className=\\{thClass\\}>${heading}</th>`));
+    assert.match(manager, new RegExp(`<th scope="col" className=\\{thClass\\}>${heading}</th>`));
   }
 
-  assert.doesNotMatch(manager, /<th className=\{thClass\}>(Organización|Rol|Catálogos)<\/th>/);            // ni organizacion individual, ni rol, ni catalogos
+  assert.doesNotMatch(manager, /<th scope="col" className=\{thClass\}>(Organización|Rol|Catálogos)<\/th>/);            // ni organizacion individual, ni rol, ni catalogos
   assert.doesNotMatch(manager, /assignment|\.assignments|catalogSummary|ROLE_TONES/);                       // el detalle esta en la pagina del usuario
 });
 
@@ -122,8 +122,9 @@ test("la barra solo tiene busqueda, estado del usuario y Agregar usuario; los fi
   assert.match(manager, /getAccessUsers\(\{ search, estado, page \}, controller\.signal\)/);
   assert.doesNotMatch(manager, /organizationId|setRol|Filtrar por (organización|rol)|Todas las organizaciones|Todos los roles/);
   assert.match(manager, /aria-label="Filtrar por estado"/);
-  assert.match(manager, /aria-label="Buscar por nombre o correo"/);
-  assert.match(manager, /Agregar usuario/);
+  assert.match(manager, /label: "Buscar por nombre o correo"/);                                           // nombre accesible del buscador (FilterBar)
+  assert.match(manager, /ADD_USER_REQUEST_EVENT/);                                                          // «Agregar usuario» abre el dialogo desde el PageHeader
+  assert.match(source("components/access/AddUserAction.tsx"), /Agregar usuario/);
 });
 
 test("diseno: tokens del tema (claro y oscuro), sin colores fijos; tabla en tablet/escritorio y tarjetas en movil sin scroll horizontal", () => {
@@ -135,8 +136,8 @@ test("diseno: tokens del tema (claro y oscuro), sin colores fijos; tabla en tabl
 
   const manager = source("components/access/AccessManager.tsx");
 
-  assert.match(manager, /<div className="hidden overflow-x-auto sm:block">/);                               // tablet y escritorio: tabla de 3 columnas
-  assert.match(manager, /<ul className="divide-y divide-line sm:hidden">/);                                 // movil: tarjetas
+  assert.match(manager, /<div className="hidden overflow-x-auto md:block">/);                               // desde 768 px: tabla de 3 columnas
+  assert.match(manager, /<ul className="divide-y divide-line md:hidden">/);                                 // movil (< 768 px): tarjetas
   assert.match(manager, /w-full`\}>\s*<UserIdentity/);                                                       // la columna de usuario absorbe el ancho: no crece con las organizaciones
 });
 

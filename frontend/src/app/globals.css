@@ -25,6 +25,12 @@
   --ai-primary-soft: #f4f2fa;
   --ai-primary-soft-border: #cfc9ea;
   --ai-table-head: #fafaf8;
+  /* Medidas de tabla (AI DS DataTable): encabezado de 40 px (36 px en la variante compacta), filas de 56/48/36 px. No dependen del tema. */
+  --ai-table-header-height: 40px;
+  --ai-table-header-height-compact: 36px;
+  --ai-row-comfortable: 56px;
+  --ai-row-default: 48px;
+  --ai-row-compact: 36px;
   --ai-hover: #edede9;
   --ai-overlay: rgb(28 28 25 / 0.56);
 

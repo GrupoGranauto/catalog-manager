@@ -156,7 +156,7 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
   assert.match(code, /const showEdit = canEditRecords\(role\)/);
   assert.match(code, /const showDelete = canDeleteRecords\(role\)/);
   assert.match(code, /const showActions = hasRecordActions\(role\)/);
-  assert.match(code, /\{showActions && <th className=\{thStickyClass\}>Acciones<\/th>\}/);
+  assert.match(code, /\{showActions && <th scope="col" className=\{thStickyClass\}>Acciones<\/th>\}/);
   assert.match(code, /\{showActions && \(\s*<td className=\{tdClass\}>/);
   assert.match(code, /\{showEdit && \(\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/records\/\$\{registroId\}\/edit`\}/);
   assert.match(code, /\{showDelete && \(\s*<DeleteRecordButton/);
@@ -168,7 +168,7 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
 test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADMIN (no basta con deshabilitarlo)", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<span className="mx-1 h-5 w-px bg-line" aria-hidden="true" \/>\s*<DeactivateCatalogButton/);
+  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton/g) ?? []).length, 2);   // tarjeta (movil) y tabla: siempre dentro de Can
   assert.doesNotMatch(source("components/DeactivateCatalogButton.tsx"), /disabled=\{[^}]*role/i);
 });
 
@@ -182,7 +182,7 @@ test("el codigo de la organizacion y su bloque completo solo se dibujan para ADM
 test("Nuevo catalogo y Catalogos inactivos son de ADMIN y SUPER_ADMIN", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link href=\{newCatalogHref\}/g) ?? []).length, 2);
+  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link href=\{newCatalogHref\}/g) ?? []).length, 1);   // PageHeader (visible en las dos pestañas)
   assert.match(page, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/inactive`\}/);
 });
 
@@ -205,15 +205,15 @@ test("pagina de campos: Nuevo campo, Crear tabla y la columna Acciones son de ad
   const table = source("components/CatalogFieldsTable.tsx");
 
   assert.match(table, /const canManage = can\(useRole\(organizationId\), "MANAGE_FIELDS"\);/);
-  assert.match(table, /\{canManage && <th className=\{`\$\{thClass\} !px-1 sm:!px-4`\}>Acciones<\/th>\}/);
+  assert.match(table, /\{canManage && <th scope="col" className=\{`\$\{thClass\} !px-1 sm:!px-4`\}>Acciones<\/th>\}/);
   assert.match(table, /\{canManage && \(\s*<td className=\{`\$\{CELL\} pl-0 pr-1 sm:px-4`\}>[\s\S]*?DeleteCatalogFieldButton/);
 });
 
 test("catalogos inactivos: tabla fisica, solicitud de eliminacion y acciones son de administradores", () => {
   const page = source("app/organizations/[organizationId]/catalogs/inactive/page.tsx");
 
-  assert.match(page, /capability="MANAGE_CATALOG">\s*<th className=\{thClass\}>Tabla<\/th>/);
-  assert.match(page, /capability="MANAGE_CATALOG">\s*<th className=\{thClass\}>Solicitud de eliminación<\/th>\s*<th className=\{thClass\}>Acciones<\/th>/);
+  assert.match(page, /capability="MANAGE_CATALOG">\s*<th scope="col" className=\{thClass\}>Tabla<\/th>/);
+  assert.match(page, /capability="MANAGE_CATALOG">\s*<th scope="col" className=\{thClass\}>Solicitud de eliminación<\/th>\s*<th scope="col" className=\{thClass\}>Acciones<\/th>/);
   assert.match(page, /capability="MANAGE_CATALOG">\s*<td className=\{tdClass\}>\s*\{catalog\.borrado_solicitado/);
 });
 
@@ -281,7 +281,7 @@ test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderi
 
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<td className=\{tdClass\}>\s*<Badge tone=\{catalog\.permite_imagenes/);
-  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 7);                // Activa (encabezado), Configurar, columna y celda Imagenes, Codigo, Estado e Informacion administrativa
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 8);                // Activa (encabezado), Configurar, columna y celda Imagenes, insignia de la tarjeta movil, Codigo, Estado e Informacion administrativa
   assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
 });
 
@@ -321,9 +321,10 @@ test("VIEWER conserva solo lectura: ver, buscar, filtrar, paginar y exportar sig
   const table = source("components/RecordsTable.tsx");
   const catalog = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
-  assert.match(table, /<SearchInput/);
+  assert.match(table, /<FilterBar/);
+  assert.match(table, /search=\{\{ value: search/);
   assert.match(table, /<ColumnHeaderFilter/);
-  assert.match(table, /<Pagination/);
+  assert.match(table, /<TableFooter/);                                               // pie con la paginacion (sin guarda de rol)
   assert.match(catalog, /<ExportButton/);
   assert.doesNotMatch(catalog.match(/<ExportButton[\s\S]*?\/>/)[0], /Can/);
 });

@@ -3,7 +3,7 @@
 import { History, Pencil, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
@@ -15,10 +15,10 @@ import { useRecordsView } from "@/components/RecordsViewProvider";
 import Badge from "@/components/ui/Badge";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
-import Pagination from "@/components/ui/Pagination";
-import SearchInput from "@/components/ui/SearchInput";
+import FilterBar from "@/components/ui/FilterBar";
+import RowActionsMenu, { RowMenuItem, RowMenuLink, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
 import SegmentedControl from "@/components/ui/SegmentedControl";
-import Toolbar from "@/components/ui/Toolbar";
+import TableFooter from "@/components/ui/TableFooter";
 import {
   tableClass,
   tbodyClass,
@@ -40,7 +40,8 @@ import {
   type ListScope,
 } from "@/lib/catalogVigencia";
 import { authFetch } from "@/lib/authFetch";
-import { isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
+import { filterChipLabel, isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
+import { cellAlignClass, headerAlignClass } from "@/lib/tableAlign";
 import { canDeleteRecords, canEditRecords, canManageCatalog, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
@@ -57,8 +58,6 @@ interface RecordsTableProps {
   hasEstadoFields: boolean;
   // Catalogo con historial por vigencia (`modo_vigencia = historico`, nunca inferido): la lista muestra el estado actual por omision, con acciones de historial en lugar de eliminar.
   historic?: boolean;
-  // Acciones del lado derecho de la barra de herramientas (exportar, nuevo registro...): las dibuja la página, que decide cuáles aplican.
-  toolbarActions?: ReactNode;
 }
 
 const API_URL =
@@ -121,7 +120,6 @@ export default function RecordsTable({
   pageSize,
   hasEstadoFields,
   historic = false,
-  toolbarActions,
 }: RecordsTableProps) {
   const { search, setSearch, filters, setFilters } = useRecordsView();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -282,8 +280,6 @@ export default function RecordsTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope]);
 
-  const totalPages = Math.max(1, Math.ceil(view.total / pageSize));
-
   const start = (currentPage - 1) * pageSize;
   const pageRecords = view.records;
 
@@ -298,41 +294,33 @@ export default function RecordsTable({
 
   return (
     <div>
-      <Toolbar
-        ariaLabel="Búsqueda y acciones de los registros"
-        className="border-b border-line bg-table-head px-4 py-3"
-        start={
-          <>
-            {historic && (
+      {/* Barra de filtros compartida (búsqueda con limpiar, alcance en históricos, chips de filtros activos y «Limpiar filtros»). Las acciones principales (Exportar, Nuevo registro) viven en el PageHeader. */}
+      <div className="border-b border-line bg-table-head px-4 py-3">
+        <FilterBar
+          ariaLabel="Búsqueda y filtros de los registros"
+          search={{ value: search, onChange: setSearch, placeholder: "Buscar en todos los campos...", label: "Buscar en todos los campos" }}
+          filters={
+            historic ? (
               <SegmentedControl<ListScope>
                 ariaLabel="Qué mostrar"
                 value={listScope}
                 onChange={setListScope}
                 options={(["actual", "todos"] as const).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
               />
-            )}
+            ) : undefined
+          }
+          chips={activeFilters.map((filter) => {
+            const column = fields.find((field) => field.nombre_campo === filter.field);
 
-            <SearchInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Buscar en todos los campos..."
-              aria-label="Buscar en todos los campos"
-              className="max-w-md flex-1"
-            />
-
-            {activeFilterCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilters([])}
-                className="text-sm font-semibold text-primary underline-offset-2 hover:underline"
-              >
-                Limpiar filtros ({activeFilterCount})
-              </button>
-            )}
-          </>
-        }
-        end={toolbarActions}
-      />
+            return {
+              id: filter.field,
+              label: filterChipLabel(filter, column?.etiqueta ?? filter.field, column?.tipo ?? "STRING"),
+              onRemove: () => setFilters(filters.filter((item) => item.field !== filter.field)),
+            };
+          })}
+          onClearAll={() => setFilters([])}
+        />
+      </div>
 
       {error && (
         <p
@@ -352,11 +340,11 @@ export default function RecordsTable({
           loading ? "opacity-60" : ""
         }`}
       >
-        <table className={tableClass}>
+        <table className={tableClass} aria-label="Registros del catálogo">
           <thead>
             <tr>
               {fields.map((field) => (
-                <th key={field.campo_id} className={thStickyClass}>
+                <th key={field.campo_id} scope="col" className={`${thStickyClass} ${headerAlignClass(field.tipo)}`.trim()}>
                   {field.etiqueta}
 
                   {/* Campo calculado: valor de solo lectura que sale de la vista; filtra y ordena como cualquier columna (lo ejecuta el backend). */}
@@ -377,14 +365,14 @@ export default function RecordsTable({
 
               {historic && (
                 <>
-                  <th className={thStickyClass}>Versión</th>
-                  <th className={thStickyClass}>Vigencia</th>
-                  <th className={thStickyClass}>Estado</th>
-                  <th className={thStickyClass}>Historial</th>
+                  <th scope="col" className={thStickyClass}>Versión</th>
+                  <th scope="col" className={thStickyClass}>Vigencia</th>
+                  <th scope="col" className={thStickyClass}>Estado</th>
+                  <th scope="col" className={thStickyClass}>Historial</th>
                 </>
               )}
 
-              {showActions && <th className={thStickyClass}>Acciones</th>}
+              {showActions && <th scope="col" className={thStickyClass}>Acciones</th>}
             </tr>
           </thead>
 
@@ -405,6 +393,19 @@ export default function RecordsTable({
                       No hay registros que cumplan la búsqueda y los filtros
                       elegidos.
                     </p>
+
+                    {hasView && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilters([]);
+                          setSearch("");
+                        }}
+                        className="mt-3 text-sm font-medium text-primary underline-offset-2 hover:underline"
+                      >
+                        Limpiar filtros
+                      </button>
+                    )}
                   </div>
                 </td>
 
@@ -422,7 +423,10 @@ export default function RecordsTable({
                     const fieldType = field.tipo.toUpperCase();
 
                     return (
-                      <td key={field.campo_id} className={fieldIndex === 0 ? `${tdClass} font-medium` : tdClass}>
+                      <td
+                        key={field.campo_id}
+                        className={`${fieldIndex === 0 ? `${tdClass} font-medium` : tdClass} ${cellAlignClass(field.tipo)}`.trim()}
+                      >
                         {fieldType === "IMAGEN" ? (
                           <ImageStatus
                             catalogId={catalogId}
@@ -460,12 +464,13 @@ export default function RecordsTable({
                         onOpen={(entityId, label, action) => setDrawer({ entityId, label, action })}
                       />
                     ) : (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-end gap-2">
+                      {/* Acción directa: Editar. El resto (cambio de estatus y eliminar, destructiva y al final) va en el menú ⋮ de la fila. */}
                       {showEdit && (
                         <Link
                           href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
-                          title="Editar registro"
-                          aria-label="Editar registro"
+                          title={`Editar ${entityLabel(record, keyFieldNames)}`}
+                          aria-label={`Editar ${entityLabel(record, keyFieldNames)}`}
                           className={btnRowPrimary}
                         >
                           <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -473,24 +478,32 @@ export default function RecordsTable({
                         </Link>
                       )}
 
-                      {showDelete && (
-                        <DeleteRecordButton
-                          catalogId={catalogId}
-                          registroId={registroId}
-                        />
-                      )}
+                      {((showEdit && hasEstadoFields) || showDelete) && (
+                        <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
+                          {showEdit && hasEstadoFields && (
+                            <VendorStatusToggle
+                              catalogId={catalogId}
+                              registroId={registroId}
+                              estatus={Boolean(record["ESTATUS"])}
+                              fechaBaja={
+                                record["FECHA_BAJA"]
+                                  ? String(record["FECHA_BAJA"])
+                                  : null
+                              }
+                              asMenuItem
+                            />
+                          )}
 
-                      {showEdit && hasEstadoFields && (
-                        <VendorStatusToggle
-                          catalogId={catalogId}
-                          registroId={registroId}
-                          estatus={Boolean(record["ESTATUS"])}
-                          fechaBaja={
-                            record["FECHA_BAJA"]
-                              ? String(record["FECHA_BAJA"])
-                              : null
-                          }
-                        />
+                          {showEdit && hasEstadoFields && showDelete && <RowMenuSeparator />}
+
+                          {showDelete && (
+                            <DeleteRecordButton
+                              catalogId={catalogId}
+                              registroId={registroId}
+                              asMenuItem
+                            />
+                          )}
+                        </RowActionsMenu>
                       )}
                     </div>
                     )}
@@ -504,39 +517,28 @@ export default function RecordsTable({
       </div>
       </LoadingOverlay>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
-        <p className="text-sm text-muted" aria-live="polite">
-          {view.total === 0 ? (
+      <TableFooter
+        page={currentPage}
+        pageSize={pageSize}
+        total={view.total}
+        shown={pageRecords.length}
+        singular="registro"
+        plural="registros"
+        format={formatCount}
+        summary={
+          view.total === 0 ? (
             <>
-              0 registros coinciden · {formatCount(view.totalUnfiltered)} en
-              total
+              0 registros coinciden · {formatCount(view.totalUnfiltered)} en total
             </>
           ) : hasView ? (
             <>
-              Mostrando{" "}
-              <strong className="font-semibold text-ink">
-                {formatCount(firstShown)}–{formatCount(lastShown)}
-              </strong>{" "}
-              de {formatCount(view.total)} registros filtrados ·{" "}
+              {formatCount(firstShown)}–{formatCount(lastShown)} de {formatCount(view.total)} registros filtrados ·{" "}
               {formatCount(view.totalUnfiltered)} en total
             </>
-          ) : (
-            <>
-              Mostrando{" "}
-              <strong className="font-semibold text-ink">
-                {formatCount(firstShown)}–{formatCount(lastShown)}
-              </strong>{" "}
-              de {formatCount(view.total)} registros
-            </>
-          )}
-        </p>
-
-        <Pagination
-          page={currentPage}
-          totalPages={totalPages}
-          onPageChange={goToPage}
-        />
-      </div>
+          ) : undefined
+        }
+        onPageChange={goToPage}
+      />
 
       {historic && drawer && (
         <EntityHistoryDrawer
@@ -617,32 +619,45 @@ function HistoricRowActions({
 }) {
   const { entidadId, registroId } = entityRowOf(record);
   const quick = canWrite && scope === "actual" && status === "vigente";
+  const canCorrect = Boolean(canWrite && (status !== "cerrada" || canCorrectClosed) && registroId);
+  const correctHref = `/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`;
   const small = btnRowPrimary;
 
+  // Una acción directa: «Nueva vigencia» (acción rápida) o, sin ella, «Corregir». El resto va en el menú ⋮: Corregir y, al final, «Dar de baja» (cierra la vigencia).
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {entidadId && quick && (
-        <>
-          <button type="button" onClick={() => onOpen(entidadId, label, "version")} className={small} aria-label={`Nueva vigencia de ${label}`}>
-            <span>Nueva vigencia</span>
-          </button>
-
-          <button type="button" onClick={() => onOpen(entidadId, label, "close")} className={small} aria-label={`Dar de baja a ${label}`}>
-            <span>Dar de baja</span>
-          </button>
-        </>
+    <div className="flex items-center gap-2">
+      {entidadId && quick ? (
+        <button type="button" onClick={() => onOpen(entidadId, label, "version")} className={small} aria-label={`Nueva vigencia de ${label}`}>
+          <span>Nueva vigencia</span>
+        </button>
+      ) : (
+        canCorrect && (
+          <Link
+            href={correctHref}
+            title="Corregir campos que no generan nueva vigencia"
+            aria-label={`Corregir ${label}`}
+            className={small}
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden lg:inline">Corregir</span>
+          </Link>
+        )
       )}
 
-      {canWrite && (status !== "cerrada" || canCorrectClosed) && registroId && (
-        <Link
-          href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
-          title="Corregir campos que no generan nueva vigencia"
-          aria-label={`Corregir ${label}`}
-          className={small}
-        >
-          <Pencil className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden lg:inline">Corregir</span>
-        </Link>
+      {entidadId && quick && (
+        <RowActionsMenu label={`Acciones de ${label}`}>
+          {canCorrect && (
+            <RowMenuLink href={correctHref} icon={Pencil}>
+              Corregir
+            </RowMenuLink>
+          )}
+
+          {canCorrect && <RowMenuSeparator />}
+
+          <RowMenuItem danger onSelect={() => onOpen(entidadId, label, "close")}>
+            Dar de baja
+          </RowMenuItem>
+        </RowActionsMenu>
       )}
     </div>
   );

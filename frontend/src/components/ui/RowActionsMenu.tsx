@@ -1,0 +1,264 @@
+"use client";
+
+import { EllipsisVertical, type LucideIcon } from "lucide-react";
+import Link from "next/link";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+
+// Menú de acciones de una fila (AI DS Menu, versión MÍNIMA de la Fase 3): disparador ⋮ con `aria-haspopup="menu"`, `aria-expanded` y `aria-label="Acciones de <fila>"`; panel `role="menu"` con
+// ítems `menuitem` de 36 px, la acción destructiva AL FINAL (separada y en `danger`). Teclado: ↑/↓/Inicio/Fin, Enter/Espacio, Escape (devuelve el foco al disparador) y Tab (cierra). Los ítems
+// siguen MONTADOS aunque el panel esté cerrado (`hidden`): así los componentes de acción conservan su estado y sus diálogos (que van en un portal) al elegirse. Fuera de alcance, para la
+// Fase 5: bottom sheet móvil, posicionamiento adaptativo global, portal genérico y unificación con los demás popovers.
+
+const MenuContext = createContext<{ close: (focusTrigger?: boolean) => void } | null>(null);
+
+const ITEM_SELECTOR = '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])';
+
+const itemBase =
+  "flex h-9 w-full items-center gap-2 rounded px-3 text-left text-sm transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:-outline-offset-2";
+
+function itemClass(danger: boolean): string {
+  return `${itemBase} ${danger ? "text-danger hover:bg-danger-soft" : "text-ink hover:bg-hover"}`;
+}
+
+interface RowActionsMenuProps {
+  // Nombre accesible del disparador: incluye la fila («Acciones de Granauto»).
+  label: string;
+  children: ReactNode;
+  className?: string;
+}
+
+export default function RowActionsMenu({ label, children, className = "" }: RowActionsMenuProps) {
+  const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{ top: number; right: number } | null>(null);
+
+  const close = useCallback((focusTrigger = false) => {
+    setOpen(false);
+
+    if (focusTrigger) {
+      triggerRef.current?.focus();
+    }
+  }, []);
+
+  const items = useCallback(
+    () => Array.from(panelRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []),
+    []
+  );
+
+  const focusItem = useCallback(
+    (which: "first" | "last") => {
+      // El panel se muestra al renderizar con `open`; se enfoca en el siguiente cuadro.
+      requestAnimationFrame(() => {
+        const list = items();
+
+        (which === "first" ? list[0] : list[list.length - 1])?.focus();
+      });
+    },
+    [items]
+  );
+
+  function openMenu(focus?: "first" | "last") {
+    const rect = triggerRef.current?.getBoundingClientRect();
+
+    if (rect) {
+      // Posición fija bajo el disparador y alineada a su borde derecho (la tabla tiene scroll/overflow: un panel absoluto quedaría recortado).
+      setPosition({ top: rect.bottom + 4, right: Math.max(8, window.innerWidth - rect.right) });
+    }
+
+    setOpen(true);
+
+    if (focus) {
+      focusItem(focus);
+    }
+  }
+
+  // Cierra al hacer clic fuera, al desplazarse o al cambiar el tamaño.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+
+      if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
+        setOpen(false);
+      }
+    }
+
+    function handleDismiss() {
+      setOpen(false);
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("resize", handleDismiss);
+    window.addEventListener("scroll", handleDismiss, true);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("resize", handleDismiss);
+      window.removeEventListener("scroll", handleDismiss, true);
+    };
+  }, [open]);
+
+  function handleTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      openMenu("first");
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      openMenu("last");
+    }
+  }
+
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    // Los diálogos que abren los ítems van en un portal pero siguen siendo hijos de React del panel: sus teclas burbujean hasta aquí. Solo se atienden las que nacen DENTRO del panel
+    // (si no, el menú robaría Escape, el foco y Inicio/Fin de los campos del diálogo).
+    if (!panelRef.current?.contains(event.target as Node)) {
+      return;
+    }
+
+    const list = items();
+    const index = list.indexOf(document.activeElement as HTMLElement);
+
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        list[(index + 1) % list.length]?.focus();
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        list[(index - 1 + list.length) % list.length]?.focus();
+        break;
+      case "Home":
+        event.preventDefault();
+        list[0]?.focus();
+        break;
+      case "End":
+        event.preventDefault();
+        list[list.length - 1]?.focus();
+        break;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        break;
+      case "Tab":
+        close();
+        break;
+      default:
+    }
+  }
+
+  return (
+    <MenuContext.Provider value={{ close }}>
+      <div className={`inline-flex ${className}`.trim()}>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={label}
+          title={label}
+          onClick={() => (open ? close() : openMenu())}
+          onKeyDown={handleTriggerKeyDown}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong bg-surface text-secondary transition-colors duration-100 hover:bg-hover hover:text-ink"
+        >
+          <EllipsisVertical className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <div
+          ref={panelRef}
+          id={id}
+          role="menu"
+          aria-label={label}
+          hidden={!open}
+          onKeyDown={handlePanelKeyDown}
+          style={open && position ? { top: position.top, right: position.right } : undefined}
+          className="fixed z-40 min-w-45 max-w-80 rounded-lg border border-line bg-surface p-1 shadow-ai-2"
+        >
+          {children}
+        </div>
+      </div>
+    </MenuContext.Provider>
+  );
+}
+
+function useMenu() {
+  const context = useContext(MenuContext);
+
+  if (!context) {
+    throw new Error("Los ítems del menú deben ir dentro de RowActionsMenu.");
+  }
+
+  return context;
+}
+
+interface RowMenuItemProps {
+  children: ReactNode;
+  icon?: LucideIcon;
+  // Acción destructiva: va al FINAL del menú.
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect?: () => void;
+}
+
+export function RowMenuItem({ children, icon: Icon, danger = false, disabled = false, onSelect }: RowMenuItemProps) {
+  const { close } = useMenu();
+
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      disabled={disabled}
+      onClick={() => {
+        // Primero se enfoca el disparador (el diálogo que abra la acción recordará ESE elemento al cerrarse) y después se ejecuta la acción.
+        close(true);
+        onSelect?.();
+      }}
+      className={itemClass(danger)}
+    >
+      {Icon && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      {children}
+    </button>
+  );
+}
+
+export function RowMenuLink({ href, children, icon: Icon }: { href: string; children: ReactNode; icon?: LucideIcon }) {
+  const { close } = useMenu();
+
+  return (
+    <Link href={href} role="menuitem" tabIndex={-1} onClick={() => close()} className={itemClass(false)}>
+      {Icon && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      {children}
+    </Link>
+  );
+}
+
+// Ítem informativo (sin acción): por ejemplo «Borrado pendiente de aprobación».
+export function RowMenuNote({ children }: { children: ReactNode }) {
+  return (
+    <p role="menuitem" aria-disabled="true" tabIndex={-1} className={`${itemBase} h-auto min-h-9 py-2 text-muted`}>
+      {children}
+    </p>
+  );
+}
+
+// Separador antes de la acción destructiva.
+export function RowMenuSeparator() {
+  return <div role="separator" className="my-1 h-px bg-line" />;
+}

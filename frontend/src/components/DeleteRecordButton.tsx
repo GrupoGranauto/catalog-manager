@@ -9,10 +9,13 @@ import { authFetch } from "@/lib/authFetch";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 import { btnIconDanger } from "@/components/ui/buttons";
+import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 
 interface DeleteRecordButtonProps {
   catalogId: string;
   registroId: string;
+  // Dentro de un RowActionsMenu: el disparador es un ítem del menú (misma confirmación, mismos textos, misma llamada).
+  asMenuItem?: boolean;
 }
 
 const API_URL =
@@ -23,6 +26,7 @@ const API_URL =
 export default function DeleteRecordButton({
   catalogId,
   registroId,
+  asMenuItem = false,
 }: DeleteRecordButtonProps) {
   const { run, busy } = useGuardedAction();
   const { refresh, refreshing } = useRefreshPending();
@@ -57,25 +61,40 @@ export default function DeleteRecordButton({
   }
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCompleted(false);
-          setError(null);
-          setConfirmOpen(true);
-        }}
-        disabled={working}
-        aria-busy={working || undefined}
-        title={working ? "Eliminando registro..." : "Eliminar registro"}
-        aria-label="Eliminar registro"
-        className={btnIconDanger}
-      >
-        <Trash2
-          className={`h-4 w-4 ${working ? "animate-pulse" : ""}`}
-          aria-hidden="true"
-        />
-      </button>
+    <div role={asMenuItem ? "none" : undefined}>
+      {asMenuItem ? (
+        <RowMenuItem
+          icon={Trash2}
+          danger
+          disabled={working}
+          onSelect={() => {
+            setCompleted(false);
+            setError(null);
+            setConfirmOpen(true);
+          }}
+        >
+          Eliminar
+        </RowMenuItem>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setCompleted(false);
+            setError(null);
+            setConfirmOpen(true);
+          }}
+          disabled={working}
+          aria-busy={working || undefined}
+          title={working ? "Eliminando registro..." : "Eliminar registro"}
+          aria-label="Eliminar registro"
+          className={btnIconDanger}
+        >
+          <Trash2
+            className={`h-4 w-4 ${working ? "animate-pulse" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      )}
 
       {error && !dialogOpen && (
         <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">

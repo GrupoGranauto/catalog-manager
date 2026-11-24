@@ -15,6 +15,7 @@ import { FieldProtectionBadge } from "@/components/ui/FieldProtection";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import MoveButtons from "@/components/ui/MoveButtons";
+import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import { btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdMutedClass, theadClass, thClass } from "@/components/ui/table";
 import { authFetch } from "@/lib/authFetch";
@@ -195,20 +196,20 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
     <div className="space-y-3">
       <Card padded={false} className="overflow-hidden">
         <LoadingOverlay active={saving} label="Guardando orden..." description="Puede tardar varios segundos.">
-          <table className={tableClass}>
+          <table className={tableClass} aria-label="Campos del catálogo">
             <thead className={theadClass}>
               <tr>
                 {canManage && (
-                  <th className={`${thClass} w-8 !px-1 sm:!px-2`}>
+                  <th scope="col" className={`${thClass} w-8 !px-1 sm:!px-2`}>
                     <span className="sr-only">Arrastrar para cambiar el orden</span>
                   </th>
                 )}
-                <th className={`${thClass} hidden w-12 sm:table-cell`}>Orden</th>
-                <th className={`${thClass} !px-2 sm:!px-4`}>Campo</th>
-                <th className={`${thClass} hidden lg:table-cell`}>Etiqueta</th>
-                <th className={`${thClass} hidden sm:table-cell`}>Tipo</th>
-                <th className={`${thClass} hidden lg:table-cell`}>Obligatorio</th>
-                {canManage && <th className={`${thClass} !px-1 sm:!px-4`}>Acciones</th>}
+                <th scope="col" className={`${thClass} hidden w-12 sm:table-cell`}>Orden</th>
+                <th scope="col" className={`${thClass} !px-2 sm:!px-4`}>Campo</th>
+                <th scope="col" className={`${thClass} hidden lg:table-cell`}>Etiqueta</th>
+                <th scope="col" className={`${thClass} hidden sm:table-cell`}>Tipo</th>
+                <th scope="col" className={`${thClass} hidden lg:table-cell`}>Obligatorio</th>
+                {canManage && <th scope="col" className={`${thClass} !px-1 sm:!px-4`}>Acciones</th>}
               </tr>
             </thead>
 
@@ -325,7 +326,11 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                           </Link>
 
                           {/* El campo sigue visible y se puede mover; solo se oculta la accion que el backend rechazaria (ultimo IMAGEN o campo de nombre de imagen). */}
-                          {!field.protection && <DeleteCatalogFieldButton catalogId={catalogId} campoId={field.campo_id} />}
+                          {!field.protection && (
+                            <RowActionsMenu label={`Acciones de ${field.nombre_campo}`}>
+                              <DeleteCatalogFieldButton catalogId={catalogId} campoId={field.campo_id} asMenuItem />
+                            </RowActionsMenu>
+                          )}
                         </div>
                       </td>
                     )}

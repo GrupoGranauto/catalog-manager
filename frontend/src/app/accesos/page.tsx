@@ -1,4 +1,5 @@
 import AccessManager from "@/components/access/AccessManager";
+import AddUserAction from "@/components/access/AddUserAction";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 
@@ -10,6 +11,7 @@ export default function AccessPage() {
       <PageHeader
         title="Accesos"
         description="Administra los usuarios que pueden entrar a Catalog Manager y configura sus organizaciones, roles y catálogos."
+        actions={<AddUserAction />}
       />
 
       <AccessManager />

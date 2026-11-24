@@ -6,6 +6,8 @@ import { useState } from "react";
 
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import LoadingButton from "@/components/ui/LoadingButton";
+import Modal from "@/components/ui/Modal";
+import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -15,6 +17,8 @@ interface VendorStatusToggleProps {
   registroId: string;
   estatus: boolean;
   fechaBaja: string | null;
+  // Dentro de un RowActionsMenu: el disparador es un ítem del menú; la fecha de baja se pide en un diálogo con los mismos controles y la misma llamada.
+  asMenuItem?: boolean;
 }
 
 const API_URL =
@@ -25,6 +29,7 @@ export default function VendorStatusToggle({
   registroId,
   estatus,
   fechaBaja,
+  asMenuItem = false,
 }: VendorStatusToggleProps) {
   const router = useRouter();
 
@@ -71,6 +76,69 @@ export default function VendorStatusToggle({
       submitGuard.finish();
       setSaving(false);
     }
+  }
+
+  if (asMenuItem) {
+    return (
+      <div role="none">
+        {estatus ? (
+          <RowMenuItem icon={UserMinus} danger disabled={saving} onSelect={() => setShowForm(true)}>
+            Dar de baja
+          </RowMenuItem>
+        ) : (
+          <RowMenuItem
+            icon={RotateCcw}
+            disabled={saving}
+            onSelect={() => void updateStatus({ ESTATUS: true, FECHA_BAJA: null })}
+          >
+            {saving ? "Reactivando..." : "Reactivar"}
+          </RowMenuItem>
+        )}
+
+        <Modal open={showForm && estatus} title="Dar de baja" onClose={() => setShowForm(false)}>
+          <div className="flex flex-col gap-3 whitespace-normal">
+            <label className="text-sm font-medium text-ink">
+              Fecha de baja
+              <input
+                type="date"
+                value={fecha}
+                onChange={(e) => setFecha(e.target.value)}
+                className="mt-1.5 block rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </label>
+
+            <div className="flex gap-2">
+              <LoadingButton
+                variant="dangerSolid"
+                className={btnSmall}
+                loading={saving}
+                loadingLabel="Guardando..."
+                onClick={() => updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })}
+              >
+                Confirmar
+              </LoadingButton>
+
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                disabled={saving}
+                className="min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+            </div>
+
+            {error && <p className="text-xs text-danger">{error}</p>}
+          </div>
+        </Modal>
+
+        {error && !showForm && (
+          <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    );
   }
 
   if (!estatus) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { UserPlus, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -11,9 +11,9 @@ import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import { inputClass } from "@/components/ui/FormField";
-import Pagination from "@/components/ui/Pagination";
-import SearchInput from "@/components/ui/SearchInput";
-import { btnPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import FilterBar from "@/components/ui/FilterBar";
+import TableFooter from "@/components/ui/TableFooter";
+import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdWrapClass, theadClass, thClass, trClass } from "@/components/ui/table";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -32,6 +32,7 @@ import {
   type AccessUser,
   type AccessUsersResponse,
 } from "@/lib/accessAdmin";
+import { ADD_USER_REQUEST_EVENT } from "@/lib/accessEvents";
 import { AccessApiError, getAccessUsers } from "@/services/access";
 
 interface Loaded {
@@ -110,6 +111,15 @@ function AccessList() {
   const [addOpen, setAddOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // «Agregar usuario» está en el PageHeader: la cabecera avisa y aquí se abre el mismo diálogo.
+  useEffect(() => {
+    const open = () => setAddOpen(true);
+
+    window.addEventListener(ADD_USER_REQUEST_EVENT, open);
+
+    return () => window.removeEventListener(ADD_USER_REQUEST_EVENT, open);
+  }, []);
+
   const key = JSON.stringify([search, estado, page, tick]);
   const loading = allowed && !denied && loaded?.key !== key;
 
@@ -170,34 +180,34 @@ function AccessList() {
 
   return (
     <div className="space-y-4">
-      {/* Barra simple: buscador, filtro de estado (estado real del USUARIO) y la accion principal. Ya no hay filtros por organizacion ni rol: la lista es de usuarios. */}
-      <div role="search" className="flex flex-wrap items-center gap-3">
-        <SearchInput
-          aria-label="Buscar por nombre o correo"
-          placeholder="Buscar por nombre o correo…"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          inputClassName="h-10"
-          className="order-1 max-w-none! min-w-0 flex-1 basis-56 xl:max-w-md!"
-        />
-
-        <select
-          aria-label="Filtrar por estado"
-          value={estado}
-          onChange={(event) => { setEstado(event.target.value); setPage(1); }}
-          className={`${inputClass} order-3 h-10 min-w-0 flex-1 basis-36 sm:order-2 sm:w-44 sm:flex-none`}
-        >
-          <option value="">Cualquier estado</option>
-          {ESTADOS.map((item) => (
-            <option key={item.value} value={item.value}>{item.label}</option>
-          ))}
-        </select>
-
-        <button type="button" onClick={() => setAddOpen(true)} className={`${btnPrimary} order-2 h-10 sm:order-3 sm:ml-auto`}>
-          <UserPlus className="h-4 w-4" aria-hidden="true" />
-          Agregar usuario
-        </button>
-      </div>
+      {/* Barra de filtros compartida: buscador y filtro de estado (estado real del USUARIO). Ya no hay filtros por organizacion ni rol: la lista es de usuarios. La accion principal («Agregar usuario») vive en el PageHeader. */}
+      <FilterBar
+        ariaLabel="Buscar y filtrar usuarios"
+        search={{ value: searchInput, onChange: setSearchInput, placeholder: "Buscar por nombre o correo…", label: "Buscar por nombre o correo" }}
+        filters={
+          <select
+            aria-label="Filtrar por estado"
+            value={estado}
+            onChange={(event) => { setEstado(event.target.value); setPage(1); }}
+            className={`${inputClass} h-10 w-44`}
+          >
+            <option value="">Cualquier estado</option>
+            {ESTADOS.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+        }
+        chips={
+          estado
+            ? [{
+                id: "estado",
+                label: `Estado: ${ESTADOS.find((item) => item.value === estado)?.label ?? estado}`,
+                onRemove: () => { setEstado(""); setPage(1); },
+              }]
+            : []
+        }
+        onClearAll={() => { setEstado(""); setPage(1); }}
+      />
 
       {notice && <p role="status" className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
 
@@ -213,14 +223,14 @@ function AccessList() {
           <EmptyState icon={Users} title="No hay usuarios que coincidan con la búsqueda." />
         ) : (
           <div className={loading ? "opacity-60" : ""}>
-            {/* Tablet y escritorio: una fila por usuario con tres columnas; la altura no crece con el numero de organizaciones. */}
-            <div className="hidden overflow-x-auto sm:block">
-              <table className={tableClass}>
+            {/* Desde 768 px: una fila por usuario con tres columnas; la altura no crece con el numero de organizaciones. */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className={tableClass} aria-label="Usuarios">
                 <thead className={theadClass}>
                   <tr>
-                    <th className={thClass}>Usuario</th>
-                    <th className={thClass}>Organizaciones</th>
-                    <th className={thClass}>Acción</th>
+                    <th scope="col" className={thClass}>Usuario</th>
+                    <th scope="col" className={thClass}>Organizaciones</th>
+                    <th scope="col" className={thClass}>Acción</th>
                   </tr>
                 </thead>
 
@@ -242,8 +252,8 @@ function AccessList() {
               </table>
             </div>
 
-            {/* Movil: tarjetas, sin scroll horizontal. */}
-            <ul className="divide-y divide-line sm:hidden">
+            {/* Móvil (< 768 px): tarjetas, sin scroll horizontal (mismo patrón que el resto de las tablas). */}
+            <ul className="divide-y divide-line md:hidden">
               {users.map((user) => (
                 <li key={user.usuario_id} className="space-y-3 p-4">
                   <UserIdentity user={user} />
@@ -256,17 +266,20 @@ function AccessList() {
             </ul>
           </div>
         )}
+
+        {loaded?.data && (
+          <TableFooter
+            page={loaded.data.page}
+            pageSize={loaded.data.page_size}
+            total={loaded.data.total}
+            shown={users.length}
+            singular="usuario"
+            plural="usuarios"
+            summary={usersRangeLabel({ page: loaded.data.page, pageSize: loaded.data.page_size, total: loaded.data.total, shown: users.length })}
+            onPageChange={setPage}
+          />
+        )}
       </Card>
-
-      {loaded?.data && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted">
-            {usersRangeLabel({ page: loaded.data.page, pageSize: loaded.data.page_size, total: loaded.data.total, shown: users.length })}
-          </p>
-
-          <Pagination page={loaded.data.page} totalPages={loaded.data.total_pages} onPageChange={setPage} />
-        </div>
-      )}
 
       <AddUserDialog
         open={addOpen}

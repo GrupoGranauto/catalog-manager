@@ -74,8 +74,10 @@ export default function ColumnHeaderFilter({
         type="button"
         onClick={toggle}
         title={active ? "Filtro activo" : "Filtrar esta columna"}
-        aria-label={`Filtrar ${column.etiqueta}`}
-        className={`ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded align-middle transition ${
+        aria-label={active ? `Filtrar ${column.etiqueta} (filtro activo)` : `Filtrar ${column.etiqueta}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={`ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded align-middle transition ${
           active
             ? "bg-primary text-on-primary"
             : "text-muted/60 hover:bg-primary/10 hover:text-primary"

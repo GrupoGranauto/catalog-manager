@@ -103,6 +103,11 @@ export default async function CatalogPage({
   // Catalogo con historial por vigencia: el modo sale SOLO de `modo_vigencia` de la metadata (nunca del nombre ni de las columnas tecnicas).
   const historic = isHistoricCatalog(schemaResponse.catalog);
 
+  // La tabla de registros se dibuja cuando hay respuesta, la vista está al día y el catálogo (no histórico) ya tiene registros. Solo entonces el PageHeader lleva Exportar y la creación de registros: en el
+  // estado vacío la acción principal vive en su CTA contextual (no se duplica).
+  const emptyCatalog = recordsResponse !== null && recordsResponse.total_unfiltered === 0 && !historic;
+  const showTable = recordsResponse !== null && !viewStale && !emptyCatalog;
+
   return (
     <RecordsViewProvider>
       <BreadcrumbLabel
@@ -145,6 +150,34 @@ export default async function CatalogPage({
                 },
               ]}
             />
+          }
+          actions={
+            showTable ? (
+              <>
+                <ExportButton
+                  catalogId={catalogId}
+                  catalogName={schemaResponse.catalog.nombre}
+                  historic={historic}
+                  columns={fields.map((field) => ({
+                    nombre_campo: field.nombre_campo,
+                    etiqueta: field.etiqueta,
+                    tipo: field.tipo,
+                    calculado: field.calculado,
+                  }))}
+                />
+
+                {/* VIEWER es solo lectura: crear registros se dibuja solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
+                <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                  <Link
+                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
+                    className={btnPrimary}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Nuevo registro
+                  </Link>
+                </Can>
+              </>
+            ) : undefined
           }
           nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="records" />}
         />
@@ -211,32 +244,6 @@ export default async function CatalogPage({
               pageSize={RECORDS_PAGE_SIZE}
               hasEstadoFields={hasEstadoFields && !historic}
               historic={historic}
-              toolbarActions={
-                <>
-                  <ExportButton
-                    catalogId={catalogId}
-                    catalogName={schemaResponse.catalog.nombre}
-                    historic={historic}
-                    columns={fields.map((field) => ({
-                      nombre_campo: field.nombre_campo,
-                      etiqueta: field.etiqueta,
-                      tipo: field.tipo,
-                      calculado: field.calculado,
-                    }))}
-                  />
-
-                  {/* VIEWER es solo lectura: crear registros se dibuja solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
-                  <Can organizationId={organizationId} capability="WRITE_RECORDS">
-                    <Link
-                      href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                      className={btnPrimary}
-                    >
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                      Nuevo registro
-                    </Link>
-                  </Can>
-                </>
-              }
             />
           ) : null}
         </Card>

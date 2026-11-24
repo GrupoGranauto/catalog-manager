@@ -252,13 +252,13 @@ test("el modal crece moderadamente, el cuerpo hace scroll y los botones quedan f
 
 // --- barra de filtros -------------------------------------------------------------------------------------------------------------------
 
-test("barra simple: buscador flexible, estado del usuario y el boton Agregar usuario a la derecha", () => {
+test("barra de filtros: buscador, estado del usuario; Agregar usuario vive en el PageHeader de /accesos", () => {
   const manager = source("components/access/AccessManager.tsx");
 
-  assert.match(manager, /<div role="search" className="flex flex-wrap items-center gap-3">/);
-  assert.match(manager, /inputClassName="h-10"/);
+  assert.match(manager, /<FilterBar\s+ariaLabel="Buscar y filtrar usuarios"/);
   assert.equal((manager.match(/\$\{inputClass\} [^`]*h-10/g) ?? []).length, 1);                              // un solo select (estado), a la misma altura que el buscador
-  assert.match(manager, /sm:ml-auto/);                                                                      // Agregar usuario al extremo derecho
+  assert.doesNotMatch(manager, /btnPrimary|UserPlus/);                                                      // la accion principal ya no esta en la barra
+  assert.match(source("app/accesos/page.tsx"), /actions=\{<AddUserAction \/>\}/);                            // Agregar usuario: PageHeader
   assert.doesNotMatch(manager, /organizationId|setRol|rol,/);                                                // sin filtros por organizacion ni rol
 });
 
@@ -270,7 +270,7 @@ test("la busqueda y el estado reinician la pagina y la lista se pide por usuario
   }
 
   assert.match(manager, /getAccessUsers\(\{ search, estado, page \}, controller\.signal\)/);
-  assert.equal((manager.match(/setPage\(1\)/g) ?? []).length, 3);                                         // la busqueda (si el texto cambia), el estado y el alta de un usuario reinician la pagina
+  assert.equal((manager.match(/setPage\(1\)/g) ?? []).length, 5);                                         // la busqueda (si el texto cambia), el estado (selector, chip y «Limpiar filtros») y el alta de un usuario reinician la pagina
 
   // El cliente de la API conserva todos sus parametros (el backend sigue aceptandolos): la pantalla solo envia busqueda, estado y pagina.
   assert.equal(buildUsersQuery({}), "page_size=25");

@@ -87,13 +87,13 @@ export default async function RolesPage({
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className={tableClass}>
+                <table className={tableClass} aria-label="Usuarios y roles de la organización">
                   <thead className={theadClass}>
                     <tr>
-                      <th className={thClass}>Usuario</th>
-                      <th className={thClass}>Correo</th>
-                      <th className={thClass}>Rol</th>
-                      <th className={thClass}>Acciones</th>
+                      <th scope="col" className={thClass}>Usuario</th>
+                      <th scope="col" className={thClass}>Correo</th>
+                      <th scope="col" className={thClass}>Rol</th>
+                      <th scope="col" className={thClass}>Acciones</th>
                     </tr>
                   </thead>
 

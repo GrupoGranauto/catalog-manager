@@ -334,7 +334,7 @@ test("la lista de campos muestra la senal y sigue ocultando Eliminar; la edicion
 
   assert.match(page, /protection: combinedFieldProtection\(schema\.catalog, fields, field\)/);
   assert.match(table, /<FieldProtectionBadge protection=\{field\.protection\} \/>/);
-  assert.match(table, /\{!field\.protection && <DeleteCatalogFieldButton/);
+  assert.match(table, /\{!field\.protection && \(\s*<RowActionsMenu[\s\S]*?<DeleteCatalogFieldButton/);
   assert.match(editPage, /protection=\{combinedFieldProtection\(schema\.catalog,/);
   assert.doesNotMatch(source("lib/imageProtection.ts"), /fetch\(|authFetch/, "solo representacion: sin reglas ni solicitudes nuevas");
 });

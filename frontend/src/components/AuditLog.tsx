@@ -6,6 +6,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
+import FilterBar from "@/components/ui/FilterBar";
 import { inputClass } from "@/components/ui/FormField";
 import {
   tableClass,
@@ -177,6 +178,12 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
 
   const hasFilters = Boolean(from || to || action);
 
+  function clearFilters() {
+    setFrom("");
+    setTo("");
+    setAction("");
+  }
+
   if (events.length === 0) {
     return (
       <Card padded={false}>
@@ -190,68 +197,58 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <div className="flex flex-wrap items-end gap-4">
-          <label className="block text-sm font-medium text-ink">
-            Desde
-            <input
-              type="date"
-              value={from}
-              max={to || undefined}
-              onChange={(event) => setFrom(event.target.value)}
-              className={`${inputClass} mt-1.5 w-44`}
-            />
-          </label>
+      <FilterBar
+        ariaLabel="Filtros de la auditoría"
+        filters={
+          <>
+            <label className="block text-sm font-medium text-ink">
+              Desde
+              <input
+                type="date"
+                value={from}
+                max={to || undefined}
+                onChange={(event) => setFrom(event.target.value)}
+                className={`${inputClass} mt-1.5 w-44`}
+              />
+            </label>
 
-          <label className="block text-sm font-medium text-ink">
-            Hasta
-            <input
-              type="date"
-              value={to}
-              min={from || undefined}
-              onChange={(event) => setTo(event.target.value)}
-              className={`${inputClass} mt-1.5 w-44`}
-            />
-          </label>
+            <label className="block text-sm font-medium text-ink">
+              Hasta
+              <input
+                type="date"
+                value={to}
+                min={from || undefined}
+                onChange={(event) => setTo(event.target.value)}
+                className={`${inputClass} mt-1.5 w-44`}
+              />
+            </label>
 
-          <label className="block text-sm font-medium text-ink">
-            Tipo de evento
-            <select
-              value={action}
-              onChange={(event) => setAction(event.target.value)}
-              className={`${inputClass} mt-1.5 w-64`}
-            >
-              <option value="">Todos los eventos</option>
+            <label className="block text-sm font-medium text-ink">
+              Tipo de evento
+              <select
+                value={action}
+                onChange={(event) => setAction(event.target.value)}
+                className={`${inputClass} mt-1.5 w-64`}
+              >
+                <option value="">Todos los eventos</option>
 
-              {actions.map((item) => (
-                <option key={item} value={item}>
-                  {actionLabel(item)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setFrom("");
-                setTo("");
-                setAction("");
-              }}
-              className="pb-2 text-sm font-medium text-primary underline-offset-2 hover:underline"
-            >
-              Limpiar filtros
-            </button>
-          )}
-        </div>
-
-        {hasFilters && (
-          <p className="mt-3 text-xs text-muted">
-            {filtered.length} de {events.length} eventos
-          </p>
-        )}
-      </Card>
+                {actions.map((item) => (
+                  <option key={item} value={item}>
+                    {actionLabel(item)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        }
+        summary={hasFilters ? `${filtered.length} de ${events.length} eventos` : undefined}
+        chips={[
+          ...(from ? [{ id: "from", label: `Desde: ${from}`, onRemove: () => setFrom("") }] : []),
+          ...(to ? [{ id: "to", label: `Hasta: ${to}`, onRemove: () => setTo("") }] : []),
+          ...(action ? [{ id: "action", label: `Tipo: ${actionLabel(action)}`, onRemove: () => setAction("") }] : []),
+        ]}
+        onClearAll={clearFilters}
+      />
 
       <Card padded={false} className="overflow-hidden">
         {filtered.length === 0 ? (
@@ -259,18 +256,27 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
             icon={SearchX}
             title="Sin resultados"
             description="Ningún evento cumple los filtros elegidos."
+            action={
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-sm font-medium text-primary underline-offset-2 hover:underline"
+              >
+                Limpiar filtros
+              </button>
+            }
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className={tableClass}>
+            <table className={tableClass} aria-label="Eventos de auditoría">
               <thead className={theadClass}>
                 <tr>
-                  <th className={thClass}>Fecha</th>
-                  <th className={thClass}>Usuario</th>
-                  <th className={thClass}>Acción</th>
-                  <th className={thClass}>Catálogo</th>
-                  <th className={thClass}>Campo</th>
-                  <th className={thClass}>Antes → Después</th>
+                  <th scope="col" className={thClass}>Fecha</th>
+                  <th scope="col" className={thClass}>Usuario</th>
+                  <th scope="col" className={thClass}>Acción</th>
+                  <th scope="col" className={thClass}>Catálogo</th>
+                  <th scope="col" className={thClass}>Campo</th>
+                  <th scope="col" className={thClass}>Antes → Después</th>
                 </tr>
               </thead>
 

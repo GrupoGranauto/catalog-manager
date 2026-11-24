@@ -173,7 +173,7 @@ test("sin imagenes en el catalogo, o sin datos de configuracion, no se oculta na
 test("la lista de campos oculta SOLO la accion eliminar: la fila y Editar siguen", () => {
   const page = source("components/CatalogFieldsTable.tsx");
 
-  assert.match(page, /\{!field\.protection && <DeleteCatalogFieldButton/);
+  assert.match(page, /\{!field\.protection && \(\s*<RowActionsMenu[\s\S]*?<DeleteCatalogFieldButton/);
   assert.match(page, /title="Editar campo"/);
   assert.match(page, /\{visibleIds\.map\(\(id, index\) => \{[\s\S]*?<tr\s+key=\{id\}/);                                    // todas las filas se dibujan
 });

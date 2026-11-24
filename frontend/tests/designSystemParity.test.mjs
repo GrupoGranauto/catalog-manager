@@ -21,18 +21,26 @@ test("Tabla de datos (AI DS 14): la celda principal (primera columna) va en Medi
 
   assert.match(table, /fieldIndex === 0 \? `\$\{tdClass\} font-medium` : tdClass/);
   assert.doesNotMatch(styles, /border-r|divide-x/);                                                  // tabla estandar: solo divisores horizontales
-  assert.match(styles, /h-10 whitespace-nowrap border-b border-line bg-table-head/);                // encabezado de 40 px
-  assert.match(styles, /py-3\.5/);                                                                    // filas de 48 px
+  assert.match(styles, /h-\(--ai-table-header-height\) whitespace-nowrap border-b border-line bg-table-head/);   // encabezado de 40 px (token)
+  assert.match(styles, /h-\(--ai-row-default\)/);                                                              // filas de 48 px (token)
+  assert.match(source("app/globals.css"), /--ai-table-header-height: 40px;[\s\S]*--ai-row-default: 48px;[\s\S]*--ai-row-compact: 36px;/);
 });
 
 test("Paginacion (AI DS 17): el rango nunca supera el total mientras llega la pagina siguiente", () => {
   assert.match(source("components/RecordsTable.tsx"), /const lastShown = Math\.min\(start \+ pageRecords\.length, view\.total\)/);
 });
 
-test("Tabla densa (AI DS 18): no existe la variante densa; Catalog Manager usa solo la estandar", () => {
+test("Tabla densa (AI DS 18): la variante compacta existe pero es OPT-IN; ninguna tabla actual la usa por omision", () => {
   const styles = source("components/ui/table.ts").replace(/^\/\/.*$/gm, "");                        // sin comentarios
 
-  assert.doesNotMatch(styles, /compact|dense|densa|py-2\b|h-9/);
+  assert.match(styles, /export const tableCompactClass/);
+  assert.match(styles, /h-\(--ai-table-header-height-compact\)/);                                      // encabezado de 36 px
+  assert.match(styles, /h-\(--ai-row-compact\)/);                                                       // filas de 36 px
+  assert.match(styles, /text-\[13px\]/);
+
+  for (const file of ["components/OrganizationsGrid.tsx", "components/RecordsTable.tsx", "components/AuditLog.tsx", "components/CatalogFieldsTable.tsx", "components/access/AccessManager.tsx", "app/deletion-requests/page.tsx"]) {
+    assert.doesNotMatch(source(file), /tableCompactClass|tdCompactClass|thCompactClass/, file);
+  }
 });
 
 test("Modal (AI DS 24): radio 10 px, sombra solo flotante, margen lateral de 16 px y alto acotado con scroll interno", () => {

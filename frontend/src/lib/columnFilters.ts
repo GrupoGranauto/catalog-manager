@@ -109,3 +109,24 @@ export function describeFilter(
 
   return `${column.etiqueta}: ${parts.join(" · ")}`;
 }
+
+// Texto breve de un filtro activo para su chip (AI DS FilterBar): «Estado: 2», «Marca: Toyota», «Monto: 10 – 50», «Fecha: 2026-01-01 – …». Módulo puro: solo presentación, no cambia el filtro.
+export function filterChipLabel(filter: ColumnFilter, etiqueta: string, tipo: string): string {
+  if (filter.values !== undefined) {
+    return filter.values.length === 1 ? `${etiqueta}: ${keyLabel(filter.values[0], tipo)}` : `${etiqueta}: ${filter.values.length}`;
+  }
+
+  if (filter.value) {
+    return `${etiqueta}: “${filter.value}”`;
+  }
+
+  if (filter.from || filter.to) {
+    return `${etiqueta}: ${filter.from || "…"} – ${filter.to || "…"}`;
+  }
+
+  if (filter.min || filter.max) {
+    return `${etiqueta}: ${filter.min || "…"} – ${filter.max || "…"}`;
+  }
+
+  return etiqueta;
+}

@@ -205,7 +205,7 @@ test("la busqueda usa debounce: la lista se pide con el texto ya estable, no con
 test("la lista se pagina en el servidor y se cancela la peticion anterior", () => {
   const code = source("components/access/AccessManager.tsx");
 
-  assert.match(code, /Pagination/);
+  assert.match(code, /TableFooter/);                                                                       // el pie de tabla usa Pagination
   assert.match(code, /new AbortController\(\)/);
   assert.match(code, /controller\.abort\(\)/);
 });

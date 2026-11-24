@@ -292,7 +292,7 @@ test("proteccion: se reutiliza FieldProtection (candado, Protegido, motivo y tip
   assert.match(notice, /Tipo requerido: Fecha \(DATE\)\./);
   assert.match(notice, /Tampoco se puede cambiar a un tipo que deje sin cumplir ese requisito\./);
   assert.doesNotMatch(html(createElement(FieldProtectionNotice, { protection: { reason: "image_field_required", message: "x", requiredType: "IMAGEN" } })), /Tampoco se puede cambiar/);
-  assert.match(source("components/CatalogFieldsTable.tsx"), /\{!field\.protection && <DeleteCatalogFieldButton/, "un campo protegido no ofrece Eliminar");
+  assert.match(source("components/CatalogFieldsTable.tsx"), /\{!field\.protection && \(\s*<RowActionsMenu[\s\S]*?<DeleteCatalogFieldButton/, "un campo protegido no ofrece Eliminar");
 });
 
 // --- edicion de tipo --------------------------------------------------------------------------------------------------------------------

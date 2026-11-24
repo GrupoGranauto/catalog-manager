@@ -7,6 +7,7 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import { btnSecondary } from "@/components/ui/buttons";
 import {
   tableClass,
@@ -87,17 +88,65 @@ export default async function DeletionRequestsPage() {
             description="Cuando un administrador solicite borrar definitivamente un catálogo inactivo, aparecerá aquí."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className={tableClass}>
+          <>
+          {/* Móvil (< 768 px): una tarjeta priorizada por solicitud (catálogo, organización, quién y cuándo, estado y acciones), sin siete columnas horizontales. */}
+          <ul className="divide-y divide-line md:hidden">
+            {response.data.map((request) => (
+              <li key={request.catalogo_id} className="space-y-2 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink">{request.nombre}</p>
+
+                    <p className="mt-0.5 text-xs text-muted">{request.descripcion || "Sin descripción"}</p>
+                  </div>
+
+                  <RowActionsMenu label={`Acciones de ${request.nombre}`}>
+                    <DeletionRequestControls
+                      catalogId={request.catalogo_id}
+                      catalogName={request.nombre}
+                      borradoSolicitado
+                      solicitadoPor={request.borrado_solicitado_por}
+                      asMenuItem
+                    />
+                  </RowActionsMenu>
+                </div>
+
+                <p className="text-sm">
+                  <Link
+                    href={`/organizations/${request.organizacion_id}/catalogs/inactive`}
+                    className="font-medium text-primary underline-offset-2 hover:underline"
+                  >
+                    {request.organizacion_nombre || "Organización"}
+                  </Link>
+
+                  {request.organizacion_codigo && (
+                    <span className="ml-2">
+                      <Badge tone="neutral">{request.organizacion_codigo}</Badge>
+                    </span>
+                  )}
+                </p>
+
+                <p className="text-xs text-muted">
+                  Solicitada por {request.borrado_solicitado_por || "—"} ·{" "}
+                  {request.fecha_actualizacion ? request.fecha_actualizacion.slice(0, 10) : "—"}
+                </p>
+
+                <Badge tone="warning">Pendiente</Badge>
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className={tableClass} aria-label="Solicitudes de borrado definitivo">
               <thead className={theadClass}>
                 <tr>
-                  <th className={thClass}>Catálogo</th>
-                  <th className={thClass}>Organización</th>
-                  <th className={thClass}>Tabla</th>
-                  <th className={thClass}>Solicitada por</th>
-                  <th className={thClass}>Fecha</th>
-                  <th className={thClass}>Estado</th>
-                  <th className={thClass}>Acciones</th>
+                  <th scope="col" className={thClass}>Catálogo</th>
+                  <th scope="col" className={thClass}>Organización</th>
+                  <th scope="col" className={thClass}>Tabla</th>
+                  <th scope="col" className={thClass}>Solicitada por</th>
+                  <th scope="col" className={thClass}>Fecha</th>
+                  <th scope="col" className={thClass}>Estado</th>
+                  <th scope="col" className={`${thClass} text-right`}>Acciones</th>
                 </tr>
               </thead>
 
@@ -149,18 +198,25 @@ export default async function DeletionRequestsPage() {
                     </td>
 
                     <td className={tdWrapClass}>
-                      <DeletionRequestControls
-                        catalogId={request.catalogo_id}
-                        catalogName={request.nombre}
-                        borradoSolicitado
-                        solicitadoPor={request.borrado_solicitado_por}
-                      />
+                      {/* Rechazar y Aprobar (destructiva, al final) van en el menú ⋮ de la fila. */}
+                      <div className="flex justify-end">
+                        <RowActionsMenu label={`Acciones de ${request.nombre}`}>
+                          <DeletionRequestControls
+                            catalogId={request.catalogo_id}
+                            catalogName={request.nombre}
+                            borradoSolicitado
+                            solicitadoPor={request.borrado_solicitado_por}
+                            asMenuItem
+                          />
+                        </RowActionsMenu>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
     </PageContainer>

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
+import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import { btnSmall } from "@/components/ui/buttons";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
@@ -13,6 +14,8 @@ import Alert from "@/components/ui/Alert";
 
 interface DeactivateCatalogButtonProps {
   catalogId: string;
+  // Dentro de un RowActionsMenu: el disparador es un ítem del menú (misma confirmación, mismos textos, misma llamada).
+  asMenuItem?: boolean;
 }
 
 const API_URL =
@@ -22,6 +25,7 @@ const API_URL =
 // confirmacion). Si falla, el loader se quita y el motivo real queda visible en el dialogo. No se muestra exito antes de la respuesta 2xx.
 export default function DeactivateCatalogButton({
   catalogId,
+  asMenuItem = false,
 }: DeactivateCatalogButtonProps) {
   const { run, busy } = useGuardedAction();
   const { refresh, refreshing } = useRefreshPending();
@@ -56,22 +60,37 @@ export default function DeactivateCatalogButton({
   }
 
   return (
-    <div>
-      <LoadingButton
-        variant="danger"
-        className={btnSmall}
-        disabled={working}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setCompleted(false);
-          setError(null);
-          setConfirmOpen(true);
-        }}
-      >
-        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-        Eliminar
-      </LoadingButton>
+    <div role={asMenuItem ? "none" : undefined}>
+      {asMenuItem ? (
+        <RowMenuItem
+          icon={Trash2}
+          danger
+          disabled={working}
+          onSelect={() => {
+            setCompleted(false);
+            setError(null);
+            setConfirmOpen(true);
+          }}
+        >
+          Eliminar
+        </RowMenuItem>
+      ) : (
+        <LoadingButton
+          variant="danger"
+          className={btnSmall}
+          disabled={working}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setCompleted(false);
+            setError(null);
+            setConfirmOpen(true);
+          }}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          Eliminar
+        </LoadingButton>
+      )}
 
       {error && !dialogOpen && (
         <p role="alert" className="mt-1 text-xs text-danger">

@@ -6,6 +6,7 @@ import { useState } from "react";
 import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
+import { RowMenuItem, RowMenuNote, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
 import { btnSmall } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import { parseApiError } from "@/lib/accessAdmin";
@@ -30,6 +31,8 @@ interface DeletionRequestControlsProps {
   catalogName: string;
   borradoSolicitado: boolean;
   solicitadoPor: string | null;
+  // Dentro de un RowActionsMenu: las acciones son ítems del menú (mismos diálogos, textos, permisos y llamadas). La acción destructiva va al final.
+  asMenuItem?: boolean;
 }
 
 const API_URL =
@@ -54,6 +57,7 @@ export default function DeletionRequestControls({
   catalogName,
   borradoSolicitado,
   solicitadoPor,
+  asMenuItem = false,
 }: DeletionRequestControlsProps) {
   const { appUser } = useAuth();
 
@@ -194,21 +198,24 @@ export default function DeletionRequestControls({
   const acknowledging = active === "missingTable";
 
   if (!borradoSolicitado) {
+    const openRequest = () => {
+      setCompleted(false);
+      setError(null);
+      setRequestOpen(true);
+    };
+
     return (
-      <div>
-        <LoadingButton
-          variant="danger"
-          className={btnSmall}
-          disabled={working}
-          onClick={() => {
-            setCompleted(false);
-            setError(null);
-            setRequestOpen(true);
-          }}
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Borrar definitivamente
-        </LoadingButton>
+      <div role={asMenuItem ? "none" : undefined}>
+        {asMenuItem ? (
+          <RowMenuItem icon={Trash2} danger disabled={working} onSelect={openRequest}>
+            Borrar definitivamente
+          </RowMenuItem>
+        ) : (
+          <LoadingButton variant="danger" className={btnSmall} disabled={working} onClick={openRequest}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Borrar definitivamente
+          </LoadingButton>
+        )}
 
         {error && !(requestOpen && !finished) && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
 
@@ -233,6 +240,10 @@ export default function DeletionRequestControls({
   }
 
   if (!appUser?.is_super_admin) {
+    if (asMenuItem) {
+      return <RowMenuNote>Borrado pendiente de aprobación{solicitadoPor ? ` (${solicitadoPor})` : ""}</RowMenuNote>;
+    }
+
     return (
       <Badge tone="warning" className="whitespace-normal">
         Borrado pendiente de aprobación{solicitadoPor ? ` (${solicitadoPor})` : ""}
@@ -241,27 +252,43 @@ export default function DeletionRequestControls({
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-xs text-warning">
-        Borrado solicitado{solicitadoPor ? ` por ${solicitadoPor}` : ""}
-      </p>
+    <div role={asMenuItem ? "none" : undefined} className={asMenuItem ? undefined : "flex flex-col gap-2"}>
+      {asMenuItem ? (
+        <>
+          <RowMenuItem disabled={working} onSelect={() => void handleReject()}>
+            Rechazar (dejar en papelera)
+          </RowMenuItem>
 
-      <div className="flex flex-wrap gap-2">
-        <LoadingButton variant="dangerSolid" className={btnSmall} disabled={working} onClick={openApprove}>
-          Aprobar borrado
-        </LoadingButton>
+          <RowMenuSeparator />
 
-        <LoadingButton
-          variant="secondary"
-          className={btnSmall}
-          loading={active === "reject"}
-          loadingLabel={LABEL_REJECTING}
-          disabled={working}
-          onClick={handleReject}
-        >
-          Rechazar (dejar en papelera)
-        </LoadingButton>
-      </div>
+          <RowMenuItem danger disabled={working} onSelect={openApprove}>
+            Aprobar borrado
+          </RowMenuItem>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-warning">
+            Borrado solicitado{solicitadoPor ? ` por ${solicitadoPor}` : ""}
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <LoadingButton variant="dangerSolid" className={btnSmall} disabled={working} onClick={openApprove}>
+              Aprobar borrado
+            </LoadingButton>
+
+            <LoadingButton
+              variant="secondary"
+              className={btnSmall}
+              loading={active === "reject"}
+              loadingLabel={LABEL_REJECTING}
+              disabled={working}
+              onClick={handleReject}
+            >
+              Rechazar (dejar en papelera)
+            </LoadingButton>
+          </div>
+        </>
+      )}
 
       {error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
 

@@ -22,6 +22,7 @@ import OrgAvatar from "@/components/ui/OrgAvatar";
 import { LogoSurface } from "@/components/ui/OrganizationLogoSurface";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
+import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import Toolbar from "@/components/ui/Toolbar";
 import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import { btnPrimary, btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
@@ -147,24 +148,15 @@ export default async function OrganizationPage({
           </div>
         }
         end={
-          <>
-            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-              <Link
-                href={`/organizations/${organizationId}/catalogs/inactive`}
-                className={btnSecondary}
-              >
-                <Archive className="h-4 w-4" aria-hidden="true" />
-                Catálogos inactivos
-              </Link>
-            </Can>
-
-            <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-              <Link href={newCatalogHref} className={btnPrimary}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Nuevo catálogo
-              </Link>
-            </Can>
-          </>
+          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+            <Link
+              href={`/organizations/${organizationId}/catalogs/inactive`}
+              className={btnSecondary}
+            >
+              <Archive className="h-4 w-4" aria-hidden="true" />
+              Catálogos inactivos
+            </Link>
+          </Can>
         }
       />
 
@@ -173,30 +165,70 @@ export default async function OrganizationPage({
           <EmptyState
             icon={Library}
             title="Esta organización todavía no tiene catálogos"
-            description="Crea el primero para empezar a administrar sus registros."
-            action={
-              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                <Link href={newCatalogHref} className={btnPrimary}>
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Nuevo catálogo
-                </Link>
-              </Can>
-            }
+            description="Crea el primero con «Nuevo catálogo» para empezar a administrar sus registros."
           />
         </Card>
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className={tableClass}>
+          {/* Móvil (< 768 px): una tarjeta por catálogo, sin scroll horizontal. */}
+          <ul className="divide-y divide-line md:hidden">
+            {response.data.map((catalog: Catalog) => {
+              const href = `/organizations/${organizationId}/catalogs/${catalog.catalogo_id}`;
+
+              return (
+                <li key={catalog.catalogo_id} className="flex items-center gap-3 p-4">
+                  <Link href={href} className="group flex min-w-0 flex-1 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                      <Database className="h-[18px] w-[18px]" aria-hidden="true" />
+                    </span>
+
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-ink group-hover:text-primary">
+                        {catalog.nombre}
+                      </span>
+
+                      <span className="mt-0.5 block truncate text-xs text-muted">
+                        {catalog.descripcion || "Sin descripción"}
+                      </span>
+
+                      <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                        <span className="mt-1 block">
+                          <Badge tone={catalog.permite_imagenes ? "primary" : "neutral"}>
+                            {catalog.permite_imagenes ? "Permite imágenes" : "Sin imágenes"}
+                          </Badge>
+                        </span>
+                      </Can>
+                    </span>
+                  </Link>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Link href={href} aria-label={`Abrir ${catalog.nombre}`} className={btnRowPrimary}>
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+
+                    {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú, al final. */}
+                    <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                      <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                        <DeactivateCatalogButton catalogId={catalog.catalogo_id} asMenuItem />
+                      </RowActionsMenu>
+                    </Can>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className={tableClass} aria-label="Catálogos">
               <thead className={theadClass}>
                 <tr>
-                  <th className={thClass}>Catálogo</th>
-                  {showTable && <th className={thClass}>Tabla</th>}
+                  <th scope="col" className={thClass}>Catálogo</th>
+                  {showTable && <th scope="col" className={thClass}>Tabla</th>}
                   {/* "Permite imágenes" describe la configuración del catálogo: solo ADMIN y SUPER_ADMIN. (La foto de un registro sí la ve quien puede ver el registro.) */}
                   <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-                    <th className={thClass}>Imágenes</th>
+                    <th scope="col" className={thClass}>Imágenes</th>
                   </Can>
-                  <th className={`${thClass} text-right`}>Acciones</th>
+                  <th scope="col" className={`${thClass} text-right`}>Acciones</th>
                 </tr>
               </thead>
 
@@ -251,11 +283,11 @@ export default async function OrganizationPage({
                             <ChevronRight className="h-4 w-4" aria-hidden="true" />
                           </Link>
 
-                          {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va separado de las acciones normales. */}
+                          {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú ⋮, al final. */}
                           <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                            <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
-
-                            <DeactivateCatalogButton catalogId={catalog.catalogo_id} />
+                            <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                              <DeactivateCatalogButton catalogId={catalog.catalogo_id} asMenuItem />
+                            </RowActionsMenu>
                           </Can>
                         </div>
                       </td>
@@ -381,14 +413,24 @@ export default async function OrganizationPage({
             ) : undefined
           }
           actions={
-            organization ? (
-              <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-                <Link href={`/organizations/${organizationId}/edit`} className={btnSecondary}>
-                  <Settings className="h-4 w-4" aria-hidden="true" />
-                  Configurar organización
+            <>
+              {organization && (
+                <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                  <Link href={`/organizations/${organizationId}/edit`} className={btnSecondary}>
+                    <Settings className="h-4 w-4" aria-hidden="true" />
+                    Configurar organización
+                  </Link>
+                </Can>
+              )}
+
+              {/* Acción principal de la organización: visible en las dos pestañas (misma capacidad que antes). */}
+              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                <Link href={newCatalogHref} className={btnPrimary}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Nuevo catálogo
                 </Link>
               </Can>
-            ) : undefined
+            </>
           }
           nav={<OrganizationTabList />}
         />

@@ -159,15 +159,15 @@ test("registros, campos e importar comparten la cabecera plana con la navegacion
   assert.match(source(`${base}/import/page.tsx`), /<CatalogSubNav organizationId=\{organizationId\} catalogId=\{catalogId\} current="import" \/>/);
 });
 
-test("records: la barra de herramientas agrupa busqueda/filtros a la izquierda y exportar + nuevo registro a la derecha", () => {
+test("records: la barra de filtros agrupa busqueda/filtros y chips; exportar + nuevo registro viven en el PageHeader", () => {
   const table = source("components/RecordsTable.tsx");
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
-  assert.match(table, /<Toolbar\s+ariaLabel="Búsqueda y acciones de los registros"/);
-  assert.match(table, /end=\{toolbarActions\}/);
-  assert.match(page, /toolbarActions=\{\s*<>\s*<ExportButton[\s\S]*?capability="WRITE_RECORDS">\s*<Link[\s\S]*?Nuevo registro/);
-  // La cabecera del catalogo ya no repite esas acciones (una sola accion principal por zona).
-  assert.equal((page.match(/Nuevo registro/g) ?? []).length, 2);                                     // barra de herramientas + estado vacio
+  assert.match(table, /<FilterBar\s+ariaLabel="Búsqueda y filtros de los registros"/);
+  assert.doesNotMatch(table, /toolbarActions|<Toolbar/);
+  assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?capability="WRITE_RECORDS">\s*<Link[\s\S]*?Nuevo registro/);
+  // Una sola accion principal por zona: PageHeader (con la tabla visible) o CTA del estado vacio (sin tabla), nunca las dos a la vez.
+  assert.equal((page.match(/Nuevo registro/g) ?? []).length, 2);                                     // PageHeader + estado vacio
 });
 
 test("la lista de campos no se anida en otra tarjeta (la tabla ya es su propio recuadro)", () => {
@@ -181,12 +181,12 @@ test("organizaciones y catalogos son tablas compactas con la accion de abrir y l
   const grid = source("components/OrganizationsGrid.tsx");
   const org = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(grid, /<table className=\{tableClass\}>/);
+  assert.match(grid, /<table className=\{tableClass\} aria-label="Organizaciones">/);
   assert.doesNotMatch(grid, /grid gap-4 sm:grid-cols-2 xl:grid-cols-4/);
-  assert.match(org, /<table className=\{tableClass\}>/);
+  assert.match(org, /<table className=\{tableClass\} aria-label="Catálogos">/);
   assert.doesNotMatch(org, /grid gap-4 sm:grid-cols-2 xl:grid-cols-3/);
   assert.match(org, /aria-label=\{`Abrir \$\{catalog\.nombre\}`\}/);
-  assert.match(org, /<span className="mx-1 h-5 w-px bg-line" aria-hidden="true" \/>\s*<DeactivateCatalogButton/);
+  assert.match(org, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/);   // la destructiva va en el menu ⋮
 });
 
 test("catalogos inactivos y solicitudes explican la diferencia entre sus acciones y separan la destructiva", () => {
@@ -195,9 +195,9 @@ test("catalogos inactivos y solicitudes explican la diferencia entre sus accione
 
   assert.match(inactive, /Reactivar<\/strong> devuelve el catálogo a Catálogos de inmediato, sin pedir confirmación/);
   assert.match(inactive, /Borrar definitivamente<\/strong> solo registra una solicitud/);
-  assert.match(inactive, /<ReactivateCatalogButton[\s\S]*?<span className="mt-1 hidden h-6 w-px bg-line sm:block" aria-hidden="true" \/>[\s\S]*?<DeletionRequestControls/);
+  assert.match(inactive, /<ReactivateCatalogButton[\s\S]*?<RowActionsMenu[\s\S]*?<DeletionRequestControls[\s\S]*?asMenuItem/);   // Reactivar directa; la solicitud de borrado (destructiva) en el menu
   assert.doesNotMatch(inactive, /ConfirmDialog/);                                                    // Reactivar sigue sin confirmacion funcional
-  assert.match(requests, /<th className=\{thClass\}>Estado<\/th>/);
+  assert.match(requests, /<th scope="col" className=\{thClass\}>Estado<\/th>/);
   assert.match(requests, /<Badge tone="warning">Pendiente<\/Badge>/);
 });
 
