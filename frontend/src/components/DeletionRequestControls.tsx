@@ -25,6 +25,7 @@ import {
 } from "@/lib/deletionApproval";
 import { notifyDeletionRequestsChanged } from "@/lib/deletionRequestsBadge";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { catalogLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 
@@ -91,7 +92,13 @@ export default function DeletionRequestControls({
     refresh();
   }
 
+  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
+  // Solicitar, aprobar y rechazar (y desactivar/reactivar el catálogo) comparten el turno del CATÁLOGO: son incompatibles entre sí.
   async function handleRequest() {
+    await runWithRowLock(catalogLockKey(catalogId), null, sendRequest);
+  }
+
+  async function sendRequest() {
     setOperation("request");
     setCompleted(false);
     setError(null);
@@ -129,6 +136,10 @@ export default function DeletionRequestControls({
   // Envia la aprobacion. Con la tabla fisica ausente y sin constancia, el backend responde el 409 de A-28: se pide confirmacion y se reenvia con `acknowledge_missing_table`. Cualquier
   // otro error se muestra tal cual. El dialogo no se cierra ni se muestra exito antes de la respuesta.
   async function submitApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
+    await runWithRowLock(catalogLockKey(catalogId), null, () => sendApproval(deletePhysicalTable, acknowledgeMissingTable));
+  }
+
+  async function sendApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
     setOperation(acknowledgeMissingTable ? "missingTable" : "approve");
     setCompleted(false);
     setError(null);
@@ -176,6 +187,10 @@ export default function DeletionRequestControls({
   }
 
   async function handleReject() {
+    await runWithRowLock(catalogLockKey(catalogId), LABEL_REJECTING, sendRejection);
+  }
+
+  async function sendRejection() {
     setOperation("reject");
     setError(null);
 
@@ -206,7 +221,8 @@ export default function DeletionRequestControls({
     ? error && !(approveOpen && !finished) && !(missingTableOpen && !finished) ? error : null
     : error && !(requestOpen && !finished) ? error : null;
   const shared = usePublishRowActionFeedback(feedbackKey, asMenuItem, active === "reject" ? LABEL_REJECTING : null, inlineError);
-  const menuBusy = working || Boolean(shared.pending);
+  const locked = useRowLocked(catalogLockKey(catalogId));
+  const menuBusy = working || Boolean(shared.pending) || locked;
 
   if (!borradoSolicitado) {
     const openRequest = () => {
@@ -228,7 +244,7 @@ export default function DeletionRequestControls({
           </LoadingButton>
         )}
 
-        {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} />}
+        {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} lock={{ key: catalogLockKey(catalogId), progress: LABEL_REJECTING }} />}
 
         {!asMenuItem && error && !(requestOpen && !finished) && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
 
@@ -303,7 +319,7 @@ export default function DeletionRequestControls({
         </>
       )}
 
-      {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} />}
+      {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} lock={{ key: catalogLockKey(catalogId), progress: LABEL_REJECTING }} />}
 
       {!asMenuItem && error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
 

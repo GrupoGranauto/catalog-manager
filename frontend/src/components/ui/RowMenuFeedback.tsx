@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 
 import { useRowMenuHost } from "@/components/ui/RowActionsMenu";
 import { useRowActionFeedback } from "@/lib/rowActionFeedback";
+import { useRowLockProgress } from "@/lib/rowActionLock";
 
 // Progreso y error de una acción de fila, dibujados FUERA del panel del menú (que se oculta al cerrarse): junto al disparador ⋮, en el contenedor que RowActionsMenu reserva para ello. Es
 // retroalimentación en línea (no un Toast): `role="status"` mientras la operación sigue y `role="alert"` si la API la rechazó. El estado vive en `lib/rowActionFeedback` bajo la clave de la
@@ -26,9 +27,13 @@ export function RowMenuFeedbackMessages({ pending, error }: { pending: string | 
   );
 }
 
-export default function RowMenuFeedback({ feedbackKey }: { feedbackKey: string }) {
+// `lock` (acciones sin diálogo): si el turno de la entidad sigue tomado por ESA operación, se muestra su progreso aunque la instancia que la inició ya no esté montada (el aviso publicado se
+// limpia al desmontar, el turno no). Solo cuando el texto coincide: otra operación sobre la misma entidad no se anuncia aquí.
+export default function RowMenuFeedback({ feedbackKey, lock }: { feedbackKey: string; lock?: { key: string; progress: string } }) {
   const host = useRowMenuHost();
-  const { pending, error } = useRowActionFeedback(feedbackKey);
+  const { pending: published, error } = useRowActionFeedback(feedbackKey);
+  const held = useRowLockProgress(lock?.key);
+  const pending = published ?? (lock && held === lock.progress ? lock.progress : null);
 
   if (!host || (!pending && !error)) {
     return null;

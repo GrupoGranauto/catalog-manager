@@ -415,9 +415,11 @@ export default function RecordsTable({
 
             {pageRecords.map((record, index) => {
               const registroId = String(record["registro_id"]);
+              // Sin un `registro_id` real la fila no tiene identidad: no se ofrecen acciones que la muten (no se inventa un identificador).
+              const hasIdentity = typeof record["registro_id"] === "string" && record["registro_id"].trim() !== "";
 
               return (
-                <tr key={registroId || index} className={trClass}>
+                <tr key={hasIdentity ? registroId : index} className={trClass}>
                   {fields.map((field, fieldIndex) => {
                     const value = record[field.nombre_campo];
                     const fieldType = field.tipo.toUpperCase();
@@ -478,7 +480,7 @@ export default function RecordsTable({
                         </Link>
                       )}
 
-                      {((showEdit && hasEstadoFields) || showDelete) && (
+                      {hasIdentity && ((showEdit && hasEstadoFields) || showDelete) && (
                         <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
                           {showEdit && hasEstadoFields && (
                             <VendorStatusToggle

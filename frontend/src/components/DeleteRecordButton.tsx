@@ -7,6 +7,7 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 import { btnIconDanger } from "@/components/ui/buttons";
@@ -39,10 +40,16 @@ export default function DeleteRecordButton({
   const [completed, setCompleted] = useState(false);
   const finished = completed && !working;
   const dialogOpen = confirmOpen && !finished;
+  const locked = useRowLocked(recordLockKey(catalogId, registroId));
   // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
   usePublishRowActionFeedback(`delete-record:${catalogId}:${registroId}`, asMenuItem, null, error && !dialogOpen ? error : null);
 
+  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
   async function handleDelete() {
+    await runWithRowLock(recordLockKey(catalogId, registroId), null, sendDeletion);
+  }
+
+  async function sendDeletion() {
     setCompleted(false);
     setError(null);
 
@@ -70,7 +77,7 @@ export default function DeleteRecordButton({
         <RowMenuItem
           icon={Trash2}
           danger
-          disabled={working}
+          disabled={working || locked}
           onSelect={() => {
             setCompleted(false);
             setError(null);

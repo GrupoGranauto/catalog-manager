@@ -12,6 +12,7 @@ import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface VendorStatusToggleProps {
@@ -43,7 +44,16 @@ export default function VendorStatusToggle({
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
+  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
+  // Dar de baja, reactivar y eliminar el registro comparten el turno del REGISTRO.
   async function updateStatus(payload: {
+    ESTATUS: boolean;
+    FECHA_BAJA: string | null;
+  }) {
+    await runWithRowLock(recordLockKey(catalogId, registroId), payload.ESTATUS ? "Reactivando..." : null, () => sendStatus(payload));
+  }
+
+  async function sendStatus(payload: {
     ESTATUS: boolean;
     FECHA_BAJA: string | null;
   }) {
@@ -89,7 +99,8 @@ export default function VendorStatusToggle({
     saving && !estatus ? "Reactivando..." : null,
     error && !showForm ? error : null
   );
-  const menuBusy = saving || Boolean(shared.pending);
+  const locked = useRowLocked(recordLockKey(catalogId, registroId));
+  const menuBusy = saving || Boolean(shared.pending) || locked;
 
   if (asMenuItem) {
     return (
@@ -145,7 +156,7 @@ export default function VendorStatusToggle({
           </div>
         </Modal>
 
-        <RowMenuFeedback feedbackKey={feedbackKey} />
+        <RowMenuFeedback feedbackKey={feedbackKey} lock={{ key: recordLockKey(catalogId, registroId), progress: "Reactivando..." }} />
       </div>
     );
   }

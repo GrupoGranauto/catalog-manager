@@ -11,6 +11,7 @@ import { btnSmall } from "@/components/ui/buttons";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { reactivateCatalog } from "@/lib/catalogReactivation";
+import { catalogLockKey, runWithRowLock, useRowLocked, useRowLockProgress } from "@/lib/rowActionLock";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 
 interface ReactivateCatalogButtonProps {
@@ -33,7 +34,15 @@ export default function ReactivateCatalogButton({
 
   const [error, setError] = useState<string | null>(null);
 
+  const locked = useRowLocked(catalogLockKey(catalogId));
+  const reactivating = useRowLockProgress(catalogLockKey(catalogId)) === "Reactivando...";
+
+  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
   async function handleReactivate() {
+    await runWithRowLock(catalogLockKey(catalogId), "Reactivando...", sendReactivation);
+  }
+
+  async function sendReactivation() {
     setError(null);
 
     // Tras la confirmación del backend se refresca el submenú lateral (una sola lectura); si falla la reactivación, el menú no se toca.
@@ -59,7 +68,8 @@ export default function ReactivateCatalogButton({
       <LoadingButton
         variant="secondary"
         className={`${btnSmall} text-success hover:border-success-border hover:bg-success-soft`}
-        loading={working}
+        loading={working || reactivating}
+        disabled={locked}
         loadingLabel="Reactivando..."
         onClick={handleReactivate}
       >

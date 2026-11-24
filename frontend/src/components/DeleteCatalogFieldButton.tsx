@@ -11,6 +11,7 @@ import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { authFetch } from "@/lib/authFetch";
 import { submitFieldDelete } from "@/lib/fieldEdit";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { fieldLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 import Alert from "@/components/ui/Alert";
 
@@ -36,12 +37,18 @@ export default function DeleteCatalogFieldButton({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const locked = useRowLocked(fieldLockKey(catalogId, campoId));
   // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
   usePublishRowActionFeedback(`delete-field:${catalogId}:${campoId}`, asMenuItem, null, error && !confirmOpen ? error : null);
   // Una segunda confirmacion (doble clic) no arranca otra solicitud.
   const busy = useRef(false);
 
+  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
   async function handleDelete() {
+    await runWithRowLock(fieldLockKey(catalogId, campoId), null, sendDeletion);
+  }
+
+  async function sendDeletion() {
     if (busy.current) {
       return;
     }
@@ -78,7 +85,7 @@ export default function DeleteCatalogFieldButton({
         <RowMenuItem
           icon={Trash2}
           danger
-          disabled={deleting}
+          disabled={deleting || locked}
           onSelect={() => {
             setError(null);
             setConfirmOpen(true);
