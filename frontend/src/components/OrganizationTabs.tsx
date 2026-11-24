@@ -1,18 +1,44 @@
 "use client";
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 
-// Pestañas de la página de la organización (solo estado visual del cliente: sin rutas ni parámetros). Ambos paneles llegan ya renderizados por el servidor,
-// así que cambiar de pestaña no vuelve a pedir datos; el panel inactivo solo se oculta.
+import { tabClass, tabsRowClass, tabsScrollClass } from "@/components/ui/tabs";
+
+// Pestañas de la página de la organización (solo estado visual del cliente: sin rutas ni parámetros). Forman una unidad con el PageHeader: la lista de pestañas va en su ranura `nav` (una
+// sola línea base) y los paneles llegan ya renderizados por el servidor, así que cambiar de pestaña no vuelve a pedir datos; el panel inactivo solo se oculta.
 const TABS = [
   { id: "catalogs", label: "Catálogos" },
   { id: "general", label: "Datos generales" },
 ] as const;
 
-type TabId = (typeof TABS)[number]["id"];
+export type OrganizationTabId = (typeof TABS)[number]["id"];
 
-export default function OrganizationTabs({ catalogs, general }: { catalogs: ReactNode; general: ReactNode }) {
-  const [active, setActive] = useState<TabId>("catalogs");
+interface TabsState {
+  active: OrganizationTabId;
+  setActive: (id: OrganizationTabId) => void;
+}
+
+const TabsContext = createContext<TabsState | null>(null);
+
+function useTabs(): TabsState {
+  const state = useContext(TabsContext);
+
+  if (!state) {
+    throw new Error("OrganizationTabList y OrganizationTabPanel deben ir dentro de OrganizationTabsProvider.");
+  }
+
+  return state;
+}
+
+// Comparte la pestaña activa entre la lista (en el PageHeader) y los paneles. No dibuja nada propio: sus hijos siguen siendo hijos directos del contenedor de la página.
+export function OrganizationTabsProvider({ children }: { children: ReactNode }) {
+  const [active, setActive] = useState<OrganizationTabId>("catalogs");
+
+  return <TabsContext.Provider value={{ active, setActive }}>{children}</TabsContext.Provider>;
+}
+
+export function OrganizationTabList() {
+  const { active, setActive } = useTabs();
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
@@ -28,8 +54,8 @@ export default function OrganizationTabs({ catalogs, general }: { catalogs: Reac
   }
 
   return (
-    <div className="space-y-6">
-      <div role="tablist" aria-label="Secciones de la organización" className="-mx-4 flex gap-6 overflow-x-auto overflow-y-hidden border-b border-line px-4 sm:mx-0 sm:px-0">
+    <div className={tabsScrollClass}>
+      <div role="tablist" aria-label="Secciones de la organización" className={tabsRowClass}>
         {TABS.map((tab, index) => {
           const selected = active === tab.id;
 
@@ -44,23 +70,23 @@ export default function OrganizationTabs({ catalogs, general }: { catalogs: Reac
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(tab.id)}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`-mb-px whitespace-nowrap border-b-2 px-0.5 py-3 text-sm font-medium transition-colors duration-100 ${
-                selected ? "border-primary text-primary" : "border-transparent text-muted hover:text-ink"
-              }`}
+              className={tabClass(selected)}
             >
               {tab.label}
             </button>
           );
         })}
       </div>
+    </div>
+  );
+}
 
-      <div id="org-panel-catalogs" role="tabpanel" aria-labelledby="org-tab-catalogs" hidden={active !== "catalogs"} className="space-y-6">
-        {catalogs}
-      </div>
+export function OrganizationTabPanel({ id, children }: { id: OrganizationTabId; children: ReactNode }) {
+  const { active } = useTabs();
 
-      <div id="org-panel-general" role="tabpanel" aria-labelledby="org-tab-general" hidden={active !== "general"} className="space-y-6">
-        {general}
-      </div>
+  return (
+    <div id={`org-panel-${id}`} role="tabpanel" aria-labelledby={`org-tab-${id}`} hidden={active !== id} className="space-y-6">
+      {children}
     </div>
   );
 }

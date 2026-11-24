@@ -38,12 +38,12 @@ test("pestanas Catalogos / Datos generales: estado visual del cliente, Catalogos
   const tabs = source("components/OrganizationTabs.tsx");
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(tabs, /useState<TabId>\("catalogs"\)/);
+  assert.match(tabs, /useState<OrganizationTabId>\("catalogs"\)/);
   assert.match(tabs, /label: "Catálogos"/);
   assert.match(tabs, /label: "Datos generales"/);
-  assert.match(tabs, /hidden=\{active !== "catalogs"\}/);                                      // el panel inactivo solo se oculta: no se vuelve a pedir nada
+  assert.match(tabs, /hidden=\{active !== id\}/);                                                // el panel inactivo solo se oculta: no se vuelve a pedir nada
   assert.doesNotMatch(tabs, /useRouter|usePathname|useSearchParams|router\.|fetch\(|authFetch/);
-  assert.match(page, /<OrganizationTabs catalogs=\{catalogsPanel\} general=\{generalPanel\} \/>/);
+  assert.match(page, /<OrganizationTabsProvider>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>[\s\S]*<OrganizationTabPanel id="general">\{generalPanel\}<\/OrganizationTabPanel>/);
 });
 
 test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, sin dominios ni formularios", () => {
@@ -98,7 +98,7 @@ test("la ruta de edicion se reutiliza y usa la pantalla de configuracion", () =>
   assert.match(page, /<OrganizationSettings organization=\{organization\} \/>/);
   assert.match(page, /title="Configuración de la organización"/);
   assert.match(page, /Administra la configuración disponible para esta organización\./);
-  assert.match(source("components/shell/Breadcrumbs.tsx"), /edit: "Configuración"/);
+  assert.match(source("lib/breadcrumbs.ts"), /edit: "Configuración"/);
 });
 
 test("los componentes de dominios y logo se reutilizan sin cambiar endpoints ni rutas", () => {

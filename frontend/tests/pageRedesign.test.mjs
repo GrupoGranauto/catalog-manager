@@ -9,6 +9,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { loadTsx } from "./helpers/loadTsx.mjs";
 
+// PageHeader dibuja las migas (PageBreadcrumb → ShellContext → AuthContext → Firebase): solo para esta prueba se da una configuracion de Firebase ficticia (getAuth no abre red al inicializar).
+process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||= "test-api-key";
+process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||= "test-project";
+
 const { default: PageHeader } = await loadTsx("@/components/ui/PageHeader");
 const { default: PageMeta } = await loadTsx("@/components/ui/PageMeta");
 const { default: SubNav } = await loadTsx("@/components/ui/SubNav");
@@ -21,7 +25,7 @@ const { Database } = await import("lucide-react");
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const html = (element) => renderToStaticMarkup(element);
 
-test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos, acciones y filete inferior", () => {
+test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos y acciones, sin filete propio", () => {
   const markup = html(
     createElement(PageHeader, {
       title: "Vendedores",
@@ -32,7 +36,8 @@ test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos, accio
     }),
   );
 
-  assert.match(markup, /^<header class="space-y-4 border-b border-line pb-5">/);
+  assert.match(markup, /^<header class="space-y-4">/);
+  assert.doesNotMatch(markup, /border-b|pb-5/);
   assert.match(markup, /<h1[^>]*>Vendedores<\/h1><span data-estado="true">Activo<\/span>/);
   assert.match(markup, /Catalogo de vendedores/);
   assert.match(markup, /data-meta="true"/);
@@ -41,11 +46,12 @@ test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos, accio
   assert.doesNotMatch(markup, /style=/);
 });
 
-test("PageHeader con navegacion contextual: el filete lo dibuja la navegacion, no la cabecera", () => {
+test("PageHeader con navegacion contextual: la navegacion forma parte de la cabecera y dibuja su propia linea base", () => {
   const markup = html(createElement(PageHeader, { title: "Catalogo", nav: createElement("nav", { "data-nav": true }) }));
 
   assert.match(markup, /^<header class="space-y-4">/);
   assert.doesNotMatch(markup, /border-b border-line pb-5/);
+  assert.doesNotMatch(markup, /<header[^>]*border-b/);
   assert.match(markup, /data-nav="true"/);
 });
 

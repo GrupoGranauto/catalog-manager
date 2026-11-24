@@ -53,7 +53,12 @@ export default async function RolesPage({
     <PageContainer>
       <PageHeader
         title="Roles y usuarios"
-        description="Consulta los usuarios y sus roles dentro de esta organización. Aquí solo se concede ADMIN (a quien aún no ha entrado, lo tendrá en cuanto inicie sesión con Google); VIEWER y EDITOR, con sus catálogos, se administran desde Accesos."
+        description="Consulta los usuarios y sus roles dentro de esta organización."
+        meta={
+          <p className="text-sm text-muted">
+            Aquí solo se concede ADMIN (a quien aún no ha entrado, lo tendrá en cuanto inicie sesión con Google); VIEWER y EDITOR, con sus catálogos, se administran desde Accesos.
+          </p>
+        }
       />
 
       {forbidden ? (

@@ -178,14 +178,14 @@ test("la URL usa el identificador estable del usuario (usuario_id codificado), n
   assert.doesNotMatch(manager, /userDetailHref\(user\.email\)|encodeURIComponent\(user\.email\)/);
 });
 
-test("existe la ruta /accesos/[userId] con «Volver a Accesos», titulo y descripcion", () => {
+test("existe la ruta /accesos/[userId] con titulo y descripcion; el retorno a Accesos lo da la miga del PageHeader (sin enlace duplicado)", () => {
   assert.ok(existsSync(new URL("../src/app/accesos/[userId]/page.tsx", import.meta.url)));
 
   const page = source("app/accesos/[userId]/page.tsx");
 
   assert.match(page, /params: Promise<\{ userId: string \}>/);
   assert.match(page, /const \{ userId \} = await params;/);
-  assert.match(page, /<Link href="\/accesos"[^>]*>[\s\S]*?Volver a Accesos/);
+  assert.doesNotMatch(page, /Volver a Accesos|<Link |ArrowLeft/);
   assert.match(page, /title="Configurar usuario"/);
   assert.match(page, /Administra las organizaciones, roles y catálogos asignados a este usuario\./);
   assert.match(page, /<UserAccessDetail userId=\{userId\} \/>/);
@@ -232,10 +232,10 @@ test("encabezado del usuario: avatar, nombre, correo, estado, Pendiente y numero
   assert.match(detail, /<BreadcrumbLabel labelKey=\{`user:\$\{user\.usuario_id\}`\}/);
 });
 
-test("migas de pan: Accesos y Accesos / nombre del usuario; el menu lateral sigue activo en la pagina del usuario", () => {
-  const crumbs = source("components/shell/Breadcrumbs.tsx");
+test("migas de pan: /accesos es de primer nivel (sin migas) y Accesos / nombre del usuario en el detalle; el menu lateral sigue activo en la pagina del usuario", () => {
+  const crumbs = source("lib/breadcrumbs.ts");
 
-  assert.match(crumbs, /pathname === "\/accesos"/);
+  assert.doesNotMatch(crumbs, /pathname === "\/accesos"/);
   assert.match(crumbs, /pathname\.startsWith\("\/accesos\/"\)/);
   assert.match(crumbs, /\{ label: "Accesos", href: "\/accesos" \}/);
   assert.match(crumbs, /labels\[`user:\$\{userId\}`\] \|\| "Configurar usuario"/);

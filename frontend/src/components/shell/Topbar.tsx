@@ -4,7 +4,6 @@ import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import type { RefObject } from "react";
 
-import Breadcrumbs from "@/components/shell/Breadcrumbs";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import UserBadge from "@/components/UserBadge";
 
@@ -12,7 +11,7 @@ const iconButton =
   "items-center justify-center rounded-md p-2 text-ink transition-colors duration-100 hover:bg-hover";
 
 // Header global (AI DS Header): 64 px, superficie con borde inferior, sticky. A la izquierda el control del menú lateral (☰ abre el cajón < 1024 px; en escritorio contrae/expande
-// el menú), el isotipo oficial en móvil y las migas; a la derecha el menú de usuario. La búsqueda global y las acciones de ayuda/notificaciones NO se muestran: DIFERIDAS POR FALTA DE
+// el menú) y el isotipo oficial en móvil; a la derecha el menú de usuario. Las migas de pan ya no viven aquí: las dibuja el PageHeader (AI DS). La búsqueda global y las acciones de ayuda/notificaciones NO se muestran: DIFERIDAS POR FALTA DE
 // FUNCIONALIDAD (decisión del Owner), no se simulan controles sin backend.
 export default function Topbar({
   collapsed,
@@ -57,8 +56,6 @@ export default function Topbar({
         <Link href="/" aria-label="Catalog Manager, ir al inicio" className="flex shrink-0 rounded-md lg:hidden">
           <ThemedBrandMark className="w-8" />
         </Link>
-
-        <Breadcrumbs />
       </div>
 
       <UserBadge />

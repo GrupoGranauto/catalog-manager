@@ -13,7 +13,7 @@ import Link from "next/link";
 import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
-import OrganizationTabs from "@/components/OrganizationTabs";
+import { OrganizationTabList, OrganizationTabPanel, OrganizationTabsProvider } from "@/components/OrganizationTabs";
 import { SidebarCatalogsSync } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -359,41 +359,46 @@ export default async function OrganizationPage({
         catalogs={response.data.map(({ catalogo_id, nombre }) => ({ catalogo_id, nombre }))}
       />
 
-      <PageHeader
-        title={organizationName}
-        description="Administración de la organización y sus catálogos."
-        leading={
-          <OrganizationLogo
-            organizationId={organizationId}
-            organizationName={organizationName}
-            variant="header"
-            fallback={<OrgAvatar organization={organization ?? { nombre: organizationName }} size="lg" />}
-          />
-        }
-        status={
-          organization ? (
-            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-              <Badge tone={organization.activo ? "success" : "neutral"}>
-                {organization.activo ? "Activa" : "Inactiva"}
-              </Badge>
-            </Can>
-          ) : undefined
-        }
-        actions={
-          organization ? (
-            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-              <Link href={`/organizations/${organizationId}/edit`} className={btnSecondary}>
-                <Settings className="h-4 w-4" aria-hidden="true" />
-                Configurar organización
-              </Link>
-            </Can>
-          ) : undefined
-        }
-      />
+      <OrganizationTabsProvider>
+        <PageHeader
+          title={organizationName}
+          description="Administración de la organización y sus catálogos."
+          leading={
+            <OrganizationLogo
+              organizationId={organizationId}
+              organizationName={organizationName}
+              variant="header"
+              fallback={<OrgAvatar organization={organization ?? { nombre: organizationName }} size="lg" />}
+            />
+          }
+          status={
+            organization ? (
+              <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                <Badge tone={organization.activo ? "success" : "neutral"}>
+                  {organization.activo ? "Activa" : "Inactiva"}
+                </Badge>
+              </Can>
+            ) : undefined
+          }
+          actions={
+            organization ? (
+              <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
+                <Link href={`/organizations/${organizationId}/edit`} className={btnSecondary}>
+                  <Settings className="h-4 w-4" aria-hidden="true" />
+                  Configurar organización
+                </Link>
+              </Can>
+            ) : undefined
+          }
+          nav={<OrganizationTabList />}
+        />
 
-      {/* Dominios de correo y logo se administran en «Configurar organización», no aquí. */}
+        {/* Dominios de correo y logo se administran en «Configurar organización», no aquí. */}
 
-      <OrganizationTabs catalogs={catalogsPanel} general={generalPanel} />
+        <OrganizationTabPanel id="catalogs">{catalogsPanel}</OrganizationTabPanel>
+
+        <OrganizationTabPanel id="general">{generalPanel}</OrganizationTabPanel>
+      </OrganizationTabsProvider>
     </PageContainer>
   );
 }
