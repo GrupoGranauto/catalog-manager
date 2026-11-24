@@ -6,9 +6,11 @@ import { useState } from "react";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
+import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnSmall } from "@/components/ui/buttons";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
+import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 
@@ -36,6 +38,8 @@ export default function DeactivateCatalogButton({
   const [completed, setCompleted] = useState(false);
   const finished = completed && !working;
   const dialogOpen = confirmOpen && !finished;
+  // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
+  usePublishRowActionFeedback(`deactivate:${catalogId}`, asMenuItem, null, error && !dialogOpen ? error : null);
 
   async function handleDeactivate() {
     setCompleted(false);
@@ -92,7 +96,9 @@ export default function DeactivateCatalogButton({
         </LoadingButton>
       )}
 
-      {error && !dialogOpen && (
+      {asMenuItem && <RowMenuFeedback feedbackKey={`deactivate:${catalogId}`} />}
+
+      {error && !dialogOpen && !asMenuItem && (
         <p role="alert" className="mt-1 text-xs text-danger">
           {error}
         </p>

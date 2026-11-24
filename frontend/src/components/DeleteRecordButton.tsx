@@ -6,10 +6,12 @@ import { useState } from "react";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
+import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 import { btnIconDanger } from "@/components/ui/buttons";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
+import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 
 interface DeleteRecordButtonProps {
   catalogId: string;
@@ -37,6 +39,8 @@ export default function DeleteRecordButton({
   const [completed, setCompleted] = useState(false);
   const finished = completed && !working;
   const dialogOpen = confirmOpen && !finished;
+  // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
+  usePublishRowActionFeedback(`delete-record:${catalogId}:${registroId}`, asMenuItem, null, error && !dialogOpen ? error : null);
 
   async function handleDelete() {
     setCompleted(false);
@@ -96,7 +100,9 @@ export default function DeleteRecordButton({
         </button>
       )}
 
-      {error && !dialogOpen && (
+      {asMenuItem && <RowMenuFeedback feedbackKey={`delete-record:${catalogId}:${registroId}`} />}
+
+      {error && !dialogOpen && !asMenuItem && (
         <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">
           {error}
         </p>

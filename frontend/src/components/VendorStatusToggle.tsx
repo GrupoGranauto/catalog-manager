@@ -8,8 +8,10 @@ import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
+import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 interface VendorStatusToggleProps {
@@ -78,17 +80,28 @@ export default function VendorStatusToggle({
     }
   }
 
+  // Dentro de un menú el progreso y el error de «Reactivar» (que no abre diálogo) se dibujan FUERA del panel oculto, junto al disparador ⋮ (RowMenuFeedback). El error de «Dar de baja» sigue
+  // dentro de su diálogo. El estado se comparte por entidad: la tarjeta móvil y la tabla no divergen y la variante hermana también bloquea la acción mientras hay una operación en curso.
+  const feedbackKey = `vendor-status:${catalogId}:${registroId}`;
+  const shared = usePublishRowActionFeedback(
+    feedbackKey,
+    asMenuItem,
+    saving && !estatus ? "Reactivando..." : null,
+    error && !showForm ? error : null
+  );
+  const menuBusy = saving || Boolean(shared.pending);
+
   if (asMenuItem) {
     return (
       <div role="none">
         {estatus ? (
-          <RowMenuItem icon={UserMinus} danger disabled={saving} onSelect={() => setShowForm(true)}>
+          <RowMenuItem icon={UserMinus} danger disabled={menuBusy} onSelect={() => setShowForm(true)}>
             Dar de baja
           </RowMenuItem>
         ) : (
           <RowMenuItem
             icon={RotateCcw}
-            disabled={saving}
+            disabled={menuBusy}
             onSelect={() => void updateStatus({ ESTATUS: true, FECHA_BAJA: null })}
           >
             {saving ? "Reactivando..." : "Reactivar"}
@@ -132,11 +145,7 @@ export default function VendorStatusToggle({
           </div>
         </Modal>
 
-        {error && !showForm && (
-          <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">
-            {error}
-          </p>
-        )}
+        <RowMenuFeedback feedbackKey={feedbackKey} />
       </div>
     );
   }

@@ -7,6 +7,7 @@ import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { RowMenuItem, RowMenuNote, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
+import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnSmall } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import { parseApiError } from "@/lib/accessAdmin";
@@ -23,6 +24,7 @@ import {
   tableExistsFrom,
 } from "@/lib/deletionApproval";
 import { notifyDeletionRequestsChanged } from "@/lib/deletionRequestsBadge";
+import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 
@@ -197,6 +199,15 @@ export default function DeletionRequestControls({
   const approving = active === "approve";
   const acknowledging = active === "missingTable";
 
+  // Dentro de un menú, el progreso de «Rechazar» (no abre diálogo) y los errores que no muestra un diálogo abierto se dibujan FUERA del panel oculto (RowMenuFeedback). El estado se comparte por
+  // entidad: la tarjeta móvil y la tabla no divergen y la variante hermana también bloquea la acción mientras hay una operación en curso.
+  const feedbackKey = `deletion-request:${catalogId}`;
+  const inlineError = borradoSolicitado
+    ? error && !(approveOpen && !finished) && !(missingTableOpen && !finished) ? error : null
+    : error && !(requestOpen && !finished) ? error : null;
+  const shared = usePublishRowActionFeedback(feedbackKey, asMenuItem, active === "reject" ? LABEL_REJECTING : null, inlineError);
+  const menuBusy = working || Boolean(shared.pending);
+
   if (!borradoSolicitado) {
     const openRequest = () => {
       setCompleted(false);
@@ -207,7 +218,7 @@ export default function DeletionRequestControls({
     return (
       <div role={asMenuItem ? "none" : undefined}>
         {asMenuItem ? (
-          <RowMenuItem icon={Trash2} danger disabled={working} onSelect={openRequest}>
+          <RowMenuItem icon={Trash2} danger disabled={menuBusy} onSelect={openRequest}>
             Borrar definitivamente
           </RowMenuItem>
         ) : (
@@ -217,7 +228,9 @@ export default function DeletionRequestControls({
           </LoadingButton>
         )}
 
-        {error && !(requestOpen && !finished) && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
+        {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} />}
+
+        {!asMenuItem && error && !(requestOpen && !finished) && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
 
         <ConfirmDialog
           open={requestOpen && !finished}
@@ -255,13 +268,13 @@ export default function DeletionRequestControls({
     <div role={asMenuItem ? "none" : undefined} className={asMenuItem ? undefined : "flex flex-col gap-2"}>
       {asMenuItem ? (
         <>
-          <RowMenuItem disabled={working} onSelect={() => void handleReject()}>
+          <RowMenuItem disabled={menuBusy} onSelect={() => void handleReject()}>
             Rechazar (dejar en papelera)
           </RowMenuItem>
 
           <RowMenuSeparator />
 
-          <RowMenuItem danger disabled={working} onSelect={openApprove}>
+          <RowMenuItem danger disabled={menuBusy} onSelect={openApprove}>
             Aprobar borrado
           </RowMenuItem>
         </>
@@ -290,7 +303,9 @@ export default function DeletionRequestControls({
         </>
       )}
 
-      {error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} />}
+
+      {!asMenuItem && error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
 
       <ConfirmDialog
         open={approveOpen && !finished}

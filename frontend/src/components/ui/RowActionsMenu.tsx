@@ -19,7 +19,8 @@ import {
 // siguen MONTADOS aunque el panel esté cerrado (`hidden`): así los componentes de acción conservan su estado y sus diálogos (que van en un portal) al elegirse. Fuera de alcance, para la
 // Fase 5: bottom sheet móvil, posicionamiento adaptativo global, portal genérico y unificación con los demás popovers.
 
-const MenuContext = createContext<{ close: (focusTrigger?: boolean) => void } | null>(null);
+// `host`: contenedor FUERA del panel (junto al disparador) donde las acciones dibujan su progreso/error con `RowMenuFeedback`; el panel se oculta al cerrarse y no puede alojarlos.
+const MenuContext = createContext<{ close: (focusTrigger?: boolean) => void; host: HTMLElement | null } | null>(null);
 
 const ITEM_SELECTOR = '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])';
 
@@ -43,6 +44,7 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; right: number } | null>(null);
+  const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
 
   const close = useCallback((focusTrigger = false) => {
     setOpen(false);
@@ -163,8 +165,8 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
   }
 
   return (
-    <MenuContext.Provider value={{ close }}>
-      <div className={`inline-flex ${className}`.trim()}>
+    <MenuContext.Provider value={{ close, host: feedbackHost }}>
+      <div className={`inline-flex flex-col items-end ${className}`.trim()}>
         <button
           ref={triggerRef}
           type="button"
@@ -192,9 +194,17 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
         >
           {children}
         </div>
+
+        {/* Progreso y error de las acciones sin diálogo: fuera del panel, visibles con el menú cerrado (ver RowMenuFeedback). */}
+        <div ref={setFeedbackHost} />
       </div>
     </MenuContext.Provider>
   );
+}
+
+// Contenedor de la retroalimentación (null fuera de un RowActionsMenu o antes de montar).
+export function useRowMenuHost(): HTMLElement | null {
+  return useContext(MenuContext)?.host ?? null;
 }
 
 function useMenu() {

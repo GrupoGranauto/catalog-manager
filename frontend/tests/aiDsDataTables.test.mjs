@@ -259,7 +259,7 @@ test("Deletion requests: en el menú, Rechazar primero y Aprobar (destructiva) a
   const approve = code.indexOf("Aprobar borrado\n          </RowMenuItem>");
 
   assert.ok(reject > 0 && approve > reject);
-  assert.match(code, /<RowMenuSeparator \/>\s*<RowMenuItem danger disabled=\{working\} onSelect=\{openApprove\}>/);
+  assert.match(code, /<RowMenuSeparator \/>\s*<RowMenuItem danger disabled=\{menuBusy\} onSelect=\{openApprove\}>/);
 });
 
 // --- SearchInput y FilterBar ------------------------------------------------------------------------------------------------------------------

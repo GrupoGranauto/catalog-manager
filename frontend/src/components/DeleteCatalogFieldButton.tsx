@@ -7,8 +7,10 @@ import { useRef, useState } from "react";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btnIconDanger } from "@/components/ui/buttons";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
+import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { authFetch } from "@/lib/authFetch";
 import { submitFieldDelete } from "@/lib/fieldEdit";
+import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
 import Alert from "@/components/ui/Alert";
 
@@ -34,6 +36,8 @@ export default function DeleteCatalogFieldButton({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
+  usePublishRowActionFeedback(`delete-field:${catalogId}:${campoId}`, asMenuItem, null, error && !confirmOpen ? error : null);
   // Una segunda confirmacion (doble clic) no arranca otra solicitud.
   const busy = useRef(false);
 
@@ -101,7 +105,9 @@ export default function DeleteCatalogFieldButton({
         </button>
       )}
 
-      {error && !confirmOpen && (
+      {asMenuItem && <RowMenuFeedback feedbackKey={`delete-field:${catalogId}:${campoId}`} />}
+
+      {error && !confirmOpen && !asMenuItem && (
         <p role="alert" className="mt-1 max-w-[12rem] whitespace-normal text-xs text-danger">
           {error}
         </p>
