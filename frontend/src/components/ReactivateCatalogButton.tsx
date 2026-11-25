@@ -1,8 +1,8 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
+import { RefreshCw, RotateCcw } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect } from "react";
 
 import { parseShellPath } from "@/components/shell/routes";
 import { useShell } from "@/components/shell/ShellContext";
@@ -11,11 +11,23 @@ import { btnSmall } from "@/components/ui/buttons";
 import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { reactivateCatalog } from "@/lib/catalogReactivation";
-import { catalogLockKey, runWithRowLock, useRowLocked, useRowLockProgress } from "@/lib/rowActionLock";
+import {
+  REACTIVATING,
+  confirmListVersion,
+  mountReactivationInstance,
+  reactivationFeedbackKey,
+  runCatalogReactivation,
+  useAwaitingList,
+  type ReactivationSend,
+} from "@/lib/catalogReactivationHold";
+import { useRowActionFeedback } from "@/lib/rowActionFeedback";
+import { catalogLockKey, useRowLocked, useRowLockProgress } from "@/lib/rowActionLock";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 
 interface ReactivateCatalogButtonProps {
   catalogId: string;
+  // Versión de la fila según la ÚLTIMA lectura de la lista (`fecha_actualizacion`): si cambia y la fila sigue en la lista, el estado «reactivado, actualizando» ya no aplica.
+  listVersion?: string;
 }
 
 const API_URL =
@@ -23,6 +35,7 @@ const API_URL =
 
 export default function ReactivateCatalogButton({
   catalogId,
+  listVersion = "",
 }: ReactivateCatalogButtonProps) {
   const { orgId: organizationId } = parseShellPath(usePathname());
   const { refreshCatalogs } = useShell();
@@ -32,19 +45,24 @@ export default function ReactivateCatalogButton({
   const { refresh, refreshing } = useRefreshPending();
   const working = busy || refreshing;
 
-  const [error, setError] = useState<string | null>(null);
-
+  // La tarjeta móvil y la tabla muestran el MISMO estado del catálogo (no el local de la instancia que actuó): turno en curso, error y «reactivado, falta la lista nueva».
   const locked = useRowLocked(catalogLockKey(catalogId));
-  const reactivating = useRowLockProgress(catalogLockKey(catalogId)) === "Reactivando...";
+  const reactivating = useRowLockProgress(catalogLockKey(catalogId)) === REACTIVATING;
+  const awaitingList = useAwaitingList(catalogId);
+  const { error } = useRowActionFeedback(reactivationFeedbackKey(catalogId));
 
-  // Turno SÍNCRONO por entidad antes de la petición: la tarjeta móvil y la tabla no pueden enviarla a la vez (ver lib/rowActionLock).
+  useEffect(() => mountReactivationInstance(catalogId), [catalogId]);
+
+  useEffect(() => {
+    confirmListVersion(catalogId, listVersion);
+  }, [catalogId, listVersion]);
+
+  // Turno SÍNCRONO por catálogo antes de la petición, retenido hasta que la lista confirme el cambio (ver lib/catalogReactivationHold).
   async function handleReactivate() {
-    await runWithRowLock(catalogLockKey(catalogId), "Reactivando...", sendReactivation);
+    await runCatalogReactivation({ catalogId, listVersion, send: sendReactivation, onConfirmed: refresh });
   }
 
-  async function sendReactivation() {
-    setError(null);
-
+  async function sendReactivation(): Promise<ReactivationSend> {
     // Tras la confirmación del backend se refresca el submenú lateral (una sola lectura); si falla la reactivación, el menú no se toca.
     const outcome = await run(() =>
       reactivateCatalog(
@@ -57,10 +75,26 @@ export default function ReactivateCatalogButton({
     );
 
     if (outcome.status === "failed") {
-      setError(errorMessage(outcome.error));
-    } else if (outcome.status === "done") {
-      refresh();
+      return { status: "failed", message: errorMessage(outcome.error) };
     }
+
+    return outcome.status === "done" ? { status: "confirmed" } : { status: "ignored" };
+  }
+
+  // El backend ya confirmó la reactivación pero esta lista todavía es la anterior: no se ofrece repetirla ni se presenta como error. «Actualizar lista» solo vuelve a leer.
+  if (awaitingList) {
+    return (
+      <div>
+        <p role="status" aria-live="polite" className="max-w-56 whitespace-normal text-xs text-success">
+          Catálogo reactivado. Actualizando la lista...
+        </p>
+
+        <LoadingButton variant="secondary" className={`${btnSmall} mt-1`} loading={refreshing} loadingLabel="Actualizando..." onClick={refresh}>
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Actualizar lista
+        </LoadingButton>
+      </div>
+    );
   }
 
   return (

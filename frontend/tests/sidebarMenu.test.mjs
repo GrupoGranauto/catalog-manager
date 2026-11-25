@@ -336,7 +336,8 @@ test("el boton Reactivar usa la misma ruta de siempre y el refresco existente de
   assert.match(button, /run\(\(\) =>\s*reactivateCatalog\(/);
   assert.match(button, /refreshCatalogs\(organizationId\)/);
   assert.match(button, /useRefreshPending\(\)/);
-  assert.match(button, /refresh\(\);/);
+  // FIX-3: el refresco se pide SOLO tras la confirmacion del backend, a traves de la operacion que retiene el turno hasta ver la lista nueva.
+  assert.match(button, /send: sendReactivation, onConfirmed: refresh \}\);/);
   assert.doesNotMatch(button, /setCatalogs/);                                                                // el backend es la fuente de verdad: nada se inserta a mano
   assert.match(shell, /refreshCatalogs: \(organizationId: string\) => Promise<void>/);
 });

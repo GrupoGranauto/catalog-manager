@@ -260,7 +260,8 @@ test("cada manejador mutante duplicable pasa por el turno ANTES de la petición,
     ["components/DeleteRecordButton.tsx", /async function handleDelete\(\) \{\n    await runWithRowLock\(recordLockKey\(catalogId, registroId\), null, sendDeletion\);/],
     ["components/DeleteCatalogFieldButton.tsx", /async function handleDelete\(\) \{\n    await runWithRowLock\(fieldLockKey\(catalogId, campoId\), null, sendDeletion\);/],
     ["components/DeactivateCatalogButton.tsx", /async function handleDeactivate\(\) \{\n    await runWithRowLock\(catalogLockKey\(catalogId\), null, sendDeactivation\);/],
-    ["components/ReactivateCatalogButton.tsx", /async function handleReactivate\(\) \{\n    await runWithRowLock\(catalogLockKey\(catalogId\), "Reactivando\.\.\.", sendReactivation\);/],
+    ["components/ReactivateCatalogButton.tsx", /async function handleReactivate\(\) \{\n    await runCatalogReactivation\(\{ catalogId, listVersion, send: sendReactivation, onConfirmed: refresh \}\);/],
+    ["lib/catalogReactivationHold.ts", /const release = tryAcquireRowLock\(catalogLockKey\(catalogId\), REACTIVATING\);/],
   ];
 
   for (const [file, pattern] of routes) {

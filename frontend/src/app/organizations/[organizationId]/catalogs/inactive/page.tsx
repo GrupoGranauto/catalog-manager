@@ -78,7 +78,7 @@ export default async function InactiveCatalogsPage({
 
                   <Can organizationId={organizationId} capability="MANAGE_CATALOG">
                     <div className="flex shrink-0 items-center gap-2">
-                      <ReactivateCatalogButton catalogId={catalog.catalogo_id} />
+                      <ReactivateCatalogButton catalogId={catalog.catalogo_id} listVersion={catalog.fecha_actualizacion ?? ""} />
 
                       <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
                         <DeletionRequestControls
@@ -168,6 +168,7 @@ export default async function InactiveCatalogsPage({
                         {/* Reactivar es la acción directa; la solicitud de borrado (destructiva) va en el menú ⋮, al final. */}
                         <ReactivateCatalogButton
                           catalogId={catalog.catalogo_id}
+                          listVersion={catalog.fecha_actualizacion ?? ""}
                         />
 
                         <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
