@@ -16,6 +16,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from app.services import bq_policy, catalog_type, catalog_vigencia
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
+from app.services import required_observation
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
@@ -704,6 +705,7 @@ class CatalogImportService:
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY, "El archivo debe incluir las columnas de la clave de negocio.")
 
         valid_rows, errors, _ = parse_rows(fields, column_of_field, data_rows)
+        required_observation.observe_rows("historic_import", catalog["catalogo_id"], fields, column_of_field, data_rows)        # E1: solo registra
 
         if errors or not valid_rows:
             failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_INVALID_ROWS)
@@ -914,6 +916,10 @@ class CatalogImportService:
                 continue
 
             insert_rows.append((row_index, parsed))
+
+        # E1: solo registra. Las filas validas que actualizan o se omiten por duplicadas no crean registro.
+        not_inserted = {row_index for row_index, _ in valid_rows} - {row_index for row_index, _ in insert_rows}
+        required_observation.observe_rows("import_insert", catalog_id, fields, column_of_field, data_rows, skip_rows=not_inserted)
 
         # --- Actualizacion de registros existentes (modo update) ---
         updated = 0

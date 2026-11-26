@@ -14,6 +14,7 @@ from google.cloud import bigquery
 from app.config import settings
 from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
+from app.services import required_observation
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -1680,6 +1681,8 @@ class CatalogService:
             if is_calculated(allowed_fields[key]):
                 raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
 
+        required_observation.observe_create("record_create", catalog_id, fields, data)      # E1: solo registra; la validacion sigue abajo
+
         for field in fields:
             field_name = field["nombre_campo"]
 
@@ -1865,6 +1868,9 @@ class CatalogService:
 
             if is_calculated(allowed_fields[key]):
                 raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
+
+        # E1: solo registra (una correccion historica llega aqui con `_temporal`).
+        required_observation.observe_update("historic_correction" if _temporal else "record_update", catalog_id, fields, data, current_record)
 
         # Limites de entrada: solo sobre lo que se modifica. Un valor existente que se reenvia sin cambios (dato anterior al limite) no obliga a corregirlo.
         for key, value in data.items():

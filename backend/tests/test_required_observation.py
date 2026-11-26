@@ -1,0 +1,408 @@
+"""PHASE-4A / E1: observacion de campos obligatorios. SOLO observa: no rechaza nada nuevo, no relaja nada y no registra valores. Datos sinteticos, BigQuery SIMULADO.
+
+    python -m unittest discover -s tests -p "test_required_observation.py" -v
+"""
+
+import contextlib
+import decimal
+import json
+import unittest
+from datetime import date
+from unittest import mock
+
+from test_import_records import FakeClient, field, make_csv
+
+from app.services import required_observation as obs
+from app.services.catalog_import_service import catalog_import_service, match_columns, parse_file
+from app.services.catalog_service import catalog_service
+from app.services.temporal_service import temporal_service
+from test_temporal_import import Base as TemporalImportBase, field as import_field
+from test_temporal_service import E, TODAY, Base as TemporalBase, row
+
+LOGGER = "app.required_fields"
+SENTINEL = "SENSIBLE-ZZ9"
+USER = "persona-sintetica@example.test"
+
+
+def f(name, tipo="STRING", obligatorio=True, **extra):
+    return {**field(name, tipo, obligatorio), "campo_id": f"id-{name}", **extra}
+
+
+class Capture:
+    """Eventos emitidos por el observador (payload JSON ya decodificado)."""
+
+    def __init__(self, test):
+        self.test, self.lines = test, []
+
+    @contextlib.contextmanager
+    def __call__(self):
+        with mock.patch.object(obs.logger, "info", side_effect=lambda template, payload: self.lines.append(template % payload)):
+            yield self
+
+    @property
+    def events(self):
+        return [json.loads(line.split(" ", 1)[1]) for line in self.lines]
+
+    def violations(self):
+        return sorted((v["field_id"], v["kind"], v["state"], v["effect"], v["count"]) for e in self.events for v in e["violations"])
+
+
+class BlankKindTests(unittest.TestCase):
+    def test_vacios(self):
+        for value, kind in [(None, "null"), ("", "empty"), (" ", "whitespace"), ("\t\n  ", "whitespace")]:
+            self.assertEqual(obs.blank_kind(value), kind, repr(value))
+
+    def test_valores_validos_incluidos_cero_y_false(self):
+        for value in [0, 0.0, False, True, decimal.Decimal("0"), "0", "false", "False", " a ", date(2026, 1, 1)]:
+            self.assertIsNone(obs.blank_kind(value), repr(value))
+
+    def test_solo_campos_obligatorios_capturables(self):
+        fields = [f("A"), f("B", obligatorio=False), f("C", calculado=True), f("D", activo=False)]
+
+        self.assertEqual([x["nombre_campo"] for x in obs.required_fields(fields)], ["A"])
+
+
+class ClassificationTests(unittest.TestCase):
+    fields = [f("TEXTO"), f("NUMERO", "INT64"), f("BANDERA", "BOOL"), f("FOTO", "IMAGEN")]
+
+    def observe(self, call):
+        capture = Capture(self)
+
+        with capture():
+            call()
+
+        return capture
+
+    def test_alta_distingue_omitido_y_enviado_y_efecto(self):
+        capture = self.observe(lambda: obs.observe_create("record_create", "cat-1", self.fields, {"TEXTO": "   ", "NUMERO": 0, "BANDERA": False}))
+        self.assertEqual(capture.violations(), [("id-FOTO", "missing", "omitted", "already_rejected", 1), ("id-TEXTO", "whitespace", "sent", "would_reject", 1)])
+
+        capture = self.observe(lambda: obs.observe_create("record_create", "cat-1", self.fields, {"TEXTO": "", "NUMERO": None, "BANDERA": " ", "FOTO": "a.jpg"}))
+        self.assertEqual(capture.violations(), [
+            ("id-BANDERA", "whitespace", "sent", "would_reject", 1),
+            ("id-NUMERO", "null", "sent", "already_rejected", 1),
+            ("id-TEXTO", "empty", "sent", "would_reject", 1),
+        ])
+
+    def test_edicion_distingue_modificado_y_existente(self):
+        current = {"TEXTO": "antes", "NUMERO": None, "BANDERA": False, "FOTO": ""}
+        capture = self.observe(lambda: obs.observe_update("record_update", "cat-1", self.fields, {"TEXTO": None, "NUMERO": ""}, current))
+
+        self.assertEqual(capture.violations(), [
+            ("id-FOTO", "empty", "existing", "legacy", 1),            # no enviado y ya estaba vacio
+            ("id-NUMERO", "empty", "existing", "legacy", 1),          # enviado, pero ya estaba vacio: no es un incumplimiento nuevo
+            ("id-TEXTO", "null", "modified", "would_reject", 1),      # vaciar un obligatorio
+        ])
+
+    def test_edicion_sin_registro_actual_trata_lo_enviado_como_modificado(self):
+        capture = self.observe(lambda: obs.observe_update("record_update", "cat-1", self.fields, {"TEXTO": " "}, None))
+
+        self.assertEqual(capture.violations(), [("id-TEXTO", "whitespace", "modified", "would_reject", 1)])
+
+    def test_sin_incumplimientos_no_emite(self):
+        values = {"TEXTO": "x", "NUMERO": 0, "BANDERA": False, "FOTO": "a.jpg"}
+
+        self.assertEqual(self.observe(lambda: obs.observe_create("record_create", "cat-1", self.fields, values)).lines, [])
+        self.assertEqual(self.observe(lambda: obs.observe_update("record_update", "cat-1", self.fields, {"NUMERO": 0}, values)).lines, [])
+
+    def test_no_registra_valores_nombres_ni_identificadores_no_validos(self):
+        fields = [f("CURP_SECRETA", campo_id="campo-001"), f("RARO", campo_id=f"x {SENTINEL}\ninyectado", tipo=f"STRING {SENTINEL}")]
+        data = {"CURP_SECRETA": " ", "RARO": "", "OTRO": SENTINEL}
+        current = {"CURP_SECRETA": SENTINEL, "RARO": SENTINEL, "OTRO": SENTINEL}
+        capture = self.observe(lambda: obs.observe_update("record_update", f"cat {SENTINEL}", fields, data, current))
+        text = "\n".join(capture.lines)
+
+        self.assertTrue(capture.lines)
+        for secret in (SENTINEL, "CURP_SECRETA", "RARO", "inyectado"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(set(capture.events[0]), {"mode", "operation", "catalog_id", "violations"})
+        self.assertEqual(set(capture.events[0]["violations"][0]), {"field_id", "type", "kind", "state", "effect", "count"})
+        self.assertEqual(capture.events[0]["mode"], "observe")
+
+    def test_no_modifica_los_datos_y_un_fallo_interno_no_se_propaga(self):
+        data, current = {"TEXTO": "  "}, {"TEXTO": "x"}
+        obs.observe_update("record_update", "cat-1", self.fields, data, current)
+        self.assertEqual((data, current), ({"TEXTO": "  "}, {"TEXTO": "x"}))
+
+        with mock.patch.object(obs.logger, "info", side_effect=RuntimeError(SENTINEL)), self.assertLogs(LOGGER, "WARNING") as logs:
+            obs.observe_create("record_create", "cat-1", self.fields, {})
+
+        self.assertNotIn(SENTINEL, "\n".join(logs.output))
+        obs.observe_create("record_create", "cat-1", None, None)          # entradas absurdas: nunca lanza
+        obs.observe_update("record_update", "cat-1", [None], 5, 7)
+        obs.observe_rows("import_insert", "cat-1", None, None, None)
+
+
+# --- paridad: con observador y sin el, el comportamiento es identico ----------------------------------------------------------
+
+OBSERVERS = ("observe_create", "observe_update", "observe_rows")
+
+
+@contextlib.contextmanager
+def observer_disabled():
+    patches = [mock.patch.object(obs, name, lambda *a, **k: None) for name in OBSERVERS]
+
+    for patch in patches:
+        patch.start()
+
+    try:
+        yield
+    finally:
+        for patch in patches:
+            patch.stop()
+
+
+def outcome(call):
+    try:
+        return ("ok", call())
+    except Exception as error:  # noqa: BLE001
+        return (type(error).__name__, str(getattr(error, "detail", error)))
+
+
+class Job:
+    num_dml_affected_rows = 1
+
+    def result(self):
+        return []
+
+
+class RecordServiceParityTests(unittest.TestCase):
+    FIELDS = [f("TEXTO"), f("NUMERO", "INT64"), f("BANDERA", "BOOL"), f("LIBRE", obligatorio=False)]
+    CATALOG = {"catalogo_id": "cat-1", "organizacion_id": "org-1", "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t"}
+    CASES = [
+        {"TEXTO": "x", "NUMERO": 0, "BANDERA": False},
+        {"TEXTO": "", "NUMERO": 1, "BANDERA": True},
+        {"TEXTO": "   ", "NUMERO": 1, "BANDERA": True},
+        {"TEXTO": None, "NUMERO": 1, "BANDERA": True},
+        {"NUMERO": 1, "BANDERA": True},
+        {"TEXTO": "x" * 61, "NUMERO": 1, "BANDERA": True},              # validacion existente: sigue rechazando
+        {"TEXTO": "x", "NUMERO": 1, "BANDERA": True, "AJENO": 1},
+        {},
+    ]
+
+    def execute(self, call):
+        sent = []
+
+        def query(sql, job_config=None):
+            sent.append((" ".join(sql.split()).split(" VALUES")[0], sorted((p.name, str(p.value)) for p in job_config.query_parameters if p.name != "registro_id")))
+            return Job()
+
+        with mock.patch.object(catalog_service, "get_catalog", return_value=self.CATALOG), \
+                mock.patch.object(catalog_service, "get_catalog_fields", return_value=self.FIELDS), \
+                mock.patch.object(catalog_service, "assert_managed_table"), mock.patch.object(catalog_service, "assert_physical_columns"), \
+                mock.patch.object(catalog_service, "_data_job_config", side_effect=lambda op, cat, params, kind=None: mock.Mock(query_parameters=params)), \
+                mock.patch("app.services.catalog_service.bigquery_service") as bq, mock.patch("uuid.uuid4", return_value="rid-fijo"):
+            bq.client.query.side_effect = query
+            result = outcome(call)
+
+        return result, sent
+
+    def assert_parity(self, call):
+        observed = self.execute(call)
+
+        with observer_disabled():
+            baseline = self.execute(call)
+
+        self.assertEqual(observed, baseline)
+
+        return observed
+
+    def test_alta(self):
+        statuses = [self.assert_parity(lambda data=data: catalog_service.create_record("cat-1", dict(data), USER))[0][0] for data in self.CASES]
+
+        self.assertEqual(statuses, ["ok", "ok", "ok", "HTTPException", "HTTPException", "HTTPException", "HTTPException", "HTTPException"])
+
+    def test_edicion(self):
+        current = {"TEXTO": "antes", "NUMERO": 5, "BANDERA": True}
+
+        for data in self.CASES:
+            self.assert_parity(lambda data=data: catalog_service.update_record("cat-1", "r1", dict(data), USER, current_record=dict(current)))
+
+    def test_alta_y_edicion_emiten_sin_valores_ni_usuario(self):
+        capture = Capture(self)
+
+        with capture():
+            self.execute(lambda: catalog_service.create_record("cat-1", {"TEXTO": " ", "NUMERO": 0, "BANDERA": False, "LIBRE": SENTINEL}, USER))
+            self.execute(lambda: catalog_service.update_record("cat-1", "r-secreto", {"TEXTO": "", "LIBRE": SENTINEL}, USER, current_record={"TEXTO": SENTINEL, "NUMERO": 1, "BANDERA": True}))
+
+        self.assertEqual([e["operation"] for e in capture.events], ["record_create", "record_update"])
+
+        for secret in (SENTINEL, USER, "r-secreto", "rid-fijo"):
+            self.assertNotIn(secret, "\n".join(capture.lines))
+
+    def test_correccion_historica_se_identifica(self):
+        capture = Capture(self)
+
+        with capture():
+            self.execute(lambda: catalog_service.update_record("cat-1", "r1", {"TEXTO": ""}, USER, current_record={"TEXTO": "x"}, _temporal=True))
+
+        self.assertEqual([e["operation"] for e in capture.events], ["historic_correction"])
+
+
+class HistoricParityTests(TemporalBase):
+    """Alta, nueva vigencia y reingreso del Historico con NOMBRE obligatorio."""
+
+    def setUp(self):
+        super().setUp()
+        context = temporal_service.context("cat-1")
+
+        for item in context["normal"]:
+            if item["nombre_campo"] == "NOMBRE":
+                self._original = item["obligatorio"]
+                self._field = item
+                item["obligatorio"] = True
+
+        self.addCleanup(lambda: self._field.update(obligatorio=self._original))
+
+    def run_twice(self, call):
+        start = list(self.executed)
+
+        def once():
+            self.executed.clear()
+            result = outcome(call)
+            if result[0] == "ok":
+                result = ("ok", {k: v for k, v in result[1].items() if k != "entidad_id"})
+            return result, len(self.executed)
+
+        observed = once()
+
+        with observer_disabled():
+            baseline = once()
+
+        self.executed[:] = start
+        self.assertEqual(observed, baseline)
+
+        return observed
+
+    def events_of(self, call):
+        capture = Capture(self)
+
+        with capture():
+            outcome(call)
+
+        return [(e["operation"], sorted((v["field_id"], v["state"], v["effect"]) for v in e["violations"])) for e in capture.events]
+
+    def test_alta_historica(self):
+        for values in ({"ID": "A9", "NOMBRE": "Ana"}, {"ID": "A9", "NOMBRE": " "}, {"ID": "A9", "NOMBRE": None}, {"ID": "A9"}, {"ID": " ", "NOMBRE": "Ana"}):
+            self.run_twice(lambda values=values: temporal_service.create_entity("cat-1", dict(values), "u", "2026-01-01"))
+
+        self.assertEqual(self.events_of(lambda: temporal_service.create_entity("cat-1", {"ID": "A9", "NOMBRE": ""}, "u", "2026-01-01")),
+                         [("historic_create", [("nombre", "sent", "would_reject")])])
+
+    def test_nueva_vigencia_con_valores_heredados_vacios(self):
+        self.rows[-1] = row(2, date(2026, 3, 15), AGENCIA="Nogales", NOMBRE="")
+        call = lambda: temporal_service.change("cat-1", E, {"AGENCIA": "Obregon"}, TODAY.isoformat(), 2, "u")
+
+        self.run_twice(call)
+        self.assertEqual(self.events_of(call), [("historic_new_version", [("nombre", "existing", "legacy")])])
+
+    def test_reingreso(self):
+        self.rows[-1] = row(2, date(2026, 3, 15), date(2026, 6, 1), AGENCIA="Nogales")
+        call = lambda: temporal_service.reactivate("cat-1", E, "2026-09-01", 2, "u", {"NOMBRE": "  "})
+
+        self.run_twice(call)
+        self.assertEqual(self.events_of(call), [("historic_reactivate", [("nombre", "modified", "would_reject")])])
+
+
+class HistoricImportParityTests(TemporalImportBase):
+    fields = [import_field("ID", key=True, obligatorio=True), import_field("NOMBRE", obligatorio=True), import_field("AGENCIA", versioned=True)]
+
+    def attempt(self, content):
+        self.table.rows.clear()
+        self.table.scripts.clear()
+        result = outcome(lambda: catalog_import_service.import_historic_entities(dict(self.catalog), "a.csv", content.encode(), USER, None, "skip", "2026-01-01"))
+
+        if result[0] == "ok":
+            result = ("ok", {k: v for k, v in result[1].items() if k != "message"})
+
+        return result, [r["values"] for r in self.table.rows]
+
+    def test_igual_con_y_sin_observador(self):
+        for content, expected in (("ID,NOMBRE,AGENCIA\nA1,Ana,N\n", "ok"), ("ID,NOMBRE,AGENCIA\nA1,   ,N\n", "TemporalRejection")):
+            observed = self.attempt(content)
+
+            with observer_disabled():
+                baseline = self.attempt(content)
+
+            self.assertEqual(observed, baseline)
+            self.assertEqual(observed[0][0], expected, observed[0])
+
+    def test_emite_la_fila_rechazada_sin_valores(self):
+        capture = Capture(self)
+
+        with capture():
+            self.attempt(f"ID,NOMBRE,AGENCIA\n{SENTINEL},   ,{SENTINEL}\n")
+
+        self.assertEqual([e["operation"] for e in capture.events], ["historic_import"])
+        self.assertEqual(capture.violations(), [("nombre", "whitespace", "sent", "already_rejected", 1)])
+        self.assertNotIn(SENTINEL, "\n".join(capture.lines))
+
+
+# --- importaciones ------------------------------------------------------------------------------------------------------------
+
+
+class ImportObservationTests(unittest.TestCase):
+    FIELDS = [f("ID"), f("NOMBRE"), f("EDAD", "INT64"), f("FOTO", "IMAGEN"), f("NOTA", obligatorio=False)]
+    HEADERS = ["ID", "NOMBRE", "EDAD", "NOTA"]
+    ROWS = [["1", "Ana", "0", SENTINEL], ["2", "   ", "5", ""], ["3", "", "", "x"], ["", "", "", ""]]
+
+    def columns_and_rows(self):
+        headers, data = parse_file("a.csv", make_csv(self.HEADERS, self.ROWS))
+
+        return match_columns(self.FIELDS, headers, ""), data
+
+    def test_clasifica_columnas_omitidas_y_celdas_vacias_agregadas(self):
+        columns, data = self.columns_and_rows()
+        capture = Capture(self)
+
+        with capture():
+            obs.observe_rows("import_insert", "cat-1", self.FIELDS, columns, data)
+
+        self.assertEqual(capture.violations(), [
+            ("id-EDAD", "empty", "sent", "already_rejected", 1),
+            ("id-FOTO", "missing", "omitted", "would_reject", 3),             # columna ausente: hoy se permite; la fila totalmente vacia no cuenta
+            ("id-NOMBRE", "empty", "sent", "already_rejected", 1),
+            ("id-NOMBRE", "whitespace", "sent", "already_rejected", 1),
+        ])
+        self.assertNotIn(SENTINEL, "\n".join(capture.lines))
+
+    def test_filas_que_actualizan_no_cuentan_las_columnas_omitidas(self):
+        columns, data = self.columns_and_rows()
+        capture = Capture(self)
+
+        with capture():
+            obs.observe_rows("import_insert", "cat-1", self.FIELDS, columns, data, skip_rows={2})
+
+        self.assertEqual([v for v in capture.violations() if v[0] == "id-FOTO"], [("id-FOTO", "missing", "omitted", "would_reject", 2)])
+
+    def run_import(self, existing=None, **kwargs):
+        client = FakeClient(existing)
+
+        with mock.patch.object(catalog_service, "get_catalog", return_value={"catalogo_id": "cat-1", "organizacion_id": "o", "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t"}), \
+                mock.patch.object(catalog_service, "table_exists", return_value=True), mock.patch.object(catalog_service, "get_catalog_fields", return_value=self.FIELDS), \
+                mock.patch.object(catalog_service, "assert_physical_columns"), mock.patch("app.services.catalog_import_service.bigquery_service") as bq, \
+                mock.patch("uuid.uuid4", return_value="rid-fijo"):
+            bq.client = client
+            result = outcome(lambda: catalog_import_service.import_records_into_catalog("cat-1", "a.csv", make_csv(self.HEADERS, self.ROWS), USER, **kwargs))
+
+        return result, [(sql, {k: str(v) for k, v in params.items()}) for sql, params in client.calls]
+
+    def test_importacion_igual_con_y_sin_observador_y_emite_una_sola_vez(self):
+        capture = Capture(self)
+
+        with capture():
+            observed = self.run_import()
+
+        with observer_disabled():
+            baseline = self.run_import()
+
+        self.assertEqual(observed, baseline)
+        self.assertEqual(observed[0][0], "ok", observed[0])
+        self.assertEqual([e["operation"] for e in capture.events], ["import_insert"])
+
+        for secret in (SENTINEL, USER, "Ana"):
+            self.assertNotIn(secret, "\n".join(capture.lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

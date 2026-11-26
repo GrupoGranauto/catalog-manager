@@ -23,6 +23,7 @@ from app.services import catalog_vigencia as vig
 from app.services import temporal_sql
 from app.services import temporal_versions as tv
 from app.services.bigquery_service import bigquery_service
+from app.services import required_observation
 from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
 from app.services.field_limits import validate_field_value
@@ -263,6 +264,7 @@ class TemporalService:
 
         ctx = self.context(catalog_id)
         desde = parse_date(effective_date, "fecha_efectiva") if effective_date is not None else today()
+        required_observation.observe_create("historic_create", catalog_id, ctx["normal"], values or {})        # E1: solo registra
         values = dict(self._validate_values(ctx, values or {}, require_all=True))
         matches, key_params, key = self._key_matches(ctx, values)
 
@@ -303,6 +305,7 @@ class TemporalService:
             raise rejection_for(plan)
 
         current = next(r for r in rows if r[tv.COL_TO] is None)
+        required_observation.observe_update("historic_new_version", catalog_id, ctx["normal"], values, current)        # E1: solo registra
         key_names = {f["nombre_campo"] for f in ctx["keys"]}
 
         if any(name in key_names and values[name] != current.get(name) for name in values):
@@ -379,6 +382,7 @@ class TemporalService:
         if expected != int(last[tv.COL_VERSION]):
             raise vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT)
 
+        required_observation.observe_update("historic_reactivate", catalog_id, ctx["normal"], values, last)        # E1: solo registra
         key_names = {f["nombre_campo"] for f in ctx["keys"]}
 
         if any(name in key_names and values[name] != last.get(name) for name in values):
