@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { panelKeyIntent } from "../src/lib/rowMenuKeys.ts";
 import { loadTsx } from "./helpers/loadTsx.mjs";
 
 // FilterBar/RowActionsMenu no arrastran Firebase, pero PageHeader (usado por algunas guardas) sí: configuración ficticia solo para estas pruebas.
@@ -177,11 +178,14 @@ test("RowActionsMenu: la acción destructiva usa el color de peligro y va al fin
 test("RowActionsMenu: teclado y foco (↑ ↓ Inicio Fin, Escape devuelve el foco al disparador, Tab cierra, clic fuera cierra)", () => {
   const code = source("components/ui/RowActionsMenu.tsx");
 
-  for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "Escape", "Tab"]) {
-    assert.match(code, new RegExp(`case "${key}"`), key);
+  // Las teclas se deciden en `lib/rowMenuKeys` (FIX-4): se comprueba la decisión real de cada una y que el panel atienda cada decisión.
+  for (const [key, intent] of [["ArrowDown", "next"], ["ArrowUp", "previous"], ["Home", "first"], ["End", "last"], ["Escape", "dismiss"], ["Tab", "leave"]]) {
+    assert.equal(panelKeyIntent(key, { repeat: false }), intent, key);
+    assert.match(code, new RegExp(`case "${intent}":`), key);
   }
 
-  assert.match(code, /case "Escape":[\s\S]*?close\(true\)/);                                           // retorno de foco al disparador
+  assert.match(code, /switch \(panelKeyIntent\(event\.key/);
+  assert.match(code, /case "dismiss":[\s\S]*?close\(true\)/);                                          // retorno de foco al disparador
   assert.match(code, /triggerRef\.current\?\.focus\(\)/);
   assert.match(code, /document\.addEventListener\("pointerdown"/);
   assert.match(code, /role="menuitem"/);

@@ -11,11 +11,15 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
+import { panelKeyIntent, triggerClickIntent, triggerKeyIntent } from "@/lib/rowMenuKeys";
+
 // Menú de acciones de una fila (AI DS Menu, versión MÍNIMA de la Fase 3): disparador ⋮ con `aria-haspopup="menu"`, `aria-expanded` y `aria-label="Acciones de <fila>"`; panel `role="menu"` con
-// ítems `menuitem` de 36 px, la acción destructiva AL FINAL (separada y en `danger`). Teclado: ↑/↓/Inicio/Fin, Enter/Espacio, Escape (devuelve el foco al disparador) y Tab (cierra). Los ítems
+// ítems `menuitem` de 36 px, la acción destructiva AL FINAL (separada y en `danger`). Teclado: ↑/↓/Inicio/Fin; Enter/Espacio abren y enfocan el primer ítem (con el puntero el foco queda en el disparador);
+// Escape (devuelve el foco al disparador) y Tab/Shift+Tab (cierran) funcionan desde el disparador y desde los ítems; una tecla de activación mantenida no activa nada (ver `lib/rowMenuKeys`). Los ítems
 // siguen MONTADOS aunque el panel esté cerrado (`hidden`): así los componentes de acción conservan su estado y sus diálogos (que van en un portal) al elegirse. Fuera de alcance, para la
 // Fase 5: bottom sheet móvil, posicionamiento adaptativo global, portal genérico y unificación con los demás popovers.
 
@@ -86,13 +90,13 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
     }
   }
 
-  // Cierra al hacer clic fuera, al desplazarse o al cambiar el tamaño.
+  // Mientras está abierto: cierra al hacer clic o llevar el foco fuera (así abrir el menú de otra fila cierra este), al desplazarse o al cambiar el tamaño.
   useEffect(() => {
     if (!open) {
       return;
     }
 
-    function handlePointerDown(event: PointerEvent) {
+    function handleOutside(event: Event) {
       const target = event.target as Node;
 
       if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
@@ -104,24 +108,54 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
       setOpen(false);
     }
 
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handleOutside);
+    document.addEventListener("focusin", handleOutside);
     window.addEventListener("resize", handleDismiss);
     window.addEventListener("scroll", handleDismiss, true);
 
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handleOutside);
+      document.removeEventListener("focusin", handleOutside);
       window.removeEventListener("resize", handleDismiss);
       window.removeEventListener("scroll", handleDismiss, true);
     };
   }, [open]);
 
+  function handleTriggerClick(event: MouseEvent<HTMLButtonElement>) {
+    const intent = triggerClickIntent(open, event.detail);
+
+    if (intent === "dismiss") {
+      close(true);
+      return;
+    }
+
+    // No todos los navegadores enfocan un botón al hacer clic: sin el foco aquí, Escape y Tab no llegarían al disparador.
+    triggerRef.current?.focus({ preventScroll: true });
+    openMenu(intent === "open-focus-first" ? "first" : undefined);
+  }
+
   function handleTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      openMenu("first");
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      openMenu("last");
+    switch (triggerKeyIntent(event.key, { open, repeat: event.repeat })) {
+      case "open-first":
+        event.preventDefault();
+        openMenu("first");
+        break;
+      case "open-last":
+        event.preventDefault();
+        openMenu("last");
+        break;
+      case "dismiss":
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        break;
+      case "leave":
+        close();
+        break;
+      case "ignore-repeat":
+        event.preventDefault();
+        break;
+      default:
     }
   }
 
@@ -135,30 +169,33 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
     const list = items();
     const index = list.indexOf(document.activeElement as HTMLElement);
 
-    switch (event.key) {
-      case "ArrowDown":
+    switch (panelKeyIntent(event.key, { repeat: event.repeat })) {
+      case "next":
         event.preventDefault();
         list[(index + 1) % list.length]?.focus();
         break;
-      case "ArrowUp":
+      case "previous":
         event.preventDefault();
         list[(index - 1 + list.length) % list.length]?.focus();
         break;
-      case "Home":
+      case "first":
         event.preventDefault();
         list[0]?.focus();
         break;
-      case "End":
+      case "last":
         event.preventDefault();
         list[list.length - 1]?.focus();
         break;
-      case "Escape":
+      case "dismiss":
         event.preventDefault();
         event.stopPropagation();
         close(true);
         break;
-      case "Tab":
+      case "leave":
         close();
+        break;
+      case "ignore-repeat":
+        event.preventDefault();
         break;
       default:
     }
@@ -175,7 +212,7 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
           aria-controls={id}
           aria-label={label}
           title={label}
-          onClick={() => (open ? close() : openMenu())}
+          onClick={handleTriggerClick}
           onKeyDown={handleTriggerKeyDown}
           className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong bg-surface text-secondary transition-colors duration-100 hover:bg-hover hover:text-ink"
         >
