@@ -2,7 +2,9 @@
 //
 // Reutiliza las reglas de entrada de siempre (fieldLimits: tipos estrictos y limites); el backend vuelve a validar. Un campo vacio es `null`.
 
+import { changedValues } from "@/lib/catalogVigencia";
 import { fieldInputError, parseNumericInput } from "@/lib/fieldLimits";
+import { dateTimePayload, inputText, isUnchanged } from "@/lib/recordIntegrity";
 
 export interface ValueField {
   nombre_campo: string;
@@ -13,11 +15,7 @@ export interface ValueField {
 
 // Texto inicial de un control a partir del valor que devuelve el backend.
 export function textOf(type: string, value: unknown): string {
-  if (type.toUpperCase() === "BOOL") {
-    return value === true ? "true" : value === false ? "false" : "";
-  }
-
-  return value !== null && value !== undefined ? String(value) : "";
+  return inputText(type, value);
 }
 
 export type ParsedValue = { ok: true; value: unknown } | { ok: false; message: string };
@@ -46,6 +44,10 @@ export function parseFieldText(field: ValueField, text: string): ParsedValue {
     return { ok: true, value: text === "true" };
   }
 
+  if (type === "DATETIME" || type === "TIMESTAMP") {
+    return { ok: true, value: dateTimePayload(type, text) };
+  }
+
   return { ok: true, value: text };
 }
 
@@ -64,6 +66,17 @@ export function parseAll(fields: ValueField[], texts: Record<string, string>): {
   }
 
   return { ok: true, values };
+}
+
+// Cambios REALES de un formulario de historial: lo que el usuario modifico y ademas difiere del valor actual (una fecha convertida de zona, sin tocar, no es un cambio).
+export function editedValues(fields: ValueField[], current: Record<string, unknown>, texts: Record<string, string>, values: Record<string, unknown>): Record<string, unknown> {
+  const edited = Object.fromEntries(
+    fields
+      .filter((field) => !isUnchanged(field.tipo, texts[field.nombre_campo] ?? "", textOf(field.tipo, current[field.nombre_campo])))
+      .map((field) => [field.nombre_campo, values[field.nombre_campo]]),
+  );
+
+  return changedValues(current, edited);
 }
 
 // Valor legible para el resumen y el historial.

@@ -347,7 +347,7 @@ test("el formulario no se envia con un campo fuera de limite y muestra el mensaj
   const code = source("components/DynamicRecordForm.tsx");
 
   // UI-LOADERS-1: LoadingButton; `loading` lo deshabilita mientras guarda y `disabled` conserva los errores de campo.
-  assert.match(code, /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando\.\.\." disabled=\{hasFieldErrors\}>/);
+  assert.match(code, /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando\.\.\." disabled=\{hasFieldErrors \|\| unconfirmed\}>/);
   assert.match(code, /error=\{fieldError\}/);
   assert.match(code, /stringCounter\(text\)/);
   assert.match(code, /setError\(problems\[0\]\)/);
@@ -363,7 +363,7 @@ test("los numericos se envian con parseNumericInput (ya no parseInt / Number)", 
 test("en una edicion solo se envian los campos cambiados y sin cambios no hay PUT", () => {
   const code = source("components/DynamicRecordForm.tsx");
 
-  assert.match(code, /text === initialText\(fieldType, initialData\[fieldName\]\)/);
+  assert.match(code, /isUnchanged\(fieldType, text, progress\.current\.saved\[fieldName\] \?\? initialText\(fieldType, initialData\[fieldName\]\)\)/);
   assert.match(code, /Object\.keys\(payload\)\.length > 0/);
 });
 

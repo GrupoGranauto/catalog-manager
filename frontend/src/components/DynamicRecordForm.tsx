@@ -20,6 +20,20 @@ import {
 } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import {
+  MSG_CREATE_UNCONFIRMED,
+  MSG_REQUIRED_IMAGE_SERVER,
+  MSG_RETRY_IMAGE,
+  MSG_TIMESTAMP_HINT,
+  dateTimePayload,
+  inputText as initialText,
+  isAmbiguousStatus,
+  isRequiredImageRejection,
+  isUnchanged,
+  requiredImageMessage,
+  stepOf,
+  unverifiedImageMessage,
+} from "@/lib/recordIntegrity";
+import {
   clampInput,
   fieldInputError,
   maxLengthNotice,
@@ -52,17 +66,6 @@ const API_URL =
 // Tipos con limite de entrada (docs/validacion-campos.md): sus valores se controlan para validar al escribir, pegar o autocompletar.
 const LIMITED_TYPES = ["STRING", "INT64", "NUMERIC"];
 
-function initialText(
-  fieldType: string,
-  value: unknown
-): string {
-  if (fieldType === "BOOL") {
-    return value === true ? "true" : value === false ? "false" : "";
-  }
-
-  return value !== null && value !== undefined ? String(value) : "";
-}
-
 export default function DynamicRecordForm({
   organizationId,
   catalogId,
@@ -77,6 +80,17 @@ export default function DynamicRecordForm({
   const [saving, setSaving] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
+  // Alta normal sin confirmacion (red caida, 5xx o respuesta ilegible): el registro pudo crearse y el servidor no admite una clave de idempotencia, asi que no se reenvia.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // Lo que YA quedo guardado en este formulario; vive fuera del render porque decide que se vuelve a enviar en un reintento.
+  const progress = useRef({
+    createdId: undefined as string | undefined,
+    unconfirmed: false,
+    completed: false,
+    // Texto de cada control ya aplicado en el servidor (tras un alta o un PUT): es la nueva base para saber que cambio.
+    saved: {} as Record<string, string>,
+    uploaded: new Set<string>(),
+  });
   // Historico: fecha efectiva del alta (sin valor por omision: se elige a proposito).
   const [effectiveDate, setEffectiveDate] = useState("");
   const [dateTouched, setDateTouched] = useState(false);
@@ -157,12 +171,28 @@ export default function DynamicRecordForm({
       }
     }
 
+    // Ya guardado por completo (falta que la navegacion termine) o alta sin confirmar: nada mas se envia.
+    if (progress.current.completed || progress.current.unconfirmed) {
+      return;
+    }
+
     if (!submitGuard.tryStart()) {
       return;
     }
 
     setSaving(true);
     setError(null);
+
+    // Con el registro ya creado en un intento anterior, el reintento actualiza ESE registro.
+    const existingId = mode === "edit" ? registroId : progress.current.createdId;
+    const updating = mode === "edit" || existingId !== undefined;
+    let recordSaved = progress.current.createdId !== undefined;
+
+    const markUnconfirmed = () => {
+      progress.current.unconfirmed = true;
+      setUnconfirmed(true);
+      setError(MSG_CREATE_UNCONFIRMED);
+    };
 
     try {
       const form = event.currentTarget;
@@ -173,7 +203,14 @@ export default function DynamicRecordForm({
       const imageFiles: {
         fieldName: string;
         file: File;
+        key: string;
       }[] = [];
+
+      // Textos que quedaran aplicados si el servidor acepta el alta o el PUT.
+      const sentTexts: Record<string, string> = {};
+
+      // Imagenes obligatorias sin archivo elegido.
+      const missingImages: CatalogField[] = [];
 
       // Se valida otra vez al enviar (cubre el autocompletado y cualquier cambio que no disparara el evento).
       const problems: string[] = [];
@@ -199,15 +236,23 @@ export default function DynamicRecordForm({
             value instanceof File &&
             value.size > 0
           ) {
-            imageFiles.push({
-              fieldName,
-              file: value,
-            });
+            const key = `${fieldName}:${value.name}:${value.size}:${value.lastModified}`;
+
+            // Una imagen que ya subio en un intento anterior no se vuelve a subir.
+            if (!progress.current.uploaded.has(key)) {
+              imageFiles.push({
+                fieldName,
+                file: value,
+                key,
+              });
+            }
+          } else if (field.obligatorio) {
+            missingImages.push(field);
           }
 
           // En edición no mandamos FOTO al PUT
           // si no seleccionaron una nueva imagen.
-          if (mode === "create") {
+          if (!updating) {
             payload[fieldName] = null;
           }
 
@@ -216,13 +261,15 @@ export default function DynamicRecordForm({
 
         const text = value === null ? "" : value.toString();
 
-        // En edición solo se envía lo que cambió: lo demás no se revalida (dato anterior al límite) ni se reconvierte (sin pérdida de precisión).
+        // En edición solo se envía lo que cambió: lo demás no se revalida (dato anterior al límite) ni se reconvierte (sin pérdida de precisión ni de zona horaria).
         if (
-          mode === "edit" &&
-          text === initialText(fieldType, initialData[fieldName])
+          updating &&
+          isUnchanged(fieldType, text, progress.current.saved[fieldName] ?? initialText(fieldType, initialData[fieldName]))
         ) {
           continue;
         }
+
+        sentTexts[fieldName] = text;
 
         if (text === "") {
           payload[fieldName] = null;
@@ -254,6 +301,11 @@ export default function DynamicRecordForm({
             payload[fieldName] = text === "true";
             break;
 
+          case "DATETIME":
+          case "TIMESTAMP":
+            payload[fieldName] = dateTimePayload(fieldType, text);
+            break;
+
           default:
             payload[fieldName] = text;
         }
@@ -264,33 +316,79 @@ export default function DynamicRecordForm({
         return;
       }
 
-      let finalRegistroId = registroId;
+      // Imagen obligatoria: se comprueba ANTES de escribir nada. En una edicion vale la foto actual solo si el servidor confirma que el archivo existe.
+      for (const field of missingImages) {
+        const label = field.etiqueta || field.nombre_campo;
 
-      if (mode === "create") {
-        const createResponse = await authFetch(
-          `${API_URL}/catalogs/${catalogId}/records`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(historic ? buildCreateEntityPayload(payload, effectiveDate) : payload),
-          }
-        );
-
-        if (!createResponse.ok) {
-          throw new Error((await readTemporalFailure(createResponse, "No se pudo crear el registro")).message);
+        if (mode === "create" || !registroId || String(initialData[field.nombre_campo] ?? "").trim() === "") {
+          setError(requiredImageMessage(label));
+          return;
         }
 
-        const created =
-          await createResponse.json();
+        const status = await currentImageStatus(catalogId, registroId, field.nombre_campo);
 
-        // El alta historica crea una ENTIDAD (version 1) y no devuelve registro_id; no hay imagenes en un historico.
-        finalRegistroId = historic ? "entity" : created.registro_id;
+        if (status !== "available") {
+          setError(status === "unknown" ? unverifiedImageMessage(label) : requiredImageMessage(label));
+          return;
+        }
       }
 
-      if (mode === "edit") {
-        if (!registroId) {
+      let finalRegistroId = existingId;
+
+      if (!updating) {
+        // El historico rechaza una clave de negocio repetida (TEMPORAL_ENTITY_EXISTS): ahi reenviar no puede duplicar y no se bloquea.
+        let createResponse: Response;
+
+        try {
+          createResponse = await authFetch(
+            `${API_URL}/catalogs/${catalogId}/records`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(historic ? buildCreateEntityPayload(payload, effectiveDate) : payload),
+            }
+          );
+        } catch (networkError) {
+          if (historic) {
+            throw networkError;
+          }
+
+          markUnconfirmed();
+          return;
+        }
+
+        if (!createResponse.ok) {
+          if (!historic && isAmbiguousStatus(createResponse.status)) {
+            markUnconfirmed();
+            return;
+          }
+
+          const { message } = await readTemporalFailure(createResponse, "No se pudo crear el registro");
+          const requiredImages = imageFields.filter((item) => item.obligatorio).map((item) => item.nombre_campo);
+
+          throw new Error(isRequiredImageRejection(message, requiredImages) ? MSG_REQUIRED_IMAGE_SERVER : message);
+        }
+
+        // El alta historica crea una ENTIDAD (version 1) y no devuelve registro_id; no hay imagenes en un historico.
+        if (historic) {
+          finalRegistroId = "entity";
+        } else {
+          const created = await createResponse.json().catch(() => null);
+
+          if (typeof created?.registro_id !== "string" || !created.registro_id) {
+            markUnconfirmed();
+            return;
+          }
+
+          finalRegistroId = created.registro_id as string;
+          progress.current.createdId = finalRegistroId;
+          progress.current.saved = sentTexts;
+          recordSaved = true;
+        }
+      } else {
+        if (!finalRegistroId) {
           throw new Error(
             "No se encontró registro_id"
           );
@@ -299,7 +397,7 @@ export default function DynamicRecordForm({
         // Sin cambios en los datos no hay PUT (el backend exige al menos un campo); una imagen nueva se sube igual.
         if (Object.keys(payload).length > 0) {
           const updateResponse = await authFetch(
-            `${API_URL}/catalogs/${catalogId}/records/${registroId}`,
+            `${API_URL}/catalogs/${catalogId}/records/${finalRegistroId}`,
             {
               method: "PUT",
               headers: {
@@ -312,6 +410,9 @@ export default function DynamicRecordForm({
           if (!updateResponse.ok) {
             throw new Error((await readTemporalFailure(updateResponse, "No se pudo actualizar el registro")).message);
           }
+
+          Object.assign(progress.current.saved, sentTexts);
+          recordSaved = true;
         }
       }
 
@@ -336,24 +437,33 @@ export default function DynamicRecordForm({
           image.file
         );
 
-        const uploadResponse = await authFetch(
-          `${API_URL}/images/catalogs/${catalogId}/records/${finalRegistroId}`,
-          {
-            method: "POST",
-            body: imageData,
-          }
-        );
+        try {
+          const uploadResponse = await authFetch(
+            `${API_URL}/images/catalogs/${catalogId}/records/${finalRegistroId}`,
+            {
+              method: "POST",
+              body: imageData,
+            }
+          );
 
-        if (!uploadResponse.ok) {
-          const errorData =
-            await uploadResponse.json();
+          if (!uploadResponse.ok) {
+            // La respuesta puede no ser JSON (proxy, limite de tamano): se lee sin romperse.
+            throw new Error((await readTemporalFailure(uploadResponse, "No se pudo subir la imagen")).message);
+          }
+        } catch (uploadError) {
+          const detail = uploadError instanceof Error ? uploadError.message : "No se pudo subir la imagen";
 
           throw new Error(
-            errorData.detail ||
-            "El registro se guardó, pero no se pudo subir la imagen"
+            recordSaved
+              ? `El registro se guardó, pero falta la imagen. ${detail} ${MSG_RETRY_IMAGE}`
+              : `No se pudo subir la imagen. ${detail}`
           );
         }
+
+        progress.current.uploaded.add(image.key);
       }
+
+      progress.current.completed = true;
 
       router.push(
         `/organizations/${organizationId}/catalogs/${catalogId}`
@@ -369,8 +479,20 @@ export default function DynamicRecordForm({
       );
     } finally {
       submitGuard.finish();
-      setSaving(false);
+      // Tras el exito el boton sigue ocupado hasta que la navegacion reemplaza el formulario.
+      setSaving(progress.current.completed);
     }
+  }
+
+  // Salir con algo ya guardado (o posiblemente guardado) vuelve a una lista recargada.
+  function handleCancel() {
+    if (progress.current.createdId === undefined && !progress.current.unconfirmed) {
+      router.back();
+      return;
+    }
+
+    router.push(`/organizations/${organizationId}/catalogs/${catalogId}`);
+    router.refresh();
   }
 
   const imageFields = fields.filter(
@@ -490,6 +612,8 @@ export default function DynamicRecordForm({
                   hint={
                     locked
                       ? locked
+                      : fieldType === "TIMESTAMP"
+                      ? MSG_TIMESTAMP_HINT
                       : fieldType === "STRING" && text.length > 0
                       ? clampedFields[fieldName]
                         ? `${stringCounter(text)} · ${maxLengthNotice()}`
@@ -577,12 +701,8 @@ export default function DynamicRecordForm({
                       )}
                       required={field.obligatorio && !locked}
                       disabled={locked !== null}
-                      defaultValue={
-                        initialValue !== null &&
-                          initialValue !== undefined
-                          ? String(initialValue)
-                          : ""
-                      }
+                      defaultValue={initialText(fieldType, initialValue)}
+                      step={stepOf(fieldType)}
                       className={inputClass}
                     />
                   )}
@@ -609,7 +729,7 @@ export default function DynamicRecordForm({
                     key={field.campo_id}
                     label={field.etiqueta}
                     htmlFor={fieldName}
-                    required={mode === "create" && field.obligatorio}
+                    required={field.obligatorio}
                   >
                     {mode === "edit" &&
                       initialValue !== null &&
@@ -651,20 +771,39 @@ export default function DynamicRecordForm({
 
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={handleCancel}
           disabled={saving}
           className={btnSecondary}
         >
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors}>
+        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed}>
           {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar"}
         </LoadingButton>
 
       </FormActions>
     </form>
   );
+}
+
+// Estado del archivo de una imagen ya registrada. "unknown": no se pudo comprobar.
+async function currentImageStatus(catalogId: string, registroId: string, fieldName: string): Promise<string> {
+  try {
+    const response = await authFetch(
+      `${API_URL}/images/catalogs/${catalogId}/records/${registroId}/exists?field_name=${encodeURIComponent(fieldName)}`
+    );
+
+    if (!response.ok) {
+      return "unknown";
+    }
+
+    const body = await response.json();
+
+    return typeof body?.status === "string" ? body.status : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 function getInputType(type: string) {

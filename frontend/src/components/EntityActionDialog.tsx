@@ -13,7 +13,6 @@ import {
   buildChangePayload,
   buildClosePayload,
   buildReactivatePayload,
-  changedValues,
   effectiveDateError,
   effectiveKind,
   formatBusinessDate,
@@ -21,7 +20,8 @@ import {
 } from "@/lib/catalogVigencia";
 import { postClose, postNewVersion, postReactivate } from "@/lib/temporalApi";
 import { needsReload, type TemporalFailure } from "@/lib/temporalErrors";
-import { displayValue, parseAll, textOf, type ValueField } from "@/lib/temporalValues";
+import { MSG_TIMESTAMP_HINT, stepOf } from "@/lib/recordIntegrity";
+import { displayValue, editedValues, parseAll, textOf, type ValueField } from "@/lib/temporalValues";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 
@@ -110,7 +110,7 @@ export default function EntityActionDialog({
 
   // Resumen del efecto: solo lo que cambia.
   const parsed = useMemo(() => (editsValues ? parseAll(versionedFields, texts) : null), [editsValues, versionedFields, texts]);
-  const changes = parsed && parsed.ok ? changedValues(currentValues, parsed.values) : {};
+  const changes = parsed && parsed.ok ? editedValues(versionedFields, currentValues, texts, parsed.values) : {};
   const changeCount = Object.keys(changes).length;
   const valuesProblem = parsed && !parsed.ok ? parsed.message : null;
   const noChangesProblem = kind === "version" && parsed?.ok && changeCount === 0 ? "Modifica al menos un campo para crear una nueva vigencia." : null;
@@ -221,7 +221,13 @@ export default function EntityActionDialog({
 
               <div className="grid gap-4 md:grid-cols-2">
                 {versionedFields.map((field) => (
-                  <FormField key={field.nombre_campo} label={field.etiqueta || field.nombre_campo} htmlFor={`entity-action-${field.nombre_campo}`} required={field.obligatorio}>
+                  <FormField
+                    key={field.nombre_campo}
+                    label={field.etiqueta || field.nombre_campo}
+                    htmlFor={`entity-action-${field.nombre_campo}`}
+                    required={field.obligatorio}
+                    hint={field.tipo.toUpperCase() === "TIMESTAMP" ? MSG_TIMESTAMP_HINT : undefined}
+                  >
                     {field.tipo.toUpperCase() === "BOOL" ? (
                       <select
                         id={`entity-action-${field.nombre_campo}`}
@@ -237,7 +243,7 @@ export default function EntityActionDialog({
                       <input
                         id={`entity-action-${field.nombre_campo}`}
                         type={inputTypeOf(field.tipo)}
-                        step={field.tipo.toUpperCase() === "NUMERIC" ? "any" : undefined}
+                        step={stepOf(field.tipo)}
                         value={texts[field.nombre_campo] ?? ""}
                         onChange={(event) => setTexts((current) => ({ ...current, [field.nombre_campo]: event.target.value }))}
                         className={inputClass}
@@ -288,7 +294,7 @@ export default function EntityActionDialog({
 
                       return (
                         <li key={name}>
-                          {field?.etiqueta || name}: {displayValue(currentValues[name])} → {displayValue(value)}
+                          {field?.etiqueta || name}: {summaryText(field, currentValues[name], texts[name], value)}
                         </li>
                       );
                     })}
@@ -317,6 +323,17 @@ export default function EntityActionDialog({
       </LoadingOverlay>
     </Modal>
   );
+}
+
+// Antes → despues. Fechas y horas se muestran como se capturan (hora de Hermosillo para TIMESTAMP), no como viajan.
+function summaryText(field: ActionField | undefined, current: unknown, text: string | undefined, value: unknown): string {
+  const type = field?.tipo.toUpperCase() ?? "";
+
+  if (type !== "DATETIME" && type !== "TIMESTAMP") {
+    return `${displayValue(current)} → ${displayValue(value)}`;
+  }
+
+  return `${displayValue(textOf(type, current)).replace("T", " ")} → ${displayValue(text).replace("T", " ")}`;
 }
 
 function inputTypeOf(type: string): string {
