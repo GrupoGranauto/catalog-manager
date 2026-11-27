@@ -12,6 +12,7 @@ from unittest import mock
 
 from test_import_records import FakeClient, field, make_csv
 
+from app.config import Settings, settings
 from app.services import required_observation as obs
 from app.services.catalog_import_service import catalog_import_service, match_columns, parse_file
 from app.services.catalog_service import catalog_service
@@ -22,6 +23,24 @@ from test_temporal_service import E, TODAY, Base as TemporalBase, row
 LOGGER = "app.required_fields"
 SENTINEL = "SENSIBLE-ZZ9"
 USER = "persona-sintetica@example.test"
+
+
+def observation(value):
+    """Fija el modo del interruptor durante un bloque."""
+
+    return mock.patch.object(settings, "required_field_observation", value)
+
+
+_MODE = observation("observe")
+
+
+def setUpModule():
+    # Las pruebas de deteccion y paridad de este archivo corren con el observador ENCENDIDO (por defecto esta apagado).
+    _MODE.start()
+
+
+def tearDownModule():
+    _MODE.stop()
 
 
 def f(name, tipo="STRING", obligatorio=True, **extra):
@@ -115,7 +134,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue(capture.lines)
         for secret in (SENTINEL, "CURP_SECRETA", "RARO", "inyectado"):
             self.assertNotIn(secret, text)
-        self.assertEqual(set(capture.events[0]), {"mode", "operation", "catalog_id", "violations"})
+        self.assertEqual(set(capture.events[0]), {"mode", "operation", "catalog_id", "violations", "total_violations", "total_entries", "omitted_entries", "truncated"})
         self.assertEqual(set(capture.events[0]["violations"][0]), {"field_id", "type", "kind", "state", "effect", "count"})
         self.assertEqual(capture.events[0]["mode"], "observe")
 
@@ -131,6 +150,134 @@ class ClassificationTests(unittest.TestCase):
         obs.observe_create("record_create", "cat-1", None, None)          # entradas absurdas: nunca lanza
         obs.observe_update("record_update", "cat-1", [None], 5, 7)
         obs.observe_rows("import_insert", "cat-1", None, None, None)
+
+
+class SwitchTests(unittest.TestCase):
+    fields = [f("TEXTO")]
+
+    def run_all(self):
+        """Las tres entradas publicas con incumplimientos; devuelve las lineas emitidas."""
+
+        capture = Capture(self)
+
+        with capture():
+            obs.observe_create("record_create", "cat-1", self.fields, {})
+            obs.observe_update("record_update", "cat-1", self.fields, {"TEXTO": " "}, {"TEXTO": "x"})
+            obs.observe_rows("import_insert", "cat-1", self.fields, [0], [[""], ["", "y"]])
+
+        return capture.lines
+
+    def setUp(self):
+        warned = mock.patch.dict(obs._warned, {"invalid_mode": False})
+        warned.start()
+        self.addCleanup(warned.stop)
+
+    def test_apagado_por_defecto_en_la_configuracion(self):
+        self.assertEqual(Settings.model_fields["required_field_observation"].default, "off")
+
+    def test_off_no_calcula_ni_registra(self):
+        with observation("off"), mock.patch.object(obs, "required_fields", side_effect=AssertionError("no debe calcular")), \
+                mock.patch.object(obs, "blank_kind", side_effect=AssertionError("no debe calcular")), self.assertNoLogs(LOGGER):
+            self.assertEqual(self.run_all(), [])
+            self.assertEqual(obs.observation_mode(), "off")
+
+    def test_observe_registra_las_tres_entradas(self):
+        for value in ("observe", " OBSERVE "):
+            with observation(value):
+                self.assertEqual(len(self.run_all()), 3, repr(value))
+
+    def test_valor_invalido_equivale_a_off_y_avisa_una_sola_vez_sin_el_valor(self):
+        for value in ("enforce", "on", "true", "1", "observ", SENTINEL, 5):
+            obs._warned["invalid_mode"] = False
+
+            with observation(value), self.assertLogs(LOGGER, "WARNING") as logs:
+                self.assertEqual(self.run_all(), [], repr(value))
+
+            self.assertEqual(len(logs.output), 1, repr(value))
+            self.assertIn("required_field_observation_invalid_mode", logs.output[0])
+            self.assertNotIn(SENTINEL, logs.output[0])
+            self.assertNotIn("enforce", logs.output[0])
+
+    def test_vacio_o_ausente_es_off_sin_aviso(self):
+        for value in ("", None):
+            with observation(value), self.assertNoLogs(LOGGER):
+                self.assertEqual(self.run_all(), [], repr(value))
+
+    def test_un_valor_invalido_en_el_entorno_no_impide_cargar_la_configuracion(self):
+        with mock.patch.dict("os.environ", {"REQUIRED_FIELD_OBSERVATION": "enforce"}):
+            loaded = Settings(_env_file=None, ftp_host="ftp.test.invalid", ftp_user="u", ftp_password="p")
+
+        self.assertEqual(loaded.required_field_observation, "enforce")           # se carga; el observador lo trata como off
+
+    def test_el_nombre_de_la_variable_de_entorno_activa_el_modo(self):
+        with mock.patch.dict("os.environ", {"REQUIRED_FIELD_OBSERVATION": "observe"}):
+            self.assertEqual(Settings(_env_file=None, ftp_host="ftp.test.invalid", ftp_user="u", ftp_password="p").required_field_observation, "observe")
+
+    def test_si_leer_el_modo_falla_la_operacion_no_se_entera(self):
+        with mock.patch.object(obs, "observation_mode", side_effect=RuntimeError(SENTINEL)), self.assertLogs(LOGGER, "WARNING") as logs:
+            self.run_all()
+
+        self.assertNotIn(SENTINEL, "\n".join(logs.output))
+
+
+class TruncationTests(unittest.TestCase):
+    def event(self, fields, data, current=None):
+        capture = Capture(self)
+
+        with capture():
+            if current is None:
+                obs.observe_create("record_create", "cat-1", fields, data)
+            else:
+                obs.observe_update("record_update", "cat-1", fields, data, current)
+
+        self.assertEqual(len(capture.lines), 1)
+
+        return capture.events[0], capture.lines[0]
+
+    def many(self, count, prefix="C"):
+        return [f(f"{prefix}{i:03d}", campo_id=f"{prefix.lower()}-{i:03d}") for i in range(count)]
+
+    def test_hasta_50_no_se_trunca(self):
+        for count in (1, 49, 50):
+            fields = self.many(count)
+            event, _ = self.event(fields, {x["nombre_campo"]: "" for x in fields})
+
+            self.assertEqual((len(event["violations"]), event["total_entries"], event["total_violations"], event["omitted_entries"], event["truncated"]), (count, count, count, 0, False))
+
+    def test_51_y_200_se_recortan_a_50_conservando_los_totales(self):
+        for count in (51, 200):
+            fields = self.many(count)
+            event, line = self.event(fields, {x["nombre_campo"]: " " for x in fields})
+
+            self.assertEqual((len(event["violations"]), event["total_entries"], event["total_violations"], event["omitted_entries"], event["truncated"]), (50, count, count, count - 50, True))
+            self.assertLess(len(line.encode()), 16 * 1024)
+
+    def test_prioriza_lo_que_una_exigencia_futura_rechazaria(self):
+        legacy, nuevos = self.many(60, "H"), self.many(10, "N")
+        current = {**{x["nombre_campo"]: "" for x in legacy}, **{x["nombre_campo"]: "x" for x in nuevos}}
+        event, _ = self.event(legacy + nuevos, {x["nombre_campo"]: "" for x in nuevos}, current)
+        effects = [v["effect"] for v in event["violations"]]
+
+        self.assertEqual(effects, ["would_reject"] * 10 + ["legacy"] * 40)
+        self.assertEqual((event["total_violations"], event["total_entries"], event["omitted_entries"]), (70, 70, 20))
+
+    def test_en_importaciones_el_total_cuenta_todas_las_filas_y_conserva_las_de_mayor_conteo(self):
+        fields = self.many(60)
+        rows = [["x"] + [""] * 60 for _ in range(3)] + [["x"] + [""] * 59 + ["lleno"]]
+        capture = Capture(self)
+
+        with capture():
+            obs.observe_rows("import_insert", "cat-1", fields, list(range(1, 61)), rows)
+
+        event = capture.events[0]
+        self.assertEqual((event["total_violations"], event["total_entries"], len(event["violations"]), event["truncated"]), (59 * 4 + 3, 60, 50, True))
+        self.assertEqual({v["count"] for v in event["violations"]}, {4})          # la de 3 filas queda fuera del recorte
+
+    def test_el_recorte_es_estable(self):
+        fields = self.many(80)
+        data = {x["nombre_campo"]: "" for x in fields}
+
+        self.assertEqual(self.event(fields, data)[1], self.event(list(reversed(fields)), data)[1])
 
 
 # --- paridad: con observador y sin el, el comportamiento es identico ----------------------------------------------------------
@@ -206,6 +353,17 @@ class RecordServiceParityTests(unittest.TestCase):
         self.assertEqual(observed, baseline)
 
         return observed
+
+    def test_off_y_observe_se_comportan_igual(self):
+        current = {"TEXTO": "antes", "NUMERO": 5, "BANDERA": True}
+
+        for data in self.CASES:
+            for call in (lambda data=data: catalog_service.create_record("cat-1", dict(data), USER),
+                         lambda data=data: catalog_service.update_record("cat-1", "r1", dict(data), USER, current_record=dict(current))):
+                with observation("off"):
+                    off = self.execute(call)
+
+                self.assertEqual(self.execute(call), off)
 
     def test_alta(self):
         statuses = [self.assert_parity(lambda data=data: catalog_service.create_record("cat-1", dict(data), USER))[0][0] for data in self.CASES]
@@ -386,6 +544,15 @@ class ImportObservationTests(unittest.TestCase):
             result = outcome(lambda: catalog_import_service.import_records_into_catalog("cat-1", "a.csv", make_csv(self.HEADERS, self.ROWS), USER, **kwargs))
 
         return result, [(sql, {k: str(v) for k, v in params.items()}) for sql, params in client.calls]
+
+    def test_importacion_en_off_es_igual_y_no_emite(self):
+        capture = Capture(self)
+
+        with observation("off"), capture():
+            off = self.run_import()
+
+        self.assertEqual(capture.lines, [])
+        self.assertEqual(off, self.run_import())
 
     def test_importacion_igual_con_y_sin_observador_y_emite_una_sola_vez(self):
         capture = Capture(self)

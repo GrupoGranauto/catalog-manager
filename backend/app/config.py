@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     # `catalogos_campos.calculo` y se comporta exactamente como antes (no exige la migracion del esquema). Se enciende con CALCULATED_FIELDS_ENABLED=true.
     calculated_fields_enabled: bool = False
 
+    # PHASE-4A / E1: observador de campos obligatorios (app/services/required_observation.py). "off" (por defecto) = no calcula ni registra; "observe" = solo registra. Cualquier otro valor se trata
+    # como "off" con un aviso: es telemetria y un error de captura no debe impedir el arranque ni activarla. Por eso es `str` y no `Literal`. Se lee al arrancar: cambiarlo exige reiniciar.
+    required_field_observation: str = "off"
+
     # A-28 cuatro ojos: con FOUR_EYES_DELETE_APPROVAL_ENABLED=true quien solicito la eliminacion de un catalogo no puede aprobarla (409 `self_approval_not_allowed`).
     # Apagado por defecto: mientras exista un solo SUPER_ADMIN efectivo, encenderlo bloquearia todas las eliminaciones. Solo restringe APROBAR (no rechazar ni reactivar).
     four_eyes_delete_approval_enabled: bool = False
