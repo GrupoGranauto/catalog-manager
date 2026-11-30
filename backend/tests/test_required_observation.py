@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -226,24 +227,59 @@ class SwitchTests(unittest.TestCase):
         self.assertNotIn(SENTINEL, "\n".join(logs.output))
 
 
+# Proceso hijo de StartupModeLogTests. El aislamiento va ANTES de importar la aplicacion: app.main construye el cliente de BigQuery al importarse. El proceso no hereda los mocks del padre.
+# Sin cliente real, sin credenciales (google.auth.default falla si alguien lo llama) y sin red (conectar o resolver nombres falla). Los intentos se cuentan aunque alguien capture la excepcion.
+_ISOLATED_BOOT = """
+import socket, sys
+from unittest import mock
+
+sys.argv = ['test_startup']
+attempts = {'credentials': 0, 'network': 0}
+
+
+def forbidden(kind):
+    def call(*args, **kwargs):
+        attempts[kind] += 1
+        raise RuntimeError('prohibido en la prueba de arranque: ' + kind)
+
+    return call
+
+
+socket.socket.connect = socket.socket.connect_ex = forbidden('network')
+socket.getaddrinfo = socket.create_connection = forbidden('network')
+
+with mock.patch('google.auth.default', forbidden('credentials')), mock.patch('google.cloud.bigquery.Client') as client:
+    import app.main
+    import app.main
+
+print('ISOLATION client_built=%d client_calls=%d credentials=%d network=%d'
+      % (client.call_count, len(client.return_value.mock_calls), attempts['credentials'], attempts['network']))
+"""
+
+
 class StartupModeLogTests(unittest.TestCase):
-    """Arranque real de app.main en un proceso aparte, en modo de prueba (no lee `.env` ni usa recursos reales)."""
+    """Arranque de app.main en un proceso aparte, en modo de prueba (no lee `.env`), con BigQuery simulado y sin credenciales ni red."""
 
     LINE = "required_field_observation_startup mode="
+    ISOLATED = "ISOLATION client_built=1 client_calls=0 credentials=0 network=0"
 
     def boot(self, value):
         """Salida completa de un proceso que importa app.main dos veces. value=None: la variable no existe."""
 
-        env = {k: v for k, v in os.environ.items() if k.upper() != "REQUIRED_FIELD_OBSERVATION"}
-        env.update({"PYTHONPATH": str(BACKEND), "FTP_PASSWORD": OTHER_SENTINEL})
+        excluded = ("REQUIRED_FIELD_OBSERVATION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_SERVICE_ACCOUNT_JSON")
+        env = {k: v for k, v in os.environ.items() if k.upper() not in excluded}
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(BACKEND), env.get("PYTHONPATH"))))
+        env["FTP_PASSWORD"] = OTHER_SENTINEL
 
         if value is not None:
             env["REQUIRED_FIELD_OBSERVATION"] = value
 
-        code = "import sys; sys.argv = ['test_startup']; import app.main; import app.main"
-        result = subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120)
+        with tempfile.TemporaryDirectory() as no_credentials:
+            env.update({"CLOUDSDK_CONFIG": no_credentials, "NO_GCE_CHECK": "true"})
+            result = subprocess.run([sys.executable, "-W", "ignore", "-c", _ISOLATED_BOOT], cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120)
 
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertIn(self.ISOLATED, result.stdout.splitlines(), result.stdout)
 
         return result.stdout + result.stderr
 
