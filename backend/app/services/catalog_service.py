@@ -322,6 +322,9 @@ def clean_image_value(field_name: str, value):
         )
 
 
+MSG_RECORD_CREATED = "Registro creado correctamente"
+
+
 class CatalogService:
 
     def validate_identifier(self, value: str) -> str:
@@ -1644,6 +1647,23 @@ class CatalogService:
         data: dict,
         user: str,
     ):
+        registro_id = str(uuid.uuid4())
+        insert = self.prepare_record_insert(catalog_id, data, user, registro_id)
+
+        bigquery_service.client.query(
+            insert["query"],
+            job_config=insert["job_config"](),
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": MSG_RECORD_CREATED,
+            "registro_id": registro_id,
+        }
+
+    def prepare_record_insert(self, catalog_id: str, data: dict, user: str, registro_id: str) -> dict:
+        """Todo lo que ocurre ANTES de escribir un alta normal (validaciones y preflights). Devuelve el catalogo, el SQL y una FABRICA de la configuracion del job. No escribe."""
+
         require_actor(user)
 
         catalog = self.get_catalog(catalog_id)
@@ -1703,8 +1723,6 @@ class CatalogService:
         for field in fields:
             if field["nombre_campo"] in data:
                 validate_field_value(field, data[field["nombre_campo"]])
-
-        registro_id = str(uuid.uuid4())
 
         columns = [
             "`registro_id`"
@@ -1802,19 +1820,10 @@ class CatalogService:
         )
         """
 
-        job_config = self._data_job_config(
-            OP_RECORD_INSERT, catalog, query_parameters, kind="dml"
-        )
-
-        bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        ).result()
-
         return {
-            "status": "ok",
-            "message": "Registro creado correctamente",
-            "registro_id": registro_id,
+            "catalog": catalog,
+            "query": query,
+            "job_config": lambda: self._data_job_config(OP_RECORD_INSERT, catalog, query_parameters, kind="dml"),
         }
 
     def update_record(

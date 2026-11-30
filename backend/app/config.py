@@ -90,6 +90,11 @@ class Settings(BaseSettings):
     # como "off" con un aviso: es telemetria y un error de captura no debe impedir el arranque ni activarla. Por eso es `str` y no `Literal`. Se lee al arrancar: cambiarlo exige reiniciar.
     required_field_observation: str = "off"
 
+    # PHASE-4A / E2: idempotencia del alta normal (app/services/record_idempotency.py). "off" (por defecto) = la cabecera Idempotency-Key se ignora; "on" = activa. Cualquier otro valor se trata
+    # como "off" con un aviso. Se lee al arrancar. La region es FIJA: debe coincidir con la de cada dataset o el alta con clave se rechaza sin escribir.
+    idempotent_create: str = "off"
+    idempotent_create_location: str = "US"
+
     # A-28 cuatro ojos: con FOUR_EYES_DELETE_APPROVAL_ENABLED=true quien solicito la eliminacion de un catalogo no puede aprobarla (409 `self_approval_not_allowed`).
     # Apagado por defecto: mientras exista un solo SUPER_ADMIN efectivo, encenderlo bloquearia todas las eliminaciones. Solo restringe APROBAR (no rechazar ni reactivar).
     four_eyes_delete_approval_enabled: bool = False

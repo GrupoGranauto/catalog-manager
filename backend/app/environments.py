@@ -281,7 +281,7 @@ def install_test_guards() -> None:
 
     bigquery = SimpleNamespace(Client=bigquery_client.Client)
 
-    for name in ("query", "get_table", "get_dataset", "list_datasets", "insert_rows_json", "create_table", "delete_table", "load_table_from_file"):
+    for name in ("query", "get_table", "get_dataset", "list_datasets", "get_job", "insert_rows_json", "create_table", "delete_table", "load_table_from_file"):
         if hasattr(bigquery.Client, name):
             setattr(bigquery.Client, name, _blocked(f"BigQuery.{name}"))
 

@@ -28,6 +28,7 @@ class BigQueryService:
             dataset_guard=lambda ref: check_dataset_ref(settings, *ref.split(".", 1)) if "." in ref else check_dataset_ref(settings, "", ref),
             base_labels={"application": "catalog-manager", "environment": str(getattr(settings.environment, "value", settings.environment))},
             single_round_trip_reads=settings.bq_single_round_trip_reads,
+            jobs_project=settings.google_cloud_project,
         )
 
     def execute_query(self, query: str):

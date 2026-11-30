@@ -5,10 +5,13 @@ import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.services import catalog_type, catalog_vigencia
+from app.config import settings
+from app.services import catalog_type, catalog_vigencia, record_idempotency
+from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
 from app.services.audit_service import AuditAction, Outcome, audit_service
@@ -16,7 +19,7 @@ from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_dataset_service import CatalogDatasetRejection
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
-from app.services.catalog_service import UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
+from app.services.catalog_service import MSG_RECORD_CREATED, UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
@@ -246,11 +249,17 @@ def get_catalog_schema(
         catalog_id
     )
 
-    return {
+    response = {
         "catalog": serialize_catalog(current_user, catalog),
         # VIEWER recibe solo el esquema minimo para dibujar la tabla (columna, etiqueta, orden, tipo); la configuracion de campos no sale.
         "fields": serialize_fields(current_user, catalog["organizacion_id"], fields),
     }
+
+    # E2: se anuncia SOLO encendida y solo para el alta normal; apagada, la respuesta es la de siempre.
+    if record_idempotency.enabled() and not catalog_vigencia.is_historic(catalog):
+        response["capabilities"] = {"idempotent_create": True}
+
+    return response
 
 
 @router.post("/{catalog_id}/create-table")
@@ -848,11 +857,98 @@ def get_catalog_record(
     )
 
 
+def create_record_with_key(catalog_id: str, data: dict, current_user: dict, organization_id: str, raw_key: str):
+    """E2: alta normal con Idempotency-Key. El llamador ya autorizo ESTA peticion (cada envio y cada repeticion pasan por aqui)."""
+
+    key, _ = record_idempotency.parse_key(raw_key)
+    operation = record_idempotency.Operation(catalog_id, current_user["usuario_id"], key)
+    expected = record_idempotency.content_digest(key, data)
+
+    def prepare():
+        validate_image_name_value(catalog_service.get_catalog(catalog_id), data)
+        insert = catalog_service.prepare_record_insert(catalog_id, data, current_user["usuario_id"], operation.registro_id)
+        record_idempotency.require_dataset_location(insert["catalog"])
+
+        def submit(job_id, location):
+            config = insert["job_config"]()
+            config.labels = {**(config.labels or {}), record_idempotency.FINGERPRINT_LABEL: expected}
+
+            return bigquery_service.client.query(
+                insert["query"], job_config=config, job_id=job_id, location=location, project=settings.google_cloud_project, job_retry=None,
+            )
+
+        return submit
+
+    outcome = record_idempotency.create(operation, expected, prepare)
+
+    if outcome.state == "in_progress":
+        return JSONResponse(
+            status_code=202,
+            content={"operation": {"state": "in_progress"}},
+            headers={"Retry-After": str(record_idempotency.RETRY_AFTER_SECONDS)},
+        )
+
+    audit_service.event(
+        current_user,
+        AuditAction.CREATE_RECORD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        record_id=operation.registro_id,
+        **({"metadata": {"idempotent_replay": True}} if outcome.replayed else {}),
+    )
+
+    return {
+        "status": "ok",
+        "message": MSG_RECORD_CREATED,
+        "registro_id": operation.registro_id,
+        "operation": {"state": "succeeded", "replayed": outcome.replayed},
+    }
+
+
+def record_operation_status(catalog_id: str, operation_key: str, current_user: dict):
+    """Cuerpo de la consulta de estado. El llamador ya autorizo ESTA peticion."""
+
+    if catalog_vigencia.is_historic(catalog_service.get_catalog(catalog_id)) or not record_idempotency.enabled():
+        raise HTTPException(status_code=404, detail="Operacion no disponible")
+
+    key, expired = record_idempotency.parse_key(operation_key, allow_expired=True)
+
+    if expired:
+        return {"operation": {"state": "expired"}}
+
+    operation = record_idempotency.Operation(catalog_id, current_user["usuario_id"], key)
+    state, _ = record_idempotency.lookup(operation)
+
+    if state == "unknown":
+        raise record_idempotency.state_unknown()
+
+    result = {"operation": {"state": state}}
+
+    if state == "succeeded":
+        result["registro_id"] = operation.registro_id
+
+    return result
+
+
+@router.get("/{catalog_id}/record-operations/{operation_key}")
+def get_record_operation(
+    catalog_id: str,
+    operation_key: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """E2: estado de UN alta del PROPIO usuario (el ambito incluye su id). Solo lee; mismos permisos que crear."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    return record_operation_status(catalog_id, operation_key, current_user)
+
+
 @router.post("/{catalog_id}/records")
 def create_catalog_record(
     catalog_id: str,
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias=record_idempotency.HEADER),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
@@ -869,6 +965,10 @@ def create_catalog_record(
         audit_temporal_success(current_user, AuditAction.ENTITY_CREATED, result, organization_id, catalog_id)
 
         return result
+
+    # E2: solo el alta NORMAL (el historico ya evita altas duplicadas con su clave de negocio). Apagada, o sin cabecera, sigue el camino de siempre.
+    if idempotency_key is not None and record_idempotency.enabled():
+        return create_record_with_key(catalog_id, data, current_user, organization_id, idempotency_key)
 
     # El valor que nombra la imagen alimenta nombres de archivo en el FTP.
     validate_image_name_value(

@@ -91,6 +91,7 @@ ROUTES = [
     ("READ", "GET", "/catalogs/c1/records/r1", None),
     ("READ", "GET", "/images/catalogs/c1/records/r1/exists?field_name=FOTO", None),
     ("EXPORT", "GET", "/catalogs/c1/export", None),
+    ("WRITE_RECORDS", "GET", "/catalogs/c1/record-operations/k1", None),
     ("WRITE_RECORDS", "POST", "/catalogs/c1/records", "json"),
     ("WRITE_RECORDS", "PUT", "/catalogs/c1/records/r1", "json"),
     ("WRITE_RECORDS", "DELETE", "/catalogs/c1/records/r1", None),
@@ -262,6 +263,7 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(domains_mod.email_domain_service, "disable_domain", side_effect=Reached),
             mock.patch.object(users_service(), "list_organization_roles", side_effect=Reached),
             mock.patch.object(audit_service, "list_events", side_effect=Reached),
+            mock.patch.object(catalogs_routes, "record_operation_status", side_effect=Reached),     # E2: consultar jobs de BigQuery es trabajo caro
         ]
         del reached
 

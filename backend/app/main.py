@@ -22,6 +22,7 @@ from app.services.ftp_service import (
 )
 from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
+from app.services.record_idempotency import log_startup_mode as log_idempotency_mode
 from app.services.required_observation import log_startup_mode
 from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
@@ -46,6 +47,7 @@ configure_logging()
 logging.getLogger("app").info("Catalog Manager starting %s", describe(settings))
 # PHASE-4A / E1: sin esta linea no habria evidencia del modo efectivo del observador (en "off" no registra nada mas).
 log_startup_mode()
+log_idempotency_mode()
 
 
 # En produccion no se publica la documentacion interactiva de la API.
@@ -122,8 +124,8 @@ app.add_middleware(
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-    expose_headers=[REQUEST_ID_HEADER],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
 )
 
 # PERF-1: mide cada peticion (por dentro de RequestId: reutiliza su id; por fuera de CORS: ve la respuesta final).

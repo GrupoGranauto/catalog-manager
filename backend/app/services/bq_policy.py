@@ -579,13 +579,18 @@ class GovernedSingleTripJob:
 _SINGLE_TRIP_KWARGS = {"location", "project"}
 
 
+_OWN_JOB_ID = re.compile(r"cm_ins_v1_[0-9a-f]{40}_a[1-9]")
+
+
 class GovernedClient:
     """Envuelve bigquery.Client. Toda `query()` sale con maximum_bytes_billed y etiquetas; lo
     ya configurado por el llamador (operacion, presupuesto especifico) se respeta."""
 
     def __init__(self, client, metadata_dataset: str, sql_guard=None, ref_guard=None, base_labels=None, dataset_guard=None,
-                 single_round_trip_reads: bool = False):
+                 single_round_trip_reads: bool = False, jobs_project: str | None = None):
         self._client = client
+        # E2: proyecto de jobs de este entorno. Sin el, `get_job` se bloquea (falla cerrado).
+        self._jobs_project = jobs_project
         # PERF-2: lecturas SELECT/WITH de una sola sentencia en un solo viaje (apagado por omision = camino actual exacto).
         self._single_round_trip_reads = bool(single_round_trip_reads)
         # F-A: guardia de `get_dataset` (recibe la referencia `proyecto.dataset`); sin ella se falla cerrado.
@@ -624,6 +629,19 @@ class GovernedClient:
         with perf.span(perf.CAT_BIGQUERY, "get_dataset", kind="api"):
             self._count_api_call()
             return self._client.get_dataset(dataset_ref, *args, **kwargs)
+
+    def get_job(self, job_id, *, project=None, location=None, **kwargs):
+        """E2: solo jobs PROPIOS de idempotencia, en el proyecto de jobs del entorno y con region explicita. Sin esta definicion `__getattr__` exponia el `get_job` crudo, sin guarda."""
+
+        if not self._jobs_project or project != self._jobs_project:
+            raise PermissionError("get_job exige el proyecto de jobs del entorno.")
+
+        if not location or not isinstance(job_id, str) or not _OWN_JOB_ID.fullmatch(job_id):
+            raise PermissionError("get_job exige region explicita y un job propio de idempotencia.")
+
+        with perf.span(perf.CAT_BIGQUERY, "get_job", kind="api"):
+            self._count_api_call()
+            return self._client.get_job(job_id, project=project, location=location, **kwargs)
 
     def list_datasets(self, *args, **kwargs):
         """F-A: el listado de datasets de un proyecto queda BLOQUEADO (expondria datasets ajenos al entorno). Las
