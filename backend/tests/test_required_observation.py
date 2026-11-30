@@ -6,8 +6,12 @@
 import contextlib
 import decimal
 import json
+import os
+import subprocess
+import sys
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 from test_import_records import FakeClient, field, make_csv
@@ -23,6 +27,8 @@ from test_temporal_service import E, TODAY, Base as TemporalBase, row
 LOGGER = "app.required_fields"
 SENTINEL = "SENSIBLE-ZZ9"
 USER = "persona-sintetica@example.test"
+OTHER_SENTINEL = "OTRA-VARIABLE-QX7"
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def observation(value):
@@ -218,6 +224,58 @@ class SwitchTests(unittest.TestCase):
             self.run_all()
 
         self.assertNotIn(SENTINEL, "\n".join(logs.output))
+
+
+class StartupModeLogTests(unittest.TestCase):
+    """Arranque real de app.main en un proceso aparte, en modo de prueba (no lee `.env` ni usa recursos reales)."""
+
+    LINE = "required_field_observation_startup mode="
+
+    def boot(self, value):
+        """Salida completa de un proceso que importa app.main dos veces. value=None: la variable no existe."""
+
+        env = {k: v for k, v in os.environ.items() if k.upper() != "REQUIRED_FIELD_OBSERVATION"}
+        env.update({"PYTHONPATH": str(BACKEND), "FTP_PASSWORD": OTHER_SENTINEL})
+
+        if value is not None:
+            env["REQUIRED_FIELD_OBSERVATION"] = value
+
+        code = "import sys; sys.argv = ['test_startup']; import app.main; import app.main"
+        result = subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120)
+
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+        return result.stdout + result.stderr
+
+    def assert_mode(self, output, mode):
+        lines = [line for line in output.splitlines() if self.LINE in line]
+
+        self.assertEqual(len(lines), 1, output)                     # una sola vez por proceso, aunque se importe de nuevo
+        self.assertTrue(lines[0].endswith(self.LINE + mode), lines[0])
+        self.assertIn("INFO", lines[0])
+        self.assertNotIn(OTHER_SENTINEL, output)
+
+    def test_off(self):
+        self.assert_mode(self.boot("off"), "off")
+
+    def test_observe_registra_el_modo_resuelto_no_el_texto_configurado(self):
+        output = self.boot(" OBSERVE ")
+
+        self.assert_mode(output, "observe")
+        self.assertNotIn("OBSERVE", output)
+
+    def test_variable_ausente(self):
+        output = self.boot(None)
+
+        self.assert_mode(output, "off")
+        self.assertNotIn("required_field_observation_invalid_mode", output)
+
+    def test_valor_invalido_es_off_avisa_una_vez_y_no_imprime_el_valor(self):
+        output = self.boot(SENTINEL)
+
+        self.assert_mode(output, "off")
+        self.assertEqual(output.count("required_field_observation_invalid_mode"), 1, output)
+        self.assertNotIn(SENTINEL, output)
 
 
 class TruncationTests(unittest.TestCase):

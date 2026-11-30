@@ -53,6 +53,12 @@ def observation_mode() -> str:
     return "off"
 
 
+def log_startup_mode() -> None:
+    """Deja en el log de arranque el modo RESUELTO ("off" u "observe"), nunca el valor configurado. La llama app.main una vez por proceso."""
+
+    logger.info("required_field_observation_startup mode=%s", observation_mode())
+
+
 def blank_kind(value) -> str | None:
     if value is None:
         return "null"

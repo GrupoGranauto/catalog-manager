@@ -22,6 +22,7 @@ from app.services.ftp_service import (
 )
 from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
+from app.services.required_observation import log_startup_mode
 from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
     MSG_TOO_LARGE as IMPORT_TOO_LARGE_DETAIL,
@@ -43,6 +44,8 @@ configure_logging()
 
 # A-21: el entorno y los recursos activos quedan en el log de arranque (sin secretos).
 logging.getLogger("app").info("Catalog Manager starting %s", describe(settings))
+# PHASE-4A / E1: sin esta linea no habria evidencia del modo efectivo del observador (en "off" no registra nada mas).
+log_startup_mode()
 
 
 # En produccion no se publica la documentacion interactiva de la API.
