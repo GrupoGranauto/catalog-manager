@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,6 +23,7 @@ from app.services.ftp_service import (
 )
 from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
+from app.services.keyed_audit import ReconcileScheduler
 from app.services.record_idempotency import log_startup_mode as log_idempotency_mode
 from app.services.required_observation import log_startup_mode
 from app.services.tabular_file_service import (
@@ -57,7 +59,24 @@ docs_kwargs = (
     else {}
 )
 
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    # E2: la conciliacion de auditoria solo arranca con AUDIT_RECONCILE=hourly (por defecto no se crea ningun hilo).
+    scheduler = ReconcileScheduler()
+
+    if scheduler.start():
+        logging.getLogger("app").info("audit_reconcile_scheduler_started")
+
+    try:
+        yield
+    finally:
+        scheduler.stop()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.app_name,
     version=settings.app_version,
     description="API para el gestor multiempresa de catalogos",

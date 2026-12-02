@@ -12,7 +12,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
+from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, keyed_audit, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services import required_observation
 from app.services.bigquery_service import bigquery_service
@@ -1995,6 +1995,9 @@ class CatalogService:
 
         # Operacion destructiva: se consulta BigQuery siempre (sin cache).
         self.assert_managed_table(catalog, fresh=True)
+
+        # E2: un registro creado con clave no se borra sin evidencia de su CREATE_RECORD (los demas no cuestan ninguna consulta).
+        keyed_audit.assure_before_delete(catalog, f"{project}.{dataset}.{table}", registro_id)
 
         query = f"""
         DELETE FROM `{project}.{dataset}.{table}`
@@ -4386,6 +4389,9 @@ class CatalogService:
                     raise TableMissingError()
             elif not self._is_managed(bq_table, catalog):
                 raise UnmanagedTableError()
+            else:
+                # E2: antes de marcar y de borrar (si falla, la solicitud queda como estaba): la tabla no se elimina sin la auditoria de sus altas con clave.
+                keyed_audit.assure_before_drop(catalog, table_ref, bq_table, on_keyed=lambda: step("asegurar_auditoria"))
 
             mark_deleting()
 
