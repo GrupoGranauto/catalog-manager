@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
@@ -10,6 +10,7 @@ import UploadZone from "@/components/ui/UploadZone";
 import { btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
+import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_CALCULATED_NOT_CAPTURED, MSG_CALCULATED_ON_SAVE } from "@/lib/calculatedFields";
 import {
@@ -33,6 +34,15 @@ import {
   stepOf,
   unverifiedImageMessage,
 } from "@/lib/recordIntegrity";
+import {
+  IDLE_VIEW,
+  MSG_KEY_NOW_REQUIRED,
+  createRecordOperation,
+  operationNotice,
+  type OperationScope,
+  type OperationView,
+  type RecordOperation,
+} from "@/lib/recordOperation";
 import {
   clampInput,
   fieldInputError,
@@ -58,6 +68,9 @@ interface DynamicRecordFormProps {
 
   // Catalogo con historial por vigencia: el alta lleva una fecha efectiva EXPLICITA y la edicion es una correccion en sitio (los campos que generan nueva vigencia y la clave no se editan aqui).
   historic?: boolean;
+
+  // El backend anuncia la idempotencia del alta normal (`capabilities.idempotent_create`). Sin ella el alta es la de siempre.
+  idempotentCreate?: boolean;
 }
 
 const API_URL =
@@ -74,6 +87,7 @@ export default function DynamicRecordForm({
   registroId,
   initialData = {},
   historic = false,
+  idempotentCreate = false,
 }: DynamicRecordFormProps) {
   const router = useRouter();
 
@@ -121,6 +135,52 @@ export default function DynamicRecordForm({
         ])
     )
   );
+
+  // Alta normal con Idempotency-Key (PHASE-4A / E2). La logica y sus reglas viven en lib/recordOperation.ts.
+  const { appUser } = useAuth();
+  const userId = appUser?.usuario_id;
+  // Solo el alta normal. Sin la funcion anunciada no nace ninguna clave, pero un envio pendiente se resuelve ANTES de permitir el alta de siempre.
+  const guarded = mode === "create" && !historic;
+  // El servidor puede empezar a exigir la clave con el formulario abierto (428, sin escribir): desde ahi esta pantalla la usa, sin recargar ni perder lo capturado.
+  const [keyRequired, setKeyRequired] = useState(false);
+  const idempotent = guarded && (idempotentCreate || keyRequired);
+  const operationRef = useRef<RecordOperation | null>(null);
+  const [operation, setOperation] = useState<OperationView>(IDLE_VIEW);
+
+  // Al abrir (tambien tras recargar) se consulta el alta pendiente; nunca se envia nada por si solo. Salir solo deja de esperar.
+  useEffect(() => {
+    if (!guarded || !userId) {
+      return;
+    }
+
+    const controller = ensureOperation(operationRef, { userId, organizationId, catalogId }, idempotent, setOperation);
+    const onStorage = (change: StorageEvent) => controller.onStorage(change.key, change.newValue);
+
+    void controller.recover().catch(() => undefined);
+    window.addEventListener("storage", onStorage);
+
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      controller.stop();
+    };
+  }, [guarded, idempotent, userId, organizationId, catalogId]);
+
+  const outcome = operation.outcome;
+  const savedBefore = outcome.kind === "succeeded" && outcome.recovered;
+  const operationBlocked = guarded && (operation.activity !== null || savedBefore || outcome.kind === "review");
+  const notice = guarded ? operationNotice(operation) : null;
+  // Hay un envio sin resolver: salir lleva a la lista (recargada) y la operacion se conserva.
+  const unresolved = operation.activity === null && ["pending", "mismatch", "failed", "review"].includes(outcome.kind);
+
+  // Al enviar, el boton se deshabilita y el foco cae al documento. Cuando aparece un aviso ya sin actividad, el foco va al aviso (no es un control: Tab continua desde ahi).
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const settledNotice = notice && operation.activity === null ? `${notice.title}\n${notice.text}` : null;
+
+  useEffect(() => {
+    if (settledNotice !== null && (document.activeElement === null || document.activeElement === document.body)) {
+      noticeRef.current?.focus();
+    }
+  }, [settledNotice]);
 
   // Campos de texto cuya ultima captura se recorto al maximo (aviso discreto, no un error) y cursor pendiente de restaurar tras recortar.
   const [clampedFields, setClampedFields] = useState<Record<string, boolean>>({});
@@ -172,7 +232,7 @@ export default function DynamicRecordForm({
     }
 
     // Ya guardado por completo (falta que la navegacion termine) o alta sin confirmar: nada mas se envia.
-    if (progress.current.completed || progress.current.unconfirmed) {
+    if (progress.current.completed || progress.current.unconfirmed || (operationBlocked && progress.current.createdId === undefined)) {
       return;
     }
 
@@ -335,7 +395,36 @@ export default function DynamicRecordForm({
 
       let finalRegistroId = existingId;
 
-      if (!updating) {
+      // Alta clasica con un envio idempotente pendiente en este navegador: primero se resuelve; no se elude.
+      if (!updating && guarded && !idempotent && userId) {
+        const gate = await ensureOperation(operationRef, { userId, organizationId, catalogId }, false, setOperation).submit(payload);
+
+        if (gate.kind !== "idle") {
+          return;
+        }
+      }
+
+      if (!updating && idempotent) {
+        if (!userId) {
+          throw new Error("No pudimos identificar tu sesión. No se envió nada: recarga la página.");
+        }
+
+        const result = await ensureOperation(operationRef, { userId, organizationId, catalogId }, true, setOperation).submit(payload);
+
+        if (result.kind === "rejected") {
+          throw new Error(createFailureMessage(result.message));
+        }
+
+        // Sin confirmacion no se sigue: el aviso de la operacion explica que hacer y ninguna imagen se sube.
+        if (result.kind !== "succeeded" || result.recovered) {
+          return;
+        }
+
+        finalRegistroId = result.registroId;
+        progress.current.createdId = finalRegistroId;
+        progress.current.saved = sentTexts;
+        recordSaved = true;
+      } else if (!updating) {
         // El historico rechaza una clave de negocio repetida (TEMPORAL_ENTITY_EXISTS): ahi reenviar no puede duplicar y no se bloquea.
         let createResponse: Response;
 
@@ -365,10 +454,14 @@ export default function DynamicRecordForm({
             return;
           }
 
-          const { message } = await readTemporalFailure(createResponse, "No se pudo crear el registro");
-          const requiredImages = imageFields.filter((item) => item.obligatorio).map((item) => item.nombre_campo);
+          if (guarded && createResponse.status === 428) {
+            setKeyRequired(true);
+            throw new Error(MSG_KEY_NOW_REQUIRED);
+          }
 
-          throw new Error(isRequiredImageRejection(message, requiredImages) ? MSG_REQUIRED_IMAGE_SERVER : message);
+          const { message } = await readTemporalFailure(createResponse, "No se pudo crear el registro");
+
+          throw new Error(createFailureMessage(message));
         }
 
         // El alta historica crea una ENTIDAD (version 1) y no devuelve registro_id; no hay imagenes en un historico.
@@ -464,6 +557,7 @@ export default function DynamicRecordForm({
       }
 
       progress.current.completed = true;
+      operationRef.current?.complete();
 
       router.push(
         `/organizations/${organizationId}/catalogs/${catalogId}`
@@ -486,13 +580,24 @@ export default function DynamicRecordForm({
 
   // Salir con algo ya guardado (o posiblemente guardado) vuelve a una lista recargada.
   function handleCancel() {
-    if (progress.current.createdId === undefined && !progress.current.unconfirmed) {
+    // Solo olvida una operacion que ya termino con exito (la persona ya lo sabe).
+    if (savedBefore || progress.current.createdId !== undefined) {
+      operationRef.current?.complete();
+    }
+
+    if (progress.current.createdId === undefined && !progress.current.unconfirmed && !savedBefore && !unresolved) {
       router.back();
       return;
     }
 
     router.push(`/organizations/${organizationId}/catalogs/${catalogId}`);
     router.refresh();
+  }
+
+  function createFailureMessage(message: string): string {
+    const requiredImages = imageFields.filter((item) => item.obligatorio).map((item) => item.nombre_campo);
+
+    return isRequiredImageRejection(message, requiredImages) ? MSG_REQUIRED_IMAGE_SERVER : message;
   }
 
   const imageFields = fields.filter(
@@ -509,9 +614,23 @@ export default function DynamicRecordForm({
       errorOf(field, values[field.nombre_campo] ?? "") !== null
   );
 
+  const operationAlert = notice && (
+    <div ref={noticeRef} tabIndex={-1} className="rounded-lg">
+      <Alert tone={notice.tone} title={notice.title} data-operation-notice>
+        <p>{notice.text}</p>
+        {savedBefore && imageFields.length > 0 && <p>Si llevaba foto, comprueba en el registro que se haya subido; puedes agregarla al editarlo.</p>}
+      </Alert>
+    </div>
+  );
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {savedBefore && operationAlert}
+
       <div
+        // Con un envio sin confirmar hecho desde aqui, los datos no se editan: reintentar manda exactamente lo mismo.
+        inert={operation.locked}
+        data-record-fields
         className={
           imageFields.length > 0
             ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]"
@@ -761,6 +880,8 @@ export default function DynamicRecordForm({
         )}
       </div>
 
+      {!savedBefore && operationAlert}
+
       {error && (
         <Alert tone="danger">
           {error}
@@ -778,13 +899,48 @@ export default function DynamicRecordForm({
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed}>
+        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed || operationBlocked}>
           {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar"}
         </LoadingButton>
 
       </FormActions>
     </form>
   );
+}
+
+// Un controlador por formulario; se crea solo en el navegador (efectos y manejadores), nunca durante el render. Si cambia la capacidad se crea otro (lo pendiente vive en el almacenamiento).
+function ensureOperation(ref: RefObject<RecordOperation | null>, scope: OperationScope, admitsNew: boolean, onChange: (view: OperationView) => void): RecordOperation {
+  if (ref.current && ref.current.admitsNew !== admitsNew) {
+    ref.current.stop();
+    ref.current = null;
+  }
+
+  ref.current ??= createRecordOperation({
+    scope,
+    admitsNew,
+    apiUrl: API_URL,
+    fetch: authFetch,
+    storage: browserStorage(),
+    onChange,
+    lock: browserLock,
+  });
+
+  return ref.current;
+}
+
+function browserStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+// Exclusion entre pestanas (Web Locks). Sin soporte se ejecuta directamente.
+function browserLock<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+
+  return locks ? (locks.request(name, task) as Promise<T>) : task();
 }
 
 // Estado del archivo de una imagen ya registrada. "unknown": no se pudo comprobar.

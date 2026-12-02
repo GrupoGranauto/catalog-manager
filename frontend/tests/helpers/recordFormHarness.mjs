@@ -36,8 +36,9 @@ const SHIMS = {
     }
     export function useRef(initial) { return useState(() => ({ current: initial }))[0]; }
     export function useLayoutEffect() {}
-    export function useEffect() {}
+    export function useEffect(effect) { h().effects[h().effectCursor++] = effect; }
   `,
+  authContext: `export function useAuth() { return { appUser: globalThis.__formHarness.appUser }; }`,
   navigation: `export function useRouter() { return globalThis.__formHarness.router; }`,
   authFetch: `export function authFetch(url, init) { return globalThis.__formHarness.fetch(url, init ?? {}); }`,
   guard: `
@@ -47,7 +48,7 @@ const SHIMS = {
   `,
 };
 
-const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/lib/useGuardedAction": "./guard.mjs" };
+const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/lib/useGuardedAction": "./guard.mjs", "@/context/AuthContext": "./authContext.mjs" };
 
 async function compileComponent() {
   mkdirSync(OUT, { recursive: true });
@@ -99,11 +100,15 @@ function walk(node, visit) {
 export const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 export const html = (status) => new Response("<html><body>Bad Gateway</body></html>", { status, headers: { "Content-Type": "text/html" } });
 
-// `respond(call)` devuelve una Response o lanza (fallo de red). Cada llamada queda en `calls` como { method, url, body }.
-export async function mountRecordForm(props, respond) {
+// `respond(call)` devuelve una Response o lanza (fallo de red). Cada llamada queda en `calls` como { method, url, body, headers, signal }.
+// `environment` (opcional): usuario autenticado y localStorage simulados (alta con Idempotency-Key).
+export async function mountRecordForm(props, respond, environment = {}) {
   component ??= await compileComponent();
 
-  const store = { slots: [], cursor: 0, calls: [], navigations: [], files: {}, typed: {} };
+  const store = { slots: [], cursor: 0, calls: [], navigations: [], files: {}, typed: {}, effects: [], effectCursor: 0 };
+
+  store.appUser = environment.appUser === undefined ? { usuario_id: "user-synthetic" } : environment.appUser;
+  store.window = { localStorage: environment.storage ?? null, addEventListener: () => {}, removeEventListener: () => {} };
 
   store.router = {
     push: (href) => store.navigations.push(href),
@@ -113,7 +118,7 @@ export async function mountRecordForm(props, respond) {
 
   store.fetch = async (url, init) => {
     const method = init.method ?? "GET";
-    const call = { method, url, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body };
+    const call = { method, url, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body, headers: init.headers ?? {}, signal: init.signal };
 
     store.calls.push(call);
 
@@ -122,7 +127,9 @@ export async function mountRecordForm(props, respond) {
 
   const render = () => {
     globalThis.__formHarness = store;
+    globalThis.window = store.window;
     store.cursor = 0;
+    store.effectCursor = 0;
 
     return component({ organizationId: "org-synthetic", catalogId: "cat-synthetic", ...props });
   };
@@ -169,6 +176,57 @@ export async function mountRecordForm(props, respond) {
   const textOf = (node) => (Array.isArray(node) ? node.map(textOf).join("") : typeof node === "string" ? node : node?.props ? textOf(node.props.children) : "");
 
   return {
+    // Ejecuta los efectos del montaje (como al abrir la pagina); devuelve su limpieza (como al salir).
+    mount() {
+      render();
+
+      const cleanups = store.effects.map((effect) => effect());
+
+      return () => cleanups.forEach((cleanup) => cleanup?.());
+    },
+    // Aviso de la operacion pendiente (titulo y texto) o null.
+    notice() {
+      const [element] = elements((item) => item.props["data-operation-notice"] !== undefined);
+
+      return element ? { title: element.props.title, tone: element.props.tone, text: textOf(element.props.children) } : null;
+    },
+    // TODOS los elementos con los que se puede interactuar, aparte de los campos: tipo y texto; mas las acciones colgadas de un aviso.
+    controls: () =>
+      elements((item) => item.type === "button" || item.type === "a" || ["LoadingButton", "Link", "LinkComponent", "ConfirmDialog"].includes(item.type?.name) || item.props.actions !== undefined).map(
+        (item) => `${item.type?.name ?? item.type}:${typeof item.props.children === "string" ? item.props.children : ""}`
+      ),
+    // Ejecuta el efecto de foco (el ultimo declarado) con un `document` simulado: null = no hay aviso; si no, cuantas veces recibio el foco.
+    focusNotice(fakeDocument) {
+      const [wrapper] = elements((item) => item.props.tabIndex === -1 && item.props.ref !== undefined);
+
+      if (!wrapper) {
+        return null;
+      }
+
+      let focused = 0;
+
+      wrapper.props.ref.current = { focus: () => (focused += 1) };
+      render();
+
+      const RealDocument = globalThis.document;
+
+      globalThis.document = fakeDocument;
+
+      try {
+        store.effects[store.effectCursor - 1]();
+      } finally {
+        globalThis.document = RealDocument;
+      }
+
+      return focused;
+    },
+    // La accion Cancelar de siempre.
+    cancel() {
+      const [button] = elements((item) => item.type === "button" && item.props.children === "Cancelar");
+
+      button.props.onClick();
+    },
+    locked: () => elements((item) => item.props["data-record-fields"] !== undefined)[0].props.inert,
     calls: store.calls,
     navigations: store.navigations,
     posts: () => store.calls.filter((call) => call.method === "POST" && /\/records$/.test(call.url)),

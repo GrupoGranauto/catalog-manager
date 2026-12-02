@@ -51,6 +51,7 @@ export default async function NewRecordPage({
         catalogId={catalogId}
         fields={schema.fields}
         historic={isHistoricCatalog(schema.catalog)}
+        idempotentCreate={schema.capabilities?.idempotent_create === true}
       />
     </PageContainer>
   );
