@@ -29,6 +29,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.main import app
     from app.routes import catalogs as routes
     from app.services import record_idempotency as idem
+    from app.services import audit_service as audit_module
     from app.services.audit_service import AuditAction, audit_service
     from app.services.bigquery_service import bigquery_service
     from app.services.bq_policy import GovernedClient, QueryBudgetExceeded
@@ -90,6 +91,10 @@ class Base(unittest.TestCase):
             mock.patch.object(bigquery_service, "client", self.client),
             mock.patch.object(settings, "idempotent_create", self.MODE),
             mock.patch.object(settings, "idempotent_create_location", "US"),
+            mock.patch.object(settings, "idempotent_create_identity", world.IDENTITY),
+            mock.patch.object(idem, "_verified_identity", set()),
+            mock.patch.dict(idem._mismatched_identity, {}, clear=True),
+            mock.patch.dict(audit_module._control_locations, {}, clear=True),
             mock.patch.object(idem, "_now", lambda: self.clock.now),
             mock.patch.object(idem, "_monotonic", lambda: self.clock.mono),
             mock.patch.object(idem, "_sleep", self.clock.sleep),
@@ -139,8 +144,19 @@ class Base(unittest.TestCase):
     def attempts_sent(self):
         return sorted({job_id.rsplit("_", 1)[1] for job_id in self.job_ids()})
 
+    def audit(self, action):
+        """Eventos guardados de una accion: los del camino de siempre (`event`) y las filas de la auditoria unica (`event_once`)."""
+
+        once = [
+            (row["usuario_id"], AuditAction(row["accion"]), {"record_id": row["registro_id"], "catalog_id": row["catalogo_id"], "organization_id": row["organizacion_id"],
+                                                          **({"metadata": json.loads(row["metadata"])} if row["metadata"] else {})})
+            for row in self.bq.audit_rows
+        ]
+
+        return [e for e in [*self.events, *once] if e[1] == action]
+
     def created_events(self):
-        return [e for e in self.events if e[1] == AuditAction.CREATE_RECORD]
+        return self.audit(AuditAction.CREATE_RECORD)
 
     def parallel(self, calls):
         results, errors = [None] * len(calls), []
@@ -267,7 +283,7 @@ class Recovery(Base):
 
     def test_estado_no_confirmado_nunca_avanza_de_intento(self):
         def job_of_last():
-            return list(self.bq.jobs.values())[-1]
+            return list(self.bq.writers().values())[-1]
 
         mutations = {
             "cancelado": lambda j: setattr(j, "error_result", {"reason": "stopped"}),
@@ -336,7 +352,11 @@ class Recovery(Base):
         def over_budget(job, *args, **kwargs):
             raise QueryBudgetExceeded()
 
-        with mock.patch.object(world.FakeJob, "result", over_budget):
+        idem._verified_identity.add(world.IDENTITY)        # la comprobacion de identidad ya hecha: el presupuesto solo falla en el alta
+
+        original = world.FakeJob.result
+
+        with mock.patch.object(world.FakeJob, "result", lambda job, *a, **k: over_budget(job) if job.kind == "insert" else original(job, *a, **k)):
             status, _, _ = self.post(new_key())
 
         self.assertEqual((status, len(self.bq.rows)), (422, 0))
@@ -355,7 +375,7 @@ class Recovery(Base):
         self.assertEqual(self.post(key, {"NOMBRE": "otro"})[1]["detail"]["code"], "IDEMPOTENCY_KEY_REUSED")
         self.assertEqual(self.status_of(key)[1], {"operation": {"state": "in_progress"}})
 
-        list(self.bq.jobs.values())[0].finish()
+        list(self.bq.writers().values())[0].finish()
         status, body, _ = self.post(key)
 
         self.assertEqual((status, body["operation"], len(self.bq.rows), self.attempts_sent()), (200, {"state": "succeeded", "replayed": True}, 1, ["a1"]))
@@ -364,7 +384,7 @@ class Recovery(Base):
         key = new_key()
         self.bq.plan = ["running"]
         self.post(key)
-        self.clock.on_sleep = lambda: list(self.bq.jobs.values())[0].finish()
+        self.clock.on_sleep = lambda: list(self.bq.writers().values())[0].finish()
 
         status, body, _ = self.post(key)
 
@@ -377,7 +397,7 @@ class Recovery(Base):
         status, body, _ = self.post(key)
 
         self.assertEqual((status, body["registro_id"], len(self.bq.rows)), (200, first, 1))
-        self.assertEqual([kw.get("metadata") for _, _, kw in self.created_events()], [None, {"idempotent_replay": True}])
+        self.assertEqual([kw.get("metadata") for _, _, kw in self.created_events()], [{"idempotent_via": "create"}])           # un solo CREATE_RECORD
 
 
 # ---------------------------------------------------------------------------
@@ -387,17 +407,17 @@ class KeyContentBinding(Base):
     A, B = {"NOMBRE": "A"}, {"NOMBRE": "B"}
 
     def last_job(self):
-        return list(self.bq.jobs.values())[-1]
+        return list(self.bq.writers().values())[-1]
 
     def assert_rejected(self, key, body=None, msg=None):
         """422 sin crear ningun job ni fila."""
 
-        jobs, rows = len(self.bq.jobs), len(self.bq.rows)
+        jobs, rows = len(self.bq.writers()), len(self.bq.rows)
         status, response, _ = self.post(key, self.B if body is None else body)
 
         self.assertEqual((status, response["detail"]["code"] if status != 200 else response, response["detail"].get("retryable") if status != 200 else None),
                          (422, "IDEMPOTENCY_KEY_REUSED", False), msg)
-        self.assertEqual((len(self.bq.jobs), len(self.bq.rows)), (jobs, rows), msg)
+        self.assertEqual((len(self.bq.writers()), len(self.bq.rows)), (jobs, rows), msg)
 
     def prepare_state(self, name):
         """Deja la clave vinculada a A en el estado pedido."""
@@ -446,8 +466,8 @@ class KeyContentBinding(Base):
             results = self.parallel([(key, self.A), (key, self.B)] * 4)
 
             self.assertEqual([r["field_2"] for r in self.bq.rows], ["A"])
-            self.assertEqual(len(self.bq.jobs), 2)
-            self.assertEqual({job.labels["cm_fp"] for job in self.bq.jobs.values()}, {idem.content_digest(key, self.A)})
+            self.assertEqual(len(self.bq.writers()), 2)
+            self.assertEqual({job.labels["cm_fp"] for job in self.bq.writers().values()}, {idem.content_digest(key, self.A)})
             self.assertEqual(sorted(status for status, _ in results), [200] * 4 + [422] * 4)
 
     def test_error_de_envio_con_job_previo_de_otro_contenido_es_422(self):
@@ -467,7 +487,12 @@ class KeyContentBinding(Base):
                 self.bq.jobs.clear()
                 self.bq.rows.clear()
                 key = self.prepare_state(name)
-                self.assert_rejected(key, invalid, msg=name)
+
+                if name == "agotada":                       # la clave ya no puede escribir: se informa como cerrada (sin comparar contenido)
+                    status, response, _ = self.post(key, invalid)
+                    self.assertEqual((status, response["detail"]["code"], len(self.bq.writers()), len(self.bq.rows)), (422, "IDEMPOTENCY_KEY_CLOSED", 5, 0))
+                else:
+                    self.assert_rejected(key, invalid, msg=name)
 
     def test_validacion_fallida_con_el_mismo_contenido_conserva_su_respuesta(self):
         for name, expected in (("fallo confirmado", (409, "table_out_of_sync")), ("cancelado", (503, "IDEMPOTENCY_STATE_UNKNOWN"))):
@@ -487,7 +512,7 @@ class KeyContentBinding(Base):
 
         for body in (self.A, self.B):
             status, response, _ = self.post(key, body)
-            self.assertEqual((status, response["detail"]["code"], len(self.bq.jobs)), (503, "IDEMPOTENCY_STATE_UNKNOWN", 1))
+            self.assertEqual((status, response["detail"]["code"], len(self.bq.writers())), (503, "IDEMPOTENCY_STATE_UNKNOWN", 1))
 
     def test_sin_job_la_clave_no_queda_vinculada_y_el_primer_job_la_fija(self):
         for first in ("corte antes de crear el job", "rechazo de validacion"):
@@ -516,7 +541,7 @@ class InternalResend(Base):
         status, _, _ = self.post(key, {"NOMBRE": "A"})
 
         self.assertEqual((status, [r["field_2"] for r in self.bq.rows], self.attempts_sent()), (200, ["A"], ["a1", "a2"]))
-        self.assertEqual({job.labels["cm_fp"] for job in self.bq.jobs.values()}, {idem.content_digest(key, {"NOMBRE": "A"})})
+        self.assertEqual({job.labels["cm_fp"] for job in self.bq.writers().values()}, {idem.content_digest(key, {"NOMBRE": "A"})})
         self.assertEqual(self.post(key, {"NOMBRE": "B"})[1]["detail"]["code"], "IDEMPOTENCY_KEY_REUSED")
 
     def test_reenvio_sobre_cancelado_o_desconocido_no_crea_otro_job(self):
@@ -528,7 +553,7 @@ class InternalResend(Base):
                 self.bq.plan = [f"resent_after_fail:{reason}"]
                 status, body, _ = self.post(key)
 
-                self.assertEqual((status, body["detail"]["code"], len(self.bq.jobs), self.bq.rows, self.attempts_sent()), (503, "IDEMPOTENCY_STATE_UNKNOWN", 1, [], ["a1"]))
+                self.assertEqual((status, body["detail"]["code"], len(self.bq.writers()), self.bq.rows, self.attempts_sent()), (503, "IDEMPOTENCY_STATE_UNKNOWN", 1, [], ["a1"]))
 
     def test_reenvios_con_peticiones_simultaneas_mixtas(self):
         for _ in range(4):
@@ -537,11 +562,11 @@ class InternalResend(Base):
             key = new_key()
             self.bq.plan = ["resent_after_fail:invalidQuery"]
             self.parallel([(key, {"NOMBRE": "A"}), (key, {"NOMBRE": "B"})] * 4)
-            digests = {job.labels["cm_fp"] for job in self.bq.jobs.values()}
+            digests = {job.labels["cm_fp"] for job in self.bq.writers().values()}
 
             self.assertLessEqual(len(self.bq.rows), 1)
             self.assertEqual(len(digests), 1)                   # todos los intentos de la clave llevan el mismo contenido
-            self.assertLessEqual(len(self.bq.jobs), 2)
+            self.assertLessEqual(len(self.bq.writers()), 2)
 
 
 # ---------------------------------------------------------------------------
@@ -603,7 +628,8 @@ class KeyAndRegion(Base):
 
         self.assertEqual(self.post(key)[1]["detail"]["code"], "IDEMPOTENCY_KEY_EXPIRED")
         self.assertEqual((len(self.bq.get_job_calls), len(self.bq.queries), len(self.bq.rows)), (calls, queries, 1))
-        self.assertEqual(self.status_of(key)[1], {"operation": {"state": "expired"}})
+        # E2-5: la vigencia de 24 h es de ESCRITURA; la consulta sigue diciendo el resultado real dentro del horizonte.
+        self.assertEqual(self.status_of(key)[1]["operation"], {"state": "succeeded"})
 
     def test_formatos_invalidos(self):
         good = new_key()
@@ -684,7 +710,8 @@ class KeyAndRegion(Base):
         self.post(new_key())
         self.post(new_key())
 
-        self.assertEqual(self.bq.dataset_calls, ["p.d"])
+        # La del catalogo y, aparte, la del dataset de control (region del job de auditoria).
+        self.assertEqual(self.bq.dataset_calls, ["p.d", f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"])
 
 
 # ---------------------------------------------------------------------------
@@ -810,9 +837,8 @@ class GetJobGuards(unittest.TestCase):
 class FlagOffParity(Base):
     MODE = "off"
 
-    def test_apagado_ignora_la_cabecera_y_hace_lo_de_siempre(self):
-        key = new_key()
-        results = [self.post(key), self.post(key), self.post("no-es-clave"), self.post(None)]
+    def test_apagado_sin_clave_o_con_otra_cabecera_es_lo_de_siempre(self):
+        results = [self.post("no-es-clave"), self.post("no-es-clave"), self.post(None), self.post(None)]
 
         self.assertEqual([r[0] for r in results], [200] * 4)
         self.assertEqual([sorted(r[1]) for r in results], [["message", "registro_id", "status"]] * 4)
@@ -822,8 +848,26 @@ class FlagOffParity(Base):
         self.assertEqual((self.bq.get_job_calls, self.bq.dataset_calls), ([], []))
         self.assertEqual([kw.get("metadata") for _, _, kw in self.created_events()], [None] * 4)
 
-    def test_apagado_no_hay_consulta_de_estado_ni_capacidad(self):
-        self.assertEqual((self.status_of(new_key())[0], self.bq.get_job_calls), (404, []))
+    def test_apagado_sin_identidad_una_clave_nunca_se_escribe_ni_toca_bigquery(self):
+        with mock.patch.object(settings, "idempotent_create_identity", ""):
+            for _ in range(2):
+                status, body, headers = self.post(new_key())
+
+                self.assertEqual((status, body["detail"]["code"]), (503, "IDEMPOTENCY_DRAINING"))
+
+        self.assertEqual((self.bq.rows, self.bq.queries, self.bq.jobs, self.bq.get_job_calls, self.bq.dataset_calls, self.bq.session_user_calls), ([], [], {}, [], [], 0))
+
+    def test_apagado_con_identidad_resuelve_pero_nunca_escribe(self):
+        status, body, _ = self.post(new_key())
+
+        self.assertEqual((status, body["detail"]["code"]), (503, "IDEMPOTENCY_DRAINING"))
+        self.assertEqual((self.bq.rows, self.bq.queries, self.bq.jobs, self.bq.session_user_calls), ([], [], {}, 0))
+        self.assertEqual(self.status_of(new_key())[1]["operation"]["state"], "not_found")
+
+    def test_apagado_sin_identidad_no_hay_consulta_de_estado_ni_capacidad(self):
+        with mock.patch.object(settings, "idempotent_create_identity", ""):
+            self.assertEqual((self.status_of(new_key())[0], self.bq.get_job_calls), (404, []))
+
         self.assertNotIn("capabilities", self.send("GET", "/catalogs/c1/schema")[1])
 
     def test_valor_por_omision_e_invalidos_equivalen_a_off(self):
@@ -844,15 +888,23 @@ class FlagOffParity(Base):
 
 
 class FlagOnCompatibility(Base):
-    def test_sin_cabecera_es_el_camino_de_siempre(self):
-        results = [self.post(None), self.post(None)]
+    def test_sin_cabecera_en_on_es_428_y_no_escribe_ni_consulta(self):
+        for _ in range(2):
+            status, body, _ = self.post(None)
 
-        self.assertEqual([sorted(r[1]) for r in results], [["message", "registro_id", "status"]] * 2)
-        self.assertTrue(all(q["job_id"] is None and q["job_retry"] is world.NOT_GIVEN for q in self.bq.queries))
-        self.assertEqual((len(self.bq.rows), self.bq.dataset_calls), (2, []))
+            self.assertEqual((status, body["detail"]["code"], body["detail"]["retryable"]), (428, "IDEMPOTENCY_KEY_REQUIRED", False))
+
+        self.assertEqual((self.bq.rows, self.bq.queries, self.bq.get_job_calls, self.bq.dataset_calls, self.created_events()), ([], [], [], [], []))
+
+    def test_sin_cabecera_sin_permiso_sigue_siendo_403(self):
+        self.actor = ACTORS["VIEWER"]
+
+        self.assertEqual(self.post(None)[0], 403)
 
     def test_el_sql_y_los_parametros_son_los_mismos_con_y_sin_clave(self):
-        self.post(None)
+        with mock.patch.object(settings, "idempotent_create", "off"):
+            self.post(None)
+
         self.post(new_key())
         plain, keyed = self.bq.inserts()
         names = lambda q: [(p.name, p.type_) for p in q["config"].query_parameters]
@@ -944,11 +996,14 @@ class StartupModeLog(unittest.TestCase):
     LINE = "idempotent_create_startup mode="
 
     def boot(self, value):
-        env = {k: v for k, v in os.environ.items() if k.upper() not in ("IDEMPOTENT_CREATE", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_SERVICE_ACCOUNT_JSON")}
+        env = {k: v for k, v in os.environ.items() if k.upper() not in ("IDEMPOTENT_CREATE", "AUDIT_RECONCILE", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_SERVICE_ACCOUNT_JSON")}
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(BACKEND), env.get("PYTHONPATH"))))
 
         if value is not None:
             env["IDEMPOTENT_CREATE"] = value
+
+        if value and value.strip().lower() == "on":
+            env["AUDIT_RECONCILE"] = "hourly"                # "on" no arranca sin conciliacion
 
         with tempfile.TemporaryDirectory() as no_credentials:
             env.update({"CLOUDSDK_CONFIG": no_credentials, "NO_GCE_CHECK": "true"})

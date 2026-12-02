@@ -99,6 +99,10 @@ OP_DUPLICATES = "duplicate-lookup"
 OP_METADATA = "metadata-read"
 OP_DATA_READ = "data-read"
 OP_RECORD_INSERT = "record-insert"
+OP_RECORD_SEAL = "record-op-seal"          # E2: sello de cierre de un alta idempotente (no escribe datos)
+OP_RECORD_VERIFY = "record-op-verify"      # E2: comprobacion de la fila de un alta con resultado ambiguo
+OP_AUDIT_VERIFY = "audit-verify"           # E2: ¿consta ya el evento? (nunca escribe)
+OP_AUDIT_RECONCILE = "audit-reconcile"     # E2: conciliacion de CREATE_RECORD (lecturas acotadas y turno horario)
 OP_RECORD_UPDATE = "record-update"
 OP_RECORD_DELETE = "record-delete"
 OP_IMPORT_INSERT = "import-insert"
@@ -117,6 +121,9 @@ BUDGETS = {
     OP_DUPLICATES: lambda: limits.bq_duplicate_max_bytes,
     OP_METADATA: lambda: limits.bq_metadata_max_bytes,
     OP_DATA_READ: lambda: limits.bq_list_max_bytes,
+    # E2: cada lectura de la conciliacion y de la comprobacion de auditoria tiene su propio techo de bytes (se lee solo lo necesario).
+    OP_AUDIT_VERIFY: lambda: limits.bq_duplicate_max_bytes,
+    OP_AUDIT_RECONCILE: lambda: limits.bq_duplicate_max_bytes,
 }
 
 
@@ -579,7 +586,7 @@ class GovernedSingleTripJob:
 _SINGLE_TRIP_KWARGS = {"location", "project"}
 
 
-_OWN_JOB_ID = re.compile(r"cm_ins_v1_[0-9a-f]{40}_a[1-9]")
+_OWN_JOB_ID = re.compile(r"cm_ins_v1_[0-9a-f]{40}_a[1-9]|cm_aud_v1_[0-9a-f]{40}_a(?:[1-9]|1[0-9]|20)")
 
 
 class GovernedClient:

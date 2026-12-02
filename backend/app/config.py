@@ -90,10 +90,18 @@ class Settings(BaseSettings):
     # como "off" con un aviso: es telemetria y un error de captura no debe impedir el arranque ni activarla. Por eso es `str` y no `Literal`. Se lee al arrancar: cambiarlo exige reiniciar.
     required_field_observation: str = "off"
 
-    # PHASE-4A / E2: idempotencia del alta normal (app/services/record_idempotency.py). "off" (por defecto) = la cabecera Idempotency-Key se ignora; "on" = activa. Cualquier otro valor se trata
-    # como "off" con un aviso. Se lee al arrancar. La region es FIJA: debe coincidir con la de cada dataset o el alta con clave se rechaza sin escribir.
+    # PHASE-4A / E2: idempotencia del alta normal (app/services/record_idempotency.py). "off" (por defecto) = la cabecera Idempotency-Key se ignora; "drain" = se respeta pero no nace ningun envio nuevo
+    # (solo consulta, respuesta de lo existente y cierre); "on" = activa. Cualquier otro valor se trata como "off" con un aviso. Se lee al arrancar. Activar: off -> drain -> on.
+    # En CUALQUIER modo una clave nunca se escribe sin el protocolo; "off" con IDEMPOTENT_CREATE_IDENTITY resuelve, consulta y cierra como "drain". "on" rechaza el alta normal sin clave (428).
+    # Bajar a una imagen anterior pierde la garantia: esperar 48 h solo reduce operaciones en vuelo.
+    # La region es FIJA: debe coincidir con la de cada dataset o el alta con clave se rechaza sin escribir.
     idempotent_create: str = "off"
     idempotent_create_location: str = "US"
+    # Identidad FIJA de BigQuery (correo de la cuenta) que crea los jobs de alta, sello y auditoria. Obligatoria con drain u on: sin ella o distinta no se escribe ni se cierra.
+    idempotent_create_identity: str = ""
+    # E2: conciliacion de CREATE_RECORD de las altas con clave (app/services/keyed_audit.py). "off" (por defecto) = no corre nada; "hourly" = una corrida por hora entre todas las instancias.
+    # Obligatoria con IDEMPOTENT_CREATE=on; debe seguir en "hourly" en drain y off despues de haber usado "on".
+    audit_reconcile: str = "off"
 
     # A-28 cuatro ojos: con FOUR_EYES_DELETE_APPROVAL_ENABLED=true quien solicito la eliminacion de un catalogo no puede aprobarla (409 `self_approval_not_allowed`).
     # Apagado por defecto: mientras exista un solo SUPER_ADMIN efectivo, encenderlo bloquearia todas las eliminaciones. Solo restringe APROBAR (no rechazar ni reactivar).
@@ -123,6 +131,14 @@ class Settings(BaseSettings):
     def validate_environment_resources(self):
         # A-21: DEV/PROD no se mezclan (recursos, FTP, CORS); falla al arrancar.
         validate_settings(self)
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_idempotency_reconciliation(self):
+        # Falla al arrancar (la version anterior sigue sirviendo): admitir altas con clave sin conciliacion dejaria eventos de auditoria sin recuperar.
+        if self.idempotent_create.strip().lower() == "on" and self.audit_reconcile.strip().lower() != "hourly":
+            raise ValueError("IDEMPOTENT_CREATE=on exige AUDIT_RECONCILE=hourly")
 
         return self
 

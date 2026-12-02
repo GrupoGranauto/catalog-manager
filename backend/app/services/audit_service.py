@@ -21,16 +21,20 @@ Si el INSERT falla, la operacion de negocio CONTINUA (fail-open) y el error qued
 recursion). Riesgo residual y endurecimiento: A-32 (ver docs/auditoria.md).
 """
 
+import hashlib
 import json
 import logging
 import re
 import uuid
 from enum import Enum
 
+from google.api_core.exceptions import Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.services.bq_policy import OP_AUDIT_VERIFY, build_job_config
+from app.services.record_idempotency import job_identity, job_outcome, region_mismatch, state_unknown
 from app.utils.audit_archive import emit_archive
 from app.utils.error_handling import current_request_id
 from app.utils.ops_events import OpsEvent, Severity, current_exception_name, emit
@@ -86,6 +90,7 @@ class AuditAction(str, Enum):
     REORDER_CATALOG_FIELDS = "REORDER_CATALOG_FIELDS"
     # Registros
     CREATE_RECORD = "CREATE_RECORD"
+    RECORD_OPERATION_CLOSED = "RECORD_OPERATION_CLOSED"    # E2: un alta pendiente se cerro sin guardar
     UPDATE_RECORD = "UPDATE_RECORD"
     DELETE_RECORD = "DELETE_RECORD"
     # Historial por vigencia (H-B): una constancia por operacion, sin valores (las versiones ya conservan el valor anterior).
@@ -112,6 +117,12 @@ class Outcome(str, Enum):
     REJECTED = "REJECTED"    # el sistema la rechazo a proposito (permiso, tabla ajena, limite, validacion)
     FAILURE = "FAILURE"      # fallo inesperado (BigQuery, FTP, error interno)
 
+
+# E2: eventos de AuditService.event_once (como mucho uno por operacion y accion).
+ONCE_JOB_PREFIX = "cm_aud_v1"
+ONCE_MAX_ATTEMPTS = 20                    # como mucho UN job nuevo por llamada; el margen cubre caidas repetidas de la auditoria sin dejar un hueco definitivo
+ONCE_WAIT_SECONDS = 10.0
+_ONCE_NAMESPACE = uuid.UUID("0b7a3d52-9c1e-5f46-8a2b-6d4e1f905c37")
 
 MAX_TEXT = 200
 MAX_METADATA_CHARS = 2000
@@ -209,6 +220,9 @@ def clean_metadata(metadata: dict | None) -> str | None:
     return text
 
 
+_control_locations: dict[str, str] = {}
+
+
 class AuditService:
 
     def build_row(
@@ -282,11 +296,172 @@ class AuditService:
 
             return False
 
-    def _write(self, row: dict) -> None:
+    def keyed_dedupe(self, catalog_id: str, registro_id: str) -> str:
+        """Identidad de un evento de un registro creado con clave. Sale de datos que conserva la FILA, para que el alta, el cierre, el borrado y la conciliacion compitan por el mismo job_id."""
+
+        return f"{self._audit_table()}|{catalog_id}|{registro_id}"
+
+    @staticmethod
+    def _once_digest(dedupe: str, action: str) -> str:
+        return hashlib.sha256(f"{dedupe}:{action}".encode("utf-8")).hexdigest()
+
+    def once_event_id(self, dedupe: str, action: AuditAction | str) -> str:
+        return str(uuid.uuid5(_ONCE_NAMESPACE, self._once_digest(dedupe, AuditAction(action).value)))
+
+    @staticmethod
+    def _audit_table() -> str:
+        return f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}.auditoria"
+
+    def event_once(self, dedupe: str, actor: dict, action: AuditAction | str, **details) -> bool:
+        """Como `event`, pero COMO MUCHO UNA fila por (`dedupe`, accion), aunque varias peticiones lo registren a la vez o se repita despues. Sin columnas nuevas: el INSERT es un job con
+        `job_id` determinista, que BigQuery solo acepta una vez; solo se usa otro id si el anterior fallo confirmado sin escribir. True = el evento esta guardado o lo esta escribiendo otra
+        peticion. Nunca lanza (fail-open, como `event`)."""
+
+        try:
+            row = self.build_row(actor, action, **details)
+            digest = self._once_digest(dedupe, row["accion"])
+            row["auditoria_id"] = str(uuid.uuid5(_ONCE_NAMESPACE, digest))
+
+            return self._write_once(row, digest)
+        except Exception:
+            logger.error("No se pudo registrar el evento de auditoria (accion=%s)", getattr(action, "value", action), exc_info=True)
+            emit(OpsEvent.AUDIT_WRITE_FAILED, Severity.CRITICAL, error_type=current_exception_name(), action=str(getattr(action, "value", action)))
+
+            return False
+
+    def _control_location(self) -> str:
+        """Region del dataset de control: la del job de auditoria (fija; un dataset no cambia de region)."""
+
+        reference = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        location = _control_locations.get(reference)
+
+        if location is None:
+            location = str(bigquery_service.client.get_dataset(reference).location or "").strip().upper()
+
+            if not location:
+                raise RuntimeError("El dataset de control no informa su region")
+
+            _control_locations[reference] = location
+
+        return location
+
+    def require_control_location(self, expected: str) -> None:
+        """El sello es un INSERT en la auditoria dentro de la region de los jobs del alta: en otra region no podria escribirse. Falla cerrado, sin escribir."""
+
+        try:
+            actual = self._control_location()
+        except Exception as error:  # noqa: BLE001
+            logger.error("idempotency_control_location_unavailable error=%s", type(error).__name__)
+            raise state_unknown() from None
+
+        if actual != expected:
+            logger.error("idempotency_control_region_mismatch")
+            raise region_mismatch()
+
+    def event_present(self, auditoria_id: str) -> bool:
+        """Evidencia positiva: la fila del evento esta en la tabla. Cualquier error se propaga (quien llama falla cerrado)."""
+
+        config = build_job_config(OP_AUDIT_VERIFY, query_parameters=[bigquery.ScalarQueryParameter("auditoria_id", "STRING", auditoria_id)])
+        rows = bigquery_service.client.query(f"SELECT COUNT(*) AS total FROM `{self._audit_table()}` WHERE auditoria_id = @auditoria_id", job_config=config).result()
+
+        return int(next(iter(rows))["total"]) > 0
+
+    def created_records(self, registro_ids: list[str]) -> set[tuple[str, str]]:
+        """(catalogo_id, registro_id) de los CREATE_RECORD exitosos que ya constan para esos registros."""
+
+        if not registro_ids:
+            return set()
+
+        config = build_job_config(OP_AUDIT_VERIFY, query_parameters=[
+            bigquery.ArrayQueryParameter("registro_ids", "STRING", list(registro_ids)),
+            bigquery.ScalarQueryParameter("accion", "STRING", AuditAction.CREATE_RECORD.value),
+            bigquery.ScalarQueryParameter("resultado", "STRING", Outcome.SUCCESS.value),
+        ])
+        rows = bigquery_service.client.query(
+            f"SELECT catalogo_id, registro_id FROM `{self._audit_table()}` WHERE accion = @accion AND resultado = @resultado AND registro_id IN UNNEST(@registro_ids)", job_config=config,
+        ).result()
+
+        return {(str(row["catalogo_id"]), str(row["registro_id"])) for row in rows}
+
+    def seal_row(self, actor: dict, auditoria_id: str, **details) -> dict:
+        """Fila del evento que escribe el SELLO de cierre (el INSERT del sello ES la auditoria del cierre)."""
+
+        row = self.build_row(actor, AuditAction.RECORD_OPERATION_CLOSED, metadata={"idempotent_via": "seal"}, **details)
+        row["auditoria_id"] = auditoria_id
+
+        return row
+
+    def _is_own_event_job(self, job, row: dict) -> bool:
+        """El job que ocupa un id determinista es de verdad el INSERT de ESTE evento (y, con identidad configurada, de esa identidad)."""
+
+        try:
+            params = {parameter.name: parameter.value for parameter in job.query_parameters}
+            identity = job_identity()
+
+            return (
+                job.job_type == "query"
+                and str(job.query).lstrip().startswith(f"INSERT INTO `{self._audit_table()}`")
+                and params.get("auditoria_id") == row["auditoria_id"]
+                and (not identity or str(job.user_email or "").lower() == identity)
+            )
+        except Exception:  # noqa: BLE001 - un job ilegible no es evidencia
+            return False
+
+    def _write_once(self, row: dict, digest: str) -> bool:
+        location = self._control_location()
+        project = settings.google_cloud_project
+
+        def existing(job_id):
+            try:
+                return bigquery_service.client.get_job(job_id, project=project, location=location)
+            except NotFound:
+                return None
+
+        for attempt in range(1, ONCE_MAX_ATTEMPTS + 1):
+            job_id = f"{ONCE_JOB_PREFIX}_{digest[:40]}_a{attempt}"
+
+            try:
+                job = self._write(row, job_id=job_id, location=location, project=project, job_retry=None)
+            except Conflict:                        # otra peticion ya tiene este id: no se escribe otra vez
+                other = existing(job_id)
+                state = job_outcome(other)
+
+                if state == "failed":
+                    continue
+
+                if state in ("running", "succeeded"):
+                    if not self._is_own_event_job(other, row):
+                        raise RuntimeError("El job de auditoria no corresponde a este evento") from None
+
+                    return True
+
+                # Terminado sin confirmacion (cancelado, error interno...): un job DONE ya no puede escribir, asi que decide la FILA.
+                if other is None or getattr(other, "state", None) != "DONE" or not self._is_own_event_job(other, row):
+                    raise RuntimeError("Auditoria unica en estado desconocido") from None
+
+                if self.event_present(row["auditoria_id"]):
+                    return True
+
+                continue
+            except Exception:
+                emit_archive(row)                   # A-32: la copia independiente sale aunque el INSERT no se confirme
+
+                if job_outcome(existing(job_id)) == "succeeded":
+                    return True
+
+                raise
+
+            emit_archive(row)                       # solo quien crea el job: sin copias repetidas
+            job.result(timeout=ONCE_WAIT_SECONDS, job_retry=None)
+
+            return True
+
+        raise RuntimeError("Auditoria unica sin intentos disponibles")
+
+    def insert_statement(self, row: dict) -> tuple[str, list]:
         columns = list(row)
-        table = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}.auditoria"
         query = (
-            f"INSERT INTO `{table}` ({', '.join(columns)}, fecha_evento) "
+            f"INSERT INTO `{self._audit_table()}` ({', '.join(columns)}, fecha_evento) "
             f"VALUES ({', '.join('@' + c for c in columns)}, CURRENT_TIMESTAMP())"
         )
         params = [
@@ -294,7 +469,17 @@ class AuditService:
             for c in columns
         ]
 
-        bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
+        return query, params
+
+    def _write(self, row: dict, **job_options):
+        query, params = self.insert_statement(row)
+
+        job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=params), **job_options)
+
+        if not job_options:
+            job.result()
+
+        return job
 
     def list_events(
         self,
