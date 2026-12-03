@@ -85,6 +85,7 @@ class FakeBigQuery:
         self.row_tables, self.row_times = {}, {}               # registro_id -> tabla y fecha_creacion (no son parametros del INSERT)
         self.audit_read_error, self.table_errors, self.reads = None, set(), []
         self.deletes = []
+        self.read_billed = {}                                   # clase de lectura -> bytes que informa el job (si no, no se mide)
         self.created_ago = timedelta(0)                        # antiguedad que tendran las filas que se escriban
 
     def add_row(self, row, sql):
@@ -176,11 +177,15 @@ class FakeBigQuery:
 
             found.append({"registro_id": registro_id, "creado_por": row.get("creado_por"), "fecha_creacion": created})
 
+        self._billed_kind = kind
+
         return self._read(found)
 
     def _read(self, rows):
         job = FakeJob(self, None, None, {}, None)
         job.kind, job.state, job.result_rows = "read", "DONE", rows
+        job.total_bytes_billed = self.read_billed.get(getattr(self, "_billed_kind", None))
+        self._billed_kind = None
 
         return job
 

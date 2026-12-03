@@ -26,7 +26,7 @@ from app.config import settings
 from app.services import catalog_vigencia
 from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
-from app.services.bq_policy import OP_AUDIT_RECONCILE, build_job_config
+from app.services.bq_policy import OP_AUDIT_RECONCILE, build_job_config, limits
 from app.services.record_idempotency import HORIZON_MS, is_keyed_registro_id
 
 logger = logging.getLogger("app.audit_reconcile")
@@ -112,9 +112,32 @@ def _item(catalog: dict, row) -> dict:
     }
 
 
+def _spent(*sources) -> int | None:
+    """Bytes de una lectura SI la biblioteca los informa (facturados del job; si no, procesados). None = no medible: nunca se inventa una cifra."""
+
+    for name in ("total_bytes_billed", "total_bytes_processed"):
+        for source in sources:
+            value = getattr(source, name, None)             # un job de un solo viaje no expone atributos: AttributeError -> None
+
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+
+    return None
+
+
+def _scan(catalog: dict, query: str, parameters: list, max_bytes: int | None = None) -> tuple[list, int | None]:
+    """(filas, bytes medidos o None). `max_bytes` fija el tope de ESA consulta (por omision, el de la operacion)."""
+
+    config = build_job_config(OP_AUDIT_RECONCILE, query_parameters=parameters, catalog_id=catalog["catalogo_id"], max_bytes=max_bytes)
+    job = bigquery_service.client.query(query, job_config=config)
+    result = job.result()
+    rows = list(result)
+
+    return rows, _spent(job, result)
+
+
 def _keyed_rows(catalog: dict, query: str, parameters: list) -> list[dict]:
-    config = build_job_config(OP_AUDIT_RECONCILE, query_parameters=parameters, catalog_id=catalog["catalogo_id"])
-    rows = bigquery_service.client.query(query, job_config=config).result()
+    rows, _ = _scan(catalog, query, parameters)
     items = [_item(catalog, row) for row in rows]
 
     return [item for item in items if is_keyed_registro_id(item["catalog_id"], item["registro_id"])]
@@ -155,7 +178,14 @@ def assure_before_delete(catalog: dict, table_ref: str, registro_id: str) -> Non
 
 def assure_before_drop(catalog: dict, table_ref: str, bq_table, on_keyed=None) -> None:
     """Justo antes de eliminar la tabla fisica: TODOS sus registros creados con clave (sin limite de antiguedad) deben tener su evento. Como mucho MAX_EVENTS_PER_DROP por intento; lo escrito
-    se conserva y el siguiente intento continua."""
+    se conserva y el siguiente intento continua.
+
+    Costo (F1): una SONDA que lee solo `registro_id` (el marcador solo vive ahi), con el presupuesto de lecturas de columna completa (`bq_count_max_bytes`, 1 GiB por omision). Solo si la sonda
+    encuentra registros con marcador verificable se lee autor y fecha (UNA segunda lectura, con el presupuesto que quede de ese mismo tope). No depende del modo ni de la identidad: que off o la
+    ausencia de identidad no prueban que no existan registros con clave. No se omite ninguna tabla por sus metadatos (`num_rows` puede ir atrasado). Cualquier error, tope excedido o duda: 503 y
+    la solicitud queda como estaba; jamas se purga sin comprobar.
+
+    LIMITACION PREEXISTENTE (no resuelta): un job de alta lanzado antes de desactivar el catalogo y aun en curso puede escribir entre la sonda y el DROP, como cualquier alta clasica."""
 
     columns = {getattr(field, "name", None) for field in (getattr(bq_table, "schema", None) or [])}
 
@@ -163,15 +193,33 @@ def assure_before_drop(catalog: dict, table_ref: str, bq_table, on_keyed=None) -
         return
 
     selected = ", ".join(name for name in ("registro_id", "creado_por", "fecha_creacion") if name in columns)
+    catalog_id = str(catalog["catalogo_id"])
+    budget = limits.bq_count_max_bytes
 
     try:
-        items = _keyed_rows(catalog, f"SELECT {selected} FROM `{table_ref}` WHERE {KEYED_PREFILTER}", [])
+        probe, probe_bytes = _scan(catalog, f"SELECT registro_id FROM `{table_ref}` WHERE {KEYED_PREFILTER}", [], budget)
 
-        if not items:
+        if not any(is_keyed_registro_id(catalog_id, str(row["registro_id"])) for row in probe):
+            logger.info("audit_assurance_cost phase=table probe_bytes=%s detail_bytes=0 keyed=0", "unmeasured" if probe_bytes is None else probe_bytes)
             return
 
         if on_keyed is not None:
             on_keyed()
+
+        remaining = budget - (probe_bytes or 0)
+
+        if remaining <= 0:                                  # la sonda ya consumio el tope: no se lee mas y no se purga
+            raise RuntimeError("presupuesto de la comprobacion agotado")
+
+        rows, detail_bytes = _scan(catalog, f"SELECT {selected} FROM `{table_ref}` WHERE {KEYED_PREFILTER}", [], remaining)
+        items = [item for item in (_item(catalog, row) for row in rows) if is_keyed_registro_id(item["catalog_id"], item["registro_id"])]
+        logger.info(
+            "audit_assurance_cost phase=table probe_bytes=%s detail_bytes=%s keyed=%s",
+            "unmeasured" if probe_bytes is None else probe_bytes, "unmeasured" if detail_bytes is None else detail_bytes, len(items),
+        )
+
+        if not items:
+            return
 
         known = _created_set(items)
         missing = [item for item in items if _key_of(item) not in known]

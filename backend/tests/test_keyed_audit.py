@@ -24,7 +24,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.config import Settings, settings
     from app.services import keyed_audit, record_idempotency as idem
     from app.services.audit_service import AuditAction
-    from app.services.bq_policy import limits
+    from app.services.bq_policy import QueryBudgetExceeded, limits
     from app.services.catalog_service import catalog_service
     from app.services.image_cleanup_service import image_cleanup_service
     from app.utils import rate_limit as rl
@@ -455,6 +455,146 @@ class ProtectedDrop(KeyedAudit):
 
         self.assertEqual((seen, self.created_rows()), ([], []))
         self.assertEqual([read["kind"] for read in self.bq.reads], ["keyedrows"])
+
+
+# ---------------------------------------------------------------------------
+# 4b) F1: la comprobacion previa a eliminar una tabla cuesta una sonda de UNA columna
+# ---------------------------------------------------------------------------
+class DropProbe(KeyedAudit):
+    GIB = 1024 ** 3
+
+    def assure(self, seen=None):
+        keyed_audit.assure_before_drop(self.catalog_row("c1"), "p.d.t", self.table, on_keyed=(lambda: seen.append(True)) if seen is not None else None)
+
+    def table_reads(self):
+        return [read for read in self.bq.reads if read["kind"] == "keyedrows"]
+
+    @staticmethod
+    def columns(read):
+        return read["sql"].split(" FROM ")[0].replace("SELECT ", "")
+
+    def test_tabla_vacia_una_sola_lectura_de_registro_id_con_tope_de_1_gib_y_nada_mas(self):
+        seen = []
+        self.assure(seen)
+
+        self.assertEqual([read["kind"] for read in self.bq.reads], ["keyedrows"])
+        (read,) = self.bq.reads
+        self.assertEqual(self.columns(read), "registro_id")
+        self.assertIn("SUBSTR(registro_id, 15, 1) = '5'", read["sql"])
+        self.assertEqual(read["config"].maximum_bytes_billed, limits.bq_count_max_bytes)
+        self.assertLessEqual(read["config"].maximum_bytes_billed, self.GIB)
+        self.assertEqual((seen, self.bq.jobs, self.bq.audit_rows), ([], {}, []))               # ni auditoria ni jobs
+
+    def test_registros_v4_y_v5_sin_comprobante_no_provocan_segunda_lectura_ni_auditoria(self):
+        for registro_id in (str(uuid.uuid4()), str(uuid.uuid5(uuid.NAMESPACE_DNS, "externo")), idem.Operation("c2", "u-editor", new_key()).registro_id):
+            self.insert_raw_row(registro_id)
+
+        seen = []
+        self.assure(seen)
+
+        self.assertEqual(([read["kind"] for read in self.bq.reads], seen, self.bq.jobs), (["keyedrows"], [], {}))
+
+    def test_tabla_mixta_lee_autor_y_fecha_solo_despues_de_la_sonda_y_solo_para_la_auditoria_que_falta(self):
+        self.post(new_key(), A)                                                               # con su evento
+        _, lost = self.lost_event()                                                           # sin evento
+        self.insert_raw_row(str(uuid.uuid4()))
+        self.insert_raw_row(str(uuid.uuid5(uuid.NAMESPACE_DNS, "externo")))
+        self.bq.reads.clear()
+        seen = []
+        self.assure(seen)
+
+        probe, detail = self.table_reads()
+        self.assertEqual((self.columns(probe), self.columns(detail)), ("registro_id", "registro_id, creado_por, fecha_creacion"))
+        self.assertEqual([read["kind"] for read in self.bq.reads][:3], ["keyedrows", "keyedrows", "created"])
+        self.assertEqual((seen, len(self.created_rows())), ([True], 2))
+        self.assertEqual(sum(row["registro_id"] == lost for row in self.created_rows()), 1)
+        self.assertFalse(any(not idem.is_keyed_registro_id("c1", row["registro_id"]) for row in self.created_rows()))
+
+    def test_el_tope_que_queda_para_la_segunda_lectura_descuenta_lo_medido_en_la_sonda(self):
+        self.lost_event()
+        self.bq.reads.clear()
+        self.bq.read_billed = {"keyedrows": 600 * 1024 ** 2}
+
+        with self.assertLogs("app.audit_reconcile", "INFO") as logs:
+            self.assure()
+
+        probe, detail = self.table_reads()
+        self.assertEqual((probe["config"].maximum_bytes_billed, detail["config"].maximum_bytes_billed), (self.GIB, self.GIB - 600 * 1024 ** 2))
+        self.assertTrue(any("audit_assurance_cost phase=table probe_bytes=629145600 detail_bytes=629145600 keyed=1" in line for line in logs.output), logs.output)
+
+    def test_sonda_que_agota_el_tope_no_lee_mas_y_no_se_purga(self):
+        self.lost_event()
+        self.bq.reads.clear()
+        self.bq.read_billed = {"keyedrows": self.GIB}
+
+        with self.assertLogs("app.audit_reconcile", "ERROR"), self.assertRaises(keyed_audit.AuditNotAssured):
+            self.assure()
+
+        self.assertEqual(([read["kind"] for read in self.bq.reads], self.created_rows()), (["keyedrows"], []))
+
+    def test_costo_no_medible_se_declara_y_cada_consulta_sigue_acotada(self):
+        self.lost_event()
+        self.bq.reads.clear()
+
+        with self.assertLogs("app.audit_reconcile", "INFO") as logs:
+            self.assure()
+
+        probe, detail = self.table_reads()
+        self.assertEqual((probe["config"].maximum_bytes_billed, detail["config"].maximum_bytes_billed), (self.GIB, self.GIB))
+        self.assertTrue(any("audit_assurance_cost phase=table probe_bytes=unmeasured detail_bytes=unmeasured keyed=1" in line for line in logs.output), logs.output)
+
+    def test_fallo_o_tope_excedido_de_la_sonda_nunca_autoriza_el_drop(self):
+        self.lost_event()
+        failures = (("tabla ilegible", {"side_effect": None}), ("tope excedido", {"side_effect": QueryBudgetExceeded()}), ("error de red", {"side_effect": ServiceUnavailable("caida")}))
+
+        for name, options in failures:
+            with self.subTest(name), self.assertLogs("app.audit_reconcile", "ERROR"), self.assertRaises(keyed_audit.AuditNotAssured):
+                if name == "tabla ilegible":
+                    self.bq.table_errors = {"p.d.t"}
+                    self.assure()
+                else:
+                    with mock.patch.object(keyed_audit, "_scan", **options):
+                        self.assure()
+
+            self.assertEqual(self.created_rows(), [])
+            self.bq.table_errors = set()
+
+    def test_auditoria_pendiente_no_cuenta_como_asegurada_y_despues_si(self):
+        self.lost_event()
+        self.bq.audit_plan = ["running"]
+
+        with self.assertLogs("app.audit_reconcile", "ERROR"), self.assertLogs("app.services.audit_service", "ERROR"), self.assertRaises(keyed_audit.AuditNotAssured):
+            self.assure()
+
+        for job in self.bq.jobs.values():
+            job.finish()
+
+        self.assure()
+        self.assertEqual(len(self.created_rows()), 1)
+
+    def test_mismo_comportamiento_en_off_drain_on_con_y_sin_identidad(self):
+        combos = [(mode, identity) for mode in ("off", "drain", "on") for identity in (world.IDENTITY, "")]
+
+        for mode, identity in combos:                                                         # tabla sin registros con clave: una sonda y nada mas, en todas las combinaciones
+            with self.subTest(mode=mode, identity=bool(identity)), mock.patch.object(settings, "idempotent_create", mode), mock.patch.object(settings, "idempotent_create_identity", identity):
+                self.bq.reads.clear()
+                self.assure()
+
+                self.assertEqual([read["kind"] for read in self.bq.reads], ["keyedrows"])
+
+        _, lost = self.lost_event()
+
+        for mode, identity in combos:                                                         # con un registro con clave sin evento: se asegura una vez, igual en todas
+            with self.subTest(mode=mode, identity=bool(identity), fase="con clave"), mock.patch.object(settings, "idempotent_create", mode), \
+                    mock.patch.object(settings, "idempotent_create_identity", identity):
+                self.assure()
+                self.assertEqual(sum(row["registro_id"] == lost for row in self.created_rows()), 1)
+
+    def test_una_tabla_sin_columna_registro_id_o_historica_no_se_lee(self):
+        keyed_audit.assure_before_drop(self.catalog_row("c1"), "p.d.t", SimpleNamespace(labels=MANAGED, schema=[SimpleNamespace(name="id")]))
+        keyed_audit.assure_before_drop(self.catalog_row("c1", modo_vigencia="historico"), "p.d.t", self.table)
+
+        self.assertEqual(self.bq.reads, [])
 
 
 class PurgeFlow(deletion.Base):
