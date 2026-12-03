@@ -13,6 +13,8 @@ interface UploadZoneProps {
   hint?: string;
   // Muestra una miniatura cuando el archivo elegido es una imagen.
   preview?: boolean;
+  // Variante compacta (opt-in): una fila con el icono a la izquierda y menos alto. Solo cambia la presentacion; el input, el arrastre y el envio son los mismos.
+  compact?: boolean;
   onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
 }
 
@@ -35,6 +37,7 @@ export default function UploadZone({
   title,
   hint,
   preview = false,
+  compact = false,
   onChange,
 }: UploadZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -108,7 +111,9 @@ export default function UploadZone({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-6 text-center transition peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40 peer-disabled:cursor-not-allowed peer-disabled:opacity-60 ${
+        className={`flex cursor-pointer rounded-lg border-2 border-dashed px-4 transition ${
+          compact ? "flex-row items-center gap-3 py-3 text-left" : "flex-col items-center justify-center py-6 text-center"
+        } peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40 peer-disabled:cursor-not-allowed peer-disabled:opacity-60 ${
           dragging
             ? "border-primary bg-primary-soft"
             : "border-line bg-primary-soft/30 hover:border-primary/50 hover:bg-primary-soft/60"
@@ -122,12 +127,13 @@ export default function UploadZone({
             className="mb-3 max-h-40 rounded-lg object-contain"
           />
         ) : (
-          <UploadCloud className="h-8 w-8 text-primary" aria-hidden="true" />
+          <UploadCloud className={compact ? "h-5 w-5 shrink-0 text-primary" : "h-8 w-8 text-primary"} aria-hidden="true" />
         )}
 
+        <span className={compact ? "flex min-w-0 flex-col" : "contents"}>
         {file ? (
           <>
-            <span className="mt-2 max-w-full truncate text-sm font-semibold text-ink">
+            <span className={`${compact ? "" : "mt-2 "}max-w-full truncate text-sm font-semibold text-ink`}>
               {file.name}
             </span>
 
@@ -137,13 +143,14 @@ export default function UploadZone({
           </>
         ) : (
           <>
-            <span className="mt-2 text-sm font-semibold text-primary">
+            <span className={`${compact ? "" : "mt-2 "}text-sm font-semibold text-primary`}>
               {title}
             </span>
 
             {hint && <span className="mt-0.5 text-xs text-muted">{hint}</span>}
           </>
         )}
+        </span>
       </label>
     </div>
   );
