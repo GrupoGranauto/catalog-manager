@@ -12,7 +12,7 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, objective_rules, temporal_sql, temporal_versions
+from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, keyed_audit, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services import required_observation
 from app.services.bigquery_service import bigquery_service
@@ -320,6 +320,9 @@ def clean_image_value(field_name: str, value):
             status_code=400,
             detail=f"Nombre de archivo no permitido en el campo {field_name}",
         )
+
+
+MSG_RECORD_CREATED = "Registro creado correctamente"
 
 
 class CatalogService:
@@ -1644,6 +1647,23 @@ class CatalogService:
         data: dict,
         user: str,
     ):
+        registro_id = str(uuid.uuid4())
+        insert = self.prepare_record_insert(catalog_id, data, user, registro_id)
+
+        bigquery_service.client.query(
+            insert["query"],
+            job_config=insert["job_config"](),
+        ).result()
+
+        return {
+            "status": "ok",
+            "message": MSG_RECORD_CREATED,
+            "registro_id": registro_id,
+        }
+
+    def prepare_record_insert(self, catalog_id: str, data: dict, user: str, registro_id: str) -> dict:
+        """Todo lo que ocurre ANTES de escribir un alta normal (validaciones y preflights). Devuelve el catalogo, el SQL y una FABRICA de la configuracion del job. No escribe."""
+
         require_actor(user)
 
         catalog = self.get_catalog(catalog_id)
@@ -1703,8 +1723,6 @@ class CatalogService:
         for field in fields:
             if field["nombre_campo"] in data:
                 validate_field_value(field, data[field["nombre_campo"]])
-
-        registro_id = str(uuid.uuid4())
 
         columns = [
             "`registro_id`"
@@ -1802,19 +1820,10 @@ class CatalogService:
         )
         """
 
-        job_config = self._data_job_config(
-            OP_RECORD_INSERT, catalog, query_parameters, kind="dml"
-        )
-
-        bigquery_service.client.query(
-            query,
-            job_config=job_config,
-        ).result()
-
         return {
-            "status": "ok",
-            "message": "Registro creado correctamente",
-            "registro_id": registro_id,
+            "catalog": catalog,
+            "query": query,
+            "job_config": lambda: self._data_job_config(OP_RECORD_INSERT, catalog, query_parameters, kind="dml"),
         }
 
     def update_record(
@@ -1986,6 +1995,9 @@ class CatalogService:
 
         # Operacion destructiva: se consulta BigQuery siempre (sin cache).
         self.assert_managed_table(catalog, fresh=True)
+
+        # E2: un registro creado con clave no se borra sin evidencia de su CREATE_RECORD (los demas no cuestan ninguna consulta).
+        keyed_audit.assure_before_delete(catalog, f"{project}.{dataset}.{table}", registro_id)
 
         query = f"""
         DELETE FROM `{project}.{dataset}.{table}`
@@ -4377,6 +4389,9 @@ class CatalogService:
                     raise TableMissingError()
             elif not self._is_managed(bq_table, catalog):
                 raise UnmanagedTableError()
+            else:
+                # E2: antes de marcar y de borrar (si falla, la solicitud queda como estaba): la tabla no se elimina sin la auditoria de sus altas con clave.
+                keyed_audit.assure_before_drop(catalog, table_ref, bq_table, on_keyed=lambda: step("asegurar_auditoria"))
 
             mark_deleting()
 

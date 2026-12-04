@@ -29,6 +29,12 @@ _PATH_INDEX = 2
 _ARGS_LENGTH = 5
 
 _QUERY_TAIL = re.compile(r"\?\S*")
+# E2: la clave de idempotencia viaja como ultimo segmento de la consulta de estado y tampoco se registra.
+_OPERATION_KEY = re.compile(r"(/record-operations/)[^/\s?\"]+")
+
+
+def _redact_key(text: str) -> str:
+    return _OPERATION_KEY.sub(r"\1<clave>", text)
 
 
 class QueryStringRedactionFilter(logging.Filter):
@@ -39,8 +45,10 @@ class QueryStringRedactionFilter(logging.Filter):
             path = args[_PATH_INDEX]
             cut = path.find("?")
 
-            if cut != -1:
-                record.args = (*args[:_PATH_INDEX], path[:cut], *args[_PATH_INDEX + 1 :])
+            safe = _redact_key(path if cut == -1 else path[:cut])
+
+            if safe != path:
+                record.args = (*args[:_PATH_INDEX], safe, *args[_PATH_INDEX + 1 :])
 
             return True
 
@@ -50,8 +58,8 @@ class QueryStringRedactionFilter(logging.Filter):
         except Exception:
             message = str(record.msg)
 
-        if "?" in message:
-            record.msg = _QUERY_TAIL.sub("", message)
+        if "?" in message or "/record-operations/" in message:
+            record.msg = _redact_key(_QUERY_TAIL.sub("", message))
             record.args = None
 
         return True

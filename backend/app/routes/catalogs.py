@@ -5,10 +5,13 @@ import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.services import catalog_type, catalog_vigencia
+from app.config import settings
+from app.services import catalog_type, catalog_vigencia, record_idempotency
+from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
 from app.services.audit_service import AuditAction, Outcome, audit_service
@@ -16,7 +19,7 @@ from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_dataset_service import CatalogDatasetRejection
 from app.services.catalog_import_service import catalog_import_service
 from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
-from app.services.catalog_service import UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
+from app.services.catalog_service import MSG_RECORD_CREATED, UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
     UnsafeFtpFilename,
@@ -27,6 +30,7 @@ from app.services.ftp_service import (
 from app.services.tabular_file_service import read_import_upload
 from app.services.catalog_folders import images_folder
 from app.services.visibility import serialize_catalog, serialize_catalogs, serialize_fields
+from app.utils.audit_archive import emit_archive
 from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_catalog, authorize_organization, catalog_scope
 from app.utils.ops_events import emit_error
@@ -246,11 +250,17 @@ def get_catalog_schema(
         catalog_id
     )
 
-    return {
+    response = {
         "catalog": serialize_catalog(current_user, catalog),
         # VIEWER recibe solo el esquema minimo para dibujar la tabla (columna, etiqueta, orden, tipo); la configuracion de campos no sale.
         "fields": serialize_fields(current_user, catalog["organizacion_id"], fields),
     }
+
+    # E2: se anuncia SOLO encendida y solo para el alta normal; apagada, la respuesta es la de siempre.
+    if record_idempotency.enabled() and not catalog_vigencia.is_historic(catalog):
+        response["capabilities"] = {"idempotent_create": True}
+
+    return response
 
 
 @router.post("/{catalog_id}/create-table")
@@ -848,11 +858,188 @@ def get_catalog_record(
     )
 
 
+def create_record_with_key(catalog_id: str, data: dict, current_user: dict, organization_id: str, raw_key: str):
+    """E2: alta normal con Idempotency-Key. El llamador ya autorizo ESTA peticion (cada envio y cada repeticion pasan por aqui)."""
+
+    key, _ = record_idempotency.parse_key(raw_key)
+    operation = record_idempotency.Operation(catalog_id, current_user["usuario_id"], key)
+    expected = record_idempotency.content_digest(key, data)
+
+    writes = record_idempotency.enabled()
+
+    if writes:
+        # La region ANTES que la identidad: con una region mal configurada no sale ninguna consulta de BigQuery.
+        record_idempotency.require_dataset_location(catalog_service.get_catalog(catalog_id))
+        record_idempotency.require_identity()
+    elif not record_idempotency.recoverable():
+        raise record_idempotency.draining_rejection()          # off sin identidad: la clave no se escribe y tampoco hay nada que consultar
+
+    def prepare():
+        validate_image_name_value(catalog_service.get_catalog(catalog_id), data)
+        insert = catalog_service.prepare_record_insert(catalog_id, data, current_user["usuario_id"], operation.registro_id)
+        record_idempotency.require_dataset_location(insert["catalog"])
+
+        def submit(job_id, location):
+            config = insert["job_config"]()
+            config.labels = {**(config.labels or {}), record_idempotency.FINGERPRINT_LABEL: expected}
+
+            return bigquery_service.client.query(
+                insert["query"], job_config=config, job_id=job_id, location=location, project=settings.google_cloud_project, job_retry=None,
+            )
+
+        return submit
+
+    # off y drain: no nace ningun job escritor (ni se valida para escribir); solo se responde lo que ya existe.
+    outcome = (
+        record_idempotency.create(operation, expected, prepare)
+        if writes
+        else record_idempotency.resolve_without_writing(operation, expected)
+    )
+
+    if outcome.state == "in_progress":
+        return JSONResponse(
+            status_code=202,
+            content={"operation": {"state": "in_progress"}},
+            headers={"Retry-After": str(record_idempotency.RETRY_AFTER_SECONDS)},
+        )
+
+    audit_recovered_create(operation, current_user, organization_id, via="replay" if outcome.replayed else "create")
+
+    return {
+        "status": "ok",
+        "message": MSG_RECORD_CREATED,
+        "registro_id": operation.registro_id,
+        "operation": {"state": "succeeded", "replayed": outcome.replayed},
+    }
+
+
+def audit_recovered_create(operation, current_user: dict, organization_id: str, via: str) -> None:
+    """UN solo CREATE_RECORD por alta idempotente, lo observe primero el POST, un reenvio o un cierre."""
+
+    audit_service.event_once(
+        audit_service.keyed_dedupe(operation.catalog_id, operation.registro_id),
+        current_user,
+        AuditAction.CREATE_RECORD,
+        organization_id=organization_id,
+        catalog_id=operation.catalog_id,
+        record_id=operation.registro_id,
+        metadata={"idempotent_via": via},
+    )
+
+
+def record_operation_status(catalog_id: str, operation_key: str, current_user: dict):
+    """Cuerpo de la consulta de estado. El llamador ya autorizo ESTA peticion."""
+
+    require_recoverable_catalog(catalog_id)
+
+    # SOLO LECTURA: no crea jobs ni audita. La vigencia de escritura no limita la consulta; el horizonte del historial si.
+    key, verifiable = record_idempotency.parse_recovery_key(operation_key)
+
+    if not verifiable:
+        return {"operation": {"state": "unverifiable"}}
+
+    operation = record_idempotency.Operation(catalog_id, current_user["usuario_id"], key)
+    state, _ = record_idempotency.lookup(operation)
+
+    if state == "unknown":
+        raise record_idempotency.state_unknown()
+
+    result = {"operation": {"state": "in_progress" if state == "closing" else state}}       # un sello en curso es, para el cliente, un envio en curso
+
+    if state == "succeeded":
+        result["registro_id"] = operation.registro_id
+
+    return result
+
+
+def require_recoverable_catalog(catalog_id: str) -> dict:
+    catalog = catalog_service.get_catalog(catalog_id)
+
+    if catalog_vigencia.is_historic(catalog) or not record_idempotency.recoverable():
+        raise HTTPException(status_code=404, detail="Operacion no disponible")
+
+    return catalog
+
+
+def close_record_operation(catalog_id: str, operation_key: str, current_user: dict, organization_id: str):
+    """Cierre de UN alta del propio usuario. El llamador ya autorizo ESTA peticion."""
+
+    catalog = require_recoverable_catalog(catalog_id)
+    key, verifiable = record_idempotency.parse_recovery_key(operation_key)
+
+    if not verifiable:
+        raise record_idempotency.unverifiable()
+
+    # El sello solo compite con el escritor en el mismo proyecto, region e identidad; ademas ES el evento de auditoria del cierre, asi que la auditoria debe estar en esa region.
+    location = record_idempotency.require_dataset_location(catalog)
+    audit_service.require_control_location(location)
+    record_idempotency.require_identity()
+
+    operation = record_idempotency.Operation(catalog_id, current_user["usuario_id"], key)
+    event = {"organization_id": organization_id, "catalog_id": catalog_id, "record_id": operation.registro_id}
+    seal_row = audit_service.seal_row(current_user, operation.seal_event_id, **event)
+    state = record_idempotency.close(
+        operation,
+        record_idempotency.SealStatement(*audit_service.insert_statement(seal_row), confirmed=lambda: emit_archive(seal_row)),
+        create_audited=lambda: (catalog_id, operation.registro_id) in audit_service.created_records([operation.registro_id]),
+    )
+
+    if state == "in_progress":
+        return JSONResponse(
+            status_code=202,
+            content={"operation": {"state": "in_progress"}},
+            headers={"Retry-After": str(record_idempotency.RETRY_AFTER_SECONDS)},
+        )
+
+    if state == "succeeded":
+        audit_recovered_create(operation, current_user, organization_id, via="close")
+
+        return {"operation": {"state": state}, "registro_id": operation.registro_id}
+
+    if state != "closed":
+        # Intentos agotados: no hay sello con exito que lleve el evento. Si algun sello fallo, el cierre no se declara hasta que el evento conste.
+        written = audit_service.event_once(operation.digest, current_user, AuditAction.RECORD_OPERATION_CLOSED, **event)
+
+        if state == "exhausted_unaudited" and not (
+            written and audit_service.event_present(audit_service.once_event_id(operation.digest, AuditAction.RECORD_OPERATION_CLOSED))
+        ):
+            raise record_idempotency.state_unknown()
+
+    return {"operation": {"state": "closed"}}
+
+
+@router.post("/{catalog_id}/record-operations/{operation_key}/close")
+def post_close_record_operation(
+    catalog_id: str,
+    operation_key: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """E2: cierra un alta pendiente del PROPIO usuario (mutacion explicita; mismos permisos que crear). Tambien registra la auditoria de un alta recuperada."""
+
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+
+    return close_record_operation(catalog_id, operation_key, current_user, organization_id)
+
+
+@router.get("/{catalog_id}/record-operations/{operation_key}")
+def get_record_operation(
+    catalog_id: str,
+    operation_key: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """E2: estado de UN alta del PROPIO usuario (el ambito incluye su id). Solo lee; mismos permisos que crear."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    return record_operation_status(catalog_id, operation_key, current_user)
+
+
 @router.post("/{catalog_id}/records")
 def create_catalog_record(
     catalog_id: str,
     data: dict = Body(...),
     current_user: dict = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias=record_idempotency.HEADER),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
@@ -869,6 +1056,17 @@ def create_catalog_record(
         audit_temporal_success(current_user, AuditAction.ENTITY_CREATED, result, organization_id, catalog_id)
 
         return result
+
+    # E2: solo el alta NORMAL (el historico ya evita altas duplicadas con su clave de negocio). En CUALQUIER modo una clave de nuestro formato sigue el protocolo o no se escribe; apagada, otra
+    # cabecera se ignora como siempre.
+    if idempotency_key is not None and (record_idempotency.honors() or record_idempotency.looks_like_key(idempotency_key)):
+        return create_record_with_key(catalog_id, data, current_user, organization_id, idempotency_key)
+
+    if record_idempotency.enabled():
+        raise record_idempotency.key_required()
+
+    if record_idempotency.recoverable():
+        logger.info("idempotency_keyless_create mode=%s", record_idempotency.mode())           # sin valores ni ids: mide clientes que `on` rechazaria
 
     # El valor que nombra la imagen alimenta nombres de archivo en el FTP.
     validate_image_name_value(

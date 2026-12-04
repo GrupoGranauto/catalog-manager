@@ -92,6 +92,8 @@ ROUTE_SECURITY = {
     ("GET", "/catalogs/{catalog_id}/records/{registro_id}"): ("READ", "", None),
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): ("READ", "field_name=FOTO", None),
     ("GET", "/catalogs/{catalog_id}/export"): ("EXPORT", "", None),
+    ("GET", "/catalogs/{catalog_id}/record-operations/{operation_key}"): ("WRITE_RECORDS", "", None),   # E2: estado de un alta propia (idempotencia)
+    ("POST", "/catalogs/{catalog_id}/record-operations/{operation_key}/close"): ("WRITE_RECORDS", "", None),   # E2-5: cierre de un alta propia
     ("POST", "/catalogs/{catalog_id}/records"): ("WRITE_RECORDS", "", "json"),
     ("PUT", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", None),
@@ -121,7 +123,7 @@ AUTOMATIC_ROUTES = {
     ("GET", "/redoc"): "ReDoc automatico (deshabilitado en produccion)",
 }
 
-SAMPLE_IDS = {"catalog_id": "c1", "campo_id": "f1", "registro_id": "r1", "organization_id": ORG_A,
+SAMPLE_IDS = {"catalog_id": "c1", "campo_id": "f1", "registro_id": "r1", "operation_key": "k1", "organization_id": ORG_A,
               "usuario_organizacion_id": "uo-1", "domain_id": "d1"}
 DENIED_MESSAGES = {az.MSG_DENIED, "Requiere rol SUPER_ADMIN"}
 LEAKS = ("orgA", "orgB", "c1", "c2", "VIEWER", "EDITOR", "dataset", "SELECT", "grupogranauto", "Traceback", "proyecto")
@@ -183,7 +185,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 63)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 65)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -439,7 +441,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 12, "EDITOR": 22, "ADMIN": 40, "SUPER_ADMIN": 53})
+        self.assertEqual(allowed_by_role, {"VIEWER": 12, "EDITOR": 24, "ADMIN": 42, "SUPER_ADMIN": 55})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

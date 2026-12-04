@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
+import { parseTemporalFailure } from "@/lib/temporalErrors";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
 import { btnIconDanger } from "@/components/ui/buttons";
@@ -59,7 +60,8 @@ export default function DeleteRecordButton({
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
 
-        throw new Error(errorData?.detail || "No se pudo eliminar el registro");
+        // El motivo puede venir como texto o como {code, message} (p. ej. auditoria no asegurada): nunca se muestra el objeto.
+        throw new Error(parseTemporalFailure(response.status, errorData, "No se pudo eliminar el registro").message);
       }
     });
 
