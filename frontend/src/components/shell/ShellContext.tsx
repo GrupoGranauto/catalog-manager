@@ -54,6 +54,9 @@ interface ShellContextValue {
   refreshCatalogs: (organizationId: string) => Promise<void>;
   // Solicitudes de borrado pendientes (solo SUPER_ADMIN; null = sin permiso o sin dato). UNA sola lectura compartida por el menu fijo y el cajon del menu.
   deletionRequestsCount: number | null;
+  // Hueco de la barra superior donde el PageHeader de la página actual dibuja ruta, título, estado y descripción (encabezado compacto global). Vive mientras la página está montada.
+  pageTitleSlot: HTMLElement | null;
+  setPageTitleSlot: (element: HTMLElement | null) => void;
 }
 
 const ShellContext = createContext<ShellContextValue>({
@@ -65,6 +68,8 @@ const ShellContext = createContext<ShellContextValue>({
   setCatalogs: () => {},
   refreshCatalogs: async () => {},
   deletionRequestsCount: null,
+  pageTitleSlot: null,
+  setPageTitleSlot: () => {},
 });
 
 export function ShellProvider({
@@ -154,6 +159,8 @@ export function ShellProvider({
     );
   }, []);
 
+  const [pageTitleSlot, setPageTitleSlot] = useState<HTMLElement | null>(null);
+
   const [catalogs, setCatalogsState] = useState<Record<string, SidebarCatalog[]>>({});
 
   const setCatalogs = useCallback(
@@ -202,6 +209,8 @@ export function ShellProvider({
       setCatalogs,
       refreshCatalogs,
       deletionRequestsCount,
+      pageTitleSlot,
+      setPageTitleSlot,
     }),
     [
       organizationNames,
@@ -212,6 +221,7 @@ export function ShellProvider({
       setCatalogs,
       refreshCatalogs,
       deletionRequestsCount,
+      pageTitleSlot,
     ]
   );
 

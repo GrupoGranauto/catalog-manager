@@ -36,9 +36,11 @@ test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos y acci
     }),
   );
 
-  assert.match(markup, /^<header class="space-y-4">/);
+  // Encabezado compacto global: titulo, estado y descripcion en la barra (PageTitleBar); en el contenido, estado/descripcion solo donde la barra no los muestra.
+  assert.match(markup, /^<div data-page-title="true" class="min-w-0">/);
   assert.doesNotMatch(markup, /border-b|pb-5/);
-  assert.match(markup, /<h1[^>]*>Vendedores<\/h1><span data-estado="true">Activo<\/span>/);
+  assert.match(markup, /<h1[^>]*>Vendedores<\/h1><div class="hidden shrink-0 items-center gap-1\.5 sm:flex"><span data-estado="true">Activo<\/span>/);
+  assert.match(markup, /<div class="flex flex-wrap items-center gap-1\.5 sm:hidden"><span data-estado="true">Activo<\/span>/);
   assert.match(markup, /Catalogo de vendedores/);
   assert.match(markup, /data-meta="true"/);
   assert.ok(markup.indexOf("Catalogo de vendedores") < markup.indexOf("data-meta"));
@@ -49,7 +51,7 @@ test("PageHeader: titulo (h1), estado junto al titulo, descripcion, datos y acci
 test("PageHeader con navegacion contextual: la navegacion forma parte de la cabecera y dibuja su propia linea base", () => {
   const markup = html(createElement(PageHeader, { title: "Catalogo", nav: createElement("nav", { "data-nav": true }) }));
 
-  assert.match(markup, /^<header class="space-y-4">/);
+  assert.match(markup, /<\/h1><\/div><\/div><div class="space-y-3"><nav data-nav="true">/);
   assert.doesNotMatch(markup, /border-b border-line pb-5/);
   assert.doesNotMatch(markup, /<header[^>]*border-b/);
   assert.match(markup, /data-nav="true"/);

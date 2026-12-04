@@ -13,6 +13,8 @@ Cada pantalla se compone igual, de arriba abajo:
 
 Navegación global (menú lateral + migas de pan en la Topbar) sin cambios: ya orienta a organización y catálogo. Lo nuevo es la navegación contextual dentro del catálogo.
 
+> **Actualización 2026-12-04 (encabezado compacto global):** ruta, título, estado y descripción del `PageHeader` se dibujan en la Topbar de 64 px; en el contenido solo quedan datos, acciones y navegación contextual. Detalle en `ui-design-standardization.md` §Encabezado compacto global.
+
 ## 2. Componentes nuevos o modificados
 
 | Componente | Cambio |

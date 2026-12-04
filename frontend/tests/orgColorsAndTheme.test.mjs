@@ -128,7 +128,7 @@ test("boton de contraer: vive en el Header (AI DS), no flota sobre el borde del 
 
   assert.doesNotMatch(sidebar, /ToggleButton|-right-\[18px\]|top-\[76px\]|PanelLeft/);                 // sin el boton flotante legado
   assert.equal((topbar.match(/onClick=\{onToggleCollapsed\}/g) ?? []).length, 1);                     // una sola instancia: el foco se conserva
-  assert.match(topbar, /"Expandir menú" : "Contraer menú"/);
+  assert.match(topbar, /"Expandir menú lateral" : "Colapsar menú lateral"/);
   assert.match(topbar, /aria-expanded=\{!collapsed\}/);
   assert.doesNotMatch(sidebar, /overflow-hidden border-r/);                                           // sin borde derecho: el sistema no lo define
   assert.doesNotMatch(source("components/shell/AppShell.tsx"), /h-screen shrink-0 overflow-hidden/);

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import PageBreadcrumb from "@/components/shell/PageBreadcrumb";
+import PageTitleBar from "@/components/shell/PageTitleBar";
 
 interface PageHeaderProps {
   title: string;
@@ -18,8 +19,10 @@ interface PageHeaderProps {
   breadcrumb?: ReactNode;
 }
 
-// Cabecera estándar de página (AI DS Page Header): migas arriba (13 px), título `ai-h1` (28 px; 24 px en móvil), descripción de 16 px y acciones a la derecha alineadas a la base; sin
-// filete propio. La separación con el contenido (24 px) la da el contenedor de la página. `leading` (logo o avatar de la organización) es una excepción local al sistema.
+// Cabecera estándar de página — ENCABEZADO COMPACTO GLOBAL (2026-12-04, actualiza la decisión de la Fase 2 del AI DS): migas, título (único h1), estado y descripción breve se dibujan
+// en la barra superior de 64 px (PageTitleBar). En el contenido solo queda lo que no cabe ahí, sin repetir el título: una fila con `leading` (logo de la organización, excepción local)
+// y `meta` a la izquierda y las acciones a la derecha, y debajo la navegación contextual. En móvil el estado y la descripción se muestran aquí (la barra solo lleva ruta y título);
+// una descripción que no es texto simple se muestra siempre aquí. Sin ningún contenido no se dibuja nada. La separación con el contenido (24 px) la da el contenedor de la página.
 export default function PageHeader({
   title,
   description,
@@ -30,39 +33,37 @@ export default function PageHeader({
   nav,
   breadcrumb = <PageBreadcrumb />,
 }: PageHeaderProps) {
+  const textDescription = typeof description === "string";
+  const hasRow = Boolean(leading || meta || actions);
+
   return (
-    <header className="space-y-4">
-      <div>
-        {breadcrumb}
+    <>
+      <PageTitleBar title={title} status={status} description={description} breadcrumb={breadcrumb} />
 
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-          <div className="flex min-w-0 flex-1 basis-72 items-center gap-4">
-            {leading}
+      {(status || description || hasRow || nav) && (
+        <div className="space-y-3">
+          {status && <div className="flex flex-wrap items-center gap-1.5 sm:hidden">{status}</div>}
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <h1 className="text-2xl font-semibold tracking-[-0.01em] text-ink md:text-ai-h1">
-                  {title}
-                </h1>
+          {description && (
+            <div className={`text-sm text-secondary ${textDescription ? "xl:hidden" : ""}`}>{description}</div>
+          )}
 
-                {status}
+          {hasRow && (
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <div className="flex min-w-0 flex-1 basis-72 items-center gap-4">
+                {leading}
+                {meta}
               </div>
 
-              {description && (
-                <div className="mt-1 text-base text-secondary">{description}</div>
+              {actions && (
+                <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">{actions}</div>
               )}
             </div>
-          </div>
-
-          {actions && (
-            <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">{actions}</div>
           )}
+
+          {nav}
         </div>
-      </div>
-
-      {meta}
-
-      {nav}
-    </header>
+      )}
+    </>
   );
 }

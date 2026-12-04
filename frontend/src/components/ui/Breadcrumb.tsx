@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { parentCrumb, visibleBreadcrumbs, type Crumb } from "@/lib/breadcrumbs";
 
-// Migas de pan del Page Header (AI DS Breadcrumb): <nav aria-label="Ruta"> con <ol>, 13 px, enlaces a los niveles anteriores y la página actual con aria-current. Solo presentación: la jerarquía
+// Migas de pan del encabezado de página (AI DS Breadcrumb; desde el encabezado compacto global se dibujan en la barra superior): <nav aria-label="Ruta"> con <ol>, 13 px, enlaces a los niveles anteriores y la página actual con aria-current. Solo presentación: la jerarquía
 // la resuelve `lib/breadcrumbs`. Desde el segundo nivel; en < 768 px se muestra únicamente «← Nivel anterior» (enlace al nivel padre real) en vez de la cadena completa.
 export default function Breadcrumb({ items }: { items: Crumb[] }) {
   const crumbs = visibleBreadcrumbs(items);
@@ -15,7 +15,7 @@ export default function Breadcrumb({ items }: { items: Crumb[] }) {
   const parent = parentCrumb(crumbs);
 
   return (
-    <nav aria-label="Ruta" className="mb-1 min-w-0 text-[13px] leading-[18px]">
+    <nav aria-label="Ruta" className="min-w-0 text-[13px] leading-[18px]">
       {parent && (
         <Link
           href={parent.href}

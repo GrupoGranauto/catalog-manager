@@ -167,12 +167,18 @@ test("el componente visual no resuelve rutas: recibe items y no usa hooks ni con
 
 // --- Ubicacion: PageHeader, no Topbar -----------------------------------------------------------------------------------------------
 
-test("las migas ya NO estan en el Header global: la Topbar no importa ni dibuja Breadcrumbs y el archivo viejo no existe", () => {
+// ENCABEZADO COMPACTO GLOBAL (2026-12-04) — actualiza la decision de la Fase 2: las migas y el titulo vuelven a verse en la barra superior, pero la fuente sigue siendo el PageHeader
+// (PageTitleBar, por portal al hueco de la Topbar). La Topbar no resuelve rutas ni importa Breadcrumbs: solo ofrece el hueco.
+test("encabezado compacto: la Topbar ofrece el hueco del titulo sin resolver migas; el PageHeader las dibuja ahi por portal", () => {
   const topbar = source("components/shell/Topbar.tsx");
+  const bar = source("components/shell/PageTitleBar.tsx");
 
   assert.doesNotMatch(topbar, /Breadcrumb/);
   assert.equal(existsSync(new URL("../src/components/shell/Breadcrumbs.tsx", import.meta.url)), false);
-  assert.match(topbar, /<header className="sticky top-0 z-30 flex h-\(--ai-header-height\) items-center justify-between gap-4 border-b border-line bg-surface px-4 lg:px-6">/, "el Header de la Fase 1 queda igual");
+  assert.match(topbar, /<header className="group\/topbar sticky top-0 z-30 flex h-\(--ai-header-height\) items-center justify-between gap-4 border-b border-line bg-surface px-4 lg:px-6">/, "misma barra de 64 px");
+  assert.match(topbar, /<div ref=\{setPageTitleSlot\} className="min-w-0 flex-1" \/>/);
+  assert.match(bar, /createPortal\(block, pageTitleSlot\)/);
+  assert.match(source("components/ui/PageHeader.tsx"), /<PageTitleBar title=\{title\} status=\{status\} description=\{description\} breadcrumb=\{breadcrumb\} \/>/);
 });
 
 test("PageHeader dibuja las migas de la ruta por omision (PageBreadcrumb) y acepta null para omitirlas", () => {
@@ -197,30 +203,32 @@ test("PageHeader muestra las migas arriba del titulo cuando se le pasan", () => 
 
 // --- PageHeader -------------------------------------------------------------------------------------------------------------------
 
-test("D2: el h1 usa el token --text-ai-h1 (28 px; 24 px en movil), un solo h1 y sin estilos en linea", () => {
-  const css = source("app/globals.css");
+test("D2 actualizada (encabezado compacto): un solo h1 de 18 px en la barra, truncado con el titulo completo en el tooltip, sin estilos en linea", () => {
   const markup = html(createElement(PageHeader, { title: "Vendedores", breadcrumb: null }));
 
-  assert.match(css, /--text-ai-h1: 1\.75rem;/);
-  assert.match(css, /--text-ai-h1--line-height: 2\.25rem;/);
-  assert.match(markup, /<h1 class="text-2xl font-semibold tracking-\[-0\.01em\] text-ink md:text-ai-h1">Vendedores<\/h1>/);
+  assert.match(markup, /<h1 title="Vendedores" class="min-w-0 truncate text-lg font-semibold leading-6 tracking-\[-0\.01em\] text-ink">Vendedores<\/h1>/);
   assert.equal(count(markup, "<h1"), 1);
   assert.doesNotMatch(markup, /text-xl|sm:text-2xl|style=/);
 });
 
-test("descripcion de 16 px en color secundario; sin descripcion no se dibuja el bloque", () => {
+test("descripcion: en la barra (texto, truncada, >= xl) y en el contenido por debajo de xl, sin duplicarse a ningun ancho; sin descripcion no se dibuja el bloque", () => {
   const withDescription = html(createElement(PageHeader, { title: "T", description: "Descripcion", breadcrumb: null }));
+  const rich = html(createElement(PageHeader, { title: "T", description: createElement("span", null, "Rica"), breadcrumb: null }));
 
-  assert.match(withDescription, /<div class="mt-1 text-base text-secondary">Descripcion<\/div>/);
+  assert.match(withDescription, /<p title="Descripcion" class="hidden min-w-0 shrink-\[999\] truncate text-sm text-secondary xl:block">/);
+  assert.match(withDescription, /<div class="text-sm text-secondary xl:hidden">Descripcion<\/div>/);
+  assert.doesNotMatch(rich, /<p title=/, "una descripcion con marcado no se trunca en la barra");
+  assert.match(rich, /<div class="text-sm text-secondary "><span>Rica<\/span><\/div>/);
+  assert.equal(html(createElement(PageHeader, { title: "T", breadcrumb: null })).includes("space-y-3"), false);
   assert.doesNotMatch(html(createElement(PageHeader, { title: "T", breadcrumb: null })), /text-secondary/);
 });
 
-test("acciones a la derecha alineadas a la base y, en movil, a todo el ancho; sin filete propio ni relleno inferior", () => {
+test("acciones a la derecha en la fila de datos y, en movil, a todo el ancho; sin filete propio ni relleno inferior", () => {
   const markup = html(
     createElement(PageHeader, { title: "T", breadcrumb: null, actions: createElement("button", { type: "button" }, "Nuevo") }),
   );
 
-  assert.match(markup, /flex flex-wrap items-end justify-between/);
+  assert.match(markup, /flex flex-wrap items-center justify-between/);
   assert.match(markup, /<div class="flex w-full flex-wrap items-center gap-2 md:w-auto"><button/);
   assert.doesNotMatch(markup, /border-b|border-line|pb-5/);
   assert.ok(markup.indexOf(">T</h1>") < markup.indexOf("Nuevo"));
@@ -229,8 +237,10 @@ test("acciones a la derecha alineadas a la base y, en movil, a todo el ancho; si
 test("responsive: el bloque de titulo se parte en lineas (basis-72, flex-wrap) y no desborda", () => {
   const markup = html(createElement(PageHeader, { title: "T", breadcrumb: null }));
 
-  assert.match(markup, /min-w-0 flex-1 basis-72/);
-  assert.match(markup, /flex flex-wrap items-end justify-between gap-x-6 gap-y-4/);
+  assert.match(markup, /min-w-0 truncate/, "el titulo se trunca en la barra, no desborda");
+  const withRow = html(createElement(PageHeader, { title: "T", breadcrumb: null, meta: createElement("p", null, "m") }));
+  assert.match(withRow, /min-w-0 flex-1 basis-72/);
+  assert.match(withRow, /flex flex-wrap items-center justify-between gap-x-6 gap-y-3/);
 });
 
 test("ninguna cabecera de pagina pone mas de una accion primaria ni mas de 3 acciones (D: las barras de herramientas son de la Fase 3)", () => {

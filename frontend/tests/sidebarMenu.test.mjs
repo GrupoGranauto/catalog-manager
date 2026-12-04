@@ -71,9 +71,11 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
   assert.match(shell, /className=\{`sticky top-0 z-\(--ai-z-sidebar\) hidden h-screen shrink-0 lg:block/);   // el aside de escritorio sigue oculto bajo lg
   assert.match(shell, /onToggleCollapsed=\{toggleCollapsed\}/);                                         // el Header recibe el control
   // AI DS: el boton de contraer/expandir es del Header (a la izquierda), no un boton flotante del menu.
-  assert.match(topbar, /PanelLeftClose/);
-  assert.match(topbar, /PanelLeftOpen/);
-  assert.match(topbar, /"Expandir menú" : "Contraer menú"/);
+  // Ajuste del Owner (2026-12-04): icono PanelLeft sin flechas (no parece «regresar») y tooltip/nombre dinamicos.
+  assert.match(topbar, /<PanelLeft className="h-5 w-5" aria-hidden="true" \/>/);
+  assert.doesNotMatch(topbar, /PanelLeftClose|PanelLeftOpen|Arrow/);
+  assert.match(topbar, /"Expandir menú lateral" : "Colapsar menú lateral"/);
+  assert.match(topbar, /aria-label=\{toggleLabel\}\s+title=\{toggleLabel\}/);
   assert.match(topbar, /aria-expanded=\{!collapsed\}/);
   assert.match(topbar, /aria-controls="app-sidebar"/);
   assert.doesNotMatch(sidebar, /PanelLeft|ToggleButton|onToggleCollapsed/);
