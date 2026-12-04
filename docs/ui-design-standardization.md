@@ -48,7 +48,7 @@ Alcance: solo frontend (presentación). Backend, CSP (`csp.ts`, `proxy.ts`), aut
 | EmptyState | Estandarizado | Sin cambio |
 | Badge / VigenciaBadge / CatalogTypeBadge | Estandarizado | Sin cambio |
 | Loader (`AutoInsightsLoader`) | Estandarizado, CSP-safe | Sin cambio |
-| PageHeader / Breadcrumb / Sidebar / AppShell | Estandarizado | Sin cambio |
+| PageHeader / Breadcrumb / Sidebar / AppShell | Estandarizado | **Actualizado (2026-12-04): encabezado compacto global**: ruta, título, estado y descripción en la Topbar (ver §Encabezado compacto global) |
 | Pagination / SearchInput / UploadZone / MultiSelect | Estandarizado | Sin cambio |
 | Toast / Tabs genérico | No existen (no se crean) | — |
 
@@ -67,3 +67,15 @@ Alcance: solo frontend (presentación). Backend, CSP (`csp.ts`, `proxy.ts`), aut
 - Avisos de campo en línea (`<p role="alert" className="mt-1 text-xs text-danger">`) se conservan: son ayuda de campo, no avisos en bloque.
 - QA visual con arnés estático (CSS del build) en 1440/1024/768/375 claro y oscuro; no se recorrió cada pantalla autenticada.
 - Lector de pantalla NOT VERIFIED.
+
+## Encabezado compacto global (2026-12-04) — actualización de la decisión de la Fase 2 del AI DS
+
+Prioridad pedida y propuesta aprobada por el Owner. En la Fase 2 las migas pasaron de la Topbar al `PageHeader` del contenido. Esta actualización conserva al `PageHeader` como **única fuente** de ruta, título, estado y descripción, pero los **dibuja en la barra superior** para recuperar alto vertical y no repetirlos en el contenido.
+
+- **Topbar (64 px, sin cambio de alto):** control del menú; hueco del título (`ShellContext.pageTitleSlot`). `PageTitleBar` lo llena por portal: migas (13 px; en < 768 px solo «← Nivel anterior»), **único h1** (18 px semibold, truncado con el texto completo en el tooltip), estado (insignias, ≥ 640 px) y descripción de texto truncada (≥ 1280 px; cede espacio antes que el título). El isotipo móvil solo se ve cuando la página no publica título.
+- **Contenido:** sin bloque de título. Estado (< 640 px) y descripción (< 1280 px, o siempre si no es texto simple) en una línea pequeña; fila con `leading` + `PageMeta` a la izquierda y acciones a la derecha; debajo la navegación contextual (SubNav / pestañas). Sin contenido no se dibuja nada. `PageContainer` reduce el relleno superior (`py-4 sm:py-5`).
+- **API sin cambios:** las 18 páginas con `PageHeader` no se modificaron. Fuera del App Shell (pruebas estáticas) el bloque se dibuja en su lugar.
+- **Transiciones:** el portal vive y muere con la página: al navegar nunca queda el título anterior (durante la carga la barra queda sin título).
+- **Control del menú lateral (ajuste del Owner):** icono `PanelLeft` sin flechas (ya no parece «regresar»), tooltip y nombre accesible dinámicos «Colapsar menú lateral» / «Expandir menú lateral»; mismo `<button>`, `aria-expanded`, `aria-controls` y teclado.
+- **Sin controles nuevos:** solo componentes existentes del AI DS (Breadcrumb, Badge, PageMeta, SubNav, tabs, buttons).
+- **Limitaciones vigentes:** sin prueba con lector de pantalla real ni con datos reales; el build local se verificó con webpack (Turbopack no compila con `node_modules` enlazado) y la compilación por defecto queda pendiente de CI. QA simulado con Maven Pro desde un archivo local, sin red externa.
