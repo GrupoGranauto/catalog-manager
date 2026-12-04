@@ -76,6 +76,16 @@ const FIELD_TYPES = [
   "IMAGEN",
 ];
 
+// Diseno compacto (4B): secciones apiladas separadas por un filete, pares de campos en una fila desde md (una columna en movil) y ayudas junto a su control.
+const SECTION_RULE = "border-t border-line pt-4 first:border-t-0 first:pt-0";
+// Desde lg las dos secciones opcionales (archivo e imagenes) comparten fila; debajo de lg se apilan.
+const OPTIONAL_ROW = `${SECTION_RULE} grid gap-x-6 gap-y-4 lg:grid-cols-2`;
+// Campos de imagen: dos por fila desde md; dentro de la media columna de lg, uno por fila.
+const IMAGE_FIELDS = "grid gap-x-6 gap-y-4 md:grid-cols-2 lg:grid-cols-1";
+const TWO_COLUMNS = "grid gap-x-6 gap-y-4 md:grid-cols-2";
+const GROUP_LABEL = "mb-2 block text-[13px] font-medium text-secondary";
+const HELP = "text-xs text-muted";
+
 export default function NewCatalogForm({
   organizationId,
 }: NewCatalogFormProps) {
@@ -451,272 +461,285 @@ export default function NewCatalogForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
-      <SectionCard title="Tipo de catálogo" description="Se elige al crear el catálogo y no se puede cambiar después.">
-        <div className="space-y-3">
-          <SegmentedControl<CatalogType>
-            ariaLabel="Tipo de catálogo"
-            value={effectiveType}
-            onChange={handleTypeChange}
-            disabled={saving || hasFile}
-            options={CATALOG_TYPES.map((type) => ({ value: type, label: CATALOG_TYPE_LABELS[type], disabled: type === "objetivos" && objectivesBlockedReason !== null }))}
-          />
+    <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
+      <SectionCard layout="stack" className={SECTION_RULE} title="Configuración" description="El tipo y la vigencia se eligen al crear el catálogo y no se pueden cambiar después; son independientes entre sí.">
+        <div className={TWO_COLUMNS}>
+          <div>
+            <p className={GROUP_LABEL}>Tipo de catálogo</p>
 
-          <p data-catalog-type-help className="text-sm text-muted">
-            {CATALOG_TYPE_HELP[effectiveType]}
-          </p>
-
-          {objectivesBlockedReason && (
-            <p data-historic-no-objectives role="note" className="text-sm text-muted">
-              {objectivesBlockedReason}
-            </p>
-          )}
-
-          {hasFile && (
-            <p data-import-normal-only role="note" className="text-sm text-muted">
-              {MSG_IMPORT_ONLY_NORMAL}
-            </p>
-          )}
-        </div>
-      </SectionCard>
-
-      <SectionCard title="Vigencia" description="Se elige al crear el catálogo y no se puede cambiar después. Es independiente del tipo de catálogo.">
-        <div className="space-y-3">
-          <SegmentedControl<VigenciaMode>
-            ariaLabel="Vigencia del catálogo"
-            value={effectiveMode}
-            onChange={handleVigenciaChange}
-            disabled={saving}
-            options={VIGENCIA_MODES.map((mode) => ({ value: mode, label: VIGENCIA_MODE_LABELS[mode], disabled: mode === "historico" && historicBlockedReason !== null }))}
-          />
-
-          <p data-vigencia-help className="text-sm text-muted">
-            {VIGENCIA_MODE_HELP[effectiveMode]}
-          </p>
-
-          {historicBlockedReason && (
-            <p data-historic-blocked role="note" className="text-sm text-muted">
-              {historicBlockedReason}
-            </p>
-          )}
-
-          {historic && (
-            <p data-historic-next-steps role="note" className="text-sm text-muted">
-              Después de crearlo, define la clave de negocio y los campos que generan una nueva vigencia en la pantalla de campos, antes de crear la tabla física.
-            </p>
-          )}
-        </div>
-      </SectionCard>
-
-      <CatalogDatasetSelector
-        state={datasets.state}
-        onChange={handleDatasetChange}
-        onRetry={() => datasets.reload()}
-        disabled={saving}
-        error={datasetError}
-      />
-
-      <SectionCard title="Datos del catálogo">
-        <div className="grid gap-5">
-
-          <FormField label="Nombre" htmlFor="nombre" required>
-            <input
-              id="nombre"
-              name="nombre"
-              type="text"
-              required
-              className={inputClass}
+            <SegmentedControl<CatalogType>
+              ariaLabel="Tipo de catálogo"
+              value={effectiveType}
+              onChange={handleTypeChange}
+              disabled={saving || hasFile}
+              options={CATALOG_TYPES.map((type) => ({ value: type, label: CATALOG_TYPE_LABELS[type], disabled: type === "objetivos" && objectivesBlockedReason !== null }))}
             />
-          </FormField>
+
+            <div className="mt-2 space-y-1">
+              <p data-catalog-type-help className={HELP}>
+                {CATALOG_TYPE_HELP[effectiveType]}
+              </p>
+
+              {objectivesBlockedReason && (
+                <p data-historic-no-objectives role="note" className={HELP}>
+                  {objectivesBlockedReason}
+                </p>
+              )}
+
+              {hasFile && (
+                <p data-import-normal-only role="note" className={HELP}>
+                  {MSG_IMPORT_ONLY_NORMAL}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <p className={GROUP_LABEL}>Vigencia</p>
+
+            <SegmentedControl<VigenciaMode>
+              ariaLabel="Vigencia del catálogo"
+              value={effectiveMode}
+              onChange={handleVigenciaChange}
+              disabled={saving}
+              options={VIGENCIA_MODES.map((mode) => ({ value: mode, label: VIGENCIA_MODE_LABELS[mode], disabled: mode === "historico" && historicBlockedReason !== null }))}
+            />
+
+            <div className="mt-2 space-y-1">
+              <p data-vigencia-help className={HELP}>
+                {VIGENCIA_MODE_HELP[effectiveMode]}
+              </p>
+
+              {historicBlockedReason && (
+                <p data-historic-blocked role="note" className={HELP}>
+                  {historicBlockedReason}
+                </p>
+              )}
+
+              {historic && (
+                <p data-historic-next-steps role="note" className={HELP}>
+                  Después de crearlo, define la clave de negocio y los campos que generan una nueva vigencia en la pantalla de campos, antes de crear la tabla física.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard layout="stack" className={SECTION_RULE} title="Destino y datos" description="El proyecto lo define la organización. El dataset se elige al crear el catálogo y no se puede cambiar después.">
+        <div className="space-y-4">
+          <CatalogDatasetSelector
+            state={datasets.state}
+            onChange={handleDatasetChange}
+            onRetry={() => datasets.reload()}
+            disabled={saving}
+            error={datasetError}
+            embedded
+          />
+
+          <div className={TWO_COLUMNS}>
+            <FormField label="Nombre" htmlFor="nombre" required>
+              <input
+                id="nombre"
+                name="nombre"
+                type="text"
+                required
+                className={inputClass}
+              />
+            </FormField>
+
+            <FormField
+              label="Nombre de tabla física"
+              htmlFor="tabla_bigquery"
+              required
+              hint="Se crea en el proyecto y dataset de la organización, ej: catalogo_asesores."
+            >
+              <input
+                id="tabla_bigquery"
+                name="tabla_bigquery"
+                type="text"
+                required
+                pattern="[A-Za-z0-9_\-]+"
+                title="Solo letras, números, guion y guion bajo"
+                placeholder="catalogo_asesores"
+                className={inputClass}
+              />
+            </FormField>
+          </div>
 
           <FormField label="Descripción" htmlFor="descripcion">
             <textarea
               id="descripcion"
               name="descripcion"
-              rows={3}
+              rows={2}
               className={inputClass}
             />
           </FormField>
-
-          <FormField
-            label="Nombre de tabla física"
-            htmlFor="tabla_bigquery"
-            required
-            hint="Se crea en el proyecto y dataset de la organización, ej: catalogo_asesores."
-          >
-            <input
-              id="tabla_bigquery"
-              name="tabla_bigquery"
-              type="text"
-              required
-              pattern="[A-Za-z0-9_\-]+"
-              title="Solo letras, números, guion y guion bajo"
-              placeholder="catalogo_asesores"
-              className={inputClass}
-            />
-          </FormField>
-
         </div>
       </SectionCard>
 
-      <SectionCard
-        title="Generar desde archivo (opcional)"
-        description="Sube un .csv o .xlsx: la primera fila se usa como nombres de campo y el resto de filas se cargan como registros automáticamente. Si no subes archivo, defines los campos manualmente después."
-      >
-        <label htmlFor="archivo" className="sr-only">
-          Generar desde archivo (opcional)
-        </label>
+      <div className={OPTIONAL_ROW}>
+        <SectionCard layout="stack" title="Generar desde archivo (opcional)">
+          <label htmlFor="archivo" className="sr-only">
+            Generar desde archivo (opcional)
+          </label>
 
-        <UploadZone
-          id="archivo"
-          name="archivo"
-          accept=".csv,.xlsx"
-          onChange={handleFileChange}
-          title="Arrastra tu archivo aquí o haz clic para seleccionar"
-          hint="Formatos aceptados: CSV, XLSX"
-        />
+          <UploadZone
+            id="archivo"
+            name="archivo"
+            accept=".csv,.xlsx"
+            onChange={handleFileChange}
+            title="Arrastra tu archivo aquí o haz clic para seleccionar"
+            hint="Formatos aceptados: CSV, XLSX"
+            compact
+          />
 
-        {previewLoading && (
-          <p className="mt-3 text-sm text-muted">Leyendo archivo...</p>
-        )}
+          <p data-import-help className={`mt-2 ${HELP}`}>
+            Sube un .csv o .xlsx: la primera fila se usa como nombres de campo y el resto de filas se cargan como registros automáticamente. Si no subes archivo, defines los campos manualmente después.
+          </p>
 
-        {previewError && (
-          <p className="mt-3 text-sm text-danger">{previewError}</p>
-        )}
-
-        {previewFields && (
-          <div className="mt-4 overflow-hidden rounded-lg border border-line">
-            <div className="border-b border-line bg-primary-soft/50 px-3 py-2 text-xs text-muted">
-              {previewFields.length} campos detectados, {previewTotalFilas} filas de datos. Revisa el tipo de cada campo antes de crear el catálogo.
-            </div>
-
-            <div className="max-h-80 overflow-auto">
-              <table className="min-w-full divide-y divide-line text-sm">
-                <thead className="sticky top-0 bg-primary-soft">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
-                      Campo
-                    </th>
-                    <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
-                      Tipo
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {previewFields.map((field, index) => (
-                    <tr key={field.nombre_campo}>
-                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
-                        {field.nombre_campo}
-                      </td>
-                      <td className="px-3 py-2">
-                        <select
-                          value={field.tipo}
-                          onChange={(event) =>
-                            updatePreviewFieldType(index, event.target.value)
-                          }
-                          aria-label={`Tipo de ${field.nombre_campo}`}
-                          className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                        >
-                          {FIELD_TYPES.map((type) => (
-                            <option key={type} value={type}>
-                              {type}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </SectionCard>
-
-      <SectionCard title="Imágenes">
-        <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <input
-              id="permite_imagenes"
-              name="permite_imagenes"
-              type="checkbox"
-              checked={allowImages && permiteImagenes}
-              disabled={!allowImages}
-              onChange={(event) =>
-                setPermiteImagenes(event.target.checked)
-              }
-              className="h-4 w-4 rounded border-line accent-primary disabled:cursor-not-allowed disabled:opacity-60"
-            />
-
-            <label
-              htmlFor="permite_imagenes"
-              className="text-sm font-medium text-ink"
-            >
-              Permite imágenes
-            </label>
-          </div>
-
-          {!allowImages && (
-            <p data-objectives-no-images className="text-sm text-muted">
-              {imagesBlockedReason ?? MSG_OBJECTIVES_NO_IMAGES}
-            </p>
+          {previewLoading && (
+            <p className="mt-2 text-sm text-muted">Leyendo archivo...</p>
           )}
 
-          {allowImages && permiteImagenes && (
-            <div>
-              <p className="mb-3 text-xs text-muted">
-                Se creará automáticamente un campo <strong>FOTO</strong> (tipo IMAGEN)
-                {hasFile
-                  ? " además de las columnas del archivo."
-                  : ", y también el campo de texto que nombra la imagen (si escribes su nombre abajo). Podrás editarlos después."}
-              </p>
+          {previewError && (
+            <p className="mt-2 text-sm text-danger">{previewError}</p>
+          )}
 
-              <FormField
-                label="Campo usado para nombrar la imagen"
-                htmlFor="campo_nombre_imagen"
-                hint={
-                  hasFile
-                    ? "Debe coincidir exactamente con el nombre de una columna del archivo (en mayúsculas)."
-                    : "Se crea automáticamente como campo de texto con este nombre (por ejemplo ASESOR_IMG)."
-                }
-              >
-                <input
-                  id="campo_nombre_imagen"
-                  name="campo_nombre_imagen"
-                  type="text"
-                  placeholder="ASESOR_IMG"
-                  className={inputClass}
-                />
-              </FormField>
+          {previewFields && (
+            <div className="mt-3 overflow-hidden rounded-lg border border-line">
+              <div className="border-b border-line bg-primary-soft/50 px-3 py-2 text-xs text-muted">
+                {previewFields.length} campos detectados, {previewTotalFilas} filas de datos. Revisa el tipo de cada campo antes de crear el catálogo.
+              </div>
 
-              <div className="mt-4">
-                <FormField
-                  label="Nombre de la carpeta de imágenes"
-                  htmlFor="carpeta_imagenes"
-                  required
-                  error={folderNameLiveError(carpetaImagenes)}
-                  hint="Carpeta propia de este catálogo dentro de la carpeta de la organización (por ejemplo APV o Gerentes generales). Solo el nombre, no una ruta."
-                >
-                  <input
-                    id="carpeta_imagenes"
-                    name="carpeta_imagenes"
-                    type="text"
-                    value={carpetaImagenes}
-                    // El nombre solo admite ASCII: unidades UTF-16 y caracteres coinciden, así que el atributo nativo es exacto; el estado también queda acotado.
-                    maxLength={FOLDER_MAX_LENGTH}
-                    onChange={(event) =>
-                      setCarpetaImagenes(clampInput(event.target.value, carpetaImagenes, event.target.selectionStart, FOLDER_MAX_LENGTH).value)
-                    }
-                    placeholder="Gerentes generales"
-                    aria-invalid={folderNameLiveError(carpetaImagenes) !== null}
-                    className={inputClass}
-                  />
-                </FormField>
+              <div className="max-h-80 overflow-auto">
+                <table className="min-w-full divide-y divide-line text-sm">
+                  <thead className="sticky top-0 bg-primary-soft">
+                    <tr>
+                      <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
+                        Campo
+                      </th>
+                      <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
+                        Tipo
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {previewFields.map((field, index) => (
+                      <tr key={field.nombre_campo}>
+                        <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
+                          {field.nombre_campo}
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={field.tipo}
+                            onChange={(event) =>
+                              updatePreviewFieldType(index, event.target.value)
+                            }
+                            aria-label={`Tipo de ${field.nombre_campo}`}
+                            className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                          >
+                            {FIELD_TYPES.map((type) => (
+                              <option key={type} value={type}>
+                                {type}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
-        </div>
-      </SectionCard>
+        </SectionCard>
+
+        <SectionCard layout="stack" title="Imágenes">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <input
+                id="permite_imagenes"
+                name="permite_imagenes"
+                type="checkbox"
+                checked={allowImages && permiteImagenes}
+                disabled={!allowImages}
+                onChange={(event) =>
+                  setPermiteImagenes(event.target.checked)
+                }
+                className="h-4 w-4 rounded border-line accent-primary disabled:cursor-not-allowed disabled:opacity-60"
+              />
+
+              <label
+                htmlFor="permite_imagenes"
+                className="text-sm font-medium text-ink"
+              >
+                Permite imágenes
+              </label>
+            </div>
+
+            {!allowImages && (
+              <p data-objectives-no-images className={HELP}>
+                {imagesBlockedReason ?? MSG_OBJECTIVES_NO_IMAGES}
+              </p>
+            )}
+
+            {allowImages && permiteImagenes && (
+              <div>
+                <p className="mb-3 text-xs text-muted">
+                  Se creará automáticamente un campo <strong>FOTO</strong> (tipo IMAGEN)
+                  {hasFile
+                    ? " además de las columnas del archivo."
+                    : ", y también el campo de texto que nombra la imagen (si escribes su nombre abajo). Podrás editarlos después."}
+                </p>
+
+                <div className={IMAGE_FIELDS}>
+                  <FormField
+                    label="Campo usado para nombrar la imagen"
+                    htmlFor="campo_nombre_imagen"
+                    hint={
+                      hasFile
+                        ? "Debe coincidir exactamente con el nombre de una columna del archivo (en mayúsculas)."
+                        : "Se crea automáticamente como campo de texto con este nombre (por ejemplo ASESOR_IMG)."
+                    }
+                  >
+                    <input
+                      id="campo_nombre_imagen"
+                      name="campo_nombre_imagen"
+                      type="text"
+                      placeholder="ASESOR_IMG"
+                      className={inputClass}
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="Nombre de la carpeta de imágenes"
+                    htmlFor="carpeta_imagenes"
+                    required
+                    error={folderNameLiveError(carpetaImagenes)}
+                    hint="Carpeta propia de este catálogo dentro de la carpeta de la organización (por ejemplo APV o Gerentes generales). Solo el nombre, no una ruta."
+                  >
+                    <input
+                      id="carpeta_imagenes"
+                      name="carpeta_imagenes"
+                      type="text"
+                      value={carpetaImagenes}
+                      // El nombre solo admite ASCII: unidades UTF-16 y caracteres coinciden, así que el atributo nativo es exacto; el estado también queda acotado.
+                      maxLength={FOLDER_MAX_LENGTH}
+                      onChange={(event) =>
+                        setCarpetaImagenes(clampInput(event.target.value, carpetaImagenes, event.target.selectionStart, FOLDER_MAX_LENGTH).value)
+                      }
+                      placeholder="Gerentes generales"
+                      aria-invalid={folderNameLiveError(carpetaImagenes) !== null}
+                      className={inputClass}
+                    />
+                  </FormField>
+                </div>
+              </div>
+            )}
+          </div>
+        </SectionCard>
+      </div>
 
       {busyAttempt > 0 && <CatalogCreationBusyNotice key={busyAttempt} organizationId={organizationId} retrying={saving} onRetry={handleRetry} />}
 
