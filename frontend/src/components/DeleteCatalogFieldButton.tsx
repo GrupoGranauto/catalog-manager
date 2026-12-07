@@ -125,6 +125,7 @@ export default function DeleteCatalogFieldButton({
         title="Eliminar campo"
         description="¿Seguro que deseas eliminar este campo? No se borra la columna física en BigQuery, solo deja de usarse en la app."
         confirmLabel="Eliminar"
+        confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         loading={deleting}
         loadingLabel="Eliminando campo..."
         onConfirm={handleDelete}

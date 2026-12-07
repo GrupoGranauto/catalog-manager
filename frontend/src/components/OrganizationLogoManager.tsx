@@ -205,6 +205,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
         title="Eliminar logo"
         description="La organización volverá a utilizar el logo predeterminado de Catalog Manager. Podrás subir otro cuando quieras."
         confirmLabel="Eliminar logo"
+        confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         loading={busy && removing}
         loadingLabel="Eliminando logo..."
         onConfirm={() => void handleRemove()}

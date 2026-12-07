@@ -376,7 +376,7 @@ test("tabindex itinerante: la seleccionada si se puede usar; si no, la primera h
 
 test("alcance: el editor de formulas no usa loaders ni el control segmentado; la edicion y la eliminacion usan los loaders reales (Paso F)", () => {
   assert.doesNotMatch(source("components/CalculatedFormulaEditor.tsx"), /AutoInsightsLoader|LoadingButton|SegmentedControl/);
-  assert.match(source("components/EditCatalogFieldForm.tsx"), /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando cambios\.\.\."/);
+  assert.match(source("components/EditCatalogFieldForm.tsx"), /<LoadingButton type="submit" icon=\{<Save className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Guardando cambios\.\.\."/);
   assert.match(source("components/EditCatalogFieldForm.tsx"), /<LoadingOverlay active=\{saving\} label="Guardando cambios\.\.\."/);
   assert.match(source("components/DeleteCatalogFieldButton.tsx"), /loadingLabel="Eliminando campo\.\.\."/);
   assert.doesNotMatch(source("components/EditCatalogFieldForm.tsx"), /SegmentedControl/, "no se cambia de naturaleza al editar");

@@ -1,5 +1,6 @@
 "use client";
 
+import { Save, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useRef, useState } from "react";
 
@@ -274,11 +275,12 @@ export default function EditCatalogFieldForm({
           disabled={saving}
           className={btnSecondary}
         >
+          <X className="h-4 w-4" aria-hidden="true" />
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando cambios..." disabled={saved}>
-          Guardar cambios
+        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Guardando cambios..." disabled={saved}>
+          Guardar
         </LoadingButton>
 
       </FormActions>

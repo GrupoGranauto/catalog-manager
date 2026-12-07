@@ -253,6 +253,7 @@ export default function DeletionRequestControls({
           title="Solicitar borrado definitivo"
           description="¿Solicitar borrado definitivo de este catálogo? Un SUPER_ADMIN deberá aprobarlo."
           confirmLabel="Solicitar borrado"
+          confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
           loading={requesting}
           loadingLabel={LABEL_REQUESTING}
           onConfirm={handleRequest}
@@ -334,6 +335,7 @@ export default function DeletionRequestControls({
           </>
         }
         confirmLabel="Borrar definitivamente"
+        confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         confirmDisabled={typedName !== catalogName}
         loading={approving}
         loadingLabel={LABEL_APPROVING}

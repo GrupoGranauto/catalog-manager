@@ -122,6 +122,7 @@ export default function DeleteRecordButton({
         title="Eliminar registro"
         description="¿Seguro que deseas eliminar este registro?"
         confirmLabel="Eliminar"
+        confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         loading={working}
         loadingLabel="Eliminando registro..."
         onConfirm={handleDelete}

@@ -21,7 +21,11 @@ interface LoadingButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   loading?: boolean;
   // Texto mientras carga ("Guardando..."). Sin el, se conserva el texto normal junto al indicador.
   loadingLabel?: string;
+  // Nombre accesible completo mientras carga, cuando `loadingLabel` es su versión corta: se anuncia este y se ve el corto.
+  loadingName?: string;
   variant?: LoadingButtonVariant;
+  // Icono Lucide que acompaña a la etiqueta; mientras carga lo sustituye el loader, sin cambiar el ancho.
+  icon?: ReactNode;
   children: ReactNode;
 }
 
@@ -30,7 +34,9 @@ interface LoadingButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
 export default function LoadingButton({
   loading = false,
   loadingLabel,
+  loadingName,
   variant = "primary",
+  icon,
   disabled,
   type = "button",
   onClick,
@@ -52,11 +58,21 @@ export default function LoadingButton({
   return (
     <button {...rest} type={type} disabled={state.disabled} aria-busy={state.busy || undefined} onClick={handleClick} className={`${VARIANT_CLASS[variant]} ${className}`.trim()}>
       <span className="inline-grid">
-        <span className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-2 ${loading ? "invisible" : ""}`}>{children}</span>
+        <span className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-2 ${loading ? "invisible" : ""}`}>
+          {icon}
+          {children}
+        </span>
 
         <span className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-2 ${loading ? "" : "invisible"}`} aria-hidden={!loading}>
           <AutoInsightsLoader size="sm" decorative />
-          {loadingLabel ?? children}
+          {loading && loadingName && loadingName !== loadingLabel ? (
+            <>
+              <span aria-hidden="true">{loadingLabel}</span>
+              <span className="sr-only">{loadingName}</span>
+            </>
+          ) : (
+            (loadingLabel ?? children)
+          )}
         </span>
       </span>
     </button>

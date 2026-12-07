@@ -739,7 +739,7 @@ test("el formulario guarda por LOTE: una solicitud al endpoint batch, sin POST s
 
   assert.match(form, /<CatalogFieldList/);
   assert.match(form, /<CatalogFieldEditor/);
-  assert.match(form, /<LoadingButton type="submit" loading=\{submitting\} loadingLabel="Creando campos\.\.\."/);
+  assert.match(form, /<LoadingButton type="submit" icon=\{<Plus className="h-4 w-4" aria-hidden="true" \/>\} loading=\{submitting\} loadingLabel="Creando campos\.\.\."/);
   assert.match(form, /<LoadingOverlay active=\{submitting\} label="Creando campos\.\.\."/);
   assert.match(form, /Crear campos/);
   assert.match(form, /await submitBatch\(/);

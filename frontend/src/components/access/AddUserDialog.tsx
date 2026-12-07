@@ -1,10 +1,12 @@
 "use client";
 
+import { UserPlus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import Modal from "@/components/ui/Modal";
 import { btnSecondary } from "@/components/ui/buttons";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { AccessApiError, createAccessUser } from "@/services/access";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -75,15 +77,16 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
 
         {error && <Alert tone="danger">{error}</Alert>}
 
-        <div className="flex justify-end gap-3 pt-2">
+        <ButtonGroup className="pt-2">
           <button type="button" onClick={close} disabled={saving} className={btnSecondary}>
+            <X className="h-4 w-4" aria-hidden="true" />
             Cancelar
           </button>
 
-          <LoadingButton type="submit" loading={saving} loadingLabel="Agregando..." disabled={!email.trim()}>
+          <LoadingButton type="submit" icon={<UserPlus className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Agregando..." disabled={!email.trim()}>
             Agregar usuario
           </LoadingButton>
-        </div>
+        </ButtonGroup>
       </form>
     </Modal>
   );

@@ -229,7 +229,7 @@ test("mover es local: el asa arma el arrastre, hay flechas accesibles, y no se g
   assert.match(table, /const next = moveById\(ids, id, direction\);\s*setIds\(next\);/);
   assert.match(table, /const next = dropOn\(ids, from, to\);\s*setIds\(next\);/);
   assert.match(table, /if \(busy\.current \|\| !dirty\) \{\s*return;\s*\}/);
-  assert.match(table, /<LoadingButton loading=\{saving\} loadingLabel="Guardando orden\.\.\." disabled=\{!dirty\} onClick=\{save\}>/);
+  assert.match(table, /<LoadingButton icon=\{<Save className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Guardando orden\.\.\." disabled=\{!dirty\} onClick=\{save\}>/);
   assert.match(table, /<LoadingOverlay active=\{saving\} label="Guardando orden\.\.\."/);
   assert.match(table, /disabled: saving \|\| !canManage/);
   assert.match(table, /disabled=\{saving\}\s*onMove/);

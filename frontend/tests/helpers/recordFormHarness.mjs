@@ -193,7 +193,7 @@ export async function mountRecordForm(props, respond, environment = {}) {
     // TODOS los elementos con los que se puede interactuar, aparte de los campos: tipo y texto; mas las acciones colgadas de un aviso.
     controls: () =>
       elements((item) => item.type === "button" || item.type === "a" || ["LoadingButton", "Link", "LinkComponent", "ConfirmDialog"].includes(item.type?.name) || item.props.actions !== undefined).map(
-        (item) => `${item.type?.name ?? item.type}:${typeof item.props.children === "string" ? item.props.children : ""}`
+        (item) => `${item.type?.name ?? item.type}:${textOf(item.props.children)}`
       ),
     // Ejecuta el efecto de foco (el ultimo declarado) con un `document` simulado: null = no hay aviso; si no, cuantas veces recibio el foco.
     focusNotice(fakeDocument) {
@@ -222,7 +222,7 @@ export async function mountRecordForm(props, respond, environment = {}) {
     },
     // La accion Cancelar de siempre.
     cancel() {
-      const [button] = elements((item) => item.type === "button" && item.props.children === "Cancelar");
+      const [button] = elements((item) => item.type === "button" && textOf(item.props.children) === "Cancelar");
 
       button.props.onClick();
     },

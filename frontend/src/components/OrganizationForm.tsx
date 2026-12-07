@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus, Save, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
@@ -217,11 +218,17 @@ export default function OrganizationForm({
           disabled={saving}
           className={btnSecondary}
         >
+          <X className="h-4 w-4" aria-hidden="true" />
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={saving} loadingLabel={isEdit ? "Guardando..." : "Creando organización..."}>
-          {isEdit ? "Guardar cambios" : "Crear organización"}
+        <LoadingButton
+          type="submit"
+          icon={isEdit ? <Save className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+          loading={saving}
+          loadingLabel={isEdit ? "Guardando..." : "Creando organización..."}
+        >
+          {isEdit ? "Guardar" : "Crear organización"}
         </LoadingButton>
       </FormActions>
     </form>

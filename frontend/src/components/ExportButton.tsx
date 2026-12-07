@@ -1,9 +1,10 @@
 "use client";
 
-import { Download } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useRecordsView } from "@/components/RecordsViewProvider";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
@@ -341,26 +342,29 @@ export default function ExportButton({
             </Alert>
           )}
 
-          <div className="mt-4 flex justify-end gap-2">
+          <ButtonGroup className="mt-4">
             <button
               type="button"
               onClick={() => setOpen(false)}
               disabled={downloading}
               className={`${btnSecondary} ${btnSmall}`}
             >
+              <X className="h-4 w-4" aria-hidden="true" />
               Cancelar
             </button>
 
             <LoadingButton
               className={btnSmall}
+              icon={<Download className="h-4 w-4" aria-hidden="true" />}
               onClick={handleDownload}
               loading={downloading}
-              loadingLabel="Preparando exportación..."
+              loadingLabel="Preparando..."
+              loadingName="Preparando exportación..."
               disabled={selected.length === 0}
             >
               Descargar
             </LoadingButton>
-          </div>
+          </ButtonGroup>
         </div>
       )}
     </div>

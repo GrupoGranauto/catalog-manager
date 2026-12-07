@@ -244,7 +244,7 @@ test("el formulario de edicion guarda con loader real, bloquea el doble envio y 
 
   assert.match(form, /if \(busy\.current \|\| saved\) \{\s*return;\s*\}/);
   assert.match(form, /busy\.current = true;[\s\S]*?finally \{\s*busy\.current = false;\s*setSaving\(false\);/);
-  assert.match(form, /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando cambios\.\.\." disabled=\{saved\}>/);
+  assert.match(form, /<LoadingButton type="submit" icon=\{<Save className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Guardando cambios\.\.\." disabled=\{saved\}>/);
   assert.match(form, /<LoadingOverlay active=\{saving\} label="Guardando cambios\.\.\."/);
   assert.match(form, /const result = await submitFieldEdit\(/);
   assert.ok(form.indexOf("setSaved(true)") > form.indexOf('result.outcome === "saved"'), "el exito solo tras la confirmacion");
@@ -291,7 +291,7 @@ test("el dialogo de confirmacion no se cierra mientras carga (Escape, fondo y Ca
   assert.match(dialog, /if \(!loadingRef\.current\) \{\s*onCancelRef\.current\(\);\s*\}/);
   assert.match(dialog, /onClick=\{loading \? undefined : onCancel\}/);
   assert.match(dialog, /onClick=\{onCancel\}\s*disabled=\{loading\}/);
-  assert.match(dialog, /<LoadingButton[\s\S]*?loading=\{loading\}\s*loadingLabel=\{loadingLabel\}/);
+  assert.match(dialog, /<LoadingButton[\s\S]*?loading=\{loading\}\s*loadingLabel=\{loadingLabel && shortLoadingLabel\(loadingLabel\)\}\s*loadingName=\{loadingLabel\}/);
 });
 
 // --- campos protegidos ----------------------------------------------------------------------------------------------------

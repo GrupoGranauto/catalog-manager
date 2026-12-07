@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSpreadsheet } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState, type ReactNode } from "react";
 
@@ -381,10 +381,11 @@ export default function ImportRecordsForm({
                 onClick={backToCatalog}
                 className={btnSecondary}
               >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 Volver al catálogo
               </button>
 
-              <LoadingButton type="submit" loading={saving} loadingLabel="Importando...">
+              <LoadingButton type="submit" icon={<UploadCloud className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Importando...">
                 {historic ? "Importar entidades iniciales" : "Importar registros"}
               </LoadingButton>
             </FormActions>
@@ -475,10 +476,12 @@ export default function ImportRecordsForm({
               }}
               className={btnSecondary}
             >
+              <UploadCloud className="h-4 w-4" aria-hidden="true" />
               Importar otro archivo
             </button>
 
             <button type="button" onClick={backToCatalog} className={btnPrimary}>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Volver al catálogo
             </button>
           </FormActions>

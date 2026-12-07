@@ -1,5 +1,6 @@
 "use client";
 
+import { Check, X } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 
 import CatalogPicker from "@/components/access/CatalogPicker";
@@ -7,6 +8,7 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import Modal from "@/components/ui/Modal";
 import MultiSelect from "@/components/ui/MultiSelect";
 import { btnSecondary } from "@/components/ui/buttons";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { ASSIGNABLE_ROLES, needsCatalogs, type AccessOptions, type AccessUser } from "@/lib/accessAdmin";
 import {
@@ -199,15 +201,16 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
             )}
           </div>
 
-          <div className="flex justify-end gap-3 pt-4">
+          <ButtonGroup className="pt-4">
             <button type="button" onClick={onClose} disabled={saving} className={btnSecondary}>
+              <X className="h-4 w-4" aria-hidden="true" />
               Cancelar
             </button>
 
-            <LoadingButton type="submit" loading={saving} loadingLabel="Concediendo..." disabled={plan.problem !== null}>
+            <LoadingButton type="submit" icon={<Check className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Concediendo..." disabled={plan.problem !== null}>
               Conceder acceso
             </LoadingButton>
-          </div>
+          </ButtonGroup>
         </form>
       )}
     </Modal>

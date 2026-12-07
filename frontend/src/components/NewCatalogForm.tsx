@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useRef, useState } from "react";
 
@@ -757,16 +758,18 @@ export default function NewCatalogForm({
           disabled={saving}
           className={btnSecondary}
         >
+          <X className="h-4 w-4" aria-hidden="true" />
           Cancelar
         </button>
 
         <LoadingButton
           type="submit"
+          icon={<Plus className="h-4 w-4" aria-hidden="true" />}
           loading={saving}
           loadingLabel="Creando catálogo..."
           disabled={!datasetReady || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
         >
-          Crear catálogo
+          Crear
         </LoadingButton>
 
       </FormActions>

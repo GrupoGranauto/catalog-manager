@@ -1,18 +1,22 @@
 "use client";
 
-import { AlertTriangle, HelpCircle } from "lucide-react";
+import { AlertTriangle, Check, HelpCircle, X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { btnSecondary } from "@/components/ui/buttons";
 import { isTopDialog, popDialog, pushDialog } from "@/lib/dialogStack";
+import { shortLoadingLabel } from "@/lib/loadingButton";
 
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description?: ReactNode;
   confirmLabel?: string;
+  // Icono Lucide de la accion de confirmar (AI DS: icono + texto breve). Por omision, Check; una accion que elimina pasa Trash2.
+  confirmIcon?: ReactNode;
   cancelLabel?: string;
   // "danger": acción destructiva (botón rojo). "primary": confirmación normal.
   tone?: "danger" | "primary";
@@ -38,6 +42,7 @@ export default function ConfirmDialog({
   title,
   description,
   confirmLabel = "Aceptar",
+  confirmIcon,
   cancelLabel = "Cancelar",
   tone = "danger",
   confirmDisabled = false,
@@ -178,7 +183,7 @@ export default function ConfirmDialog({
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end gap-3">
+        <ButtonGroup className="mt-6">
           <button
             ref={cancelRef}
             type="button"
@@ -186,19 +191,22 @@ export default function ConfirmDialog({
             disabled={loading}
             className={btnSecondary}
           >
+            <X className="h-4 w-4" aria-hidden="true" />
             {cancelLabel}
           </button>
 
           <LoadingButton
             variant={tone === "danger" ? "dangerSolid" : "primary"}
+            icon={confirmIcon ?? <Check className="h-4 w-4" aria-hidden="true" />}
             loading={loading}
-            loadingLabel={loadingLabel}
+            loadingLabel={loadingLabel && shortLoadingLabel(loadingLabel)}
+            loadingName={loadingLabel}
             disabled={confirmDisabled}
             onClick={onConfirm}
           >
             {confirmLabel}
           </LoadingButton>
-        </div>
+        </ButtonGroup>
       </div>
     </div>,
     document.body

@@ -1,8 +1,10 @@
 "use client";
 
+import { Archive, Plus, RotateCcw, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import Modal from "@/components/ui/Modal";
@@ -310,15 +312,19 @@ export default function EntityActionDialog({
             </Alert>
           )}
 
-          <div className="flex flex-wrap justify-end gap-3">
+          <ButtonGroup>
             <button type="button" onClick={onClose} disabled={submitting} className={btnSecondary}>
+              <X className="h-4 w-4" aria-hidden="true" />
               Cancelar
             </button>
 
-            <LoadingButton type="submit" variant={kind === "close" ? "dangerSolid" : "primary"} loading={submitting} loadingLabel={text.loading} disabled={touched && blockingProblem !== null}>
+            <LoadingButton
+              type="submit"
+              icon={kind === "close" ? <Archive className="h-4 w-4" aria-hidden="true" /> : kind === "version" ? <Plus className="h-4 w-4" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
+              variant={kind === "close" ? "dangerSolid" : "primary"} loading={submitting} loadingLabel={text.loading} disabled={touched && blockingProblem !== null}>
               {text.submit}
             </LoadingButton>
-          </div>
+          </ButtonGroup>
         </form>
       </LoadingOverlay>
     </Modal>

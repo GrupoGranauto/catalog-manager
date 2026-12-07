@@ -235,7 +235,7 @@ test("las acciones con espera de los formularios usan LoadingButton (loader inst
     ["components/access/GrantAccessDialog.tsx", 'loadingLabel="Concediendo..."'],
     ["components/access/EditAccessDialog.tsx", 'loadingLabel="Cambiando rol..."'],
     ["components/CreateTableButton.tsx", "Creando tabla..."],
-    ["components/ExportButton.tsx", 'loadingLabel="Preparando exportación..."'],
+    ["components/ExportButton.tsx", 'loadingName="Preparando exportación..."'],
     ["components/ImportRecordsForm.tsx", 'loadingLabel="Preparando plantilla..."'],
     ["components/OrganizationLogoManager.tsx", 'loadingLabel="Subiendo logo..."'],
     ["components/OrganizationDomains.tsx", 'loadingLabel="Agregando..."'],

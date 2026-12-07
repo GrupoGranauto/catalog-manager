@@ -1,6 +1,6 @@
 "use client";
 
-import { GripVertical, Pencil } from "lucide-react";
+import { GripVertical, Pencil, RotateCcw, Save } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -12,6 +12,7 @@ import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Card from "@/components/ui/Card";
 import FieldTypeBadge from "@/components/ui/FieldTypeBadge";
 import { FieldProtectionBadge } from "@/components/ui/FieldProtection";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import MoveButtons from "@/components/ui/MoveButtons";
@@ -355,15 +356,16 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
             </p>
 
             {total > 1 && (
-              <div className="flex flex-wrap justify-end gap-3">
+              <ButtonGroup>
                 <button type="button" onClick={discard} disabled={!dirty || saving} className={btnSecondary}>
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   Descartar cambios
                 </button>
 
-                <LoadingButton loading={saving} loadingLabel="Guardando orden..." disabled={!dirty} onClick={save}>
+                <LoadingButton icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Guardando orden..." disabled={!dirty} onClick={save}>
                   Guardar orden
                 </LoadingButton>
-              </div>
+              </ButtonGroup>
             )}
           </div>
 

@@ -347,7 +347,7 @@ test("el formulario no se envia con un campo fuera de limite y muestra el mensaj
   const code = source("components/DynamicRecordForm.tsx");
 
   // UI-LOADERS-1: LoadingButton; `loading` lo deshabilita mientras guarda y `disabled` conserva los errores de campo.
-  assert.match(code, /<LoadingButton type="submit" loading=\{saving\} loadingLabel="Guardando\.\.\." disabled=\{hasFieldErrors \|\| unconfirmed \|\| operationBlocked\}>/);
+  assert.match(code, /<LoadingButton type="submit" icon=\{<Save className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Guardando\.\.\." disabled=\{hasFieldErrors \|\| unconfirmed \|\| operationBlocked\}>/);
   assert.match(code, /error=\{fieldError\}/);
   assert.match(code, /stringCounter\(text\)/);
   assert.match(code, /setError\(problems\[0\]\)/);

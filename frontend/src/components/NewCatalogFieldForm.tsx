@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -340,10 +341,11 @@ export default function NewCatalogFieldForm({
             disabled={submitting}
             className={btnSecondary}
           >
+            <X className="h-4 w-4" aria-hidden="true" />
             Cancelar
           </button>
 
-          <LoadingButton type="submit" loading={submitting} loadingLabel="Creando campos...">
+          <LoadingButton type="submit" icon={<Plus className="h-4 w-4" aria-hidden="true" />} loading={submitting} loadingLabel="Creando campos...">
             Crear campos
           </LoadingButton>
 

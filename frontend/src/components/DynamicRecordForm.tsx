@@ -1,5 +1,6 @@
 "use client";
 
+import { Save, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
@@ -896,11 +897,12 @@ export default function DynamicRecordForm({
           disabled={saving}
           className={btnSecondary}
         >
+          <X className="h-4 w-4" aria-hidden="true" />
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed || operationBlocked}>
-          {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar"}
+        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed || operationBlocked}>
+          {mode === "edit" && historic ? "Guardar corrección" : "Guardar"}
         </LoadingButton>
 
       </FormActions>

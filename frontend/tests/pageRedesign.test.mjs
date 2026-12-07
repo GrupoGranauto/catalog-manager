@@ -19,6 +19,10 @@ const { default: SubNav } = await loadTsx("@/components/ui/SubNav");
 const { default: Toolbar } = await loadTsx("@/components/ui/Toolbar");
 const { default: SectionCard } = await loadTsx("@/components/ui/SectionCard");
 const { default: FormActions } = await loadTsx("@/components/ui/FormActions");
+const { default: ButtonGroup } = await loadTsx("@/components/ui/ButtonGroup");
+const { default: LoadingButton } = await loadTsx("@/components/ui/LoadingButton");
+const { equalRowWidth, mustStack } = await import("../src/lib/buttonGroup.ts");
+const { shortLoadingLabel } = await import("../src/lib/loadingButton.ts");
 const { default: EmptyState } = await loadTsx("@/components/ui/EmptyState");
 const { Database } = await import("lucide-react");
 
@@ -125,12 +129,53 @@ test("SectionCard: plana de dos columnas por omision, apilada con layout stack y
   assert.match(flush, /overflow-hidden/);
 });
 
-test("FormActions: primaria al final, apiladas a todo el ancho en movil y filete superior", () => {
+test("FormActions: primaria al final, apiladas a todo el ancho en movil en el orden del teclado, filete superior y botones del mismo ancho", () => {
   const markup = html(createElement(FormActions, null, createElement("button", null, "Cancelar"), createElement("button", null, "Guardar")));
 
-  assert.match(markup, /flex flex-col-reverse gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-end/);
-  assert.match(markup, /\[&amp;&gt;\*\]:w-full sm:\[&amp;&gt;\*\]:w-auto/);                          // el HTML escapa « & » y « > » dentro del atributo class
+  assert.match(markup, /^<div class="border-t border-line pt-5">/);
+  // AI DS 04/12/2026: el grupo es una rejilla de columnas iguales tan ancha como su contenido (el boton mas largo fija el ancho); ya no se deja cada boton a su ancho propio.
+  assert.match(markup, /flex flex-col gap-3 \[&amp;&gt;\*\]:w-full sm:grid sm:w-fit sm:grid-flow-col sm:auto-cols-\[1fr\] sm:ml-auto/);   // el HTML escapa « & » y « > »
+  assert.doesNotMatch(markup, /w-auto/);
+  // El orden visual es el del documento (el del teclado): nada de invertir la pila.
+  assert.doesNotMatch(markup, /flex-col-reverse|[ "]order-/);
   assert.ok(markup.indexOf("Cancelar") < markup.indexOf("Guardar"));
+});
+
+test("ButtonGroup: se apila solo si la fila de columnas iguales no cabe, segun los anchos naturales", () => {
+  // Dos columnas iguales al boton mas ancho (143 y 195) piden 2 x 195 + 12.
+  assert.equal(equalRowWidth([143, 195], 12), 402);
+  assert.equal(equalRowWidth([], 12), 0);
+  assert.equal(mustStack([143, 195], 12, 352), true);
+  assert.equal(mustStack([143, 160], 12, 352), false);
+  // La misma entrada decide igual este apilado o en fila: no hay memoria que impida volver a la fila.
+  assert.equal(mustStack([143, 195], 12, 500), false);
+});
+
+test("textos de carga de los dialogos: visibles cortos y nombre accesible completo", () => {
+  assert.equal(shortLoadingLabel("Eliminando registro..."), "Eliminando...");
+  assert.equal(shortLoadingLabel("Cancelando..."), "Cancelando...");
+  assert.equal(shortLoadingLabel("Revocando acceso..."), "Revocando...");
+
+  const busy = html(createElement(LoadingButton, { loading: true, loadingLabel: "Eliminando...", loadingName: "Eliminando registro..." }, "Eliminar"));
+
+  assert.match(busy, /<span aria-hidden="true">Eliminando\.\.\.<\/span><span class="sr-only">Eliminando registro\.\.\.<\/span>/);
+  assert.match(busy, /aria-busy="true"/);
+});
+
+test("ButtonGroup: columnas iguales desde sm, apilado en movil y alineacion opcional; los pies de dialogo lo reutilizan", () => {
+  const group = (props) => html(createElement(ButtonGroup, props, createElement("button", null, "Cancelar"), createElement("button", null, "Eliminar")));
+
+  assert.match(group({}), /sm:grid sm:w-fit sm:grid-flow-col sm:auto-cols-\[1fr\]/);
+  assert.match(group({}), /sm:ml-auto/);
+  assert.doesNotMatch(group({ align: "start" }), /sm:ml-auto/);
+  assert.match(group({ className: "mt-6" }), /mt-6"/);
+
+  for (const file of ["components/ui/ConfirmDialog.tsx", "components/EntityActionDialog.tsx", "components/access/AddUserDialog.tsx", "components/access/GrantAccessDialog.tsx", "components/CatalogFieldsTable.tsx", "components/ExportButton.tsx"]) {
+    const code = source(file);
+
+    assert.match(code, /<ButtonGroup/, file);
+    assert.doesNotMatch(code, /flex (flex-wrap )?justify-end gap-[23]/, `${file}: sin fila de botones a mano`);
+  }
 });
 
 test("EmptyState: icono Lucide decorativo, titulo, explicacion y acciones", () => {
