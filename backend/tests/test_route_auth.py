@@ -51,6 +51,23 @@ ROUTE_SECURITY = {
     ("GET", "/"): (PUBLIC, "", None),
     ("GET", "/health"): (PUBLIC, "", None),
     ("GET", "/auth/me"): (AUTHENTICATED, "", None),
+    ("POST", "/auth/username-login"): (PUBLIC, "", "json"),                      # apagada por omision (404); no emite tokens
+    ("GET", "/me/photo"): (AUTHENTICATED, "", None),                             # solo la fotografia propia
+    ("PUT", "/me/photo"): (AUTHENTICATED, "", "json"),
+    ("DELETE", "/me/photo"): (AUTHENTICATED, "", None),
+    ("POST", "/me/photo/restore"): (AUTHENTICATED, "", None),
+    ("POST", "/me/email-change"): (AUTHENTICATED, "", "json"),
+    ("PUT", "/access/users/{usuario_id}"): (ACCESS_ADMIN, "", "json"),
+    ("GET", "/access/users/{usuario_id}/photo"): (ACCESS_ADMIN, "", None),
+    ("POST", "/access/users/{usuario_id}/deactivate"): (ACCESS_ADMIN, "", "json"),
+    ("POST", "/access/users/{usuario_id}/reactivate"): (ACCESS_ADMIN, "", None),
+    ("POST", "/access/users/{usuario_id}/deletion-request"): (ACCESS_ADMIN, "", "json"),
+    ("GET", "/access/job-titles"): (ACCESS_ADMIN, "", None),
+    ("POST", "/access/job-titles"): (ACCESS_ADMIN, "", "json"),
+    ("PUT", "/access/job-titles/{puesto_id}"): (ACCESS_ADMIN, "", "json"),
+    ("GET", "/me/profile"): (AUTHENTICATED, "", None),                          # solo la fila propia
+    ("PUT", "/me/profile"): (AUTHENTICATED, "", "json"),
+    ("PUT", "/me/last-organization"): (AUTHENTICATED, "", "json"),              # el servicio exige acceso a la organizacion indicada
     ("GET", "/access/options"): (ACCESS_ADMIN, "", None),
     ("GET", "/access/users"): (ACCESS_ADMIN, "", None),
     ("POST", "/access/users"): (ACCESS_ADMIN, "", "json"),
@@ -71,6 +88,9 @@ ROUTE_SECURITY = {
     ("PUT", "/organizations/{organization_id}/logo"): ("MANAGE_CATALOG", "", "logo"),                   # SUPER_ADMIN y ADMIN de esa organizacion
     ("DELETE", "/organizations/{organization_id}/logo"): ("MANAGE_CATALOG", "", None),
     ("GET", "/admin/deletion-requests"): (SUPER_ADMIN, "", None),
+    ("GET", "/admin/user-deletion-requests"): (SUPER_ADMIN, "", None),
+    ("POST", "/admin/user-deletion-requests/{usuario_id}/approve"): (SUPER_ADMIN, "", None),
+    ("POST", "/admin/user-deletion-requests/{usuario_id}/reject"): (SUPER_ADMIN, "", None),
     ("POST", "/admin/image-cleanup/retry"): (SUPER_ADMIN, "", None),
     ("GET", "/users/organizations/{organization_id}/roles"): (SUPER_ADMIN, "", None),
     ("POST", "/users/organizations/{organization_id}/roles"): (SUPER_ADMIN, "", "json"),
@@ -84,6 +104,8 @@ ROUTE_SECURITY = {
     ("GET", "/catalogs/{catalog_id}/table-status"): ("MANAGE_FIELDS", "", None),   # administracion de campos: solo ADMIN y SUPER_ADMIN
     ("GET", "/catalogs/{catalog_id}/records"): ("READ", "", None),
     ("GET", "/catalogs/{catalog_id}/filter-sets"): ("READ", "", None),
+    ("GET", "/catalogs/{catalog_id}/last-view"): ("READ", "", None),                                       # solo la propia
+    ("PUT", "/catalogs/{catalog_id}/last-view"): ("READ", "", "json"),
     ("PUT", "/catalogs/{catalog_id}/filter-sets"): ("READ", "", "json"),                                 # preferencia personal: no cambia el catalogo
     ("PUT", "/catalogs/{catalog_id}/filter-default"): ("MANAGE_CATALOG", "", "json"),                    # predeterminado del catalogo
     ("DELETE", "/catalogs/{catalog_id}/filter-sets/{filter_id}"): ("READ", "", None),                     # solo el propio (el servicio filtra por usuario)
@@ -197,7 +219,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 77)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 99)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -453,7 +475,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 15, "EDITOR": 29, "ADMIN": 53, "SUPER_ADMIN": 67})
+        self.assertEqual(allowed_by_role, {"VIEWER": 25, "EDITOR": 39, "ADMIN": 63, "SUPER_ADMIN": 80})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
@@ -462,10 +484,10 @@ class RoleMatrixAllRoutes(AuthzBase):
             "/users/roles/{usuario_organizacion_id}", "/catalogs/{catalog_id}", "/catalogs/{catalog_id}/fields/{campo_id}",
             "/catalogs/{catalog_id}/records/{registro_id}", "/catalogs/{catalog_id}/deletion-request",
             "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo", "/catalogs/{catalog_id}/reference-protection",
-            "/catalogs/{catalog_id}/filter-sets/{filter_id}", "/catalogs/{catalog_id}/filter-default"]))
+            "/catalogs/{catalog_id}/filter-sets/{filter_id}", "/catalogs/{catalog_id}/filter-default", "/me/photo"]))
 
         for _, template, klass in deletes:
-            minimum = {"READ": "VIEWER", "WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN"}[klass]
+            minimum = {"READ": "VIEWER", "WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN", AUTHENTICATED: "VIEWER"}[klass]
             order = ["VIEWER", "EDITOR", "ADMIN", "SUPER_ADMIN"]
 
             for role in order:

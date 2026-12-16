@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileSpreadsheet, X } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useRole } from "@/components/Can";
@@ -8,6 +8,7 @@ import { useRecordsView } from "@/components/RecordsViewProvider";
 import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { downloadBlob, safeFileName } from "@/lib/downloadFile";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportScopeFor, exportVigenciaParam, recordStateParam, type ExportScope } from "@/lib/catalogVigencia";
@@ -54,7 +55,7 @@ export default function ExportButton({
   const panelScope = exportScopeFor(listScope, seesHistory ? scope : DEFAULT_EXPORT_SCOPE);
   // La opcion «actual» sigue a la tabla (estado actual o bajas); el historial completo es solo para quien puede verlo.
   const scopeOptions: ExportScope[] = [exportScopeFor(listScope, DEFAULT_EXPORT_SCOPE), ...(seesHistory ? (["historico"] as const) : [])];
-  const [downloading, setDownloading] = useState<"quick" | "panel" | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
@@ -108,23 +109,22 @@ export default function ExportButton({
     );
   }
 
-  // `quick`: exportacion rapida (Excel, todas las columnas, registros actuales) de lo que se ve; sin ella, lo elegido en el panel.
-  async function handleDownload(quick = false) {
+  // Exportacion personalizada: lo elegido en el panel sobre lo que se ve. La rapida vive en el listado de catalogos (QuickExportButton).
+  async function handleDownload() {
     if (!submitGuard.tryStart()) {
       return;
     }
 
-    const fileFormat = quick ? "xlsx" : format;
-    // La rapida nunca incluye el historial completo: ese se elige a proposito en el panel.
-    const fileScope: ExportScope = quick ? exportScopeFor(listScope, DEFAULT_EXPORT_SCOPE) : panelScope;
+    const fileFormat = format;
+    const fileScope: ExportScope = panelScope;
 
-    setDownloading(quick ? "quick" : "panel");
+    setDownloading(true);
     setError(null);
 
     try {
       const params = new URLSearchParams({ format: fileFormat });
 
-      if (!quick && !allSelected) {
+      if (!allSelected) {
         params.set("columns", selected.join(","));
       }
 
@@ -158,25 +158,9 @@ export default function ExportButton({
 
       const blob = await response.blob();
 
-      const safeName =
-        catalogName
-          .normalize("NFD")
-          .replace(/[̀-ͯ]/g, "")
-          .replace(/[^A-Za-z0-9_-]+/g, "_")
-          .replace(/^_+|_+$/g, "") || "catalogo";
-
       const date = new Date().toISOString().slice(0, 10);
 
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-
-      link.href = url;
-      link.download = `${safeName}${historic && fileScope === "historico" ? "_historial" : ""}_${date}.${fileFormat}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `${safeFileName(catalogName)}${historic && fileScope === "historico" ? "_historial" : ""}_${date}.${fileFormat}`);
       setOpen(false);
 
     } catch (err) {
@@ -185,18 +169,13 @@ export default function ExportButton({
       );
     } finally {
       submitGuard.finish();
-      setDownloading(null);
+      setDownloading(false);
     }
   }
 
 
   return (
     <div className="relative flex flex-wrap gap-2">
-      <LoadingButton variant="secondary" loading={downloading === "quick"} loadingLabel="Exportando..." disabled={downloading !== null} onClick={() => void handleDownload(true)}>
-        <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-        Exportar a Excel
-      </LoadingButton>
-
       {error && !open && (
         <Alert tone="danger" className="absolute left-0 top-full z-40 mt-2 w-72 text-left shadow-ai-2">
           {error}
@@ -379,7 +358,7 @@ export default function ExportButton({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              disabled={downloading !== null}
+              disabled={downloading}
               className={`${btnSecondary} ${btnSmall}`}
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -390,9 +369,9 @@ export default function ExportButton({
               className={btnSmall}
               icon={<Download className="h-4 w-4" aria-hidden="true" />}
               onClick={() => void handleDownload()}
-              loading={downloading === "panel"}
+              loading={downloading}
               loadingLabel="Preparando exportación..."
-              disabled={selected.length === 0 || downloading !== null}
+              disabled={selected.length === 0 || downloading}
             >
               Descargar
             </LoadingButton>

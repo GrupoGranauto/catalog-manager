@@ -6,12 +6,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import AccessDenied from "@/components/access/AccessDenied";
 import AddUserDialog from "@/components/access/AddUserDialog";
+import UserLifecycleActions from "@/components/access/UserLifecycleActions";
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import { inputClass } from "@/components/ui/FormField";
 import FilterBar from "@/components/ui/FilterBar";
+import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import TableFooter from "@/components/ui/TableFooter";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdWrapClass, theadClass, thClass, trClass } from "@/components/ui/table";
@@ -59,6 +61,7 @@ function UserIdentity({ user }: { user: AccessUser }) {
           <div className="mt-1 flex flex-wrap gap-1">
             {user.pendiente && <Badge tone="neutral">Pendiente</Badge>}
             {!user.activo && <Badge tone="danger">Inactivo</Badge>}
+            {user.eliminacion_pendiente && <Badge tone="warning">Eliminación pendiente</Badge>}
           </div>
         )}
       </div>
@@ -72,6 +75,19 @@ function ConfigureLink({ user, className }: { user: AccessUser; className: strin
     <Link href={userDetailHref(user.usuario_id)} aria-label={`Configurar a ${user.nombre || user.email}`} className={className}>
       Configurar
     </Link>
+  );
+}
+
+// Desactivar y eliminar van en el menu ⋮ de la fila; sin ninguna accion permitida no hay menu.
+function UserRowMenu({ user, onDone }: { user: AccessUser; onDone: (message: string) => void }) {
+  if (!user.puede_reactivar && !user.puede_desactivar && !user.puede_eliminar) {
+    return null;
+  }
+
+  return (
+    <RowActionsMenu label={`Acciones de ${user.nombre || user.email}`}>
+      <UserLifecycleActions user={user} onDone={onDone} asMenuItem />
+    </RowActionsMenu>
   );
 }
 
@@ -145,6 +161,11 @@ function AccessList() {
 
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  const handleLifecycle = useCallback((message: string) => {
+    setNotice(message);
+    setTick((value) => value + 1);
+  }, []);
 
   // La lista es de USUARIOS (una fila por usuario, paginada por usuario en el servidor): cada entrada trae su numero de organizaciones.
   useEffect(() => {
@@ -244,7 +265,10 @@ function AccessList() {
                       <td className={`${tdClass} align-middle`}>{organizationCountLabel(organizationCount(user))}</td>
 
                       <td className={`${tdClass} align-middle`}>
-                        <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall}`} />
+                        <div className="flex items-center gap-2">
+                          <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall}`} />
+                          <UserRowMenu user={user} onDone={handleLifecycle} />
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -260,7 +284,10 @@ function AccessList() {
 
                   <p className="text-sm text-muted">{organizationCountLabel(organizationCount(user))}</p>
 
-                  <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall} w-full`} />
+                  <div className="flex items-start gap-2">
+                    <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall} flex-1`} />
+                    <UserRowMenu user={user} onDone={handleLifecycle} />
+                  </div>
                 </li>
               ))}
             </ul>
@@ -286,15 +313,24 @@ function AccessList() {
         onClose={() => setAddOpen(false)}
         onCreated={(user) => {
           setAddOpen(false);
-          // Agregar solo registra a la persona (0 organizaciones): se deja a la vista en la lista y se configura desde «Configurar».
+          // La persona queda a la vista en la lista; sin accesos (0 organizaciones) se configura desde «Configurar».
           committedSearch.current = user.email;
           setSearchInput(user.email);
           setSearch(user.email);
           setPage(1);
+          const lead = user.created ? "Usuario agregado" : "Usuario ya registrado";
+          const added =
+            user.granted > 0
+              ? `${lead}${user.created ? " con sus accesos" : ": accesos concedidos"}.`
+              : `${lead}. Usa «Configurar» para asignarle organizaciones.`;
+
           setNotice(
-            user.domain_allowed
-              ? "Usuario agregado. Usa «Configurar» para asignarle organizaciones."
-              : "Usuario agregado. Aviso: el dominio de ese correo no está permitido para iniciar sesión; la persona no podrá entrar aunque le concedas acceso."
+            [
+              user.domain_allowed
+                ? added
+                : `${lead}. Aviso: el dominio de ese correo no está permitido para iniciar sesión; la persona no podrá entrar aunque le concedas acceso.`,
+              ...user.warnings,
+            ].join(" ")
           );
           refresh();
         }}

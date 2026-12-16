@@ -12,9 +12,11 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import AlternativeSignIn from "@/components/AlternativeSignIn";
 import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { ACCESS_DENIED_MESSAGE, shouldLeaveLogin } from "@/lib/accessGate";
+import { AUTH_METHODS } from "@/lib/authMethods";
 import { auth, googleProvider } from "@/lib/firebase";
 import Alert from "@/components/ui/Alert";
 
@@ -158,7 +160,9 @@ export default function LoginPage() {
           </h1>
 
           <p className="mt-2 text-sm text-muted">
-            Inicia sesión con tu cuenta de Google para continuar.
+            {AUTH_METHODS.microsoft || AUTH_METHODS.password || AUTH_METHODS.phone
+              ? "Inicia sesión para continuar. Google es el método principal."
+              : "Inicia sesión con tu cuenta de Google para continuar."}
           </p>
 
           <button
@@ -170,6 +174,14 @@ export default function LoginPage() {
             <GoogleMark />
             {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
           </button>
+
+          <AlternativeSignIn
+            disabled={signingIn || checking}
+            onStart={() => {
+              setError(null);
+              clearAccessDenied();
+            }}
+          />
 
           {denied && !error && (
             <Alert tone="danger" className="mt-4">

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { AUTH_METHODS } from "@/lib/authMethods";
 import { buildCsp } from "@/lib/csp";
 
 // A-14: Content-Security-Policy con nonce por peticion (patron recomendado por Next.js para App
@@ -13,6 +14,8 @@ export function proxy(request: NextRequest) {
     isDev: process.env.NODE_ENV === "development",
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    phoneAuth: AUTH_METHODS.phone,
+    authEmulatorUrl: process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL,
   });
 
   const requestHeaders = new Headers(request.headers);

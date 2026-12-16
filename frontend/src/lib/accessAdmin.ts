@@ -83,6 +83,18 @@ export interface AccessUser {
   pendiente: boolean;
   sin_organizacion: boolean;
   assignments: AccessAssignment[];
+  // Datos globales de la persona. Los permisos los calcula el backend (que los vuelve a comprobar en cada operacion): `editable` es el rol; `datos_editables`, nombre, usuario, puesto y fotografia.
+  nombre_usuario?: string | null;
+  puesto?: string | null;
+  puesto_id?: string | null;
+  editable?: boolean;
+  datos_editables?: boolean;
+  puede_desactivar?: boolean;
+  puede_reactivar?: boolean;
+  revocable?: boolean;
+  puede_eliminar?: boolean;
+  organizaciones_total?: number;
+  eliminacion_pendiente?: boolean;
 }
 
 export interface AccessUsersResponse {

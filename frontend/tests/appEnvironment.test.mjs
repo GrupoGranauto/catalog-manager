@@ -50,3 +50,10 @@ test("assertAppEnvironment lanza con la lista de problemas", () => {
   assert.throws(() => assertAppEnvironment({ ...DEV, NEXT_PUBLIC_API_URL: "https://api.example.com" }), /no valida/);
   assert.doesNotThrow(() => assertAppEnvironment(DEV));
 });
+
+test("production nunca usa el proyecto Firebase de QA; development si", () => {
+  const qa = { NEXT_PUBLIC_FIREBASE_PROJECT_ID: "catalog-manager-qa-x1", NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: "catalog-manager-qa-x1.firebaseapp.com" };
+
+  assert.deepEqual(checkAppEnvironment({ ...qa, NEXT_PUBLIC_APP_ENV: "development", NEXT_PUBLIC_API_URL: "http://127.0.0.1:8000" }), []);
+  assert.match(checkAppEnvironment({ ...qa, NEXT_PUBLIC_APP_ENV: "production", NEXT_PUBLIC_API_URL: "https://api.example.com" }).join(), /Firebase de QA/);
+});

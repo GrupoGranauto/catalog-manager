@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_service import catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
+from app.services.user_lifecycle import user_lifecycle_service
 from app.utils.auth import get_current_user, require_super_admin
 
 
@@ -22,6 +23,21 @@ def list_deletion_requests():
         "total": len(requests),
         "data": requests,
     }
+
+
+@router.get("/user-deletion-requests")
+def list_user_deletion_requests():
+    return user_lifecycle_service.list_requests()
+
+
+@router.post("/user-deletion-requests/{usuario_id}/approve")
+def approve_user_deletion(usuario_id: str, current_user: dict = Depends(get_current_user)):
+    return user_lifecycle_service.approve_deletion(current_user, usuario_id)
+
+
+@router.post("/user-deletion-requests/{usuario_id}/reject")
+def reject_user_deletion(usuario_id: str, current_user: dict = Depends(get_current_user)):
+    return user_lifecycle_service.reject_deletion(current_user, usuario_id)
 
 
 @router.post("/image-cleanup/retry")

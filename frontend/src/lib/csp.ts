@@ -11,7 +11,15 @@ export type CspOptions = {
   apiUrl?: string;
   // NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: dominio del iframe/popup de Firebase Auth.
   authDomain?: string;
+  // Acceso por telefono encendido (NEXT_PUBLIC_AUTH_METHODS): Firebase exige el widget reCAPTCHA.
+  phoneAuth?: boolean;
+  // NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: solo se admite con isDev y si es de este equipo.
+  authEmulatorUrl?: string;
 };
+
+// Origenes del widget reCAPTCHA (solo con phoneAuth). El script lo carga la app y 'strict-dynamic' lo cubre.
+export const RECAPTCHA_FRAMES = ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"];
+export const RECAPTCHA_CONNECT = ["https://www.google.com/recaptcha/"];
 
 export const DEFAULT_API_URL = "http://127.0.0.1:8000";
 
@@ -38,12 +46,14 @@ export function originOf(value: string | undefined): string | null {
   }
 }
 
-export function buildCsp({ nonce, isDev, apiUrl, authDomain }: CspOptions): string {
+export function buildCsp({ nonce, isDev, apiUrl, authDomain, phoneAuth, authEmulatorUrl }: CspOptions): string {
   // Una URL ausente o invalida cae al valor local (nunca a un comodin).
   const api = originOf(apiUrl) ?? originOf(DEFAULT_API_URL);
   const authOrigin = authDomain ? originOf(`https://${authDomain}`) : null;
 
-  const connect = ["'self'", ...(api ? [api] : []), ...FIREBASE_AUTH_APIS];
+  const emulator = isDev && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(authEmulatorUrl ?? "") ? [authEmulatorUrl as string] : [];
+  const connect = ["'self'", ...emulator, ...(api ? [api] : []), ...FIREBASE_AUTH_APIS, ...(phoneAuth ? RECAPTCHA_CONNECT : [])];
+  const frames = [...emulator, ...(authOrigin ? [authOrigin] : []), ...(phoneAuth ? RECAPTCHA_FRAMES : [])];
 
   const directives: string[] = [
     "default-src 'self'",
@@ -62,7 +72,7 @@ export function buildCsp({ nonce, isDev, apiUrl, authDomain }: CspOptions): stri
     "font-src 'self'",
     `connect-src ${connect.join(" ")}${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
     // Iframe de Firebase Auth en el authDomain (signInWithPopup). Sin comodines.
-    authOrigin ? `frame-src ${authOrigin}` : "frame-src 'none'",
+    frames.length > 0 ? `frame-src ${frames.join(" ")}` : "frame-src 'none'",
     "object-src 'none'",
     "media-src 'none'",
     "base-uri 'none'",

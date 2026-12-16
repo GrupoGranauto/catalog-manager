@@ -72,14 +72,14 @@ class TTLCache:
             self._data.clear()
             self.generation += 1
 
-    def set_if_current(self, key: Any, value: Any, generation: int) -> bool:
+    def set_if_current(self, key: Any, value: Any, generation: int, ttl: float | None = None) -> bool:
         """Guarda solo si no hubo `clear()` desde que se leyo `generation` (comprobacion y escritura atomicas): un calculo que empezo antes de una invalidacion no vuelve a poner datos viejos."""
 
         with self._lock:
             if self.generation != generation:
                 return False
 
-            self._put(key, value, None)
+            self._put(key, value, ttl)
 
         return True
 

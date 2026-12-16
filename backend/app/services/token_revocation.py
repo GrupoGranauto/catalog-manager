@@ -39,7 +39,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 import requests
 
 from app.config import settings as app_settings
-from app.environments import firebase_project
+from app.environments import auth_emulator_active, firebase_project, identity_admin_headers, identity_toolkit_url
 from app.services.gcp_credentials import CLOUD_PLATFORM_SCOPES, CredentialsError, load_credentials
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,11 @@ class RevocationChecker:
 
     @staticmethod
     def _default_session():
+        if auth_emulator_active(app_settings):
+            session = requests.Session()                                  # emulador local: sin credenciales reales
+            session.headers["Authorization"] = "Bearer owner"
+            return session
+
         # Misma identidad que BigQuery: la llave de cuenta de servicio de produccion (sin respaldo); ADC solo fuera de produccion.
         credentials = load_credentials(CLOUD_PLATFORM_SCOPES)
 
@@ -197,9 +202,14 @@ class RevocationChecker:
     def _lookup(self, uid: str) -> dict | None:
         url = LOOKUP_URL.format(project=firebase_project(app_settings))
 
+        if auth_emulator_active(app_settings):
+            url = f"{identity_toolkit_url(app_settings)}/projects/{firebase_project(app_settings)}/accounts:lookup"
+
+        headers = identity_admin_headers(app_settings)
+
         try:
             response = self._get_session().post(
-                url, json={"localId": [uid]}, timeout=self.settings.token_revocation_timeout_seconds
+                url, json={"localId": [uid]}, timeout=self.settings.token_revocation_timeout_seconds, **({"headers": headers} if headers else {})
             )
         except (google_exceptions.GoogleAuthError, requests.RequestException, OSError) as error:
             # Solo el tipo: el mensaje puede incluir URLs o detalles internos.

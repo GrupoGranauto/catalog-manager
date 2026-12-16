@@ -817,6 +817,20 @@ def delete_catalog_filter_default(catalog_id: str, current_user: dict = Depends(
     return result
 
 
+@router.get("/{catalog_id}/last-view")
+def get_last_view(catalog_id: str, current_user: dict = Depends(get_current_user)):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+
+    return saved_filters.get_last_view(organization_id, catalog_id, current_user["usuario_id"])
+
+
+@router.put("/{catalog_id}/last-view")
+def save_last_view(catalog_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+
+    return saved_filters.save_last_view(organization_id, catalog_id, current_user["usuario_id"], data.get("definition"))
+
+
 @router.get("/{catalog_id}/export")
 def export_catalog_records(
     catalog_id: str,
@@ -826,6 +840,7 @@ def export_catalog_records(
     search: str | None = None,
     vigencia: str | None = None,
     estado: str | None = None,
+    preset: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     if format not in ("xlsx", "csv"):
@@ -853,7 +868,22 @@ def export_catalog_records(
 
     fields = catalog_service.get_catalog_fields(catalog_id)
 
-    parsed_filters = parse_filters_param(filters)
+    # Exportacion rapida: SOLO el predeterminado que fijo administracion. Se ignora lo que mande el cliente (filtros, busqueda, columnas e historial).
+    quick = isinstance(preset, str) and bool(preset)
+
+    if quick:
+        if preset != "default":
+            raise HTTPException(status_code=400, detail="preset no valido")
+
+        export_mode = "actual" if historic else None
+        columns = None
+        definition = (saved_filters.list_sets(catalog_id, current_user["usuario_id"]).get("catalog_default") or {}).get("definition") or {}
+        known_fields = {f["nombre_campo"] for f in fields}
+        parsed_filters = [item for item in definition.get("filters") or [] if item.get("field") in known_fields]
+        search = definition.get("search") or ""
+        estado = definition.get("estado") if catalog.get("conserva_bajas") else None
+    else:
+        parsed_filters = parse_filters_param(filters)
 
     if columns:
         requested = {c.strip().upper() for c in columns.split(",") if c.strip()}

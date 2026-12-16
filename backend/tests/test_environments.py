@@ -153,6 +153,21 @@ class ConfigurationMatrix(unittest.TestCase):
         self.assert_rejected("FIREBASE_PROJECT_ID 'otro' no pertenece", **{**DEV, "firebase_project_id": "otro"})
         self.assert_rejected("FIREBASE_PROJECT_ID 'otro' no pertenece", **{**PROD, "firebase_project_id": "otro"})
 
+    def test_el_firebase_de_qa_solo_se_admite_en_development(self):
+        for project in ("catalog-manager-qa", "catalog-manager-qa-gga1"):
+            with self.subTest(project=project):
+                self.assertEqual(build(**DEV, firebase_project_id=project).firebase_project, project)
+                self.assert_rejected(f"FIREBASE_PROJECT_ID '{project}' no pertenece", **{**PROD, "firebase_project_id": project})
+
+        for project in ("catalog-manager-qa-", "catalog-manager-qaX", "otro-catalog-manager-qa", "catalog-manager-prod"):
+            with self.subTest(project=project):
+                self.assert_rejected("no pertenece", **{**DEV, "firebase_project_id": project})
+
+    def test_cabecera_de_cuota_solo_en_development_contra_qa(self):
+        self.assertEqual(env.identity_admin_headers(build(**DEV, firebase_project_id="catalog-manager-qa")), {"x-goog-user-project": "catalog-manager-qa"})
+        self.assertEqual(env.identity_admin_headers(build(**DEV)), {})
+        self.assertEqual(env.identity_admin_headers(build(**PROD)), {})
+
     def test_firebase_por_omision_es_el_proyecto_de_gcp(self):
         self.assertEqual(build(**DEV).firebase_project, "base-maestra-gn")
         self.assertEqual(env.firebase_project(build(**PROD)), "base-maestra-gn")

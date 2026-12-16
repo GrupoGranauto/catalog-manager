@@ -1,5 +1,7 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { connectAuthEmulator, getAuth, GoogleAuthProvider } from "firebase/auth";
+
+import { authEmulatorUrl } from "@/lib/authEmulator";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -15,4 +17,16 @@ export const firebaseApp = getApps().length
   : initializeApp(firebaseConfig);
 
 export const auth = getAuth(firebaseApp);
+
+// Solo en desarrollo con el proyecto de demostracion (docs/firebase-qa.md). Sin reCAPTCHA externo: el emulador no envia SMS.
+const emulator = authEmulatorUrl({
+  nodeEnv: process.env.NODE_ENV,
+  url: process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL,
+  projectId: firebaseConfig.projectId,
+});
+
+if (emulator && !auth.emulatorConfig) {
+  connectAuthEmulator(auth, emulator);
+  auth.settings.appVerificationDisabledForTesting = true;
+}
 export const googleProvider = new GoogleAuthProvider();

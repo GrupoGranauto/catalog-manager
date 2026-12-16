@@ -136,9 +136,9 @@ class MemoryRepo:
         self.maybe_fail("insert_assignment")
         self.uo.append({"usuario_organizacion_id": uo_id, "usuario_id": usuario_id, "organizacion_id": org, "rol": rol, "activo": True})
 
-    def update_role(self, uo_id, rol):
-        self.maybe_fail("update_role")
-        rows = [a for a in self.uo if a["usuario_organizacion_id"] == uo_id and a["activo"]]
+    def update_roles(self, uo_ids, rol):
+        self.maybe_fail("update_roles")
+        rows = [a for a in self.uo if a["usuario_organizacion_id"] in uo_ids and a["activo"]]
 
         for a in rows:
             a["rol"] = rol
@@ -246,6 +246,11 @@ class AccessCase(unittest.TestCase):
     def actions(self):
         return [e[1] for e in self.events]
 
+    def second_org(self, usuario_id, rol):
+        """Cada persona conserva al menos una organizacion: para poder revocar una se le asigna otra."""
+
+        self.repo.insert_assignment(f"extra-{usuario_id}", usuario_id, C, rol)
+
 
 class Scope(AccessCase):
     def test_admin_administra_su_organizacion(self):
@@ -270,9 +275,8 @@ class Scope(AccessCase):
         self.assertEqual(self.repo.uo_for("u-only-b", B)[0]["rol"], "VIEWER")
 
     def test_super_admin_administra_todo(self):
-        for org, cat in ((A, "c1"), (B, "c9"), (C, None)):
-            result = self.service.grant_organization(SUPER, usuario_id="u-rh", organizacion_id=org, rol="VIEWER" if cat else "ADMIN",
-                                                     catalogo_ids=[cat] if cat else [])
+        for org in (A, B, C):                                                      # el rol es unico por persona
+            result = self.service.grant_organization(SUPER, usuario_id="u-rh", organizacion_id=org, rol="ADMIN")
             self.assertEqual(result["status"], "ok")
 
     def test_el_alcance_sale_del_backend_no_de_lo_que_diga_el_cliente(self):
@@ -503,14 +507,14 @@ class ChangeRole(AccessCase):
         self.service.change_role(ADMIN_A, self.uo, "ADMIN")
 
         for rol in ("VIEWER", "EDITOR"):
-            self.assertEqual(self.code(400, self.service.change_role, ADMIN_A, self.uo, rol, []), "CATALOGS_REQUIRED")
+            self.assertEqual(self.code(400, self.service.change_role, SUPER, self.uo, rol, []), "CATALOGS_REQUIRED")
 
         self.assertEqual(self.repo.uo_for("u-ana", A)[0]["rol"], "ADMIN")
 
     def test_admin_a_viewer_con_catalogo_elegido(self):
         self.service.change_role(ADMIN_A, self.uo, "ADMIN")
 
-        result = self.service.change_role(ADMIN_A, self.uo, "VIEWER", ["c4"])
+        result = self.service.change_role(SUPER, self.uo, "VIEWER", ["c4"])
 
         self.assertEqual(result["rol"], "VIEWER")
         self.assertEqual(self.repo.active_uc("u-ana", A), ["c4"], "no hereda todos los catalogos por haber sido ADMIN")
@@ -518,15 +522,15 @@ class ChangeRole(AccessCase):
     def test_admin_a_viewer_con_catalogos_invalidos(self):
         self.service.change_role(ADMIN_A, self.uo, "ADMIN")
 
-        self.assertEqual(self.code(400, self.service.change_role, ADMIN_A, self.uo, "VIEWER", ["c9"]), "INVALID_CATALOG")
+        self.assertEqual(self.code(400, self.service.change_role, SUPER, self.uo, "VIEWER", ["c9"]), "INVALID_CATALOG")
         self.assertEqual(self.repo.uo_for("u-ana", A)[0]["rol"], "ADMIN")
 
     def test_si_falla_el_cambio_de_rol_se_compensan_los_catalogos_nuevos(self):
         self.service.change_role(ADMIN_A, self.uo, "ADMIN")
-        self.repo.fail["update_role"] = RuntimeError("boom")
+        self.repo.fail["update_roles"] = RuntimeError("boom")
 
         with self.assertRaises(RuntimeError):
-            self.service.change_role(ADMIN_A, self.uo, "EDITOR", ["c4"])
+            self.service.change_role(SUPER, self.uo, "EDITOR", ["c4"])
 
         self.assertEqual(self.repo.active_uc("u-ana", A), [])
         self.assertEqual(self.repo.uo_for("u-ana", A)[0]["rol"], "ADMIN")
@@ -542,6 +546,8 @@ class RevokeOrganization(AccessCase):
     def test_desactiva_el_vinculo_y_las_asignaciones_de_catalogo(self):
         self.service.grant_organization(ADMIN_A, usuario_id="u-ana", organizacion_id=A, rol="EDITOR", catalogo_ids=["c1", "c3"])
         uo = self.uo_id("u-ana", A)
+
+        self.second_org("u-ana", "EDITOR")
 
         result = self.service.revoke_organization(ADMIN_A, uo)
 
@@ -574,19 +580,21 @@ class LastAdmin(AccessCase):
         self.assertEqual(len(self.repo.uo_for("u-admin-a", A)), 1)
 
     def test_ni_cambiarse_el_rol(self):
-        self.assertEqual(self.code(409, self.service.change_role, ADMIN_A, self.uo_id("u-admin-a", A), "VIEWER", ["c1"]), "LAST_ADMIN")
+        self.assertEqual(self.code(403, self.service.change_role, ADMIN_A, self.uo_id("u-admin-a", A), "VIEWER", ["c1"]), "ADMIN_ROLE_PROTECTED")
         self.assertEqual(self.repo.uo_for("u-admin-a", A)[0]["rol"], "ADMIN")
         self.assertEqual(self.repo.active_uc("u-admin-a", A), [], "no se crearon asignaciones antes de rechazar")
 
     def test_ni_revocar_al_ultimo_admin_distinto_del_actor(self):
         self.service.grant_organization(SUPER, usuario_id="u-rh", organizacion_id=A, rol="ADMIN")
+        self.second_org("u-rh", "ADMIN")
         self.service.revoke_organization(SUPER, self.uo_id("u-rh", A))                        # vuelve a haber un solo admin (u-admin-a)
         helper = person("u-helper", [(A, "ADMIN")])
 
-        self.assertEqual(self.code(409, self.service.revoke_organization, helper, self.uo_id("u-admin-a", A)), "LAST_ADMIN")
+        self.assertEqual(self.code(403, self.service.revoke_organization, helper, self.uo_id("u-admin-a", A)), "ADMIN_ROLE_PROTECTED")
 
     def test_con_otro_admin_activo_si_se_puede(self):
         self.service.grant_organization(ADMIN_A, usuario_id="u-rh", organizacion_id=A, rol="ADMIN")
+        self.second_org("u-admin-a", "ADMIN")
 
         self.service.revoke_organization(ADMIN_A, self.uo_id("u-admin-a", A))
 
@@ -611,6 +619,7 @@ class LastAdmin(AccessCase):
                          (409, "LAST_ADMIN", True))
         self.assertEqual(len(self.repo.uo_for("u-admin-a", A)), 1)
 
+        self.second_org("u-admin-a", "ADMIN")
         self.service.revoke_organization(SUPER, uo, confirm_last_admin=True)
 
         self.assertEqual(self.repo.uo_for("u-admin-a", A), [])
@@ -628,6 +637,7 @@ class LastAdmin(AccessCase):
     def test_degradar_a_un_no_admin_no_activa_la_proteccion(self):
         self.service.grant_organization(ADMIN_A, usuario_id="u-ana", organizacion_id=A, rol="VIEWER", catalogo_ids=["c1"])
 
+        self.second_org("u-ana", "VIEWER")
         self.service.revoke_organization(ADMIN_A, self.uo_id("u-ana", A))
 
         self.assertEqual(self.repo.uo_for("u-ana", A), [])
@@ -817,6 +827,7 @@ class Audit(AccessCase):
         self.service.add_catalogs(ADMIN_A, uo, ["c3"])
         self.service.change_role(ADMIN_A, uo, "EDITOR")
         self.service.revoke_catalog(ADMIN_A, uo, "c3")
+        self.second_org("u-ana", "EDITOR")
         self.service.revoke_organization(ADMIN_A, uo)
 
         self.assertEqual(self.actions(), [AuditAction.ORG_ROLE_GRANTED, AuditAction.CATALOG_ACCESS_GRANTED, AuditAction.ORG_ROLE_CHANGED,
@@ -917,13 +928,14 @@ class PlatformFlow(AuthBase):
         self.service.grant_organization(SUPER_ACTOR, usuario_id="u-ana", organizacion_id=A, rol="VIEWER", catalogo_ids=["c1"])
         self.assertTrue(self.entra())
 
+        self.repo.insert_assignment("extra-ana", "u-ana", C, "VIEWER")          # sin catalogos: no concede acceso
         self.service.revoke_organization(SUPER_ACTOR, self.uo_id())
 
         self.denegado()
 
     def test_un_usuario_con_acceso_en_otra_organizacion_no_pierde_la_plataforma(self):
         self.service.grant_organization(SUPER_ACTOR, usuario_id="u-ana", organizacion_id=A, rol="VIEWER", catalogo_ids=["c1"])
-        self.service.grant_organization(SUPER_ACTOR, usuario_id="u-ana", organizacion_id=B, rol="ADMIN")
+        self.service.grant_organization(SUPER_ACTOR, usuario_id="u-ana", organizacion_id=B, rol="VIEWER", catalogo_ids=["c9"])
         self.assertTrue(self.entra())
 
         self.service.revoke_catalog(SUPER_ACTOR, self.uo_id(), "c1")
@@ -1083,7 +1095,7 @@ class SqlShape(unittest.TestCase):
             repo.list_organizations(["org-secret-1"]); repo.list_organizations(None); repo.list_catalogs(["org-secret-1"])
             repo.list_assignments(["U-SECRET-1"]); repo.get_assignment("UO-SECRET-1"); repo.find_active_assignment("U-SECRET-1", "org-secret-1")
             repo.count_active_admins("org-secret-1")
-            repo.insert_assignment("UO-SECRET-1", "U-SECRET-1", "org-secret-1", "VIEWER"); repo.update_role("UO-SECRET-1", "ADMIN")
+            repo.insert_assignment("UO-SECRET-1", "U-SECRET-1", "org-secret-1", "VIEWER"); repo.update_roles(["UO-SECRET-1"], "ADMIN")
             repo.deactivate_assignment("UO-SECRET-1")
             repo.list_catalog_assignments(["U-SECRET-1"]); repo.active_catalog_ids("U-SECRET-1", "org-secret-1")
             repo.insert_catalog_rows(["row-secret-1"], "U-SECRET-1", "org-secret-1", ["cat-secret-1"], "actor-secret")

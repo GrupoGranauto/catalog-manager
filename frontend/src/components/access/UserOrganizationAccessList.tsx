@@ -121,6 +121,7 @@ export default function UserOrganizationAccessList({ user, options, onChanged }:
                   Editar
                 </button>
 
+                {user.revocable !== false && (
                 <button
                   type="button"
                   aria-label={`Revocar acceso a ${assignment.organizacion_nombre}`}
@@ -129,6 +130,7 @@ export default function UserOrganizationAccessList({ user, options, onChanged }:
                 >
                   Revocar
                 </button>
+                )}
               </div>
             </li>
           ))}
@@ -157,6 +159,7 @@ export default function UserOrganizationAccessList({ user, options, onChanged }:
           user={user}
           assignment={editingAssignment}
           organizationCatalogs={organizationCatalogs}
+          otherCatalogs={Object.fromEntries(options.organizations.map((org) => [org.organizacion_id, org.catalogs]))}
           mode={editing.mode}
           onClose={() => setEditing(null)}
           onChanged={onChanged}

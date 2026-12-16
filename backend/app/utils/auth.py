@@ -2,6 +2,8 @@ import re
 
 from fastapi import Depends, Header, HTTPException, Request
 
+from app.config import settings
+from app.environments import auth_emulator_active
 from app.services.auth_service import auth_service, unauthorized
 from app.utils import perf
 from app.utils.rate_limit import client_ip, guard_auth_failures, record_auth_failure
@@ -11,6 +13,8 @@ MAX_TOKEN_LENGTH = 4096
 
 # Forma JWT: tres segmentos base64url separados por punto.
 JWT_PATTERN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+# Solo con el emulador de Firebase activo (development): sus tokens no van firmados, el tercer segmento viene vacio.
+EMULATOR_JWT_PATTERN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.")
 
 
 def extract_bearer_token(authorization: str | None) -> str:
@@ -25,7 +29,7 @@ def extract_bearer_token(authorization: str | None) -> str:
     if (
         not token
         or len(token) > MAX_TOKEN_LENGTH
-        or not JWT_PATTERN.fullmatch(token)
+        or not (JWT_PATTERN.fullmatch(token) or (auth_emulator_active(settings) and EMULATOR_JWT_PATTERN.fullmatch(token)))
     ):
         raise unauthorized()
 

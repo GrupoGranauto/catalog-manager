@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     catalog_manager_dataset: str = "catalog_manager"
     # Proyecto de Firebase Auth (audiencia/emisor del token). Vacio = el mismo que GOOGLE_CLOUD_PROJECT.
     firebase_project_id: str = ""
+    # Solo development, con FIREBASE_PROJECT_ID=demo-catalog-manager-qa: host:puerto del emulador local de Auth (docs/firebase-qa.md). En production impide arrancar.
+    firebase_auth_emulator_host: str = ""
 
     ftp_host: str = "ftp.test.invalid" if UNDER_TEST else Field(...)
     ftp_port: int = 21
@@ -81,6 +83,16 @@ class Settings(BaseSettings):
     ftp_security: str = "tls"
 
     super_admin_emails: str = ""
+
+    # Autenticacion (docs/adr-usuarios-identidad.md). Todo lo nuevo esta apagado por omision: solo Google, como hasta ahora. Anadir metodos exige habilitarlos antes en Firebase.
+    # Valores admitidos (separados por coma): google.com, microsoft.com, password, phone.
+    auth_sign_in_providers: str = "google.com"
+    # Clave web de Firebase (publica). Solo la usan el inicio por nombre de usuario y el alta de contrasena inicial.
+    firebase_web_api_key: str = ""
+    # Cambio del propio correo desde «Mi perfil» (envia un enlace de verificacion con Firebase).
+    profile_email_change_enabled: bool = False
+    # Carpeta de las fotografias privadas, relativa al directorio inicial del FTPS y FUERA de public_html.
+    ftp_private_photos_dir: str = "FotosPrivadas"
 
     # Campos calculados (docs/campos-calculados.md, en preparacion). Apagado por defecto: con la bandera apagada el servicio no lee ni escribe la columna
     # `catalogos_campos.calculo` y se comporta exactamente como antes (no exige la migracion del esquema). Se enciende con CALCULATED_FIELDS_ENABLED=true.
@@ -179,6 +191,28 @@ class Settings(BaseSettings):
     @property
     def allowed_email_domains_list(self) -> list[str]:
         return parse_email_domains(self.allowed_email_domains)
+
+    @field_validator("auth_sign_in_providers")
+    @classmethod
+    def validate_sign_in_providers(cls, value: str) -> str:
+        items = [item.strip().lower() for item in value.split(",") if item.strip()]
+
+        if not items or set(items) - {"google.com", "microsoft.com", "password", "phone"}:
+            raise ValueError("AUTH_SIGN_IN_PROVIDERS admite google.com, microsoft.com, password y phone (al menos uno)")
+
+        return ",".join(dict.fromkeys(items))
+
+    @field_validator("ftp_private_photos_dir")
+    @classmethod
+    def validate_private_photos_dir(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", value) or value.lower() == "public_html":
+            raise ValueError("FTP_PRIVATE_PHOTOS_DIR debe ser un solo nombre de carpeta fuera de public_html")
+
+        return value
+
+    @property
+    def sign_in_providers(self) -> frozenset[str]:
+        return frozenset(self.auth_sign_in_providers.split(","))
 
     @property
     def super_admin_emails_list(self) -> list[str]:

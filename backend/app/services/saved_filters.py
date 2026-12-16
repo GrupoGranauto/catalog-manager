@@ -248,3 +248,71 @@ def save_catalog_default(organization_id: str, catalog_id: str, user_id: str, de
     _save(organization_id, catalog_id, user_id, SCOPE_CATALOG, CATALOG_DEFAULT_NAME, view, True)
 
     return list_sets(catalog_id, user_id)
+
+
+# --- ultimo filtro por persona, organizacion y catalogo (entre dispositivos) -----------------------------------------------
+VIEW_TABLE = "usuario_vista"
+VIEW_TTL_SECONDS = 60 * 60
+
+
+def view_table_ref() -> str:
+    return f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}.{VIEW_TABLE}"
+
+
+def get_last_view(organization_id: str, catalog_id: str, user_id: str) -> dict:
+    """{"available", "state": "fresh" | "expired" | "none", "definition", "age_seconds"}. La edad la calcula el servidor: no depende del reloj del equipo."""
+
+    empty = {"available": True, "state": "none", "definition": None, "age_seconds": None}
+
+    try:
+        rows = _run(
+            f"""
+            SELECT definicion, TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), visto_en, SECOND) AS edad
+            FROM `{view_table_ref()}`
+            WHERE usuario_id = @usuario_id AND organizacion_id = @organizacion_id AND catalogo_id = @catalogo_id
+            ORDER BY visto_en DESC
+            LIMIT 1
+            """,
+            {"usuario_id": user_id, "organizacion_id": organization_id, "catalogo_id": catalog_id},
+        )
+    except HTTPException as error:
+        if error.status_code == 503:
+            return {**empty, "available": False}
+
+        raise
+
+    if not rows:
+        return empty
+
+    age = max(0, int(rows[0]["edad"]))
+
+    if age > VIEW_TTL_SECONDS:
+        return {**empty, "state": "expired", "age_seconds": age}
+
+    try:
+        definition = json.loads(rows[0]["definicion"])
+    except (TypeError, ValueError):
+        return empty
+
+    return {"available": True, "state": "fresh", "definition": definition, "age_seconds": age}
+
+
+def save_last_view(organization_id: str, catalog_id: str, user_id: str, definition) -> dict:
+    """Guarda la vista y renueva el plazo. Solo la propia: el usuario sale de la sesion."""
+
+    canonical = validate_definition(catalog_id, definition)
+    _run(
+        f"""
+        MERGE `{view_table_ref()}` AS destino
+        USING (SELECT @usuario_id AS usuario_id, @organizacion_id AS organizacion_id, @catalogo_id AS catalogo_id) AS origen
+        ON destino.usuario_id = origen.usuario_id AND destino.organizacion_id = origen.organizacion_id AND destino.catalogo_id = origen.catalogo_id
+        WHEN MATCHED THEN
+          UPDATE SET definicion = @definicion, visto_en = CURRENT_TIMESTAMP()
+        WHEN NOT MATCHED THEN
+          INSERT (usuario_id, organizacion_id, catalogo_id, definicion, visto_en)
+          VALUES (@usuario_id, @organizacion_id, @catalogo_id, @definicion, CURRENT_TIMESTAMP())
+        """,
+        {"usuario_id": user_id, "organizacion_id": organization_id, "catalogo_id": catalog_id, "definicion": json.dumps(canonical, ensure_ascii=False)},
+    )
+
+    return {"status": "ok"}

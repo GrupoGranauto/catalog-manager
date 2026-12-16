@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from "react";
 import Link from "next/link";
 
+import QuickExportButton from "@/components/QuickExportButton";
 import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
@@ -206,6 +207,8 @@ export default async function OrganizationPage({
                       <ChevronRight className="h-4 w-4" aria-hidden="true" />
                     </Link>
 
+                    <QuickExportButton catalogId={catalog.catalogo_id} catalogName={catalog.nombre} />
+
                     {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú, al final. */}
                     <Can organizationId={organizationId} capability="MANAGE_CATALOG">
                       <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
@@ -282,6 +285,8 @@ export default async function OrganizationPage({
                             <span className="hidden lg:inline">Abrir</span>
                             <ChevronRight className="h-4 w-4" aria-hidden="true" />
                           </Link>
+
+                          <QuickExportButton catalogId={catalog.catalogo_id} catalogName={catalog.nombre} />
 
                           {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú ⋮, al final. */}
                           <Can organizationId={organizationId} capability="MANAGE_CATALOG">

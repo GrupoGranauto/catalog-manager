@@ -152,9 +152,13 @@ POLICY_TABLE: dict[tuple[str, str], Category] = {
     ("POST", "/images/catalogs/{catalog_id}/records/{registro_id}"): Category.UPLOAD,
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): Category.IMAGE_CHECK,
     ("PUT", "/organizations/{organization_id}/logo"): Category.UPLOAD,
+    ("PUT", "/me/photo"): Category.UPLOAD,
     # Solo SUPER_ADMIN.
     ("GET", "/admin/deletion-requests"): Category.ADMIN,
     ("POST", "/admin/image-cleanup/retry"): Category.ADMIN,
+    ("GET", "/admin/user-deletion-requests"): Category.ADMIN,
+    ("POST", "/admin/user-deletion-requests/{usuario_id}/approve"): Category.ADMIN,
+    ("POST", "/admin/user-deletion-requests/{usuario_id}/reject"): Category.ADMIN,
     ("POST", "/organizations"): Category.ADMIN,
     ("PUT", "/organizations/{organization_id}"): Category.ADMIN,
     ("GET", "/users/organizations/{organization_id}/roles"): Category.ADMIN,

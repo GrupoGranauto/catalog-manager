@@ -11,6 +11,11 @@ Roles concedibles: VIEWER, EDITOR, ADMIN. SUPER_ADMIN no existe aqui: no se pued
 Modelo (ver docs/acceso-catalogos.md): `usuario_organizacion` define organizacion + rol; `usuario_catalogo` los catalogos de un VIEWER/EDITOR.
 ADMIN no necesita filas en `usuario_catalogo`. Todo es baja LOGICA (`activo`), nunca DELETE fisico.
 
+El ROL ES UNICO por persona: aunque se guarda por organizacion, todos sus vinculos activos llevan el mismo. Conceder otro rol se rechaza y cambiarlo
+aplica a todas sus organizaciones en una sola sentencia. Un ADMIN puede cambiar el rol y los datos globales de quien comparta CUALQUIERA de sus
+organizaciones, con dos limites contra el escalamiento: nunca a un SUPER_ADMIN y nunca el rol de otro ADMIN que lo sea tambien en organizaciones ajenas.
+Cada persona conserva al menos una organizacion (docs/adr-usuarios-identidad.md).
+
 Atomicidad. BigQuery no ofrece aqui una transaccion entre sentencias, asi que cada operacion compuesta se ordena para que **un fallo a medias
 nunca conceda acceso ni deje un estado ambiguo**:
   * Conceder VIEWER/EDITOR: primero las filas de catalogo (sin vinculo de organizacion no autorizan nada) y por ULTIMO el vinculo, que es lo que
@@ -37,6 +42,9 @@ from app.services.audit_service import AuditAction, Outcome, audit_service, mask
 from app.services.auth_service import EMAIL_PATTERN, auth_service
 from app.services.bigquery_service import bigquery_service
 from app.services.email_domains import is_email_domain_allowed
+from app.services.identity_gateway import identity_gateway, validate_password
+from app.services.job_titles import job_title_service
+from app.services.user_profile import MSG_USERNAME_TAKEN, process_photo, user_profile_service, validate_name, validate_phone, validate_username
 from app.utils.authorization import administrable_organization_ids
 from app.utils.cache import invalidates_users
 
@@ -53,6 +61,7 @@ MAX_SEARCH_LENGTH = 100
 MAX_CATALOGS_PER_REQUEST = 50
 
 MSG_LAST_ADMIN = "La organización debe conservar al menos un administrador."
+MSG_LAST_ORGANIZATION = "Cada usuario debe conservar al menos una organización. Si ya no debe entrar, desactívalo."
 
 
 def fail(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -199,11 +208,12 @@ class AccessRepository:
             [self._s("id", usuario_organizacion_id), self._s("usuario_id", usuario_id), self._s("org", organization_id), self._s("rol", rol)],
         )
 
-    def update_role(self, usuario_organizacion_id: str, rol: str) -> int:
+    def update_roles(self, usuario_organizacion_ids: list[str], rol: str) -> int:
+        # Una sola sentencia: el cambio de rol de una persona se aplica a todas sus organizaciones o a ninguna.
         return self._dml(
             f"UPDATE {self._t('usuario_organizacion')} SET rol = @rol, fecha_actualizacion = CURRENT_TIMESTAMP() "
-            "WHERE usuario_organizacion_id = @id AND activo = TRUE",
-            [self._s("rol", rol), self._s("id", usuario_organizacion_id)],
+            "WHERE usuario_organizacion_id IN UNNEST(@ids) AND activo = TRUE",
+            [self._s("rol", rol), self._a("ids", usuario_organizacion_ids)],
         )
 
     def deactivate_assignment(self, usuario_organizacion_id: str) -> int:
@@ -212,6 +222,12 @@ class AccessRepository:
             "WHERE usuario_organizacion_id = @id AND activo = TRUE",
             [self._s("id", usuario_organizacion_id)],
         )
+
+    def purge_assignments(self, usuario_id: str) -> None:
+        """Solo para la eliminacion definitiva ya aprobada; en cualquier otro caso las bajas son logicas."""
+
+        for table in ("usuario_catalogo", "usuario_organizacion"):
+            self._dml(f"DELETE FROM {self._t(table)} WHERE usuario_id = @usuario_id", [self._s("usuario_id", usuario_id)])
 
     # --- asignaciones de catalogo --------------------------------------------------------------------------------
     def list_catalog_assignments(self, usuario_ids: list[str]) -> list[dict]:
@@ -274,8 +290,11 @@ class AccessRepository:
 
 
 class AccessService:
-    def __init__(self, repository: AccessRepository | None = None):
+    def __init__(self, repository: AccessRepository | None = None, profiles=None, titles=None, identities=None):
         self.repo = repository or AccessRepository()
+        self.profiles = profiles or user_profile_service
+        self.titles = titles or job_title_service
+        self.identities = identities or identity_gateway
 
     # --- alcance --------------------------------------------------------------------------------------------------
     @staticmethod
@@ -447,10 +466,246 @@ class AccessService:
         total = len(data)
         total_pages = max(1, -(-total // page_size))
         start = (page - 1) * page_size
+        rows_page = data[start:start + page_size]
 
-        return {"total": total, "page": page, "page_size": page_size, "total_pages": total_pages, "data": data[start:start + page_size]}
+        profiles = self.profiles.registered_summaries([row["usuario_id"] for row in rows_page]) if rows_page else {}
+
+        for row in rows_page:
+            profile = profiles.get(row["usuario_id"], {})
+            everything = by_user.get(row["usuario_id"], [])
+
+            # Quien aun no ha entrado se muestra con el nombre registrado en su alta.
+            if row["pendiente"] and profile.get("nombre"):
+                row["nombre"] = profile["nombre"]
+
+            row["nombre_usuario"] = profile.get("nombre_usuario")
+            row["puesto"] = profile.get("puesto")
+            row["puesto_id"] = profile.get("puesto_id")
+            # Solo para la interfaz: cada operacion vuelve a comprobarlo en el servidor.
+            row.update(self.permissions(actor, {"usuario_id": row["usuario_id"], "email": row["email"], "activo": row["activo"]}, everything))
+            row["organizaciones_total"] = len(everything)
+            row["eliminacion_pendiente"] = bool(profile.get("borrado_solicitado_por"))
+            row["puede_eliminar"] = row["puede_eliminar"] and not row["eliminacion_pendiente"]
+            row["puede_reactivar"] = row["puede_reactivar"] and not row["eliminacion_pendiente"]
+
+        return {"total": total, "page": page, "page_size": page_size, "total_pages": total_pages, "data": rows_page}
+
+    # --- jerarquia sobre personas -----------------------------------------------------------------------------------
+    @staticmethod
+    def is_super_admin_email(email: str | None) -> bool:
+        return str(email or "").strip().lower() in settings.super_admin_emails_list
+
+    def permissions(self, actor: dict, user: dict, assignments: list[dict]) -> dict:
+        """Que puede hacer el actor con esta persona. `assignments` son TODOS sus vinculos activos, no solo los visibles."""
+
+        scope = self.scope(actor)
+        own = user["usuario_id"] == actor.get("usuario_id")
+        super_target = self.is_super_admin_email(user.get("email"))
+        shares = scope is None or any(a["organizacion_id"] in scope for a in assignments)
+        admin_target = any(a["rol"] == "ADMIN" for a in assignments)
+
+        data = shares and (scope is None or not super_target)
+        # Desactivar o pedir la eliminacion: nunca sobre uno mismo; un ADMIN solo sobre EDITOR y VIEWER de sus organizaciones.
+        remove = not own and shares and (scope is None or (not super_target and not admin_target and bool(assignments)))
+
+        # El rol de un ADMIN solo lo cambia un SUPER_ADMIN (tambien el propio). Quitarle una organizacion es la otra via para degradarlo: igual,
+        # salvo la renuncia propia, que protege la regla del ultimo administrador.
+        admin_locked = scope is not None and admin_target
+
+        return {
+            "editable": data and not admin_locked,
+            "revocable": data and (own or not admin_locked),
+            "datos_editables": data,
+            "puede_desactivar": remove and user.get("activo") is True,
+            "puede_reactivar": remove and user.get("activo") is False,
+            "puede_eliminar": remove,
+        }
+
+    def target(self, actor: dict, usuario_id: str) -> tuple[dict, list[dict], dict]:
+        user = self.repo.get_user(usuario_id)
+
+        if user is None:
+            raise fail(404, "USER_NOT_FOUND", "El usuario no existe.")
+
+        assignments = self.repo.list_assignments([usuario_id])
+
+        return user, assignments, self.permissions(actor, user, assignments)
+
+    # --- fotografia de otra persona (solo quien la administra) -------------------------------------------------------
+    def photo_of(self, actor: dict, usuario_id: str) -> tuple[str, str] | None:
+        user, assignments, _ = self.target(actor, usuario_id)
+        scope = self.scope(actor)
+
+        if scope is not None and user["usuario_id"] != actor.get("usuario_id") and not any(a["organizacion_id"] in scope for a in assignments):
+            raise fail(403, "ACCESS_SCOPE_DENIED", "No puedes ver la fotografía de esta persona.")
+
+        return self.profiles.photo(usuario_id)
 
     # --- usuarios --------------------------------------------------------------------------------------------------
+    def create_full_user(self, actor: dict, email: str, *, nombre=None, telefono=None, nombre_usuario=None, puesto_id=None, foto=None, password=None,
+                         accesos=None) -> dict:
+        """Alta integral: datos personales, identidad y accesos en una sola operacion.
+
+        TODO se valida antes de la primera escritura. Despues cada paso es recuperable: un usuario sin accesos no entra, y lo que falle se informa. Si el
+        correo ya existia NO se tocan sus datos ni su contrasena (pueden pertenecer a alguien de otra organizacion)."""
+
+        grants = self._plan_grants(actor, accesos or [])
+
+        # Obligatorios salvo el telefono, cuando la persona es nueva y el perfil ya esta migrado (sin sus tablas no hay donde guardarlos).
+        if self.profiles.available() and self.repo.find_user_by_email(str(email or "").strip().lower()) is None:
+            required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "fotografía": foto, "organización": grants}
+
+            if "password" in settings.sign_in_providers and settings.firebase_web_api_key:
+                required["contraseña inicial"] = password
+
+            missing = [label for label, value in required.items() if not (value.strip() if isinstance(value, str) else value)]
+
+            if missing:
+                raise fail(400, "FIELDS_REQUIRED", f"Faltan datos obligatorios: {', '.join(missing)}.", fields=missing)
+
+        profile = {
+            "nombre": validate_name(nombre),
+            "telefono": validate_phone(telefono),
+            "puesto_id": self.titles.require_active(puesto_id) if puesto_id else None,
+        }
+        profile = {key: value for key, value in profile.items() if value is not None}
+        username = validate_username(nombre_usuario)
+
+        if username and self.profiles.username_taken(username):
+            raise fail(409, "USERNAME_TAKEN", MSG_USERNAME_TAKEN)
+
+        if foto:
+            process_photo(foto)                                         # se rechaza antes de crear nada
+
+        if password:
+            self.identities.require_password_enabled()
+            validate_password(password)
+
+        result = self.create_user(actor, email)
+        usuario_id, created = result["usuario_id"], result["created"]
+        warnings: list[str] = []
+
+        if profile:
+            result["perfil_guardado"] = created and self.profiles.register(usuario_id, profile)
+
+        if created and username:
+            self._attempt(warnings, "No se asignó el nombre de usuario", lambda: self.profiles.assign_username(usuario_id, username))
+
+        if grants:
+            result["accesos"] = [self._grant_for_new(actor, usuario_id, grant) for grant in grants]
+
+        # La carpeta de la fotografia es la de la primera organizacion asignada: por eso va despues de los accesos.
+        if created and foto:
+            self._attempt(warnings, "No se guardó la fotografía", lambda: self.profiles.set_photo(actor, usuario_id, foto))
+
+        if created and password:
+            self._attempt(warnings, "No se asignó la contraseña inicial", lambda: self.identities.create_account(result["email"], password))
+
+        result["avisos"] = warnings
+
+        return result
+
+    @staticmethod
+    def _attempt(warnings: list[str], label: str, operation) -> None:
+        try:
+            operation()
+        except HTTPException as error:
+            detail = error.detail
+            warnings.append(f"{label}: {detail.get('message') if isinstance(detail, dict) else detail}")
+        except Exception:
+            logger.error("Alta integral: %s", label, exc_info=True)
+            warnings.append(f"{label}.")
+
+    def update_user(self, actor: dict, usuario_id: str, *, nombre=None, nombre_usuario=None, puesto_id=None, foto=None) -> dict:
+        """Datos globales de una persona ya registrada: afectan a todas sus organizaciones. `None` = sin cambios; usuario y puesto vacios no se admiten."""
+
+        user, assignments, allowed = self.target(actor, usuario_id)
+
+        if not allowed["datos_editables"]:
+            raise fail(403, "SHARED_USER_SCOPE", "No puedes modificar a esta persona.")
+
+        name = validate_name(nombre) if nombre is not None else None
+        username = validate_username(nombre_usuario) if nombre_usuario is not None else None
+        title = self.titles.require_active(puesto_id) if puesto_id else None
+
+        for label, sent, value in (("nombre", nombre, name), ("nombre de usuario", nombre_usuario, username), ("puesto", puesto_id, title)):
+            if sent is not None and value is None:
+                raise fail(400, "FIELDS_REQUIRED", f"Falta un dato obligatorio: {label}.", fields=[label])
+
+        if foto:
+            process_photo(foto)
+
+        changed = []
+
+        if username is not None:
+            self.profiles.assign_username(usuario_id, username)
+            changed.append("nombre_usuario")
+
+        values = {key: value for key, value in (("nombre", name), ("puesto_id", title)) if value is not None}
+
+        if values:
+            if not self.profiles.register(usuario_id, values):
+                raise fail(503, "PROFILE_UNAVAILABLE", "No se pudieron guardar los datos.")
+
+            changed.extend("puesto" if key == "puesto_id" else key for key in values)
+
+        # Quien nunca ha entrado sigue marcado como pendiente (su nombre registrado ya se muestra desde el perfil).
+        if name is not None and str(user["nombre"]).strip().lower() != str(user["email"]).strip().lower():
+            self.profiles.rename(usuario_id, name)
+
+        if foto:
+            self.profiles.set_photo(actor, usuario_id, foto)
+            changed.append("foto")
+
+        if changed:
+            self._audit(actor, AuditAction.USER_PROFILE_UPDATED, field=mask_email(user["email"]), resource_type="usuario", resource_id=usuario_id,
+                        metadata={"campos": changed, "alcance": "global", "organizaciones_afectadas": len(assignments)})
+
+        return {"status": "ok", "changed": changed}
+
+    def _plan_grants(self, actor: dict, accesos: list) -> list[dict]:
+        planned: list[dict] = []
+
+        for access in accesos:
+            organization_id = str(access.get("organizacion_id") or "")
+            rol = self._validate_role(access.get("rol"))
+            self.require_org(actor, organization_id)
+
+            if any(item["organizacion_id"] == organization_id for item in planned):
+                raise fail(400, "DUPLICATE_ORGANIZATION", "Cada organización puede indicarse una sola vez.")
+
+            if any(item["rol"] != rol for item in planned):
+                raise fail(400, "SINGLE_ROLE", "Cada persona tiene un solo rol en todas sus organizaciones.")
+
+            if not self.repo.list_organizations([organization_id]):
+                raise fail(404, "ORGANIZATION_NOT_FOUND", "La organización no existe o está inactiva.")
+
+            catalogs = access.get("catalogo_ids") or []
+
+            if rol not in SCOPED_ROLES and catalogs:
+                raise fail(400, "ADMIN_HAS_ALL_CATALOGS", "Un ADMIN tiene todos los catálogos de su organización; no se asignan individualmente.")
+
+            if rol in SCOPED_ROLES:
+                catalogs = self._validate_catalogs(organization_id, catalogs, required=True)
+
+            planned.append({"organizacion_id": organization_id, "rol": rol, "catalogo_ids": catalogs})
+
+        return planned
+
+    def _grant_for_new(self, actor: dict, usuario_id: str, grant: dict) -> dict:
+        done = {"organizacion_id": grant["organizacion_id"], "ok": True, "message": None}
+
+        try:
+            self.grant_organization(actor, usuario_id=usuario_id, **grant)
+        except HTTPException as error:
+            detail = error.detail if isinstance(error.detail, dict) else {}
+            done.update(ok=False, message=detail.get("message") or "No se pudo conceder el acceso.")
+        except Exception:
+            logger.error("Alta integral: fallo al conceder un acceso", exc_info=True)
+            done.update(ok=False, message="No se pudo conceder el acceso. Concédelo de nuevo desde la lista.")
+
+        return done
+
     def create_user(self, actor: dict, email: str) -> dict:
         email = str(email or "").strip().lower()
 
@@ -492,6 +747,9 @@ class AccessService:
 
         user = self.repo.find_user_by_email(email)
         pending = user is None
+
+        if pending and self.profiles.available():
+            raise fail(400, "USE_ACCESS_ADMIN", "Para dar de alta a una persona usa Accesos: pide sus datos obligatorios.")
 
         if pending:
             user = auth_service.create_pending_user(email)
@@ -547,6 +805,9 @@ class AccessService:
         if self.repo.find_active_assignment(usuario_id, organizacion_id):
             raise fail(409, "ASSIGNMENT_EXISTS", "Ya tiene acceso a esta organización. Edita su rol o sus catálogos.")
 
+        if any(item["rol"] != rol for item in self.repo.list_assignments([usuario_id])):
+            raise fail(409, "SINGLE_ROLE", "Esta persona ya tiene otro rol y el rol es el mismo en todas sus organizaciones. Concede ese rol o cámbialo primero.")
+
         scoped = rol in SCOPED_ROLES
 
         if not scoped and catalogo_ids:
@@ -586,36 +847,69 @@ class AccessService:
                         metadata={"operacion": operation, "compensacion_fallida": True, "filas": len(row_ids)})
 
     @invalidates_users
-    def change_role(self, actor: dict, usuario_organizacion_id: str, rol: str, catalogo_ids=None, confirm_last_admin: bool = False) -> dict:
+    def change_role(self, actor: dict, usuario_organizacion_id: str, rol: str, catalogo_ids=None, confirm_last_admin: bool = False,
+                    catalogos_por_organizacion: dict | None = None) -> dict:
+        """El rol es de la persona: se aplica a TODAS sus organizaciones activas. Todo se valida antes de la primera escritura."""
+
         new_role = self._validate_role(rol)
         assignment = self._assignment_in_scope(actor, usuario_organizacion_id)
-        old_role = assignment["rol"]
         organization_id, usuario_id = assignment["organizacion_id"], assignment["usuario_id"]
+        assignments = self.repo.list_assignments([usuario_id])
+        scope = self.scope(actor)
 
-        if new_role == old_role:
-            return {"status": "ok", "unchanged": True, "rol": old_role}
+        user = self.repo.get_user(usuario_id) or {"usuario_id": usuario_id}
+        changing = [a for a in assignments if a["rol"] != new_role]
+
+        if changing and scope is not None and not self.permissions(actor, user, assignments)["editable"]:
+            raise fail(403, "ADMIN_ROLE_PROTECTED", "Solo un SUPER_ADMIN puede cambiar el rol de un ADMIN.")
+
+        if not changing:
+            return {"status": "ok", "unchanged": True, "rol": new_role, "organizaciones": 0}
 
         override = False
 
-        if old_role == "ADMIN":
-            override = self._check_last_admin(actor, assignment, confirm_last_admin)
+        for item in changing:
+            if item["rol"] == "ADMIN":
+                override = self._check_last_admin(actor, item, confirm_last_admin) or override
+
+        chosen = {**(catalogos_por_organizacion or {})}
+
+        if catalogo_ids:
+            if not (assignment["rol"] == "ADMIN" and new_role in SCOPED_ROLES):
+                raise fail(400, "CATALOGS_NOT_APPLICABLE", "Los catálogos solo se eligen al pasar de ADMIN a VIEWER o EDITOR.")
+
+            chosen[organization_id] = catalogo_ids
+
+        # No se hereda "todos los catalogos": cada organizacion donde era ADMIN exige elegirlos (salvo que no tenga ninguno activo).
+        plan: dict[str, list[str]] = {}
+
+        if new_role in SCOPED_ROLES:
+            for item in changing:
+                if item["rol"] != "ADMIN":
+                    continue
+
+                org = item["organizacion_id"]
+                required = org == organization_id or bool(self.repo.list_catalogs([org]))
+                plan[org] = self._validate_catalogs(org, chosen.get(org), required=required)
 
         created: list[str] = []
-        catalogs: list[str] = []
 
-        if old_role == "ADMIN" and new_role in SCOPED_ROLES:
-            # No se hereda "todos los catalogos": hay que elegir explicitamente al menos uno.
-            catalogs = self._validate_catalogs(organization_id, catalogo_ids, required=True)
-            missing = [c for c in catalogs if c not in self.repo.active_catalog_ids(usuario_id, organization_id)]
+        for org, catalogs in plan.items():
+            missing = [c for c in catalogs if c not in self.repo.active_catalog_ids(usuario_id, org)]
 
             if missing:
-                created = [str(uuid.uuid4()) for _ in missing]
-                self.repo.insert_catalog_rows(created, usuario_id, organization_id, missing, actor["usuario_id"])
-        elif catalogo_ids:
-            raise fail(400, "CATALOGS_NOT_APPLICABLE", "Los catálogos solo se eligen al pasar de ADMIN a VIEWER o EDITOR.")
+                rows = [str(uuid.uuid4()) for _ in missing]
+
+                try:
+                    self.repo.insert_catalog_rows(rows, usuario_id, org, missing, actor["usuario_id"])
+                except Exception:
+                    self._compensate(actor, created, "change_role")
+                    raise
+
+                created.extend(rows)
 
         try:
-            changed = self.repo.update_role(usuario_organizacion_id, new_role)
+            changed = self.repo.update_roles([a["usuario_organizacion_id"] for a in changing], new_role)
         except Exception:
             self._compensate(actor, created, "change_role")
             raise
@@ -624,25 +918,39 @@ class AccessService:
             self._compensate(actor, created, "change_role")
             raise fail(404, "ASSIGNMENT_NOT_FOUND", "No se encontró ese acceso.")
 
-        if new_role == "ADMIN":
-            # ADMIN ya tiene todos los catalogos: las asignaciones individuales se dan de baja para evitar ambiguedad.
-            try:
-                self.repo.deactivate_catalog_rows(usuario_id, organization_id)
-            except Exception:
-                logger.error("No se pudieron desactivar las asignaciones de catalogo tras pasar a ADMIN", exc_info=True)
+        for item in changing:
+            org = item["organizacion_id"]
 
-        user = self.repo.get_user(usuario_id) or {}
-        self._audit(actor, AuditAction.ORG_ROLE_CHANGED, organization_id=organization_id, field=mask_email(user.get("email")),
-                    before=old_role, after=new_role, resource_type="usuario_organizacion", resource_id=usuario_organizacion_id,
-                    metadata={"rol_anterior": old_role, "rol_nuevo": new_role, "catalogos": catalogs, "ultimo_admin_confirmado": override})
+            if new_role == "ADMIN":
+                # ADMIN ya tiene todos los catalogos: las asignaciones individuales se dan de baja para evitar ambiguedad.
+                try:
+                    self.repo.deactivate_catalog_rows(usuario_id, org)
+                except Exception:
+                    logger.error("No se pudieron desactivar las asignaciones de catalogo tras pasar a ADMIN", exc_info=True)
 
-        return {"status": "ok", "unchanged": False, "rol": new_role}
+            self._audit(actor, AuditAction.ORG_ROLE_CHANGED, organization_id=org, field=mask_email(user.get("email")),
+                        before=item["rol"], after=new_role, resource_type="usuario_organizacion", resource_id=item["usuario_organizacion_id"],
+                        metadata={"rol_anterior": item["rol"], "rol_nuevo": new_role, "catalogos": plan.get(org, []), "ultimo_admin_confirmado": override,
+                                  "alcance": "todas_las_organizaciones", "organizaciones_afectadas": len(changing)})
+
+        return {"status": "ok", "unchanged": False, "rol": new_role, "organizaciones": len(changing)}
 
     @invalidates_users
     def revoke_organization(self, actor: dict, usuario_organizacion_id: str, confirm_last_admin: bool = False) -> dict:
         assignment = self._assignment_in_scope(actor, usuario_organizacion_id)
-        override = self._check_last_admin(actor, assignment, confirm_last_admin)
         organization_id, usuario_id = assignment["organizacion_id"], assignment["usuario_id"]
+
+        if self.scope(actor) is not None:
+            target = self.repo.get_user(usuario_id) or {}
+            person = {"usuario_id": usuario_id, "email": target.get("email"), "activo": target.get("activo")}
+
+            if not self.permissions(actor, person, self.repo.list_assignments([usuario_id]))["revocable"]:
+                raise fail(403, "ADMIN_ROLE_PROTECTED", "Solo un SUPER_ADMIN puede quitar organizaciones a un ADMIN.")
+
+        override = self._check_last_admin(actor, assignment, confirm_last_admin)
+
+        if len(self.repo.list_assignments([usuario_id])) <= 1:
+            raise fail(409, "LAST_ORGANIZATION", MSG_LAST_ORGANIZATION)
 
         # Primero el vinculo (corta el acceso al instante), despues los catalogos (para no dejar permisos huerfanos activos).
         if self.repo.deactivate_assignment(usuario_organizacion_id) == 0:

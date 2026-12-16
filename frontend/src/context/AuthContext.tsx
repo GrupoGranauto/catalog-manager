@@ -58,6 +58,8 @@ interface AuthContextValue {
   clearAccessDenied: () => void;
   retry: () => void;
   getToken: () => Promise<string | null>;
+  // uid de la sesion de Firebase en este instante (no el del ultimo render): sirve para saber si la cuenta cambio en otra ventana.
+  getUid: () => string | null;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -69,7 +71,11 @@ const AuthContext = createContext<AuthContextValue>({
   clearAccessDenied: () => {},
   retry: () => {},
   getToken: async () => null,
+  getUid: () => null,
 });
+
+// Fuera del componente: identidad estable para usarlo dentro de efectos.
+const getUid = () => auth.currentUser?.uid ?? null;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -190,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAccessDenied,
         retry,
         getToken,
+        getUid,
       }}
     >
       {children}

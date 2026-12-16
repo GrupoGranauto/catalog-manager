@@ -10,11 +10,13 @@ from app.environments import describe
 from app.routes.access import router as access_router
 from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
+from app.routes.auth import public_router as auth_public_router
 from app.routes.health import router as health_router
 from app.routes.organizations import router as organizations_router
 from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
+from app.routes.me import router as me_router
 from app.services.ftp_service import (
     MSG_FILENAME as MSG_FTP_FILENAME,
     MSG_PATH as MSG_FTP_PATH,
@@ -122,6 +124,13 @@ app.add_middleware(
     detail="La imagen supera el límite de 2 MB",
 )
 
+# Fotografia de perfil (PNG de 1 MB en base64): se corta durante la recepcion.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    rules=[("PUT", r"/me/photo/?", 1_600_000), ("POST", r"/access/users/?", 1_600_000), ("POST", r"/auth/username-login/?", 4_096)],
+    detail="La petición supera el tamaño permitido",
+)
+
 # A-08: igual para las importaciones CSV/XLSX, con su propio limite (10 MB) y mensaje; el
 # limite de imagenes (5 MB) no cambia.
 app.add_middleware(
@@ -172,12 +181,14 @@ app.include_router(health_router)   # sin limite: lo usa el monitoreo (y la raiz
 RATE_LIMITED = [Depends(enforce_rate_limit)]
 
 app.include_router(auth_router, dependencies=RATE_LIMITED)
+app.include_router(auth_public_router)   # sin sesion: limite propio por IP y nombre de usuario
 app.include_router(organizations_router, dependencies=RATE_LIMITED)
 app.include_router(images_router, dependencies=RATE_LIMITED)
 app.include_router(catalogs_router, dependencies=RATE_LIMITED)
 app.include_router(users_router, dependencies=RATE_LIMITED)
 app.include_router(admin_router, dependencies=RATE_LIMITED)
 app.include_router(access_router, dependencies=RATE_LIMITED)
+app.include_router(me_router, dependencies=RATE_LIMITED)
 
 
 @app.get("/")

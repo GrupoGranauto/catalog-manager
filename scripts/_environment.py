@@ -8,6 +8,20 @@ herramientas no tienen modo DEV: no deben apuntar a PROD por omision ni por un `
 import sys
 
 TARGET = "base-maestra-gn.catalog_manager (production)"
+DEV_DATASET = "catalog_manager_dev"
+
+
+def control_dataset(environment, apply, what="este script"):
+    """Dataset de control para las migraciones que tambien tienen modo DEV: `development` -> `catalog_manager_dev`; lo demas, las reglas de siempre."""
+
+    if environment == "development":
+        print(f"Entorno: development -> base-maestra-gn.{DEV_DATASET}")
+
+        return DEV_DATASET
+
+    require_environment(environment, apply, what)
+
+    return "catalog_manager"
 
 
 def environment_from_argv(argv):

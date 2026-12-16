@@ -277,7 +277,8 @@ class LegacyRoute(PendingBase):
 
         repo.find_user_by_email = find
 
-        result = service.assign_admin_by_email(ADMIN, "org1", "Nuevo@Grupo.mx", "ADMIN")
+        with mock.patch.object(service.profiles, "available", return_value=False):
+            result = service.assign_admin_by_email(ADMIN, "org1", "Nuevo@Grupo.mx", "ADMIN")
 
         self.assertTrue(result["rol_existente"])
         self.assertEqual(self.client.count("nuevo@grupo.mx"), 1)

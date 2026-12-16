@@ -235,6 +235,25 @@ reset();
 
 const IMPORTS = process.env.QA_IMPORT_BACKEND ?? "";
 
+// Administracion de usuarios simulada (personas sinteticas): permisos fijos, desactivacion, solicitud y aprobacion, y ultimo filtro.
+const people = [
+  { usuario_id: "u-editor", email: "editora@qa.invalid", nombre: "Persona Editora", rol: "EDITOR", total: 2 },
+  { usuario_id: "u-admin", email: "otra.admin@qa.invalid", nombre: "Persona Admin", rol: "ADMIN", total: 1 },
+].map((person) => ({ ...person, activo: true, pending: false }));
+const views = {};
+
+function accessRow(person, role) {
+  const allowed = role === "SUPER_ADMIN" || person.rol !== "ADMIN";
+  const reactivable = allowed && !person.activo && !person.pending;
+
+  return {
+    usuario_id: person.usuario_id, email: person.email, nombre: person.nombre, activo: person.activo, pendiente: false, sin_organizacion: false,
+    assignments: [{ usuario_organizacion_id: `uo-${person.usuario_id}`, organizacion_id: ORG, organizacion_nombre: "Organización QA", rol: person.rol, catalogos: [] }],
+    nombre_usuario: person.usuario_id.slice(2), puesto: "Gerente", puesto_id: "p1", editable: allowed, revocable: allowed, datos_editables: true, puede_reactivar: reactivable,
+    puede_desactivar: allowed && person.activo, puede_eliminar: allowed && !person.pending, organizaciones_total: person.total, eliminacion_pendiente: person.pending,
+  };
+}
+
 createServer(async (request, response) => {
   const url = new URL(request.url, `http://127.0.0.1:${PORT}`);
   const path = url.pathname;
@@ -289,6 +308,67 @@ createServer(async (request, response) => {
 
     if (path === "/auth/me") {
       return json(response, 200, { usuario_id: `qa-${role}`, email: `${role.toLowerCase()}@qa.invalid`, nombre: `QA ${role}`, is_super_admin: role === "SUPER_ADMIN", can_manage_access: isAdmin(role), roles: [{ organizacion_id: ORG, rol: role === "SUPER_ADMIN" ? "ADMIN" : role }] });
+    }
+
+    if (path === "/access/options") {
+      return json(response, 200, { roles: ["VIEWER", "EDITOR", "ADMIN"], can_manage_all: role === "SUPER_ADMIN", organizations: [{ organizacion_id: ORG, nombre: "Organización QA", codigo: "QA", catalogs: [] }] });
+    }
+
+    if (path === "/access/job-titles") {
+      return json(response, 200, { total: 1, data: [{ puesto_id: "p1", nombre: "Gerente", activo: true }], available: true });
+    }
+
+    if (path === "/access/users" && method === "GET") {
+      const data = people.map((person) => accessRow(person, role));
+
+      return json(response, 200, { total: data.length, page: 1, page_size: 25, total_pages: 1, data });
+    }
+
+    const lifecycle = path.match(/^\/access\/users\/([^/]+)\/(deactivate|reactivate|deletion-request)$/);
+
+    if (lifecycle && method === "POST") {
+      const person = people.find((item) => item.usuario_id === lifecycle[1]);
+      person.activo = lifecycle[2] === "reactivate";
+      person.pending = lifecycle[2] === "deletion-request" || person.pending;
+
+      return json(response, 200, { status: "ok", organizaciones: person.total });
+    }
+
+    if (path === "/admin/deletion-requests") {
+      return json(response, 200, { total: 0, data: [] });
+    }
+
+    if (path === "/admin/user-deletion-requests") {
+      const data = people.filter((person) => person.pending).map((person) => ({ usuario_id: person.usuario_id, email: person.email, nombre: person.nombre, solicitado_en: "2026-12-10T12:00:00Z", solicitado_por: "admin@qa.invalid" }));
+
+      return json(response, 200, { total: data.length, data });
+    }
+
+    const decision = path.match(/^\/admin\/user-deletion-requests\/([^/]+)\/(approve|reject)$/);
+
+    if (decision && method === "POST") {
+      const index = people.findIndex((item) => item.usuario_id === decision[1]);
+
+      if (decision[2] === "approve") people.splice(index, 1);
+      else people[index].pending = false;
+
+      return json(response, 200, { status: "ok" });
+    }
+
+    const view = path.match(/^\/catalogs\/([^/]+)\/last-view$/);
+
+    if (view) {
+      const key = `${role}:${view[1]}`;
+
+      if (method === "PUT") {
+        views[key] = { definition: (await bodyOf(request)).definition, at: Date.now() };
+
+        return json(response, 200, { status: "ok" });
+      }
+
+      const saved = views[key];
+
+      return json(response, 200, { available: true, state: saved ? "fresh" : "none", definition: saved?.definition ?? null, age_seconds: saved ? Math.floor((Date.now() - saved.at) / 1000) : null });
     }
 
     if (path === "/organizations") {

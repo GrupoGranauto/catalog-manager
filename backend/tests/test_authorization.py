@@ -28,6 +28,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.main import app
     from app.routes import admin as admin_routes
     from app.routes import catalogs as catalogs_routes
+    from app.routes import me as me_routes
     from app.routes import images as images_routes
     from app.routes import organizations as organizations_routes
     from app.services import access_service as access_mod
@@ -250,6 +251,8 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(images_routes, "read_upload_limited", side_effect=Reached),
             mock.patch.object(catalogs_routes, "catalog_import_service", self.service),
             mock.patch.object(catalogs_routes, "catalog_export_service", self.service),
+            mock.patch.object(me_routes, "user_profile_service", self.service),            # perfil propio: leer o guardar = trabajo
+            mock.patch.object(admin_routes, "user_lifecycle_service", self.service),
             mock.patch.object(catalogs_routes, "saved_filters", self.service),                  # filtros guardados: leer o guardar la metadata = trabajo
             mock.patch.object(catalogs_routes, "ftp_service", self.service),
             mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
@@ -605,6 +608,7 @@ class Revocation(unittest.TestCase):
         repo.deactivate_assignment.return_value = 1
         repo.deactivate_catalog_rows.return_value = 0
         repo.get_user.return_value = {"email": "x@y.mx"}
+        repo.list_assignments.return_value = [{"organizacion_id": ORG_A}, {"organizacion_id": "otra"}]
         service = access_mod.AccessService(repo)
 
         user_cache.set("token-hash", {"usuario_id": "u", "roles": [{"organizacion_id": ORG_A, "rol": "ADMIN"}]})
@@ -690,6 +694,8 @@ class RejectionAudit(AuthzBase):
 # ---------------------------------------------------------------------------
 class RouteCoverage(unittest.TestCase):
     PUBLIC_OR_SELF_FILTERED = {"/", "/health", "/auth/me", "/organizations"}      # /organizations GET filtra por usuario
+    # Solo la fila de quien llama (no aceptan ids). username-login es previa a la sesion y solo devuelve el correo con la contrasena correcta.
+    SELF_ONLY = {"/me/profile", "/me/photo", "/me/photo/restore", "/me/email-change", "/auth/username-login"}
 
     def test_toda_ruta_de_recursos_autoriza_por_organizacion_o_es_solo_super_admin(self):
         uncovered = []
@@ -697,7 +703,7 @@ class RouteCoverage(unittest.TestCase):
         for route, _ in api_routes():
             methods = route.methods - {"HEAD", "OPTIONS"}
 
-            if route.path in self.PUBLIC_OR_SELF_FILTERED and methods <= {"GET"}:
+            if (route.path in self.PUBLIC_OR_SELF_FILTERED and methods <= {"GET"}) or route.path in self.SELF_ONLY:
                 continue
 
             calls = [d.call for d in route.dependant.dependencies]

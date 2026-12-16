@@ -10,11 +10,12 @@ import cachecontrol
 import requests
 from fastapi import HTTPException
 from google.auth import exceptions as google_exceptions
+from google.auth import jwt as google_jwt
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
 from app.config import settings
-from app.environments import firebase_project
+from app.environments import auth_emulator_active, firebase_project
 from app.services.bigquery_service import bigquery_service
 from app.services.email_domains import is_email_domain_allowed
 from app.services.platform_access import has_platform_access
@@ -46,10 +47,6 @@ def is_transaction_conflict(error: BaseException) -> bool:
 ASSIGNABLE_ROLES = {"ADMIN", "EDITOR", "VIEWER"}
 
 EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-
-# Unico proveedor de inicio de sesion aceptado (defensa en profundidad: no se
-# depende de que Firebase Console tenga habilitado solo Google).
-REQUIRED_SIGN_IN_PROVIDER = "google.com"
 
 FIREBASE_ISSUER_PREFIX = "https://securetoken.google.com/"
 
@@ -92,6 +89,26 @@ def normalize_email(value) -> str | None:
     return email if EMAIL_PATTERN.fullmatch(email) else None
 
 
+def emulator_claims(token: str, project: str) -> dict:
+    """Claims de un ID token del emulador local (sin firma). Solo se llama con `auth_emulator_active` (development). Se exige exactamente la forma del emulador
+    (alg `none`, sin firma): un token firmado por Google no entra por aqui. Audiencia y vigencia se comprueban igual que con uno real; el emisor, despues."""
+
+    parts = str(token).split(".")
+
+    if len(parts) != 3 or parts[2] or google_jwt.decode_header(token).get("alg") != "none":
+        raise ValueError("no es un token del emulador")
+
+    claims = google_jwt.decode(token, verify=False)
+    now = time.time()
+    issued_at, expires_at = claims.get("iat"), claims.get("exp")
+
+    if (claims.get("aud") != project or not isinstance(issued_at, (int, float)) or not isinstance(expires_at, (int, float))
+            or issued_at > now + 60 or expires_at <= now):
+        raise ValueError("token del emulador no valido")
+
+    return claims
+
+
 class AuthService:
 
     def verify_token(self, token: str) -> dict:
@@ -105,11 +122,14 @@ class AuthService:
         """
 
         try:
-            claims = id_token.verify_firebase_token(
-                token,
-                _certs_request,
-                audience=firebase_project(settings),
-            )
+            if auth_emulator_active(settings):
+                claims = emulator_claims(token, firebase_project(settings))
+            else:
+                claims = id_token.verify_firebase_token(
+                    token,
+                    _certs_request,
+                    audience=firebase_project(settings),
+                )
         except google_exceptions.TransportError:
             raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
         except (ValueError, google_exceptions.GoogleAuthError):
@@ -139,7 +159,8 @@ class AuthService:
             else None
         )
 
-        if provider != REQUIRED_SIGN_IN_PROVIDER:
+        # Proveedores aceptados (defensa en profundidad: no se depende de lo que Firebase Console tenga habilitado). Por omision, solo Google.
+        if provider not in settings.sign_in_providers:
             raise unauthorized()
 
         if claims.get("email_verified") is not True:
@@ -173,6 +194,11 @@ class AuthService:
 
         return self.find_user_by_email(email)
 
+    def apply_email_change(self, uid: str, email: str) -> bool:
+        from app.services.user_profile import user_profile_service
+
+        return user_profile_service.apply_email_change(uid, email)
+
     def require_platform_access(self, user: dict) -> None:
         """Identidad valida pero sin autorizacion efectiva en Catalog Manager = 403 ACCESS_NOT_AUTHORIZED (mensaje unico, sin motivo)."""
 
@@ -182,13 +208,15 @@ class AuthService:
     def complete_pending_name(self, user: dict, email: str, nombre: str) -> dict:
         # Usuario pre-registrado por un administrador (su nombre es su
         # correo): al iniciar sesion por primera vez se completa el nombre.
-        if (
-            nombre
-            and nombre.lower() != email
-            and str(user.get("nombre", "")).strip().lower() == email
-        ):
-            self._update_user_name(user["usuario_id"], nombre)
-            user = {**user, "nombre": nombre}
+        # El nombre que un administrador registro en el alta prevalece sobre el de la cuenta de Google.
+        if str(user.get("nombre", "")).strip().lower() == email:
+            from app.services.user_profile import user_profile_service
+
+            elegido = user_profile_service.registered_name(user["usuario_id"]) or nombre
+
+            if elegido and elegido.lower() != email:
+                self._update_user_name(user["usuario_id"], elegido)
+                user = {**user, "nombre": elegido}
 
         return user
 
@@ -393,6 +421,8 @@ class AuthService:
         # -> SUPER_ADMIN (allowlist, solo con la identidad ya validada) -> roles
         # de organizaciones activas -> acceso efectivo a la plataforma. El dominio
         # solo da elegibilidad: sin autorizacion en Catalog Manager es 403.
+        generation = user_cache.generation          # si alguien desactiva o cambia permisos mientras se lee, no se cachea
+
         with perf.span(perf.CAT_AUTH, "token_verify"):
             claims = self.verify_token(token)
 
@@ -406,6 +436,10 @@ class AuthService:
 
         with perf.span(perf.CAT_AUTH, "user_lookup"):
             user = self.get_registered_user(email)
+
+            # Cambio de correo pedido por la propia persona y ya verificado por Firebase para el mismo uid.
+            if user is None and claims.get("sub") and self.apply_email_change(claims["sub"], email):
+                user = self.get_registered_user(email)
 
         if user is None:
             if not is_super_admin:
@@ -452,7 +486,7 @@ class AuthService:
         if isinstance(expires_at, (int, float)):
             ttl = min(ttl, expires_at - time.time())
 
-        user_cache.set(cache_key, copy.deepcopy(resolved), ttl=ttl)
+        user_cache.set_if_current(cache_key, copy.deepcopy(resolved), generation, ttl=ttl)
 
         return resolved
 

@@ -132,6 +132,8 @@ export default async function RolesPage({
                         <td className={tdClass}>
                           <RevokeRoleButton
                             usuarioOrganizacionId={role.usuario_organizacion_id}
+                            usuarioId={role.usuario_id}
+                            rol={role.rol}
                           />
                         </td>
                       </tr>

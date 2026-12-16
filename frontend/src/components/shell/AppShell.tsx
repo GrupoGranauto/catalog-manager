@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import RememberOrganization from "@/components/shell/RememberOrganization";
 import Sidebar from "@/components/shell/Sidebar";
 import { ShellProvider } from "@/components/shell/ShellContext";
 import Topbar from "@/components/shell/Topbar";
@@ -137,6 +138,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ShellProvider needsOrganizations={pathname.startsWith("/organizations/")}>
+      <RememberOrganization />
+
       {/* Primer elemento enfocable de la página (AI DS App Shell): aparece al recibir el foco y salta directo al contenido. */}
       <a
         href="#main-content"

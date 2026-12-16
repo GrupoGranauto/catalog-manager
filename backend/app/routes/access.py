@@ -5,10 +5,12 @@ operacion (que organizaciones puede administrar el actor) lo calcula `AccessServ
 Reglas completas en app/services/access_service.py y docs/administracion-accesos.md.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.access_service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, access_service
+from app.services.job_titles import job_title_service
+from app.services.user_lifecycle import user_lifecycle_service
 from app.utils.auth import get_current_user
 from app.utils.authorization import can_manage_access
 
@@ -29,8 +31,22 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class NewAccess(Strict):
+    organizacion_id: str = Field(min_length=1, max_length=100)
+    rol: str = Field(max_length=20)
+    catalogo_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
 class NewUser(Strict):
     email: str = Field(max_length=254)
+    # Alta integral (opcional): sin estos campos la ruta se comporta como siempre.
+    nombre: str | None = Field(default=None, max_length=400)
+    telefono: str | None = Field(default=None, max_length=40)
+    nombre_usuario: str | None = Field(default=None, max_length=64)
+    puesto_id: str | None = Field(default=None, max_length=64)
+    foto: str | None = Field(default=None, max_length=1_500_000)
+    password: str | None = Field(default=None, max_length=128)
+    accesos: list[NewAccess] = Field(default_factory=list, max_length=20)
 
 
 class GrantOrganization(Strict):
@@ -43,7 +59,28 @@ class GrantOrganization(Strict):
 class ChangeRole(Strict):
     rol: str = Field(max_length=20)
     catalogo_ids: list[str] = Field(default_factory=list, max_length=100)
+    # Solo al pasar de ADMIN a VIEWER/EDITOR a alguien con varias organizaciones: catalogos de las demas.
+    catalogos_por_organizacion: dict[str, list[str]] = Field(default_factory=dict, max_length=20)
     confirm_last_admin: bool = False
+
+
+class Deactivation(Strict):
+    confirm_last_admin: bool = False
+
+
+class UserData(Strict):
+    nombre: str | None = Field(default=None, max_length=400)
+    foto: str | None = Field(default=None, max_length=1_500_000)
+    nombre_usuario: str | None = Field(default=None, max_length=64)
+    puesto_id: str | None = Field(default=None, max_length=64)
+
+
+class JobTitle(Strict):
+    nombre: str = Field(max_length=200)
+
+
+class JobTitleUpdate(JobTitle):
+    activo: bool = True
 
 
 class AddCatalogs(Strict):
@@ -72,7 +109,61 @@ def list_users(
 
 @router.post("/users")
 def create_user(data: NewUser, current_user: dict = Depends(require_access_admin)):
-    return access_service.create_user(current_user, data.email)
+    return access_service.create_full_user(
+        current_user, data.email, nombre=data.nombre, telefono=data.telefono, nombre_usuario=data.nombre_usuario, puesto_id=data.puesto_id,
+        foto=data.foto, password=data.password, accesos=[access.model_dump() for access in data.accesos],
+    )
+
+
+@router.put("/users/{usuario_id}")
+def update_user(usuario_id: str, data: UserData, current_user: dict = Depends(require_access_admin)):
+    return access_service.update_user(
+        current_user, usuario_id, nombre=data.nombre, nombre_usuario=data.nombre_usuario, puesto_id=data.puesto_id, foto=data.foto
+    )
+
+
+@router.get("/users/{usuario_id}/photo")
+def get_user_photo(usuario_id: str, current_user: dict = Depends(require_access_admin)):
+    """Fotografia de otra persona: solo para quien la administra. Cache privada y revalidada siempre."""
+
+    found = access_service.photo_of(current_user, usuario_id)
+
+    if found is None:
+        raise HTTPException(status_code=404, detail="Sin fotografía.")
+
+    headers = {"Cache-Control": "private, no-store", "Vary": "Authorization", "X-Content-Type-Options": "nosniff"}
+
+    return Response(content=access_service.profiles.photo_bytes(found[1]), media_type="image/png", headers=headers)
+
+
+@router.post("/users/{usuario_id}/deactivate")
+def deactivate_user(usuario_id: str, data: Deactivation, current_user: dict = Depends(require_access_admin)):
+    return user_lifecycle_service.deactivate(current_user, usuario_id, data.confirm_last_admin)
+
+
+@router.post("/users/{usuario_id}/reactivate")
+def reactivate_user(usuario_id: str, current_user: dict = Depends(get_current_user)):
+    return user_lifecycle_service.reactivate(current_user, usuario_id)
+
+
+@router.post("/users/{usuario_id}/deletion-request")
+def request_user_deletion(usuario_id: str, data: Deactivation, current_user: dict = Depends(require_access_admin)):
+    return user_lifecycle_service.request_deletion(current_user, usuario_id, data.confirm_last_admin)
+
+
+@router.get("/job-titles")
+def list_job_titles():
+    return job_title_service.list()
+
+
+@router.post("/job-titles")
+def create_job_title(data: JobTitle, current_user: dict = Depends(require_access_admin)):
+    return job_title_service.create(current_user, data.nombre)
+
+
+@router.put("/job-titles/{puesto_id}")
+def update_job_title(puesto_id: str, data: JobTitleUpdate, current_user: dict = Depends(require_access_admin)):
+    return job_title_service.update(current_user, puesto_id, data.nombre, data.activo)
 
 
 @router.post("/organizations")
@@ -85,7 +176,8 @@ def grant_organization(data: GrantOrganization, current_user: dict = Depends(req
 @router.put("/organizations/{usuario_organizacion_id}")
 def change_role(usuario_organizacion_id: str, data: ChangeRole, current_user: dict = Depends(require_access_admin)):
     return access_service.change_role(
-        current_user, usuario_organizacion_id, data.rol, data.catalogo_ids, confirm_last_admin=data.confirm_last_admin
+        current_user, usuario_organizacion_id, data.rol, data.catalogo_ids, confirm_last_admin=data.confirm_last_admin,
+        catalogos_por_organizacion=data.catalogos_por_organizacion,
     )
 
 

@@ -80,10 +80,54 @@ export async function getAccessUser(userId: string, signal?: AbortSignal): Promi
   return null;
 }
 
-export const createAccessUser =(email: string) =>
-  request<{ usuario_id: string; email: string; created: boolean; domain_allowed: boolean }>(
+export interface JobTitles {
+  available: boolean;
+  data: { puesto_id: string; nombre: string; activo: boolean }[];
+}
+
+export const getJobTitles = () => request<JobTitles>("/job-titles", undefined, "No se pudieron cargar los puestos.");
+
+export const createJobTitle = (nombre: string) => request<JobTitles>("/job-titles", json("POST", { nombre }), "No se pudo guardar el puesto.");
+
+export const updateJobTitle = (puestoId: string, nombre: string, activo: boolean) =>
+  request<JobTitles>(`/job-titles/${encodeURIComponent(puestoId)}`, json("PUT", { nombre, activo }), "No se pudo guardar el puesto.");
+
+export const deactivateAccessUser = (usuarioId: string, confirmLastAdmin: boolean) =>
+  request<{ organizaciones: number }>(`/users/${encodeURIComponent(usuarioId)}/deactivate`, json("POST", { confirm_last_admin: confirmLastAdmin }), "No se pudo desactivar al usuario.");
+
+export const reactivateAccessUser = (usuarioId: string) =>
+  request<{ organizaciones: number }>(`/users/${encodeURIComponent(usuarioId)}/reactivate`, json("POST", {}), "No se pudo reactivar al usuario.");
+
+export const requestAccessUserDeletion = (usuarioId: string, confirmLastAdmin: boolean) =>
+  request<{ status: string }>(`/users/${encodeURIComponent(usuarioId)}/deletion-request`, json("POST", { confirm_last_admin: confirmLastAdmin }), "No se pudo solicitar la eliminación.");
+
+export const accessUserPhotoUrl = (usuarioId: string) => `${API_URL}/access/users/${encodeURIComponent(usuarioId)}/photo`;
+
+export const updateAccessUser = (usuarioId: string, data: { nombre?: string; nombre_usuario?: string; puesto_id?: string; foto?: string }) =>
+  request<{ changed: string[] }>(`/users/${encodeURIComponent(usuarioId)}`, json("PUT", data), "No se pudieron guardar los datos del usuario.");
+
+export interface NewUserData {
+  nombre?: string;
+  nombre_usuario?: string;
+  puesto_id?: string;
+  telefono?: string;
+  foto?: string;
+  password?: string;
+  accesos?: { organizacion_id: string; rol: string; catalogo_ids: string[] }[];
+}
+
+export const createAccessUser = (email: string, data: NewUserData = {}) =>
+  request<{
+    usuario_id: string;
+    email: string;
+    created: boolean;
+    domain_allowed: boolean;
+    perfil_guardado?: boolean;
+    avisos?: string[];
+    accesos?: { organizacion_id: string; ok: boolean; message: string | null }[];
+  }>(
     "/users",
-    json("POST", { email }),
+    json("POST", { email, ...data }),
     "No se pudo agregar el usuario."
   );
 
@@ -99,10 +143,15 @@ export const grantOrganization = (input: { usuarioId: string; organizacionId: st
     "No se pudo conceder el acceso."
   );
 
-export const changeRole = (input: { assignmentId: string; rol: string; catalogoIds: string[]; confirmLastAdmin: boolean }) =>
-  request<{ unchanged: boolean; rol: string }>(
+export const changeRole = (input: { assignmentId: string; rol: string; catalogoIds: string[]; confirmLastAdmin: boolean; catalogosPorOrganizacion?: Record<string, string[]> }) =>
+  request<{ unchanged: boolean; rol: string; organizaciones?: number }>(
     `/organizations/${encodeURIComponent(input.assignmentId)}`,
-    json("PUT", { rol: input.rol, catalogo_ids: input.catalogoIds, confirm_last_admin: input.confirmLastAdmin }),
+    json("PUT", {
+      rol: input.rol,
+      catalogo_ids: input.catalogoIds,
+      confirm_last_admin: input.confirmLastAdmin,
+      ...(input.catalogosPorOrganizacion ? { catalogos_por_organizacion: input.catalogosPorOrganizacion } : {}),
+    }),
     "No se pudo cambiar el rol."
   );
 

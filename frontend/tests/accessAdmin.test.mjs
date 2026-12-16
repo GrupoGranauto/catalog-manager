@@ -289,7 +289,7 @@ test("el servicio usa las rutas /access y los metodos acordados, siempre con aut
   assert.match(code, /`\/users\?\$\{buildUsersQuery\(query\)\}`/);
   assert.match(code, /"\/users"[\s\S]*json\("POST"/);
   assert.match(code, /"\/organizations"[\s\S]*json\("POST"/);
-  assert.match(code, /json\("PUT", \{ rol: input\.rol, catalogo_ids: input\.catalogoIds, confirm_last_admin: input\.confirmLastAdmin \}\)/);
+  assert.match(code, /rol: input\.rol,\s+catalogo_ids: input\.catalogoIds,\s+confirm_last_admin: input\.confirmLastAdmin,/);
   assert.match(code, /\{ method: "DELETE" \}/);
   assert.match(code, /\/catalogs\/\$\{encodeURIComponent\(input\.catalogoId\)\}/);
   assert.doesNotMatch(code, /\bfetch\(/);                                        // nada sin token

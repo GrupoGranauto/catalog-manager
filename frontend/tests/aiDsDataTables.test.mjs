@@ -217,10 +217,11 @@ test("acciones por fila: cada tabla con acciones usa a lo sumo UNA acción direc
   assert.doesNotMatch(source(ORG_PAGE), /<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} \/>/, "Desactivar ya no es directa");
 });
 
-test("roles y usuarios conserva su ÚNICA acción (Revocar, destructiva) sin menú innecesario; Accesos conserva «Configurar»", () => {
+test("roles y usuarios conserva su ÚNICA acción (Revocar, destructiva) sin menú innecesario; Accesos conserva «Configurar» y suma el menú de desactivar y eliminar", () => {
   assert.doesNotMatch(source(ROLES_PAGE), /RowActionsMenu/);
   assert.match(source(ROLES_PAGE), /<RevokeRoleButton/);
-  assert.doesNotMatch(source("components/access/AccessManager.tsx"), /RowActionsMenu/);
+  assert.match(source("components/access/AccessManager.tsx"), /<ConfigureLink[\s\S]*?<UserRowMenu/);
+  assert.match(source("components/access/AccessManager.tsx"), /!user\.puede_reactivar && !user\.puede_desactivar && !user\.puede_eliminar/);
 });
 
 test("registros históricos: una acción directa (Nueva vigencia o Corregir), Corregir y «Dar de baja» (destructiva, al final) en el menú", () => {

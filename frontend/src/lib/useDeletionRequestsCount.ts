@@ -29,13 +29,19 @@ export function useDeletionRequestsCount(enabled: boolean): number | null {
       const request = ++latestRequest.current;
 
       try {
-        const response = await authFetch(`${API_URL}/admin/deletion-requests`);
+        // Catalogos y usuarios pendientes de aprobacion; si la segunda lectura falla se muestra solo la primera.
+        const [response, users] = await Promise.all([
+          authFetch(`${API_URL}/admin/deletion-requests`),
+          authFetch(`${API_URL}/admin/user-deletion-requests`).catch(() => null),
+        ]);
 
         if (!response.ok) {
           return;
         }
 
-        const next = pendingCountFrom(await response.json());
+        const catalogs = pendingCountFrom(await response.json());
+        const pendingUsers = users?.ok ? pendingCountFrom(await users.json()) : null;
+        const next = catalogs === null ? null : catalogs + (pendingUsers ?? 0);
 
         // Una respuesta vieja nunca pisa a una mas reciente.
         if (request === latestRequest.current && next !== null) {

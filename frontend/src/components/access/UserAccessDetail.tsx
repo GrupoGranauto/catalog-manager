@@ -5,12 +5,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import AccessDenied from "@/components/access/AccessDenied";
+import UserDataCard from "@/components/access/UserDataCard";
+import UserLifecycleActions from "@/components/access/UserLifecycleActions";
+import { useUserPhoto } from "@/components/access/useUserPhoto";
 import UserOrganizationAccessList from "@/components/access/UserOrganizationAccessList";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
+import UserAvatar from "@/components/ui/UserAvatar";
 import { btnSecondary } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -42,6 +46,8 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
   const [denied, setDenied] = useState(false);
   const [tick, setTick] = useState(0);
   const [optionsTick, setOptionsTick] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const photo = useUserPhoto(userId, tick);
 
   // Organizaciones administrables y sus catalogos (las decide el backend): se piden una vez; solo «Reintentar» las vuelve a pedir.
   useEffect(() => {
@@ -140,9 +146,13 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
 
       <Card>
         <div className="flex flex-wrap items-center gap-4">
-          <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-soft text-lg font-bold text-primary">
-            {initials(user)}
-          </span>
+          {photo ? (
+            <UserAvatar photo={photo} className="h-12 w-12" />
+          ) : (
+            <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-soft text-lg font-bold text-primary">
+              {initials(user)}
+            </span>
+          )}
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-lg font-semibold text-ink">{headline.name ?? headline.email}</p>
@@ -151,11 +161,28 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Badge tone={user.activo ? "success" : "danger"}>{user.activo ? "Activo" : "Inactivo"}</Badge>
               {user.pendiente && <Badge tone="neutral">Pendiente</Badge>}
+              {user.eliminacion_pendiente && <Badge tone="warning">Eliminación pendiente</Badge>}
               <span className="text-sm text-muted">{organizationCountLabel(organizationCount(user))}</span>
             </div>
           </div>
+
+          {(user.puede_reactivar || user.puede_desactivar || user.puede_eliminar) && (
+            <div className="flex flex-wrap gap-2">
+              <UserLifecycleActions
+                user={user}
+                onDone={(message) => {
+                  setNotice(message);
+                  refresh();
+                }}
+              />
+            </div>
+          )}
         </div>
       </Card>
+
+      {notice && <p role="status" className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
+
+      <UserDataCard key={`${user.usuario_id}:${user.nombre}:${user.nombre_usuario ?? ""}:${user.puesto_id ?? ""}`} user={user} photo={photo} onChanged={refresh} />
 
       {options ? (
         <UserOrganizationAccessList user={user} options={options} onChanged={refresh} />

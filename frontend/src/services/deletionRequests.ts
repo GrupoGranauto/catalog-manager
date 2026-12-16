@@ -21,3 +21,16 @@ export interface DeletionRequestsResponse {
 export async function getDeletionRequests(): Promise<DeletionRequestsResponse> {
   return apiGet<DeletionRequestsResponse>("/admin/deletion-requests");
 }
+
+export interface UserDeletionRequest {
+  usuario_id: string;
+  email: string;
+  nombre: string;
+  solicitado_en: string | null;
+  solicitado_por: string | null;
+}
+
+// Solo SUPER_ADMIN: usuarios desactivados cuya eliminacion definitiva espera aprobacion.
+export async function getUserDeletionRequests(): Promise<{ total: number; data: UserDeletionRequest[] }> {
+  return apiGet("/admin/user-deletion-requests");
+}

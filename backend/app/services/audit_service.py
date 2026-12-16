@@ -48,6 +48,13 @@ class AuditAction(str, Enum):
     REVOKE_ROLE = "REVOKE_ROLE"
     # Administracion global de accesos (/access): roles por organizacion y catalogos asignados.
     USER_CREATED = "USER_CREATED"
+    USER_DEACTIVATED = "USER_DEACTIVATED"
+    USER_REACTIVATED = "USER_REACTIVATED"
+    USER_DELETION_REQUESTED = "USER_DELETION_REQUESTED"
+    USER_DELETION_REJECTED = "USER_DELETION_REJECTED"
+    USER_DELETED = "USER_DELETED"
+    USER_PROFILE_UPDATED = "USER_PROFILE_UPDATED"        # cambio del perfil propio (solo que campos, nunca sus valores)
+    JOB_TITLE_SAVED = "JOB_TITLE_SAVED"                  # catalogo global de puestos
     ORG_ROLE_GRANTED = "ORG_ROLE_GRANTED"
     ORG_ROLE_CHANGED = "ORG_ROLE_CHANGED"
     ORG_ROLE_REVOKED = "ORG_ROLE_REVOKED"

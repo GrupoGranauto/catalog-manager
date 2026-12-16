@@ -30,6 +30,8 @@ interface EditAccessDialogProps {
   assignment: AccessAssignment;
   // Catalogos activos de la organizacion (los que devolvio el backend en /access/options).
   organizationCatalogs: AccessCatalog[];
+  // Catalogos de las demas organizaciones: el rol es global y dejar ADMIN exige elegirlos en cada una.
+  otherCatalogs?: Record<string, AccessCatalog[]>;
   onClose: () => void;
   onChanged: () => void;
   // "revoke": se abre directamente la confirmacion de revocar la organizacion (desde «Revocar» en Configurar usuario); si la revocacion falla se muestra el dialogo completo con el error.
@@ -38,12 +40,13 @@ interface EditAccessDialogProps {
 
 type Pending = { kind: "revokeCatalog"; catalog: AccessCatalog } | { kind: "revokeOrganization" } | null;
 
-export default function EditAccessDialog({ user, assignment, organizationCatalogs, onClose, onChanged, mode = "edit" }: EditAccessDialogProps) {
+export default function EditAccessDialog({ user, assignment, organizationCatalogs, otherCatalogs = {}, onClose, onChanged, mode = "edit" }: EditAccessDialogProps) {
   const scoped = needsCatalogs(assignment.rol);
   const assignedIds = assignment.catalogs.map((catalog) => catalog.catalogo_id);
 
   const [newRole, setNewRole] = useState<string>(assignment.rol);
   const [roleCatalogIds, setRoleCatalogIds] = useState<string[]>([]);
+  const [otherRoleCatalogIds, setOtherRoleCatalogIds] = useState<Record<string, string[]>>({});
   const [addIds, setAddIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   // Una sola solicitud activa: un segundo envio mientras dura se ignora. `operation` dice cual de los botones de la ventana es el que esta trabajando.
@@ -55,7 +58,16 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   // SUPER_ADMIN dejando una organizacion sin administradores: segunda confirmacion explicita.
   const [lastAdminRetry, setLastAdminRetry] = useState<((confirm: boolean) => Promise<unknown>) | null>(null);
 
-  const roleProblem = validateRoleChange({ from: assignment.rol, to: newRole, catalogIds: roleCatalogIds });
+  // Rol global: las demas organizaciones cambian con esta.
+  const others = user.assignments.filter((item) => item.usuario_organizacion_id !== assignment.usuario_organizacion_id);
+  const othersNeedingCatalogs = roleChangeNeedsCatalogs(assignment.rol, newRole)
+    ? others.filter((item) => item.rol === "ADMIN" && (otherCatalogs[item.organizacion_id]?.length ?? 0) > 0)
+    : [];
+  const sharedBlocked = user.editable === false;
+  const missingOther = othersNeedingCatalogs.some((item) => !otherRoleCatalogIds[item.organizacion_id]?.length);
+  const roleProblem =
+    validateRoleChange({ from: assignment.rol, to: newRole, catalogIds: roleCatalogIds }) ??
+    (missingOther ? "Selecciona al menos un catálogo en cada organización." : null);
 
   async function run(action: (confirmLastAdmin: boolean) => Promise<unknown>, confirmLastAdmin = false) {
     if (!guard.current.tryStart()) {
@@ -70,6 +82,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
       setPending(null);
       setLastAdminRetry(null);
       setRoleCatalogIds([]);
+      setOtherRoleCatalogIds({});
       setAddIds([]);
       onChanged();
 
@@ -97,6 +110,9 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
       rol: newRole,
       catalogoIds: roleChangeNeedsCatalogs(assignment.rol, newRole) ? roleCatalogIds : [],
       confirmLastAdmin: confirm,
+      ...(othersNeedingCatalogs.length > 0
+        ? { catalogosPorOrganizacion: Object.fromEntries(othersNeedingCatalogs.map((item) => [item.organizacion_id, otherRoleCatalogIds[item.organizacion_id] ?? []])) }
+        : {}),
     });
 
   const doRevokeOrganization = (confirm: boolean) =>
@@ -120,13 +136,15 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             <h3 id="edit-role" className="text-sm font-semibold text-ink">Rol</h3>
 
             <div className="mt-2 flex flex-wrap items-end gap-3">
-              <FormField label="Rol en esta organización" htmlFor="edit_rol" className="w-48">
+              <FormField label="Rol de la persona" htmlFor="edit_rol" className="w-48">
                 <select
                   id="edit_rol"
                   value={newRole}
+                  disabled={sharedBlocked}
                   onChange={(event) => {
                     setNewRole(event.target.value);
                     setRoleCatalogIds([]);
+                    setOtherRoleCatalogIds({});
                   }}
                   className={inputClass}
                 >
@@ -141,7 +159,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
               <LoadingButton
                 loading={busy && operation === "role"}
                 loadingLabel="Cambiando rol..."
-                disabled={busy || roleProblem !== null}
+                disabled={busy || sharedBlocked || roleProblem !== null}
                 onClick={() => {
                   setOperation("role");
                   void run(doChangeRole);
@@ -151,6 +169,16 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
               </LoadingButton>
             </div>
 
+            {sharedBlocked ? (
+              <p className="mt-2 text-xs text-muted">Solo un SUPER_ADMIN puede cambiar el rol de un ADMIN.</p>
+            ) : (
+              (user.organizaciones_total ?? user.assignments.length) > 1 && (
+                <Alert tone="warning" className="mt-3">
+                  El rol es el mismo en todas sus organizaciones ({user.organizaciones_total ?? user.assignments.length}): el cambio aplica en todas, incluidas las que no administras.
+                </Alert>
+              )
+            )}
+
             {roleChangeNeedsCatalogs(assignment.rol, newRole) && (
               <div className="mt-3">
                 <FormField label="Catálogos" required hint="Un ADMIN que pasa a VIEWER o EDITOR no conserva «todos»: elige al menos uno.">
@@ -158,6 +186,19 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
                 </FormField>
               </div>
             )}
+
+            {othersNeedingCatalogs.map((item) => (
+              <div key={item.organizacion_id} className="mt-3">
+                <FormField label={`Catálogos en ${item.organizacion_nombre}`} required>
+                  <CatalogPicker
+                    idPrefix={`role-cat-${item.organizacion_id}`}
+                    catalogs={otherCatalogs[item.organizacion_id] ?? []}
+                    selected={otherRoleCatalogIds[item.organizacion_id] ?? []}
+                    onChange={(ids) => setOtherRoleCatalogIds((previous) => ({ ...previous, [item.organizacion_id]: ids }))}
+                  />
+                </FormField>
+              </div>
+            ))}
 
             {newRole !== assignment.rol && roleProblem && <p className="mt-2 text-xs text-muted">{roleProblem}</p>}
           </section>
@@ -221,10 +262,12 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
 
           {error && <Alert tone="danger">{error}</Alert>}
 
-          <div className="flex flex-wrap justify-between gap-3 border-t border-line pt-4">
-            <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>
-              Revocar acceso a la organización
-            </button>
+          <div className="flex flex-wrap justify-end gap-3 border-t border-line pt-4">
+            {user.revocable !== false && (
+              <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>
+                Revocar acceso a la organización
+              </button>
+            )}
 
             <button type="button" onClick={onClose} className={btnSecondary}>
               Cerrar

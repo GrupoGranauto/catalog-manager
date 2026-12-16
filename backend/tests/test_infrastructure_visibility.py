@@ -564,7 +564,11 @@ class LegacyRolesPage(unittest.TestCase):
 
             return {"usuario_id": "u-new", "email": email, "nombre": email, "activo": True}
 
-        with mock.patch("app.services.access_service.auth_service.create_pending_user", create):
+        # Sin las tablas del perfil la ruta antigua sigue pre-registrando; con ellas el alta pide los datos obligatorios en Accesos.
+        from app.services.access_service import access_service
+
+        with mock.patch("app.services.access_service.auth_service.create_pending_user", create), \
+                mock.patch.object(access_service.profiles, "available", return_value=False):
             status, payload = self.call("POST", "/users/organizations/orgA/roles", {"email": "  Nueva@Grupo.mx ", "rol": "admin"})
 
         self.assertEqual((status, payload["usuario_pendiente"]), (200, True))
@@ -578,8 +582,9 @@ class LegacyRolesPage(unittest.TestCase):
         self.assertEqual((status, payload["rol_existente"]), (200, True))
         self.assertEqual(self.repo.uo_for("u-both", "orgA")[0]["rol"], "ADMIN")
         self.assertEqual(self.repo.active_uc("u-both", "orgA"), [], "el mismo comportamiento que en /accesos")
-        self.assertEqual(self.repo.active_uc("u-both", "orgB"), ["c9"])
-        self.assertEqual([action for action, _ in self.events], ["ORG_ROLE_CHANGED"])
+        # El rol es unico por persona: ascenderla aplica a todas sus organizaciones, con un evento por cada una.
+        self.assertEqual((self.repo.uo_for("u-both", "orgB")[0]["rol"], self.repo.active_uc("u-both", "orgB")), ("ADMIN", []))
+        self.assertEqual([action for action, _ in self.events], ["ORG_ROLE_CHANGED", "ORG_ROLE_CHANGED"])
 
     def test_correo_invalido(self):
         for email in ("", "sin-arroba", "a@b"):

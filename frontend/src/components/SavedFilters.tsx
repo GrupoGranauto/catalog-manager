@@ -1,6 +1,6 @@
 "use client";
 
-import { Bookmark, Trash2 } from "lucide-react";
+import { Bookmark, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useRole } from "@/components/Can";
@@ -12,9 +12,23 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import { btnIconDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
 import { RECORD_STATE_LABELS } from "@/lib/catalogVigencia";
 import { filterChipLabel, isFilterActive } from "@/lib/columnFilters";
+import {
+  LAST_VIEW_BEAT_MS,
+  LAST_VIEW_SERVER_BEAT_MS,
+  LAST_VIEW_SYNC_MS,
+  browserStorage,
+  clearLastView,
+  lastViewKey,
+  ownsSession,
+  pickLastView,
+  readLastView,
+  writeLastView,
+  type ServerView,
+} from "@/lib/lastView";
 import { applicableView, currentDefinition, defaultSet, isUntouched, type SavedSet, type SavedSetsResponse, type ViewDefinition } from "@/lib/savedFilters";
 import { canManageCatalog } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
@@ -39,6 +53,27 @@ async function requestSets(url: string, init?: RequestInit, failure = "No se pud
   return body as SavedSetsResponse;
 }
 
+// La copia del servidor es una preferencia: cualquier fallo (sin tabla, sin red) deja la copia local.
+async function readServerView(base: string): Promise<ServerView | null> {
+  try {
+    const response = await authFetch(`${base}/last-view`);
+
+    return response.ok ? ((await response.json()) as ServerView) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeServerView(base: string, definition: ViewDefinition): void {
+  authFetch(`${base}/last-view`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ definition }),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+// Tambien recuerda el ultimo filtro de cada persona en este catalogo (una hora sin usarlo) y ofrece «Restablecer», limitado a este catalogo.
 // «Filtros guardados»: aplicar el predeterminado o un conjunto propio, restablecer, guardar la vista actual y eliminar (los propios; el del catalogo, solo administracion). Sin la tabla de metadata (o si no se pueden leer) no se ofrece.
 export default function SavedFilters({ organizationId, catalogId, fields, retains }: SavedFiltersProps) {
   const { search, setSearch, filters, setFilters, recordState, setRecordState } = useRecordsView();
@@ -84,33 +119,152 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
     applyRef.current = apply;
   }, [apply]);
 
-  // Al abrir el catalogo: se leen los conjuntos y se aplica el predeterminado, salvo que la persona ya haya tocado la vista mientras llegaban.
-  useEffect(() => {
-    let cancelled = false;
+  const { appUser, getUid } = useAuth();
+  const viewKey = appUser ? lastViewKey(appUser.usuario_id, organizationId, catalogId) : null;
+  // Catalogo cuya vista inicial ya se resolvio: hasta entonces no se guarda nada (se pisaria lo recordado).
+  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const ready = viewKey !== null && readyKey === viewKey;
+  const dataRef = useRef<SavedSetsResponse | null>(null);
+  // Cuenta de Firebase con la que se abrio esta vista: solo ella puede guardarla en el servidor.
+  const ownerRef = useRef<string | null>(null);
 
-    requestSets(`${base}/filter-sets`)
-      .then((result) => {
+  // Al abrir el catalogo: se leen los conjuntos y se aplica el ultimo filtro (si no paso una hora) o el predeterminado, salvo que la persona ya haya tocado la vista.
+  useEffect(() => {
+    if (viewKey === null) {
+      return;
+    }
+
+    let cancelled = false;
+    ownerRef.current = getUid();
+
+    Promise.all([requestSets(`${base}/filter-sets`).catch(() => null), readServerView(base)])
+      .then(([result, server]) => {
         if (cancelled) {
           return;
         }
 
+        dataRef.current = result;
         setData(result);
 
-        const preset = defaultSet(result);
+        const last = pickLastView(readLastView(browserStorage(), viewKey), server);
+        const definition = last.state === "fresh" ? last.definition : defaultSet(result)?.definition;
 
-        if (preset && isUntouched(viewRef.current)) {
-          applyRef.current(preset.definition);
+        if (definition && isUntouched(viewRef.current)) {
+          applyRef.current(definition);
         }
-      })
-      .catch(() => undefined);
+
+        setReadyKey(viewKey);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [base]);
+  }, [base, viewKey, getUid]);
+
+  // Cada cambio y cada minuto con la pestana visible renuevan el plazo; al volver despues de una hora se recupera lo usado en otro equipo o se aplican los predeterminados.
+  useEffect(() => {
+    if (!ready || viewKey === null) {
+      return;
+    }
+
+    let sentAt = Date.now();
+    const definition = () => {
+      const current = viewRef.current;
+      return currentDefinition({ ...current, filters: current.filters.filter(isFilterActive) }, retains);
+    };
+    const remember = () => writeLastView(browserStorage(), viewKey, definition());
+    const publish = () => {
+      sentAt = Date.now();
+
+      if (ownsSession(ownerRef.current, getUid())) {
+        writeServerView(base, definition());
+      }
+    };
+    const beat = () => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+
+      remember();
+
+      if (Date.now() - sentAt >= LAST_VIEW_SERVER_BEAT_MS) {
+        publish();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        remember();
+        publish();
+        return;
+      }
+
+      if (readLastView(browserStorage(), viewKey).state !== "expired") {
+        remember();
+        return;
+      }
+
+      void readServerView(base).then((server) => {
+        const last = pickLastView({ state: "expired" }, server);
+        applyRef.current(last.state === "fresh" ? last.definition : (defaultSet(dataRef.current)?.definition ?? { search: "", filters: [] }));
+      });
+    };
+
+    const timer = window.setInterval(beat, LAST_VIEW_BEAT_MS);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+
+      if (document.visibilityState === "visible") {
+        remember();
+        publish();
+      }
+    };
+  }, [ready, base, viewKey, retains, getUid]);
+
+  useEffect(() => {
+    if (!ready || viewKey === null || document.visibilityState !== "visible") {
+      return;
+    }
+
+    const definition = currentDefinition({ search, filters: filters.filter(isFilterActive), recordState }, retains);
+    writeLastView(browserStorage(), viewKey, definition);
+    const timer = window.setTimeout(() => {
+      if (ownsSession(ownerRef.current, getUid())) {
+        writeServerView(base, definition);
+      }
+    }, LAST_VIEW_SYNC_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [ready, base, viewKey, retains, search, filters, recordState, getUid]);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const preset = applicableView(defaultSet(data)?.definition ?? { search: "", filters: [] }, fieldNames.split(" "), retains);
+  const changedFromDefault =
+    JSON.stringify(currentDefinition({ search, filters: filters.filter(isFilterActive), recordState }, retains)) !==
+    JSON.stringify(currentDefinition(preset, retains));
+
+  function reset() {
+    if (viewKey !== null) {
+      clearLastView(browserStorage(), viewKey);
+    }
+
+    choose(defaultSet(data)?.definition ?? { search: "", filters: [] });
+  }
+
+  const resetButton = ready && changedFromDefault && (
+    <button type="button" onClick={reset} aria-label="Restablecer los filtros de este catálogo" className={`${btnSecondary} ${btnSmall}`} data-reset-view>
+      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+      Restablecer
+    </button>
+  );
 
   if (!data?.available) {
-    return null;
+    return resetButton || null;
   }
 
   const active = filters.filter(isFilterActive);
@@ -162,10 +316,6 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
     setOpen(false);
   }
 
-  function reset() {
-    choose(defaultSet(data)?.definition ?? { search: "", filters: [] });
-  }
-
   async function save(kind: "personal" | "catalog") {
     const definition = currentDefinition({ search, filters: active, recordState }, retains);
 
@@ -192,6 +342,8 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
 
   return (
     <>
+      {resetButton}
+
       <button
         type="button"
         onClick={() => {

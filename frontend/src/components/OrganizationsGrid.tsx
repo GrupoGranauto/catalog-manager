@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import SuperAdminOnly from "@/components/SuperAdminOnly";
+import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import FilterBar from "@/components/ui/FilterBar";
@@ -20,6 +21,8 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { lastOrganizationFirst } from "@/lib/profile";
+import { useMyProfile } from "@/lib/useMyProfile";
 import type { Organization } from "@/types/organization";
 
 // Listado de organizaciones: tabla desde 768 px y, por debajo, una tarjeta por organización (AI DS DataTable: < 768 px la fila pasa a card; la página nunca desborda). Acción directa: Abrir;
@@ -30,16 +33,21 @@ export default function OrganizationsGrid({
   organizations: Organization[];
 }) {
   const [search, setSearch] = useState("");
+  // La ultima organizacion utilizada se muestra primero y marcada; nunca se entra sola.
+  const lastId = useMyProfile()?.ultima_organizacion_id;
 
   const term = search.trim().toLowerCase();
 
-  const visible = term
-    ? organizations.filter((org) =>
-        [org.nombre, org.codigo].some((value) =>
-          (value ?? "").toLowerCase().includes(term)
+  const visible = lastOrganizationFirst(
+    term
+      ? organizations.filter((org) =>
+          [org.nombre, org.codigo].some((value) =>
+            (value ?? "").toLowerCase().includes(term)
+          )
         )
-      )
-    : organizations;
+      : organizations,
+    lastId
+  );
 
   // El código y el proyecto son metadata administrativa: las columnas solo existen si el backend los envió (SUPER_ADMIN / ADMIN de esa organización).
   const showCode = organizations.some((organization) => organization.codigo !== undefined);
@@ -104,6 +112,8 @@ export default function OrganizationsGrid({
                     {showCode && organization.codigo && (
                       <span className="block truncate text-xs text-muted">{organization.codigo}</span>
                     )}
+
+                    {organization.organizacion_id === lastId && <Badge tone="primary">Última usada</Badge>}
                   </span>
                 </Link>
 
@@ -153,6 +163,8 @@ export default function OrganizationsGrid({
                         <span className="min-w-0 truncate font-medium text-ink group-hover:text-primary">
                           {organization.nombre}
                         </span>
+
+                        {organization.organizacion_id === lastId && <Badge tone="primary">Última usada</Badge>}
                       </Link>
                     </td>
 

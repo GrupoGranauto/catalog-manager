@@ -1,0 +1,321 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+
+import Alert from "@/components/ui/Alert";
+import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingButton from "@/components/ui/LoadingButton";
+import Modal from "@/components/ui/Modal";
+import PhotoField from "@/components/ui/PhotoField";
+import { btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { useAuth } from "@/context/AuthContext";
+import { changeEmail, changePassword, linkProvider, sendPasswordLink, startPhoneVerification } from "@/lib/accountActions";
+import { AUTH_METHODS, authErrorMessage, toE164 } from "@/lib/authMethods";
+import type { MyProfile } from "@/lib/profile";
+import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { saveMyProfile } from "@/lib/useMyProfile";
+import { removeMyPhoto, restoreMyPhoto, saveMyPhoto, updateMyProfile } from "@/services/me";
+
+type Notice = { tone: "success" | "danger"; text: string } | null;
+
+const message = (error: unknown) => (error instanceof Error && !("code" in error) ? error.message : authErrorMessage(error));
+
+function ReadOnly({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex gap-2">
+      <dt className="shrink-0 text-muted">{label}:</dt>
+      <dd className="min-w-0 break-words text-ink">{value}</dd>
+    </div>
+  );
+}
+
+// Mi perfil (vista compacta, fotografia a la derecha). La persona edita nombre, correo, telefono, contrasena y fotografia; nombre de usuario, puesto y organizaciones son de solo
+// lectura y el rol no se muestra. Correo y telefono solo cambian ya verificados.
+function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId: string; onClose: () => void }) {
+  const { user } = useAuth();
+  const [nombre, setNombre] = useState(profile.nombre);
+  const [telefono, setTelefono] = useState(profile.telefono ?? "");
+  // `undefined` = sin cambios en la fotografia.
+  const [foto, setFoto] = useState<string | null | undefined>(undefined);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [confirmPhone, setConfirmPhone] = useState<((value: string) => Promise<void>) | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+  const submitGuard = useSubmitGuard();
+  const disabled = busy !== null || !profile.available;
+  const phoneChanged = telefono.trim() !== (profile.telefono ?? "");
+  // Un telefono nuevo necesita verificacion por SMS; borrarlo no.
+  const needsCode = phoneChanged && telefono.trim() !== "";
+  const providers = new Set(user?.providerData.map((provider) => provider.providerId));
+  const signedWithPhone = providers.has("phone") && AUTH_METHODS.phone;
+
+  async function run(name: string, action: () => Promise<string | void>) {
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
+    setBusy(name);
+    setNotice(null);
+
+    try {
+      const done = await action();
+
+      if (done) {
+        setNotice({ tone: "success", text: done });
+      }
+    } catch (error) {
+      setNotice({ tone: "danger", text: message(error) });
+    } finally {
+      submitGuard.finish();
+      setBusy(null);
+    }
+  }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+
+    void run("save", async () => {
+      if (foto !== undefined && (foto !== null || profile.foto_version)) {
+        saveMyProfile(userId, await (foto ? saveMyPhoto(foto) : removeMyPhoto()));
+        setFoto(undefined);
+      }
+
+      saveMyProfile(userId, await updateMyProfile({ nombre: nombre.trim(), ...(phoneChanged && !needsCode ? { telefono: "" } : {}) }));
+
+      if (needsCode) {
+        return "Guardado. El teléfono se guarda al verificarlo por SMS.";
+      }
+
+      onClose();
+    });
+  }
+
+  function sendCode() {
+    void run("phone", async () => {
+      const phone = toE164(telefono);
+
+      if (!user || !phone) {
+        throw new Error("Escribe el teléfono con 10 dígitos o con lada internacional (+).");
+      }
+
+      const confirm = await startPhoneVerification(user, phone, "profile_recaptcha");
+      setConfirmPhone(() => confirm);
+
+      return "Te enviamos un código por SMS.";
+    });
+  }
+
+  function verifyCode() {
+    void run("code", async () => {
+      await confirmPhone?.(code.trim());
+      const saved = await updateMyProfile({ telefono: toE164(telefono) ?? telefono.trim() });
+      saveMyProfile(userId, saved);
+      // El campo queda igual a lo guardado: ya no hay nada pendiente de verificar.
+      setTelefono(saved.telefono ?? "");
+      setConfirmPhone(null);
+      setCode("");
+
+      return "Teléfono verificado y guardado.";
+    });
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {!profile.available && <Alert tone="danger">El perfil todavía no está disponible.</Alert>}
+
+      <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+        <div className="min-w-0 flex-1 space-y-4">
+          <dl className="space-y-1 text-sm">
+            <ReadOnly label="Usuario" value={profile.nombre_usuario || "Sin asignar"} />
+            <ReadOnly label="Puesto" value={profile.puesto || "Sin registrar"} />
+            <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
+          </dl>
+
+          <FormField label="Nombre" htmlFor="profile_name" required>
+            <input id="profile_name" required maxLength={120} autoComplete="name" value={nombre} disabled={disabled} onChange={(event) => setNombre(event.target.value)} className={inputClass} />
+          </FormField>
+
+          <FormField label="Correo" htmlFor="profile_email" hint={profile.opciones.cambio_correo ? `Actual: ${profile.email}. Cambia al abrir el enlace que llega al correo nuevo.` : undefined}>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="profile_email"
+                type="email"
+                maxLength={254}
+                autoComplete="email"
+                value={profile.opciones.cambio_correo ? email : profile.email}
+                placeholder={profile.opciones.cambio_correo ? "Correo nuevo" : undefined}
+                readOnly={!profile.opciones.cambio_correo}
+                disabled={disabled}
+                onChange={(event) => setEmail(event.target.value)}
+                className={`${inputClass} min-w-0 flex-1`}
+              />
+              {profile.opciones.cambio_correo && (
+                <LoadingButton
+                  variant="secondary"
+                  className={btnSmall}
+                  loading={busy === "email"}
+                  loadingLabel="Enviando..."
+                  disabled={disabled || !email.includes("@")}
+                  onClick={() => void run("email", async () => {
+                    if (!user) return;
+                    await changeEmail(user, email);
+
+                    return "Revisa el correo nuevo y abre el enlace para confirmar el cambio.";
+                  })}
+                >
+                  Verificar correo
+                </LoadingButton>
+              )}
+            </div>
+          </FormField>
+
+          <FormField label="Teléfono" htmlFor="profile_phone" hint={profile.opciones.cambio_telefono ? undefined : "La verificación por SMS aún no está habilitada."}>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="profile_phone"
+                type="tel"
+                maxLength={20}
+                autoComplete="tel"
+                value={telefono}
+                readOnly={!profile.opciones.cambio_telefono && !profile.telefono}
+                disabled={disabled}
+                onChange={(event) => {
+                  setTelefono(event.target.value);
+                  setConfirmPhone(null);
+                }}
+                className={`${inputClass} min-w-0 flex-1`}
+              />
+              {profile.opciones.cambio_telefono && needsCode && (
+                <LoadingButton variant="secondary" className={btnSmall} loading={busy === "phone"} loadingLabel="Enviando..." disabled={disabled} onClick={sendCode}>
+                  Verificar por SMS
+                </LoadingButton>
+              )}
+            </div>
+          </FormField>
+
+          {confirmPhone && (
+            <FormField label="Código SMS" htmlFor="profile_code">
+              <div className="flex gap-2">
+                <input id="profile_code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(event) => setCode(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
+                <LoadingButton variant="secondary" className={btnSmall} loading={busy === "code"} loadingLabel="Verificando..." disabled={disabled || code.trim().length < 6} onClick={verifyCode}>
+                  Confirmar código
+                </LoadingButton>
+              </div>
+            </FormField>
+          )}
+
+          {profile.opciones.cambio_contrasena && (
+            <FormField label="Contraseña" htmlFor="profile_password" hint="Se cambia con un enlace a tu correo.">
+              <div className="flex flex-wrap gap-2">
+                {signedWithPhone && (
+                  <input id="profile_password" type="password" autoComplete="new-password" maxLength={128} value={password} placeholder="Contraseña nueva" onChange={(event) => setPassword(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
+                )}
+                {signedWithPhone && (
+                  <LoadingButton
+                    variant="secondary"
+                    className={btnSmall}
+                    loading={busy === "password"}
+                    loadingLabel="Guardando..."
+                    disabled={disabled || password.length < 8}
+                    onClick={() => void run("password", async () => {
+                      if (!user) return;
+                      await changePassword(user, password);
+                      setPassword("");
+
+                      return "Contraseña actualizada.";
+                    })}
+                  >
+                    Cambiar contraseña
+                  </LoadingButton>
+                )}
+                <LoadingButton
+                  variant="secondary"
+                  className={btnSmall}
+                  loading={busy === "link"}
+                  loadingLabel="Enviando..."
+                  disabled={disabled}
+                  onClick={() => void run("link", async () => {
+                    await sendPasswordLink(profile.email);
+
+                    return "Enviamos el enlace a tu correo.";
+                  })}
+                >
+                  Enviar enlace
+                </LoadingButton>
+              </div>
+            </FormField>
+          )}
+
+          {AUTH_METHODS.microsoft && user && !providers.has("microsoft.com") && (
+            <LoadingButton
+              variant="secondary"
+              className={btnSmall}
+              loading={busy === "microsoft"}
+              loadingLabel="Vinculando..."
+              disabled={disabled}
+              onClick={() => void run("microsoft", async () => {
+                await linkProvider(user, "microsoft.com");
+
+                return "Cuenta de Microsoft vinculada.";
+              })}
+            >
+              Vincular Microsoft
+            </LoadingButton>
+          )}
+        </div>
+
+        <div className="mx-auto w-full max-w-48 shrink-0 space-y-2 sm:w-44">
+          <PhotoField id="profile_photo" stacked value={foto === undefined ? (profile.foto ?? null) : foto} onChange={setFoto} disabled={disabled} />
+
+          {profile.foto_restaurable_hasta && (
+            <LoadingButton
+              variant="secondary"
+              className={btnSmall}
+              loading={busy === "restore"}
+              loadingLabel="Restaurando..."
+              disabled={disabled}
+              onClick={() => void run("restore", async () => {
+                saveMyProfile(userId, await restoreMyPhoto());
+                setFoto(undefined);
+
+                return "Fotografía anterior restaurada.";
+              })}
+            >
+              Restaurar anterior
+            </LoadingButton>
+          )}
+        </div>
+      </div>
+
+      <div id="profile_recaptcha" />
+
+      {notice && (
+        <Alert tone={notice.tone} role={notice.tone === "success" ? "status" : "alert"}>
+          {notice.text}
+        </Alert>
+      )}
+
+      <div className="flex justify-end gap-3 pt-2">
+        <button type="button" onClick={onClose} disabled={busy !== null} className={btnSecondary}>
+          Cancelar
+        </button>
+
+        <LoadingButton type="submit" loading={busy === "save"} loadingLabel="Guardando..." disabled={disabled || !nombre.trim()}>
+          Guardar perfil
+        </LoadingButton>
+      </div>
+    </form>
+  );
+}
+
+export default function ProfileDialog({ open, profile, onClose }: { open: boolean; profile: MyProfile | null; onClose: () => void }) {
+  const { appUser } = useAuth();
+
+  return (
+    <Modal open={open} size="lg" title="Mi perfil" onClose={onClose}>
+      {profile && appUser ? <ProfileForm profile={profile} userId={appUser.usuario_id} onClose={onClose} /> : <p className="text-sm text-muted">Cargando tu perfil...</p>}
+    </Modal>
+  );
+}

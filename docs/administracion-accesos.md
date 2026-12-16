@@ -94,3 +94,23 @@ Cada operación registra actor, organización, rol anterior y nuevo, catálogo (
 ## Sin cambios en esta fase
 
 No se tocó la redacción de metadata técnica para VIEWER/EDITOR, los límites de datos (120 / 15), los dominios por organización, los logos ni el diseño general. La página por organización sigue existiendo; en el rediseño se decidirá si desaparece.
+
+## Usuarios, puestos y perfil (local, sin desplegar)
+
+Decisiones, controles nuevos, configuración y límites: [ADR de usuarios e identidad](adr-usuarios-identidad.md). Casos de validación: [matriz DEV](matriz-dev-usuarios.md).
+
+- **Rol único por persona.** `PUT /access/organizations/{id}` aplica el rol a todas sus organizaciones activas; un ADMIN puede cambiarlo en personas compartidas con sus organizaciones, salvo otro ADMIN con organizaciones que no administra (403 `SHARED_USER_ROLE_SCOPE`). Conceder un rol distinto al vigente responde 409 `SINGLE_ROLE`. Revocar la última organización responde 409 `LAST_ORGANIZATION`.
+- **Datos globales** (`PUT /access/users/{usuario_id}`: nombre, usuario, puesto, foto): quien administra alguna de las organizaciones de la persona; nunca sobre SUPER_ADMIN.
+- **Desactivar y eliminar:** `POST /access/users/{id}/deactivate` y `/deletion-request`; aprobación en `GET /admin/user-deletion-requests` y `POST .../{id}/approve|reject` (solo SUPER_ADMIN).
+- **Puestos** (`GET/POST/PUT /access/job-titles`): catálogo global, baja lógica.
+- **Alta** (`POST /access/users`): acepta `nombre`, `nombre_usuario`, `puesto_id`, `telefono`, `foto` (PNG ≤ 1024 KB), `password` (solo con el método encendido) y `accesos`. Todo se valida antes de escribir; los pasos recuperables que fallen se informan en `avisos`.
+- **Perfil propio** (`/me/profile`, `/me/photo`, `/me/email-change`): sin `usuario_id`; no devuelve el rol. La fotografía vive en FTPS privado.
+- **Almacenamiento:** tablas `usuario_perfil` y `puestos` (`python scripts/migrate_user_profile.py`, dry-run por omisión).
+
+### Jerarquía y reactivación
+
+- Solo SUPER_ADMIN cambia el rol de un ADMIN o le quita organizaciones (403 `ADMIN_ROLE_PROTECTED`). `permissions()` expone `editable`, `revocable`, `puede_desactivar`, `puede_reactivar` y `puede_eliminar`.
+- `POST /access/users/{usuario_id}/reactivate`: global, conserva accesos y catálogos, audita `USER_REACTIVATED`. 409 `DELETION_PENDING` / `ALREADY_ACTIVE`.
+- Migraciones: `--environment development` escribe en `catalog_manager_dev`; `--environment production` en `catalog_manager`. Validación: `docs/matriz-dev-usuarios.md`.
+- Validación DEV 2026-12-10: 100 comprobaciones sin fallos, 360 jobs, 2.57 GiB, sin residuos. En DEV ya existen `usuario_perfil`, `puestos`, `usuario_vista` y `filtros_guardados`; en producción no.
+- Cierre complementario DEV 2026-12-10: pantallas, fotografías de terceros, importación y borrado aprobados; un defecto de cambio de cuenta corregido. Autenticación aprobada en el emulador local de Firebase (E1–E8, `docs/firebase-qa.md`). Pendientes los proveedores reales y el FTPS real.

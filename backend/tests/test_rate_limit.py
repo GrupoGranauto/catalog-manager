@@ -303,7 +303,7 @@ class Categories(unittest.TestCase):
         self.assertIn("/images/catalogs/{catalog_id}/records/{registro_id}", paths)
 
     def test_todas_las_rutas_autenticadas_llevan_la_dependencia(self):
-        public = {"/", "/health"}
+        public = {"/", "/health", "/auth/username-login"}     # sin sesion todavia: limite propio por IP y nombre (email_login.py)
         missing = [
             route.path
             for route, deps in api_routes()

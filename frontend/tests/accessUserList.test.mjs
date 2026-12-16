@@ -206,7 +206,7 @@ test("el usuario se carga por su id al abrir la pagina (refresco o URL directa),
   assert.match(service, /if \(page >= result\.total_pages\) \{\s*return null;/);
   assert.equal(DETAIL_PAGE_SIZE, 100);
   assert.equal(MAX_DETAIL_PAGES * DETAIL_PAGE_SIZE, 1000);                                                  // igual que lo que el backend recorre como maximo
-  assert.doesNotMatch(service, /\/users\/\$\{|\/access\/users\/\$/);                                       // sin endpoint nuevo por id
+  assert.doesNotMatch(service.slice(service.indexOf("async function getAccessUser("), service.indexOf("export interface JobTitles")), /\/users\/\$\{|\/access\/users\/\$/);  // sin endpoint nuevo por id
 });
 
 test("usuario inexistente o fuera del alcance del ADMIN: «Usuario no encontrado»; 403: acceso denegado; otro error: reintentar", () => {

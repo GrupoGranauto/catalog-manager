@@ -71,11 +71,56 @@ DEV_GCP_PROJECT = "base-maestra-gn"
 DEV_CONTROL_DATASET = "catalog_manager_dev"
 DEV_CATALOG_DESTINATIONS = frozenset({("base-maestra-gn", "raw_catalogos_dev")})
 
-# Proyecto de Firebase Auth. Hoy PROD y DEV comparten el unico que existe (pendiente: Firebase DEV).
+# Proyecto de Firebase Auth. PROD usa el suyo; DEV admite hoy ese mismo (solo identidades simuladas o la cuenta propia) y, para probar la autenticacion real,
+# un proyecto EXCLUSIVO de QA sin personas productivas, con nombre `catalog-manager-qa[-sufijo]`. Production nunca admite uno de QA.
 FIREBASE_PROJECTS = {
     "production": frozenset({"base-maestra-gn"}),
     "development": frozenset({"base-maestra-gn"}),
 }
+QA_FIREBASE_PROJECT = re.compile(r"catalog-manager-qa(-[a-z0-9]{1,10})?")
+
+
+def is_qa_firebase_project(project: str) -> bool:
+    return QA_FIREBASE_PROJECT.fullmatch(project or "") is not None
+
+
+# Firebase Local Emulator Suite: proyecto de demostracion (los `demo-*` no existen en la nube) y servidor solo en este equipo. Sus tokens NO van firmados, por eso
+# todo esto es exclusivo de development: cualquier otra combinacion impide arrancar.
+DEMO_FIREBASE_PROJECT = "demo-catalog-manager-qa"
+AUTH_EMULATOR_HOST = re.compile(r"(127\.0\.0\.1|localhost):\d{2,5}")
+IDENTITY_TOOLKIT_URL = "https://identitytoolkit.googleapis.com/v1"
+
+
+def auth_emulator_host(settings) -> str:
+    return (getattr(settings, "firebase_auth_emulator_host", "") or "").strip()
+
+
+def auth_emulator_active(settings) -> bool:
+    """True solo con las tres condiciones juntas: development, proyecto de demostracion y emulador local."""
+
+    return (_env(settings) is Environment.DEVELOPMENT and firebase_project(settings) == DEMO_FIREBASE_PROJECT
+            and AUTH_EMULATOR_HOST.fullmatch(auth_emulator_host(settings)) is not None)
+
+
+def identity_toolkit_url(settings) -> str:
+    """Base de las llamadas de Identity Toolkit: el servicio de Google o, con el emulador activo, solo el emulador (nunca ambos)."""
+
+    if auth_emulator_active(settings):
+        return f"http://{auth_emulator_host(settings)}/identitytoolkit.googleapis.com/v1"
+
+    return IDENTITY_TOOLKIT_URL
+
+
+def identity_admin_headers(settings) -> dict:
+    """Cabeceras para las APIs administrativas de Identity Toolkit. Solo en development contra el proyecto de QA: la credencial del desarrollador (ADC de usuario)
+    necesita indicar el proyecto de cuota. En cualquier otro caso, ninguna (production no cambia)."""
+
+    project = firebase_project(settings)
+
+    if _env(settings) is Environment.DEVELOPMENT and is_qa_firebase_project(project):
+        return {"x-goog-user-project": project}
+
+    return {}
 
 LOCAL_FTP_HOST = re.compile(r"(localhost|127\.0\.0\.1|\[?::1\]?|.+\.(invalid|test|localhost))", re.IGNORECASE)
 LOCAL_ORIGIN = re.compile(r"https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(/.*)?$", re.IGNORECASE)
@@ -173,7 +218,17 @@ def validate_settings(settings) -> None:
             f"(esperado: {', '.join(sorted(profile.control_datasets))})"
         )
 
-    if firebase_project(settings) not in FIREBASE_PROJECTS[env.value]:
+    qa_allowed = env is Environment.DEVELOPMENT and is_qa_firebase_project(firebase_project(settings))
+
+    if auth_emulator_host(settings) or firebase_project(settings).startswith("demo-"):
+        qa_allowed = auth_emulator_active(settings)
+
+        if env is not Environment.DEVELOPMENT:
+            problems.append(f"el emulador de Firebase (FIREBASE_AUTH_EMULATOR_HOST / proyecto demo-*) no es valido en {env.value}")
+        elif not qa_allowed:
+            problems.append(f"el emulador de Firebase exige FIREBASE_PROJECT_ID={DEMO_FIREBASE_PROJECT} y FIREBASE_AUTH_EMULATOR_HOST local (127.0.0.1:puerto)")
+
+    if firebase_project(settings) not in FIREBASE_PROJECTS[env.value] and not qa_allowed:
         problems.append(f"FIREBASE_PROJECT_ID '{firebase_project(settings)}' no pertenece a {env.value}")
 
     local_ftp = bool(LOCAL_FTP_HOST.fullmatch(settings.ftp_host.strip()))

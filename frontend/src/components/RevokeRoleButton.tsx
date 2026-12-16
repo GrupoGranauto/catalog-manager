@@ -10,9 +10,12 @@ import { errorMessage } from "@/lib/asyncAction";
 import { authFetch } from "@/lib/authFetch";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
+import { useAuth } from "@/context/AuthContext";
 
 interface RevokeRoleButtonProps {
   usuarioOrganizacionId: string;
+  usuarioId: string;
+  rol: string;
 }
 
 const API_URL =
@@ -21,7 +24,13 @@ const API_URL =
 // Revocar un rol. El dialogo se queda abierto con el loader «Revocando rol...» mientras dura la solicitud real y la recarga; si falla, el motivo real queda en el dialogo.
 export default function RevokeRoleButton({
   usuarioOrganizacionId,
+  usuarioId,
+  rol,
 }: RevokeRoleButtonProps) {
+  const { appUser } = useAuth();
+  // A otro ADMIN solo lo degrada un SUPER_ADMIN (el backend lo vuelve a comprobar).
+  const locked = rol === "ADMIN" && !appUser?.is_super_admin && appUser?.usuario_id !== usuarioId;
+
   const { run, busy } = useGuardedAction();
   const { refresh, refreshing } = useRefreshPending();
   const working = busy || refreshing;
@@ -52,6 +61,10 @@ export default function RevokeRoleButton({
       setCompleted(true);
       refresh();
     }
+  }
+
+  if (locked) {
+    return <p className="text-xs text-muted">Solo SUPER_ADMIN</p>;
   }
 
   return (

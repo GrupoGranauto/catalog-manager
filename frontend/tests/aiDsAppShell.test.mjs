@@ -67,7 +67,7 @@ test("marca: logo oficial blanco expandido e isotipo oficial blanco colapsado (a
   assert.doesNotMatch(sidebar, /OrgAvatar|initialsOf|>\s*CM\s*</);
 });
 
-test("usuario: avatar con el isotipo oficial (nunca iniciales) en el Header y al pie del menu; sin foto remota por la CSP", () => {
+test("usuario: avatar con el isotipo oficial (nunca iniciales) en el Header y al pie del menu; la foto propia solo desde blob: (sin remotas por la CSP)", () => {
   const avatar = source("components/ui/UserAvatar.tsx");
   const badge = source("components/UserBadge.tsx");
   const user = source("components/shell/SidebarUser.tsx");
@@ -78,7 +78,7 @@ test("usuario: avatar con el isotipo oficial (nunca iniciales) en el Header y al
   assert.match(css, /--color-avatar: var\(--ai-avatar-bg\);/);
   assert.match(badge, /<UserAvatar \/>/);
   assert.doesNotMatch(badge, /charAt\(0\)|toUpperCase\(\)|initial/);                                       // sin la inicial del nombre
-  assert.match(user, /<UserAvatar \/>/);
+  assert.match(user, /<UserAvatar photo=\{profile\?\.foto\} \/>/);                                     // foto subida a Catalog Manager o isotipo
   assert.doesNotMatch(user, /charAt|initialsOf|photoURL/);                                                 // sin iniciales ni fotos remotas
   assert.match(sidebar, /<SidebarUser collapsed=\{collapsed\} \/>/);                                       // pie: divisor + usuario
   assert.match(sidebar, /border-t border-sidebar-line/);
