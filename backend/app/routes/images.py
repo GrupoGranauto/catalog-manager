@@ -12,6 +12,7 @@ from fastapi import (
 )
 from starlette.concurrency import run_in_threadpool
 
+from app.services import reference_guard
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
@@ -154,6 +155,9 @@ async def upload_record_image(
         )
 
     content = processed.data
+
+    # CAT-LOOKUP: un registro dado de baja no se modifica; se comprueba ANTES de tocar el archivo (la escritura en la base lo vuelve a comprobar).
+    reference_guard.assert_record_active(catalog, registro_id)
 
     try:
         # Politica de sobrescritura: solo se reemplaza la imagen ACTUAL de este mismo

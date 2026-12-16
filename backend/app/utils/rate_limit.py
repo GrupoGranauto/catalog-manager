@@ -135,6 +135,8 @@ POLICY_TABLE: dict[tuple[str, str], Category] = {
     # Listado, busqueda y filtros: 1-2 consultas a BigQuery por peticion.
     ("GET", "/catalogs/{catalog_id}/records"): Category.EXPENSIVE_READ,
     ("GET", "/catalogs/{catalog_id}/records/distinct"): Category.EXPENSIVE_READ,
+    # CAT-LOOKUP etapa 3: cada pagina del selector es una consulta sobre el catalogo origen.
+    ("GET", "/catalogs/{catalog_id}/fields/{campo_id}/reference-options"): Category.EXPENSIVE_READ,
     # Exportar.
     ("GET", "/catalogs/{catalog_id}/export"): Category.EXPORT,
     # Importaciones (parseo de CSV/XLSX + escrituras): preview e importacion comparten cubo.

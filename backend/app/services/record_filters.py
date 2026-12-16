@@ -9,6 +9,7 @@ exportar). Ahora se aplican en BigQuery, ANTES de LIMIT/OFFSET, con la misma sem
 - lista de valores elegidos (filtro de cabecera): la clave canonica de la celda (misma que
   cell_key del backend y cellKey() del frontend) esta en la lista;
 - todos los filtros se combinan con AND.
+- campo REFERENCIA (CAT-LOOKUP): la busqueda mira la llave y la presentacion; un filtro admite `by` = `llave` (por omision) o `presentacion`.
 
 Ningun valor del usuario se concatena al SQL: van como parametros. Los nombres de columna salen
 del catalogo y se validan como identificadores.
@@ -25,6 +26,7 @@ from app.utils.sql_identifiers import quote_column
 
 DATE_TYPES = ("DATE", "DATETIME", "TIMESTAMP")
 NUMBER_TYPES = ("INT64", "NUMERIC")
+FILTER_BY = ("llave", "presentacion")          # solo campos REFERENCIA
 
 # NUMERIC de BigQuery: 29 digitos enteros y 9 decimales.
 _NUMERIC_MAX = decimal.Decimal(10) ** 29
@@ -115,8 +117,9 @@ def build_condition(fields: list[dict], search: str | None, filters: list | None
 
     if needle and fields:
         placeholder = condition.param("STRING", needle)
+        searched = [f["nombre_campo"] for f in fields] + [f["_presentacion"]["columna"] for f in fields if f.get("_presentacion")]
         any_field = " OR ".join(
-            f"STRPOS(LOWER(CAST({column(f['nombre_campo'])} AS STRING)), {placeholder}) > 0" for f in fields
+            f"STRPOS(LOWER(CAST({column(searched_column)} AS STRING)), {placeholder}) > 0" for searched_column in searched
         )
         condition.add(any_field)
 
@@ -141,6 +144,17 @@ def build_condition(fields: list[dict], search: str | None, filters: list | None
         name = field["nombre_campo"]
         col = column(name)
         tipo = field["tipo"].upper()
+        by = flt.get("by")
+
+        if by is not None:
+            presentation = field.get("_presentacion")
+
+            if by not in FILTER_BY or presentation is None:
+                raise HTTPException(status_code=400, detail=f"En {name}, el filtro por «by» no es valido")
+
+            if by == "presentacion":
+                col = column(presentation["columna"])
+                tipo = presentation["tipo"].upper()
 
         if tipo in DATE_TYPES:
             start = _to_date(flt["from"], name) if flt.get("from") else None

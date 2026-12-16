@@ -45,6 +45,12 @@ class FakeJob:
 
 
 class FakeClient:
+    def get_table(self, ref, *args, **kwargs):
+        # CAT-LOOKUP etapa 2: cada escritura comprueba si la metadata de llaves esta migrada; este doble representa metadata SIN migrar.
+        from google.api_core.exceptions import NotFound
+
+        raise NotFound(ref)
+
     def __init__(self, existing=None):
         self.existing = existing or []
         self.calls = []

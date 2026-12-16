@@ -41,7 +41,11 @@ from google.api_core.exceptions import Conflict, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
+from app.services import reference_control as rc
+from app.services import reference_guard
+from app.services import reference_keys as rk
 from app.services.bigquery_service import bigquery_service
+from app.services.reference_guard import TXN_LABEL
 from app.services.bq_policy import (
     OP_RECORD_INSERT,
     OP_RECORD_SEAL,
@@ -88,6 +92,7 @@ SEAL_MAX_BYTES = 10 * 1024 * 1024
 IDENTITY_SQL = "SELECT SESSION_USER() AS who"
 IDENTITY_MISMATCH_SECONDS = 60.0           # una identidad erronea no repite la consulta en cada peticion
 _FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{60}")
+_TABLE_PATH = re.compile(r"[A-Za-z0-9_\-]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+")
 _INSERT_TARGET = re.compile(r"\s*INSERT\s+INTO\s+`([A-Za-z0-9_\-]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+)`", re.IGNORECASE)
 
 _KEY_PATTERN = re.compile(r"(\d{13})\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -387,8 +392,44 @@ def classify(job) -> str:
         return "unknown"
 
 
+def is_guarded_script(job) -> bool:
+    """CAT-LOOKUP etapa 2: alta protegida = UN script transaccional (BEGIN ... COMMIT) con la etiqueta `cm_txn`. El script entero es el job y su `job_id` es el determinista."""
+
+    try:
+        return job.statement_type == "SCRIPT" and (job.labels or {}).get(TXN_LABEL) == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _script_error_is_rollback(job) -> bool:
+    """Un script transaccional terminado con error NO escribio si el error es nuestro RAISE (codigo de referencias), un aborto por concurrencia o una razon sin escritura: en los tres
+    casos el COMMIT (ultima sentencia) nunca se ejecuto y la transaccion se revirtio entera. Cualquier otro error (p. ej. `stopped`, interno) queda desconocido y se verifica."""
+
+    error = job.error_result or {}
+    message = str(error.get("message", ""))
+
+    return str(error.get("reason", "")) in NO_WRITE_REASONS or rk.code_from_error(Exception(message)) is not None or rc.is_serialization_abort(Exception(message))
+
+
+def script_rejection(job) -> HTTPException | None:
+    """Rechazo estable de un alta protegida que fallo sin escribir: el codigo de referencias del RAISE, o 409 CATALOG_BUSY tras un aborto por concurrencia (el cliente repite con la MISMA
+    clave: el intento siguiente solo se crea porque este quedo confirmado sin escritura)."""
+
+    try:
+        message = str((job.error_result or {}).get("message", ""))
+    except Exception:  # noqa: BLE001
+        return None
+
+    code = rk.code_from_error(Exception(message))
+
+    if code is None and rc.is_serialization_abort(Exception(message)):
+        code = rk.CATALOG_BUSY
+
+    return rk.ReferenceKeyRejection(code) if code is not None else None
+
+
 def job_outcome(job) -> str:
-    """Estado de un job de ESCRITURA de una sola sentencia (alta o su auditoria)."""
+    """Estado de un job de ESCRITURA de una sola sentencia (alta o su auditoria) o de un alta protegida (script transaccional)."""
 
     try:
         if job.state in ("PENDING", "RUNNING"):
@@ -396,6 +437,14 @@ def job_outcome(job) -> str:
 
         if job.state != "DONE":
             return "unknown"
+
+        if is_guarded_script(job):
+            # El script exige 1 fila del INSERT antes del COMMIT: sin error = confirmado. Con error = revertido si el error lo prueba; si no, desconocido. Las filas afectadas de un script
+            # suman los controles y las reservas: no se usan.
+            if job.error_result:
+                return "failed" if _script_error_is_rollback(job) else "unknown"
+
+            return "succeeded"
 
         affected = job.num_dml_affected_rows
 
@@ -439,7 +488,7 @@ def inspect_job(job, operation, job_id: str) -> str | None:
             return "seal" if sealed else None
 
         fingerprint = str(labels.get(FINGERPRINT_LABEL) or "")
-        writes = labels.get("operation") == OP_RECORD_INSERT and job.statement_type in (None, "INSERT")
+        writes = labels.get("operation") == OP_RECORD_INSERT and (job.statement_type in (None, "INSERT") or is_guarded_script(job))
 
         return "writer" if writes and _FINGERPRINT_PATTERN.fullmatch(fingerprint) else None
     except Exception:  # noqa: BLE001 - un job ilegible no tiene ganador conocido
@@ -566,6 +615,11 @@ def _resolve_after_error(operation, job_id: str, expected: str, attempt: int, wa
 
         if budget is not None:                      # mismo rechazo que sin clave
             raise budget
+
+        rejection = script_rejection(job) if is_guarded_script(job) else None
+
+        if rejection is not None:                   # alta protegida rechazada sin escribir: mismo codigo que sin clave (nunca se reintenta aqui ni se crea otro job)
+            raise rejection from None
 
         raise _write_failed() from None
 
@@ -760,13 +814,24 @@ def row_exists(target: str, value: str, column: str = "registro_id") -> bool:
 
 def _terminal_with_error(job) -> bool:
     try:
+        if is_guarded_script(job):                  # transaccion: con error nada quedo confirmado; las filas del script no son evidencia
+            return job.state == "DONE" and bool(job.error_result)
+
         return job.state == "DONE" and bool(job.error_result) and job.num_dml_affected_rows in (None, 0)
     except Exception:  # noqa: BLE001
         return False
 
 
 def _insert_target(job) -> str | None:
-    match = _INSERT_TARGET.match(str(getattr(job, "query", "") or ""))
+    text = str(getattr(job, "query", "") or "")
+
+    if is_guarded_script(job):                      # la tabla destino del alta protegida va en la estructura del script (primera linea), validada como `p.d.t`
+        plan = reference_guard.plan_comment(text) or {}
+        target = str(plan.get("target") or "")
+
+        return target if plan.get("op") == "insert" and _TABLE_PATH.fullmatch(target) else None
+
+    match = _INSERT_TARGET.match(text)
 
     return match.group(1) if match else None
 

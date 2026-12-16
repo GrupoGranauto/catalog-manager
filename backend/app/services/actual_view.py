@@ -5,7 +5,7 @@ programada puede ser la abierta y todavia no esta en vigor, mientras que la vers
 
     _vigencia_desde <= CURRENT_DATE('America/Hermosillo') AND (_vigencia_hasta IS NULL OR CURRENT_DATE('America/Hermosillo') < _vigencia_hasta)
 
-Fuente: `<tabla>__calc` si el catalogo tiene campos calculados (conserva todas las versiones y calcula sobre cada una), si no la tabla fisica; no existen vistas `__actual_calc`. El SELECT es EXPLICITO
+Fuente: `<tabla>__ref` si el catalogo tiene campos REFERENCIA resueltos (CAT-LOOKUP; se apoya en `__calc` o en la tabla); si no, `<tabla>__calc` si el catalogo tiene campos calculados (conserva todas las versiones y calcula sobre cada una), si no la tabla fisica; no existen vistas `__actual_calc`. El SELECT es EXPLICITO
 (nunca `SELECT *`), con las columnas de la fuente, y la vista lleva etiquetas de propiedad y una firma del SELECT para detectar drift, igual que `__calc`.
 """
 
@@ -79,10 +79,11 @@ def visible_columns(fields: list[dict], physical_columns, technical_columns) -> 
     return columns
 
 
-def build_actual_plan(project: str, dataset: str, table: str, columns, source_is_calc: bool, ownership_labels: dict) -> ViewPlan:
-    """Plan de `<tabla>__actual`. `columns`: nombres de columnas de la fuente (los de `__calc` si `source_is_calc`, o `visible_columns` si es la tabla)."""
+def build_actual_plan(project: str, dataset: str, table: str, columns, source_is_calc: bool, ownership_labels: dict, source: str | None = None) -> ViewPlan:
+    """Plan de `<tabla>__actual`. `columns`: nombres de columnas de la fuente (los de `__calc` si `source_is_calc`, o `visible_columns` si es la tabla). `source`: otra fuente ya resuelta
+    (la vista `__ref` de un catalogo con campos REFERENCIA), con sus columnas."""
 
-    source = view_ref(project, dataset, table) if source_is_calc else table_ref(project, dataset, table)
+    source = source or (view_ref(project, dataset, table) if source_is_calc else table_ref(project, dataset, table))
     target = actual_ref(project, dataset, table)
     names = list(columns)
 

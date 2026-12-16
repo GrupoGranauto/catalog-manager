@@ -39,6 +39,7 @@ export interface FieldTableRow {
   calculado: boolean;
   // Resumen legible de la formula (solo ADMIN y SUPER_ADMIN la reciben).
   formulaText: string | null;
+  referenceText?: string | null;
   // Proteccion contra eliminacion que ya aplica el backend (candado); NO es una posicion fija: un campo protegido se puede mover.
   protection: FieldProtection | null;
 }
@@ -280,6 +281,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
 
                       {/* La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`). */}
                       {field.formulaText && <span className="block text-xs font-normal text-muted">{field.formulaText}</span>}
+                      {field.referenceText && <span className="block text-xs font-normal text-muted">{field.referenceText}</span>}
 
                       {/* En pantallas angostas la etiqueta y el tipo van bajo el nombre. */}
                       <span className="mt-0.5 block text-xs font-normal text-muted lg:hidden">{field.etiqueta}</span>

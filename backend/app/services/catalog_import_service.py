@@ -17,6 +17,9 @@ from app.services import bq_policy, catalog_type, catalog_vigencia
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
 from app.services import required_observation
+from app.services import reference_guard
+from app.services import reference_import
+from app.services import reference_read, reference_view
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.tabular_file_service import parse_tabular_file
@@ -405,7 +408,7 @@ TEMPLATE_HINTS = {
 }
 
 
-def match_columns(fields: list[dict], headers: list, naming_field: str) -> list[int | None]:
+def match_columns(fields: list[dict], headers: list, naming_field: str, reference_names: frozenset = frozenset()) -> list[int | None]:
     """Cada campo del catalogo, en orden, debe aparecer en el archivo con el mismo nombre (o etiqueta); solo los campos de imagen y el que nombra la imagen pueden omitirse. Devuelve, por campo, el indice
     de su columna (o None). Cabeceras que no coinciden -> 400 (mismo mensaje que la importacion de siempre). Compartida con la importacion historica."""
 
@@ -424,6 +427,8 @@ def match_columns(fields: list[dict], headers: list, naming_field: str) -> list[
     column_of_field: list[int | None] = []
     pointer = 0
     problems = []
+    # CAT-LOOKUP: nombres y etiquetas EXACTOS del catalogo (una cabecera que sea un campo real nunca se ignora).
+    exact_names = {str(value).strip().casefold() for field in fields for value in (field["nombre_campo"], field["etiqueta"])}
 
     for field in fields:
         accepted = {
@@ -434,6 +439,19 @@ def match_columns(fields: list[dict], headers: list, naming_field: str) -> list[
         if pointer < len(headers) and normalize_header(headers[pointer]) in accepted:
             column_of_field.append(pointer)
             pointer += 1
+
+            # Tras un campo REFERENCIA se ignoran sus dos columnas derivadas de la exportacion (presentacion y estado): nunca escriben.
+            if field["nombre_campo"] in reference_names:
+                derived = {reference_view.presentation_header(field["nombre_campo"]).casefold(), reference_view.state_header(field["nombre_campo"]).casefold()}
+
+                while pointer < len(headers):
+                    text = str(headers[pointer] or "").strip().casefold()
+
+                    if text not in derived or text in exact_names:
+                        break
+
+                    derived.discard(text)
+                    pointer += 1
         elif is_optional(field):
             column_of_field.append(None)
         else:
@@ -697,7 +715,7 @@ class CatalogImportService:
                 "descarga la plantilla de importacion actualizada y usala."
             )
 
-        column_of_field = match_columns(fields, headers, "")
+        column_of_field = match_columns(fields, headers, "", reference_read.reference_names(catalog["catalogo_id"]))
         key_names = [f["nombre_campo"] for f in ctx["keys"]]
         names = [f["nombre_campo"] for f in fields]
 
@@ -716,7 +734,7 @@ class CatalogImportService:
         if len(valid_rows) > MAX_HISTORIC_IMPORT_ROWS:
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE, f"{catalog_vigencia.MESSAGES[catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE]} (máximo {MAX_HISTORIC_IMPORT_ROWS}).")
 
-        rows, seen, missing, repeated = [], {}, [], []
+        rows, row_numbers, seen, missing, repeated = [], [], {}, [], []
 
         for row_index, parsed in valid_rows:
             values = {f["nombre_campo"]: (v.strip() if isinstance(v, str) and f.get("clave_negocio") is True else v) for f, (v, _) in zip(fields, parsed)}
@@ -729,6 +747,7 @@ class CatalogImportService:
             else:
                 seen[key] = row_index
                 rows.append(values)
+                row_numbers.append(row_index)
 
         if missing:
             failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY)
@@ -740,7 +759,7 @@ class CatalogImportService:
             failure.detail["rows"] = repeated[:50]
             raise failure
 
-        result = temporal_service.import_entities(ctx, rows, desde, user)
+        result = temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers)
 
         return {
             "status": "ok",
@@ -812,7 +831,7 @@ class CatalogImportService:
                 "descarga la plantilla de importacion actualizada y usala."
             )
 
-        column_of_field = match_columns(fields, headers, normalize_header(catalog.get("campo_nombre_imagen") or ""))
+        column_of_field = match_columns(fields, headers, normalize_header(catalog.get("campo_nombre_imagen") or ""), reference_read.reference_names(catalog_id))
 
         project = catalog_service.validate_identifier(catalog["proyecto_bigquery"])
         dataset = catalog_service.validate_identifier(catalog["dataset_bigquery"])
@@ -920,6 +939,14 @@ class CatalogImportService:
         # E1: solo registra. Las filas validas que actualizan o se omiten por duplicadas no crean registro.
         not_inserted = {row_index for row_index, _ in valid_rows} - {row_index for row_index, _ in insert_rows}
         required_observation.observe_rows("import_insert", catalog_id, fields, column_of_field, data_rows, skip_rows=not_inserted)
+
+        # CAT-LOOKUP etapa 2: un catalogo con llave o referencias importa en UNA transaccion protegida (todo o nada respecto de las referencias).
+        guard_plan = reference_guard.involved_plan(catalog)
+
+        if guard_plan is not None:
+            return self._guarded_import(
+                guard_plan, catalog, fields, field_names, column_of_field, insert_rows, update_rows, duplicates, errors, skipped, user,
+            )
 
         # --- Actualizacion de registros existentes (modo update) ---
         updated = 0
@@ -1048,6 +1075,67 @@ class CatalogImportService:
             "message": "Importacion terminada",
             "registros_insertados": inserted,
             "registros_actualizados": updated,
+            "duplicados_omitidos": len(duplicates),
+            "filas_omitidas": skipped,
+            "duplicados": duplicates[:100],
+            "errores": errors[:100],
+        }
+
+    def _guarded_import(self, plan, catalog, fields, field_names, column_of_field, insert_rows, update_rows, duplicates, errors, skipped, user) -> dict:
+        """Importacion de un catalogo involucrado en referencias: normaliza la llave y las referencias, informa CADA fila con problema y no escribe nada si alguna falla;
+        si todas cumplen, se cargan en un staging temporal y UPDATE e INSERT van en una sola transaccion bajo las tablas de control (CL-04, CL-13)."""
+
+        index_of = {field["nombre_campo"]: index for index, field in enumerate(fields)}
+        key_index = index_of.get(plan.key.nombre_campo) if plan.key is not None else None
+        ref_indexes = [(ref, index_of[ref.nombre_campo]) for ref in plan.refs if ref.nombre_campo in index_of]
+        problems, rows = [], []
+        plan_rows = [(row_index, str(uuid.uuid4()), parsed, False) for row_index, parsed in insert_rows]
+        plan_rows += [(row_index, registro_id, parsed, True) for row_index, registro_id, parsed in update_rows]
+
+        for row_index, registro_id, parsed, updating in plan_rows:
+            item = {"row": row_index, "registro_id": registro_id, "key": None, "refs": {}}
+
+            try:
+                if key_index is not None:
+                    stored, norm = reference_guard.key_value(parsed[key_index][0], plan.key.tipo)
+                    parsed[key_index] = (stored, parsed[key_index][1])
+                    item["key"] = norm
+
+                    if plan.key.declared and norm is None and not updating:
+                        problems.append(f"Fila {row_index}: la llave de referencia {plan.key.nombre_campo} es obligatoria")
+
+                for ref, index in ref_indexes:
+                    stored, norm = reference_guard.key_value(parsed[index][0], ref.tipo)
+                    parsed[index] = (stored, parsed[index][1])
+                    item["refs"][ref.campo_id] = norm
+
+                    if norm is not None and ref.origin.key_campo_id is None:
+                        problems.append(f"Fila {row_index}: {ref.nombre_campo} apunta a un catálogo sin llave de referencia declarada")
+            except reference_guard.rk.ReferenceKeyRejection:
+                problems.append(f"Fila {row_index}: valor de llave no válido")
+
+            rows.append(item)
+
+        if problems:
+            raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+
+        # ADR-LK-002: staging temporal + UNA transaccion (sin un parametro por celda).
+        for item, (_, _, parsed, updating) in zip(rows, plan_rows):
+            item["op"] = reference_import.UPDATE_OP if updating else reference_import.INSERT_OP
+            item["values"] = [value for value, _ in parsed]
+
+        if plan_rows:
+            reference_import.protected_import(
+                plan, rows, field_names=field_names, types=[bq_type for _, bq_type in plan_rows[0][2]],
+                present=[i for i, column in enumerate(column_of_field) if column is not None], user=user,
+                config_factory=lambda: build_job_config(bq_policy.OP_IMPORT_INSERT, kind="dml", organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id")),
+            )
+
+        return {
+            "status": "ok",
+            "message": "Importacion terminada",
+            "registros_insertados": len(insert_rows),
+            "registros_actualizados": len(update_rows),
             "duplicados_omitidos": len(duplicates),
             "filas_omitidas": skipped,
             "duplicados": duplicates[:100],

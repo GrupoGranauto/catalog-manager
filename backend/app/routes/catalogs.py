@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services import catalog_type, catalog_vigencia, record_idempotency
+from app.services import catalog_type, catalog_vigencia, record_idempotency, reference_read
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
@@ -253,12 +253,16 @@ def get_catalog_schema(
     response = {
         "catalog": serialize_catalog(current_user, catalog),
         # VIEWER recibe solo el esquema minimo para dibujar la tabla (columna, etiqueta, orden, tipo); la configuracion de campos no sale.
-        "fields": serialize_fields(current_user, catalog["organizacion_id"], fields),
+        "fields": serialize_fields(current_user, catalog["organizacion_id"], reference_read.mark_schema_fields(catalog_id, fields)),
     }
 
     # E2: se anuncia SOLO encendida y solo para el alta normal; apagada, la respuesta es la de siempre.
     if record_idempotency.enabled() and not catalog_vigencia.is_historic(catalog):
         response["capabilities"] = {"idempotent_create": True}
+
+    # CAT-LOOKUP etapa 4: se anuncia SOLO con la funcion encendida y la metadata migrada; apagada, la respuesta es la de siempre y la interfaz no muestra nada de referencias.
+    if reference_read.enabled():
+        response.setdefault("capabilities", {})["reference_keys"] = True
 
     return response
 
@@ -709,6 +713,8 @@ def get_catalog_records(
 def get_catalog_distinct_values(
     catalog_id: str,
     field: str,
+    # Solo campos REFERENCIA: `llave` (por omision) o `presentacion`.
+    by: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     """Valores distintos (con conteo) de una columna, para el filtro de cabecera. Debe ir
@@ -717,7 +723,7 @@ def get_catalog_distinct_values(
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
     try:
-        return catalog_service.get_distinct_values(catalog_id, field)
+        return catalog_service.get_distinct_values(catalog_id, field, **({"by": by} if by is not None else {}))
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "distinct-values")
         raise
@@ -782,6 +788,9 @@ def export_catalog_records(
 
     search_term = (search or "").strip()
 
+    # CAT-LOOKUP: el archivo suma presentacion y estado tras cada campo REFERENCIA (tambien cuentan para el maximo de celdas).
+    file_fields = reference_read.export_fields(catalog, fields)
+
     # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
     # pantalla) y la consulta pide como maximo MAX_EXPORT_ROWS + 1 filas: si no caben, se
     # rechaza (400) sin haber descargado la tabla. El archivo va en orden de creacion.
@@ -790,7 +799,7 @@ def export_catalog_records(
             catalog_id,
             search=search_term,
             filters=parsed_filters,
-            column_count=len(fields),
+            column_count=len(file_fields),
             field_names=[f["nombre_campo"] for f in fields],
             **({"vigencia": "todos" if export_mode == "historico" else "actual"} if historic else {}),
         )
@@ -808,10 +817,10 @@ def export_catalog_records(
         )
 
     if format == "csv":
-        content = catalog_export_service.build_csv(fields, records)
+        content = catalog_export_service.build_csv(file_fields, records)
         media_type = "text/csv; charset=utf-8"
     else:
-        content = catalog_export_service.build_xlsx(fields, records)
+        content = catalog_export_service.build_xlsx(file_fields, records)
         media_type = (
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
@@ -825,7 +834,7 @@ def export_catalog_records(
         catalog_id=catalog_id,
         metadata={
             "row_count": len(records),
-            "column_count": len(fields),
+            "column_count": len(file_fields),
             "format": format,
             "filters_applied": bool(parsed_filters),
             "search_applied": bool(search_term),
@@ -1515,6 +1524,9 @@ def create_catalog_field(
             ),
             orden=data["orden"],
             calculo=data.get("calculo"),
+            # CAT-LOOKUP etapa 2: contrato backend de un campo REFERENCIA (sin interfaz; con el interruptor apagado se rechaza 404 REFERENCE_KEYS_DISABLED).
+            referencia=data.get("referencia"),
+            actor=current_user,
         )
     except CalculatedFieldRejection as rejection:
         audit_calculated_rejection(current_user, AuditAction.CREATE_FIELD, rejection, organization_id, catalog_id, data.get("nombre_campo"))
@@ -1526,7 +1538,7 @@ def create_catalog_field(
         organization_id=organization_id,
         catalog_id=catalog_id,
         field=data["nombre_campo"],
-        metadata=calculated_field_metadata(result),
+        metadata={**(calculated_field_metadata(result) or {}), **({"referencia_origen": result["referencia"]["catalogo_id"]} if result.get("referencia") else {})} or None,
     )
 
     return result
@@ -1723,3 +1735,76 @@ def set_vigencia_config(
     )
 
     return result
+
+
+# --- CAT-LOOKUP, etapa 1: llave de referencia del catalogo origen (ADMIN o SUPER_ADMIN; apagado por defecto) -----------------------------------------------------------
+
+
+@router.put("/{catalog_id}/reference-key")
+def set_reference_key(
+    catalog_id: str,
+    data: Any = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Declara (`{"campo_id": "<id>"}`) o retira (`{"campo_id": null}`) la llave de referencia. La autorizacion va primero: VIEWER y EDITOR reciben 403 aunque la funcion este apagada."""
+
+    authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS)
+
+    return catalog_service.set_reference_key(catalog_id, data, current_user)
+
+
+@router.post("/{catalog_id}/reference-key/control/repair")
+def repair_reference_controls(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Reparacion auditada de las tablas de control (§27): vuelve a ejecutar la creacion idempotente. Solo ADMIN o SUPER_ADMIN."""
+
+    authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS)
+
+    return catalog_service.repair_reference_controls(catalog_id, current_user)
+
+
+@router.delete("/{catalog_id}/reference-protection", dependencies=[Depends(require_super_admin)])
+def disable_reference_protection(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Desactiva el modo protegido de un catalogo sin llaves declaradas, referencias ni bajas. Solo SUPER_ADMIN; auditado. Conserva reservas y controles."""
+
+    return catalog_service.disable_reference_protection(catalog_id, current_user)
+
+
+# --- CAT-LOOKUP, etapa 3: lectura de referencias (solo GET) ---------------------------------------------------------------------------------------------------------------
+
+
+@router.get("/{catalog_id}/fields/{campo_id}/reference-options")
+def get_reference_options(
+    catalog_id: str,
+    campo_id: str,
+    q: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Opciones paginadas del selector de un campo REFERENCIA. Exige poder capturar en el catalogo DESTINO (no acceso al origen) y devuelve solo llave y presentacion."""
+
+    context = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True)
+
+    try:
+        return catalog_service.reference_options(context.catalog, campo_id, q=q, limit=limit, cursor=cursor)
+    except QueryBudgetExceeded:
+        audit_query_rejection(current_user, context.organization_id, catalog_id, "reference-options")
+        raise
+
+
+@router.get("/{catalog_id}/references")
+def get_incoming_references(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Catalogos de la misma organizacion cuyos campos apuntan a este. Solo ADMIN o SUPER_ADMIN."""
+
+    catalog = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG, load_catalog=True).catalog
+
+    return catalog_service.incoming_references(catalog)

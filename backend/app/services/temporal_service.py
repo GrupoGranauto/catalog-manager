@@ -24,6 +24,7 @@ from app.services import temporal_sql
 from app.services import temporal_versions as tv
 from app.services.bigquery_service import bigquery_service
 from app.services import required_observation
+from app.services import reference_guard
 from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
 from app.services.field_limits import validate_field_value
@@ -257,6 +258,19 @@ class TemporalService:
 
         return matches, params, key
 
+    @staticmethod
+    def _guard_values(plan, values: dict, *, creating: bool) -> tuple[dict, tuple | None, dict]:
+        """CAT-LOOKUP etapa 2: (valores normalizados, (llave, entidad) de un alta, {campo_id: referencia})."""
+
+        values, normalized = reference_guard.clean_input(plan, values, creating=creating)
+        key = None
+
+        if plan.key is not None:
+            norm = normalized.pop(plan.key.campo_id, None)
+            key = (norm, reference_guard.historic_entity(values.get(plan.key.nombre_campo))) if norm is not None and creating else None
+
+        return values, key, normalized
+
     # --- operaciones -----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     def create_entity(self, catalog_id: str, values: dict, user: str, effective_date=None) -> dict:
@@ -266,6 +280,12 @@ class TemporalService:
         desde = parse_date(effective_date, "fecha_efectiva") if effective_date is not None else today()
         required_observation.observe_create("historic_create", catalog_id, ctx["normal"], values or {})        # E1: solo registra
         values = dict(self._validate_values(ctx, values or {}, require_all=True))
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+        new_key, refs = None, {}
+
+        if guard_plan is not None:
+            values, new_key, refs = self._guard_values(guard_plan, values, creating=True)
+
         matches, key_params, key = self._key_matches(ctx, values)
 
         if isinstance(key, tv.Rejection):
@@ -286,7 +306,8 @@ class TemporalService:
             self._param("catalogo_id", "STRING", catalog_id),
         ]
 
-        self._execute_script(ctx, sql, base + params + key_params)
+        guard = reference_guard.guard_historic(guard_plan, sql, new_key=new_key, refs=refs) if guard_plan is not None else None
+        self._execute_script(ctx, guard.text() if guard else sql, base + params + key_params, guard=guard)
 
         return {"status": "ok", "message": "Registro creado correctamente", "entidad_id": plan.entidad_id, "version": 1, "vigencia_desde": desde.isoformat()}
 
@@ -298,6 +319,12 @@ class TemporalService:
         effective = parse_date(effective_date, "fecha_efectiva")
         expected = parse_expected_version(expected_version)
         values = self._validate_values(ctx, dict(values or {}), require_all=False)
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+        refs = {}
+
+        if guard_plan is not None:
+            values, _, refs = self._guard_values(guard_plan, values, creating=False)
+
         rows = self._require_entity(ctx, entidad_id)
         plan = tv.plan_change(self.to_versions(rows), effective, expected, today())
 
@@ -326,7 +353,8 @@ class TemporalService:
             self._param("usuario", "STRING", user),
         ]
 
-        self._execute_script(ctx, sql, base + params)
+        guard = reference_guard.guard_historic(guard_plan, sql, refs=refs) if guard_plan is not None else None
+        self._execute_script(ctx, guard.text() if guard else sql, base + params, guard=guard)
 
         return {
             "status": "ok", "message": "Nueva vigencia creada correctamente", "entidad_id": entidad_id, "version": plan.insert.version,
@@ -349,6 +377,23 @@ class TemporalService:
             self._param("entidad_id", "STRING", entidad_id), self._param("expected_version", "INT64", expected),
             self._param("hasta_date", "DATE", plan.close_hasta), self._param("usuario", "STRING", user),
         ]
+
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+
+        if guard_plan is not None and guard_plan.key is not None:
+            # CAT-LOOKUP etapa 2 (CL-06): el cierre de una entidad ORIGEN se hace bajo los controles y se rechaza (409 REFERENCE_IN_USE) si su llave esta referenciada.
+            guard = reference_guard.guard_historic(guard_plan, reference_guard.historic_close_sql(temporal_sql.close_statement(ctx["table"])), closing_param="@entidad_id")
+
+            try:
+                self._execute_script(ctx, guard.text(), params, guard=guard)
+            except google_exceptions.GoogleAPICallError as error:
+                if reference_guard.CLOSE_CONFLICT_MARK in str(error):
+                    raise vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT) from error
+
+                raise
+
+            return {"status": "ok", "message": "Baja registrada correctamente", "entidad_id": entidad_id, "version": expected,
+                    "fecha_baja": baja.isoformat(), "vigencia_hasta": plan.close_hasta.isoformat()}
 
         def run():
             job = self._query(ctx, temporal_sql.close_statement(ctx["table"]), params, write=True)
@@ -394,6 +439,13 @@ class TemporalService:
             raise rejection_for(plan)
 
         merged = {f["nombre_campo"]: values.get(f["nombre_campo"], last.get(f["nombre_campo"])) for f in ctx["normal"]}
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+        refs = {}
+
+        if guard_plan is not None:
+            # El reingreso vuelve a activar la entidad: TODAS sus referencias (las heredadas tambien) deben existir y estar activas.
+            merged, _, refs = self._guard_values(guard_plan, merged, creating=False)
+
         columns, names, params = self._biz_sql(ctx, merged)
         sql = temporal_sql.reactivate_script(ctx["table"], columns, names)
         base = [
@@ -402,11 +454,12 @@ class TemporalService:
             self._param("usuario", "STRING", user),
         ]
 
-        self._execute_script(ctx, sql, base + params)
+        guard = reference_guard.guard_historic(guard_plan, sql, refs=refs) if guard_plan is not None else None
+        self._execute_script(ctx, guard.text() if guard else sql, base + params, guard=guard)
 
         return {"status": "ok", "message": "Reingreso registrado correctamente", "entidad_id": entidad_id, "version": plan.insert.version, "vigencia_desde": desde.isoformat()}
 
-    def import_entities(self, ctx: dict, rows: list[dict], effective_date: date, user: str) -> dict:
+    def import_entities(self, ctx: dict, rows: list[dict], effective_date: date, user: str, row_numbers: list[int] | None = None) -> dict:
         """Importacion inicial atomica (H-C): `rows` = valores de negocio por fila (`{nombre_campo: valor}`, ya validados y SIN duplicados de clave en el archivo). Crea una entidad nueva por fila, todas con
         `_version = 1`, `_vigencia_desde = effective_date`, `_vigencia_hasta = NULL`, en UNA transaccion; si una clave ya existe en la tabla -> TEMPORAL_ENTITY_EXISTS y no se escribe nada."""
 
@@ -415,6 +468,49 @@ class TemporalService:
         kinds = [sql_type(str(f["tipo"]).upper()) for f in ctx["normal"]]
         biz_columns = [quote_column(name) for name in names]
         structs = []
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+        import_pairs, import_rows = [], []
+
+        if guard_plan is not None:
+            problems, cleaned = [], []
+
+            for index, values in enumerate(rows):
+                row_label = row_numbers[index] if row_numbers else index + 2          # numero de fila del archivo (la 1 es el encabezado)
+
+                try:
+                    values, new_key, refs = self._guard_values(guard_plan, dict(values), creating=True)
+                except HTTPException as error:
+                    problems.append(f"Fila {row_label}: {getattr(error, 'detail', {}).get('message', 'valor de llave no válido') if isinstance(error.detail, dict) else error.detail}")
+                    continue
+
+                if new_key is not None:
+                    import_pairs.append(new_key)
+
+                import_rows.append({"row": row_label, "refs": refs})
+                cleaned.append(values)
+
+            if problems:
+                raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+
+            seen = {}
+
+            for item, (key, _) in zip(import_rows, import_pairs) if len(import_pairs) == len(import_rows) else []:
+                first = seen.setdefault(key, item["row"])
+
+                if first != item["row"]:
+                    problems.append(f"Fila {item['row']}: la llave se repite en el archivo (fila {first})")
+
+            if problems:
+                raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+
+            problems = reference_guard.import_problems(guard_plan, [{"row": item["row"], "registro_id": entity, "key": key, "refs": item["refs"]}
+                                                                    for item, (key, entity) in zip(import_rows, import_pairs)] if import_pairs else
+                                                       [{"row": item["row"], "registro_id": None, "key": None, "refs": item["refs"]} for item in import_rows])
+
+            if problems:
+                raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+
+            rows = cleaned
 
         for values in rows:
             fields = [self._param("entidad_id", "STRING", str(uuid.uuid4())), self._param("registro_id", "STRING", str(uuid.uuid4()))]
@@ -429,16 +525,21 @@ class TemporalService:
             self._param("usuario", "STRING", user), self._param("catalogo_id", "STRING", ctx["catalog"]["catalogo_id"]),
         ]
 
-        self._execute_script(ctx, sql, params, operation=OP_IMPORT_INSERT)
+        guard = reference_guard.guard_historic(guard_plan, sql, import_pairs=import_pairs, import_rows=import_rows) if guard_plan is not None else None
+        self._execute_script(ctx, guard.text() if guard else sql, params, operation=OP_IMPORT_INSERT, guard=guard)
 
         return {"entities": len(rows), "effective_date": effective_date.isoformat()}
 
-    def _execute_script(self, ctx: dict, sql: str, params: list, operation: str | None = None) -> None:
+    def _execute_script(self, ctx: dict, sql: str, params: list, operation: str | None = None, guard=None) -> None:
         def run():
             self._query(ctx, sql, params, write=True, **({"operation": operation} if operation else {})).result()
 
         try:
-            run_with_retry(run)
+            if guard is not None:
+                # CAT-LOOKUP etapa 2: transaccion con controles; la misma politica de reintento acotado (3, espera aleatoria) y los rechazos de referencias.
+                reference_guard.execute(guard, lambda: catalog_service._data_job_config(operation or OP_RECORD_INSERT, ctx["catalog"], params, kind="dml"))
+            else:
+                run_with_retry(run)
         except HTTPException:
             raise
         except Exception as error:                                # noqa: BLE001

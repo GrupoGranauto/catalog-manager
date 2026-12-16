@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
+import ReferenceStatusBadge from "@/components/ReferenceStatusBadge";
+import { referenceCellOf } from "@/lib/referenceFields";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
 import EntityHistoryDrawer from "@/components/EntityHistoryDrawer";
 import { type EntityActionKind } from "@/components/EntityActionDialog";
@@ -84,10 +86,38 @@ function useDebouncedValue<T>(value: T, delay: number): T {
 function CellValue({
   field,
   value,
+  record,
 }: {
   field: CatalogField;
   value: unknown;
+  record?: Record<string, unknown>;
 }) {
+  // CAT-LOOKUP: campo REFERENCIA. Se muestra la presentacion (el nombre) y la llave debajo; si la referencia no es valida, un estado textual. El detalle sale de `_referencias` (lo arma el servidor).
+  if (field.es_referencia) {
+    const cell = referenceCellOf(record, field.nombre_campo);
+    const key = value === null || value === undefined ? "" : String(value);
+
+    if (cell === null || cell.estado === "VACIA" || key === "") {
+      return <span className="text-muted/60">-</span>;
+    }
+
+    return (
+      <span className="flex max-w-[20rem] flex-col gap-0.5" title={key}>
+        {cell.estado === "OK" ? (
+          <>
+            <span className="truncate">{cell.presentacion ?? key}</span>
+            <span className="truncate text-xs text-muted">{key}</span>
+          </>
+        ) : (
+          <>
+            <span className="truncate">{key}</span>
+            <ReferenceStatusBadge state={cell.estado} />
+          </>
+        )}
+      </span>
+    );
+  }
+
   if (value === null || value === undefined || value === "") {
     return <span className="text-muted/60">-</span>;
   }
@@ -143,7 +173,10 @@ export default function RecordsTable({
   function applyFilter(fieldName: string, next: ColumnFilter | null) {
     const rest = filters.filter((f) => f.field !== fieldName);
 
-    setFilters(next ? [...rest, next] : rest);
+    // CAT-LOOKUP: el filtro de un campo REFERENCIA actua sobre la presentacion.
+    const isReference = fields.find((item) => item.nombre_campo === fieldName)?.es_referencia === true;
+
+    setFilters(next ? [...rest, isReference ? { ...next, by: "presentacion" as const } : next] : rest);
   }
 
   const activeFilters = useMemo(
@@ -436,7 +469,7 @@ export default function RecordsTable({
                             fieldName={field.nombre_campo}
                           />
                         ) : (
-                          <CellValue field={field} value={value} />
+                          <CellValue field={field} value={value} record={record} />
                         )}
                       </td>
                     );

@@ -95,7 +95,8 @@ export default async function ImportRecordsPage({
                   <Badge tone="primary" className="gap-1">
                     {index + 1}. {field.nombre_campo}
                     <span className="font-normal text-muted">
-                      ({field.tipo})
+                      ({field.tipo}
+                      {field.es_referencia ? " · llave de otro catálogo" : ""})
                     </span>
                   </Badge>
                 </li>

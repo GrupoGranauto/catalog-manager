@@ -251,7 +251,7 @@ class Order(Base):
         trace = []
         result = self.approve(trace=trace)
 
-        self.assertEqual(self.w.calls, ["get_table", "set_state:DELETING", "get_table", "delete_table",
+        self.assertEqual(self.w.calls, ["get_table", "get_table", "set_state:DELETING", "get_table", "delete_table",  # 2.º get_table: esquema de metadata (CAT-LOOKUP, protecciones activas con metadata migrada)
                                         "set_state:TABLE_DELETED", "delete_children", "delete_parent"])
         self.assertEqual(trace, deletion_plan(True, None))
         self.assertTrue(result["table_dropped"])

@@ -118,3 +118,39 @@ def sql_type(field_type) -> str:
         raise HTTPException(status_code=400, detail=f"Tipo no soportado: {key}")
 
     return SQL_TYPES[key]
+
+
+# --- CAT-LOOKUP: tablas de control de integridad de referencias (§27) ----------------------------------
+# Unico patron aceptado: `ref_ctl_c_<32 hex>` (catalogo) o `ref_ctl_o_<32 hex>` (organizacion), derivado del identificador INTERNO (UUID sin guiones), nunca del nombre visible.
+# Cualquier otro nombre se rechaza ANTES de componer SQL.
+
+REFERENCE_CONTROL_NAME = re.compile(r"ref_ctl_[co]_[0-9a-f]{32}", re.ASCII)
+REFERENCE_CONTROL_PREFIXES = {"catalog": "ref_ctl_c_", "organization": "ref_ctl_o_"}
+
+
+def reference_control_name(scope: str, identifier) -> str:
+    """Nombre de la tabla de control de un catalogo (`scope="catalog"`) o de una organizacion (`scope="organization"`) a partir de su UUID. ValueError si no es un UUID canonico."""
+
+    import uuid as _uuid
+
+    if scope not in REFERENCE_CONTROL_PREFIXES or not isinstance(identifier, str):
+        raise ValueError("Ambito o identificador de control no valido")
+
+    try:
+        parsed = _uuid.UUID(identifier)
+    except ValueError:
+        raise ValueError("El identificador de control debe ser un UUID") from None
+
+    if str(parsed) != identifier.lower():
+        raise ValueError("El identificador de control debe ser un UUID canonico")
+
+    return validate_reference_control_name(REFERENCE_CONTROL_PREFIXES[scope] + parsed.hex)
+
+
+def validate_reference_control_name(name) -> str:
+    """Nombre de tabla de control ya compuesto: exactamente el patron estricto o ValueError."""
+
+    if not isinstance(name, str) or not REFERENCE_CONTROL_NAME.fullmatch(name):
+        raise ValueError("Nombre de tabla de control no valido")
+
+    return name

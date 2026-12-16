@@ -362,7 +362,7 @@ class CostLabels(unittest.TestCase):
         self.assertIn("operation", labels)
 
     def test_sin_etiquetas_base_el_comportamiento_de_a09_no_cambia(self):
-        self.assertEqual(self.labels_of(None), {"app": "catalog-manager", "operation": "data-read"})
+        self.assertEqual(self.labels_of(None), {"app": "catalog-manager", "operation": "data-read", "cm_protocol": "lk2"})
 
     def test_valores_no_seguros_no_se_etiquetan_nunca(self):
         labels = self.labels_of({"application": "catalog-manager", "environment": "usuario@correo.mx", "request_id": "a/b"})

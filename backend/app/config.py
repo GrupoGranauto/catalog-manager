@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     # `catalogos_campos.calculo` y se comporta exactamente como antes (no exige la migracion del esquema). Se enciende con CALCULATED_FIELDS_ENABLED=true.
     calculated_fields_enabled: bool = False
 
+    # CAT-LOOKUP, etapa 1 (app/services/reference_key_service.py). Apagado por defecto: con la bandera apagada ninguna ruta lee ni escribe `catalogos_campos.clave_referencia`,
+    # `catalogos_campos.referencia`, `catalogos.conserva_bajas`, `catalog_reference_reservations` ni tablas `ref_ctl_*`, y PUT /catalogs/{id}/reference-key responde 404 REFERENCE_KEYS_DISABLED.
+    # Encenderla exige la migracion de metadata (scripts/migrate_reference_key_schema.py) y no debe apagarse mientras exista una llave declarada o reservada.
+    reference_keys_enabled: bool = False
+
     # PHASE-4A / E1: observador de campos obligatorios (app/services/required_observation.py). "off" (por defecto) = no calcula ni registra; "observe" = solo registra. Cualquier otro valor se trata
     # como "off" con un aviso: es telemetria y un error de captura no debe impedir el arranque ni activarla. Por eso es `str` y no `Literal`. Se lee al arrancar: cambiarlo exige reiniciar.
     required_field_observation: str = "off"

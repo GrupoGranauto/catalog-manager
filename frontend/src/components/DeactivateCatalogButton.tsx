@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
+import { referenceFailureCode, referenceFailureMessage } from "@/lib/referenceFields";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnSmall } from "@/components/ui/buttons";
@@ -57,8 +58,16 @@ export default function DeactivateCatalogButton({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
+        let message = referenceFailureMessage(errorData, "No se pudo desactivar el catálogo");
 
-        throw new Error(errorData?.detail || "No se pudo desactivar el catálogo");
+        // CAT-LOOKUP: un catalogo referenciado por otros no se desactiva. Se indica cuantos campos lo referencian (solo el conteo: los nombres de catalogos ajenos no se revelan aqui).
+        if (referenceFailureCode(errorData) === "REFERENCE_IN_USE") {
+          const count = await authFetch(`${API_URL}/catalogs/${catalogId}/references`).then(async (reply) => (reply.ok ? ((await reply.json()) as { total?: number }).total ?? null : null)).catch(() => null);
+
+          message = count ? `${message} ${count === 1 ? "Lo referencia 1 campo" : `Lo referencian ${count} campos`} de otros catálogos.` : message;
+        }
+
+        throw new Error(message);
       }
     });
 

@@ -604,7 +604,7 @@ class PurgeFlow(deletion.Base):
         with mock.patch.object(keyed_audit, "assure_before_drop", side_effect=keyed_audit.AuditNotAssured()), self.assertRaises(keyed_audit.AuditNotAssured):
             self.approve()
 
-        self.assertEqual((self.w.calls, self.w.row), (["get_table"], before))
+        self.assertEqual((self.w.calls, self.w.row), (["get_table", "get_table"], before))  # 2.º get_table: esquema de metadata (CAT-LOOKUP, protecciones activas con metadata migrada)
         self.assertIn(deletion.REF, self.w.tables)
 
     def test_se_asegura_despues_de_validar_la_propiedad_y_antes_de_marcar_y_borrar(self):
@@ -613,7 +613,7 @@ class PurgeFlow(deletion.Base):
         with mock.patch.object(keyed_audit, "assure_before_drop", lambda *args, **kwargs: seen.append(list(self.w.calls))):
             self.approve()
 
-        self.assertEqual(seen, [["get_table"]])
+        self.assertEqual(seen, [["get_table", "get_table"]])  # 2.º get_table: esquema de metadata (CAT-LOOKUP, protecciones activas con metadata migrada)
 
     def test_cuatro_ojos_se_comprueba_antes_que_la_auditoria(self):
         with mock.patch.object(settings, "four_eyes_delete_approval_enabled", True), mock.patch.object(catalog_service, "_is_self_approval", return_value=True), \

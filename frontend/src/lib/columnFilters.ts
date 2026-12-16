@@ -8,6 +8,8 @@ export interface ColumnFilter {
   // Lista blanca de valores exactos (como el filtro de cabecera de Excel).
   // undefined = sin restricción; [] = no mostrar nada.
   values?: string[];
+  // CAT-LOOKUP: en un campo REFERENCIA el filtro actua sobre la PRESENTACION (el nombre que ve el usuario) y no sobre la llave.
+  by?: "presentacion";
 }
 
 export interface FilterableColumn {
@@ -16,6 +18,8 @@ export interface FilterableColumn {
   tipo: string;
   // Campo calculado: se exporta como valor final pero no es importable.
   calculado?: boolean;
+  // Campo REFERENCIA: sus filtros y valores distintos son los de la presentacion (siempre texto).
+  es_referencia?: boolean;
 }
 
 export interface DistinctValue {

@@ -88,6 +88,11 @@ ROUTE_SECURITY = {
     ("POST", "/catalogs/{catalog_id}/entities/{entidad_id}/close"): ("WRITE_RECORDS", "", "json"),      # baja
     ("POST", "/catalogs/{catalog_id}/entities/{entidad_id}/reactivate"): ("WRITE_RECORDS", "", "json"), # reingreso
     ("PUT", "/catalogs/{catalog_id}/vigencia-config"): ("MANAGE_FIELDS", "", "json"),                   # clave de negocio y campos versionados (antes de crear la tabla)
+    ("PUT", "/catalogs/{catalog_id}/reference-key"): ("MANAGE_FIELDS", "", "json"),                    # CAT-LOOKUP etapa 1: declarar / retirar la llave de referencia
+    ("POST", "/catalogs/{catalog_id}/reference-key/control/repair"): ("MANAGE_FIELDS", "", None),       # CAT-LOOKUP etapa 1: reparacion auditada de las tablas de control
+    ("DELETE", "/catalogs/{catalog_id}/reference-protection"): (SUPER_ADMIN, "", None),                # CAT-LOOKUP etapa 2: salida del modo protegido
+    ("GET", "/catalogs/{catalog_id}/fields/{campo_id}/reference-options"): ("WRITE_RECORDS", "", None),   # CAT-LOOKUP etapa 3: selector (captura en el destino)
+    ("GET", "/catalogs/{catalog_id}/references"): ("MANAGE_CATALOG", "", None),                          # CAT-LOOKUP etapa 3: referencias entrantes
     ("GET", "/catalogs/{catalog_id}/records/distinct"): ("READ", "field=X", None),
     ("GET", "/catalogs/{catalog_id}/records/{registro_id}"): ("READ", "", None),
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): ("READ", "field_name=FOTO", None),
@@ -185,7 +190,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 65)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 70)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -441,7 +446,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 12, "EDITOR": 24, "ADMIN": 42, "SUPER_ADMIN": 55})
+        self.assertEqual(allowed_by_role, {"VIEWER": 12, "EDITOR": 25, "ADMIN": 46, "SUPER_ADMIN": 60})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
@@ -449,7 +454,7 @@ class RoleMatrixAllRoutes(AuthzBase):
         self.assertEqual(sorted(t for _, t, _ in deletes), sorted([
             "/users/roles/{usuario_organizacion_id}", "/catalogs/{catalog_id}", "/catalogs/{catalog_id}/fields/{campo_id}",
             "/catalogs/{catalog_id}/records/{registro_id}", "/catalogs/{catalog_id}/deletion-request",
-            "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo"]))
+            "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo", "/catalogs/{catalog_id}/reference-protection"]))
 
         for _, template, klass in deletes:
             minimum = {"WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN"}[klass]

@@ -444,6 +444,11 @@ class ApiBase(FtpTestCase):
                 self.bq_queries.append(sql)
                 raise AssertionError("no debe escribirse en BigQuery")
 
+            def get_table(inner, ref):  # noqa: N805 - etapa 2: metadata de llaves sin migrar
+                from google.api_core.exceptions import NotFound
+
+                raise NotFound(ref)
+
         self.update_users = []
 
         def update_record(catalog_id, registro_id, data, user, current_record=None):

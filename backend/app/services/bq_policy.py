@@ -34,6 +34,8 @@ GiB = 1024 * MiB
 MAX_CONFIGURABLE_BYTES = 1024 * GiB          # 1 TiB: cota para valores de entorno
 
 APP_LABEL = "catalog-manager"
+# ADR-LK-002: TODO job que emite esta version la lleva; la barrera de activacion rechaza si la identidad de la app aun emite jobs sin ella (instancia anterior viva).
+PROTOCOL_LABEL, PROTOCOL_VALUE = "cm_protocol", "lk2"
 _LABEL_RE = re.compile(r"[a-z0-9_-]{1,63}")
 
 MSG_BUDGET_EXCEEDED = "La consulta excede el límite permitido"
@@ -109,10 +111,16 @@ OP_IMPORT_INSERT = "import-insert"
 OP_IMPORT_UPDATE = "import-update"
 OP_FIELD_BATCH = "field-batch-create"     # transaccion de la creacion de campos por lote
 OP_CATALOG_IDENTITY = "catalog-identity"  # transaccion de unicidad de identidad: crear / reactivar un catalogo
+OP_REFERENCE_KEY = "reference-key"        # CAT-LOOKUP: transaccion de declaracion / retiro de llave de referencia (con tablas de control)
+OP_REFERENCE_CONTROL = "reference-control"  # CAT-LOOKUP: creacion / diagnostico / eliminacion de tablas de control de referencias
+OP_REFERENCE_OPTIONS = "reference-options"  # CAT-LOOKUP etapa 3: una pagina de opciones del selector de un campo REFERENCIA
 OP_DML = "dml"
 OP_DDL = "ddl"
 
+REFERENCE_OPTIONS_MAX_BYTES = 512 * 1024 * 1024          # el origen admite como maximo 50 000 registros activos
+
 BUDGETS = {
+    OP_REFERENCE_OPTIONS: lambda: REFERENCE_OPTIONS_MAX_BYTES,
     OP_LIST: lambda: limits.bq_list_max_bytes,
     OP_COUNT: lambda: limits.bq_count_max_bytes,
     OP_DETAIL: lambda: limits.bq_detail_max_bytes,
@@ -656,6 +664,28 @@ class GovernedClient:
 
         raise PermissionError("list_datasets no esta permitido: las opciones salen de la allowlist de la organizacion.")
 
+    def create_table(self, table, *args, **kwargs):
+        """CAT-LOOKUP: las tablas creadas por la API (staging de importacion) pasan por la guardia de entorno de A-21."""
+
+        if self._ref_guard is not None:
+            self._ref_guard(table if isinstance(table, str) else f"{table.project}.{table.dataset_id}.{table.table_id}")
+
+        with perf.span(perf.CAT_BIGQUERY, "create_table", kind="api"):
+            self._count_api_call()
+            return self._client.create_table(table, *args, **kwargs)
+
+    def load_table_from_file(self, file_obj, destination, *args, **kwargs):
+        if self._ref_guard is not None:
+            self._ref_guard(str(destination))
+
+        config = kwargs.get("job_config") or bigquery.LoadJobConfig()
+        config.labels = {"app": APP_LABEL, **(config.labels or {}), PROTOCOL_LABEL: PROTOCOL_VALUE}
+        kwargs["job_config"] = config
+
+        with perf.span(perf.CAT_BIGQUERY, "load_table", kind="api"):
+            self._count_api_call()
+            return self._client.load_table_from_file(file_obj, destination, *args, **kwargs)
+
     def delete_table(self, table, *args, **kwargs):
         # A-28: el borrado fisico usa la API estructurada (no SQL con la referencia incrustada) y pasa por la
         # guardia de entorno de A-21 como cualquier otra operacion.
@@ -700,6 +730,7 @@ class GovernedClient:
 
         labels.setdefault("app", APP_LABEL)
         labels["operation"] = safe_label_value(operation) or "unknown"
+        labels[PROTOCOL_LABEL] = PROTOCOL_VALUE
         config.labels = labels
 
         try:

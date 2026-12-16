@@ -51,9 +51,10 @@ CATALOG_INTERNAL_ONLY = ("storage_id",)
 # EDITOR ademas necesita saber que campos son obligatorios para capturar registros; la configuracion completa de campos (catalogo_id, etc.) es de ADMIN/SUPER_ADMIN.
 # `calculado` (si el campo es calculado) lo necesita cualquiera que dibuje la tabla o el formulario (solo lectura, indicador). La formula (`calculo`) es configuracion
 # del campo: solo ADMIN y SUPER_ADMIN. Con la funcion apagada el esquema no trae estas claves y la respuesta es identica a la de siempre.
-FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo", "calculado")
+# `es_referencia` (CAT-LOOKUP) la necesita cualquiera que dibuje la tabla; el contrato `referencia` (ids del origen) es configuracion: solo ADMIN y SUPER_ADMIN.
+FIELD_VIEWER = ("campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo", "calculado", "es_referencia")
 FIELD_EDITOR = FIELD_VIEWER + ("obligatorio", "clave_negocio", "versionado")       # banderas de vigencia: el editor necesita saber que campos generan una nueva vigencia
-FIELD_FULL = FIELD_EDITOR + ("catalogo_id", "calculo")
+FIELD_FULL = FIELD_EDITOR + ("catalogo_id", "calculo", "referencia", "clave_referencia")
 
 
 def can_view_infrastructure_metadata(user: dict, organization_id: str | None) -> bool:

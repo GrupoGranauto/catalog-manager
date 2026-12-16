@@ -87,6 +87,11 @@ class RecordingBQ:
         return FakeJob()
 
     def get_table(self, ref):
+        if str(ref).endswith(".catalogos_campos"):      # CAT-LOOKUP etapa 2: metadata de llaves sin migrar
+            from google.api_core.exceptions import NotFound
+
+            raise NotFound(ref)
+
         raise AssertionError("no se esperaba get_table")
 
 

@@ -12,12 +12,14 @@ import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import VigenciaBadge from "@/components/ui/VigenciaBadge";
+import ReferenceConfigPanel from "@/components/ReferenceConfigPanel";
 import VigenciaConfigPanel from "@/components/VigenciaConfigPanel";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import PageHeader from "@/components/ui/PageHeader";
 import PageMeta from "@/components/ui/PageMeta";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { formulaSummary } from "@/lib/calculatedFields";
+import { referencesEnabled } from "@/lib/referenceFields";
 import { isObjectivesCatalog } from "@/lib/catalogType";
 import { createTableBlockedReason, isHistoricCatalog } from "@/lib/catalogVigencia";
 import { combinedFieldProtection } from "@/lib/objectiveProtection";
@@ -185,6 +187,13 @@ export default async function CatalogFieldsPage({
         </Can>
       )}
 
+      {/* CAT-LOOKUP: solo con la funcion habilitada en el backend (apagada, el esquema no lo anuncia) y solo para quien administra el catalogo. */}
+      {referencesEnabled(schema) && (
+        <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+          <ReferenceConfigPanel organizationId={organizationId} catalogId={catalogId} fields={fields} normalCatalog={!isObjectivesCatalog(schema.catalog)} historicCatalog={historic} />
+        </Can>
+      )}
+
       {fields.length === 0 ? (
         <Card padded={false}>
           <EmptyState
@@ -216,6 +225,8 @@ export default async function CatalogFieldsPage({
             calculado: field.calculado === true,
             // La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`).
             formulaText: field.calculo ? formulaSummary(field.calculo, nameOf) : null,
+            // CAT-LOOKUP: un campo REFERENCIA lo declara el servidor (`es_referencia`); el origen concreto solo lo ven ADMIN y SUPER_ADMIN y se consulta en la configuracion.
+            referenceText: field.es_referencia ? "Referencia a otro catálogo" : null,
             protection: combinedFieldProtection(schema.catalog, fields, field),
           }))}
         />

@@ -1,5 +1,6 @@
 import { apiGet } from "./api";
 import type { CalculatedFormula } from "@/lib/calculatedFields";
+import type { ReferenceContract } from "@/lib/referenceFields";
 import type { Catalog } from "@/types/catalog";
 
 export interface CatalogField {
@@ -18,6 +19,11 @@ export interface CatalogField {
   // Configuracion de vigencia (catalogo historico): campos de la clave de negocio y campos que generan una nueva vigencia. Solo la reciben quienes pueden escribir registros.
   clave_negocio?: boolean | null;
   versionado?: boolean | null;
+  // CAT-LOOKUP: campo REFERENCIA (lo reciben todos los roles; con la funcion apagada la clave no existe). El contrato (ids del origen) y la marca de llave solo llegan a ADMIN y SUPER_ADMIN:
+  // `clave_referencia` true = llave declarada del catalogo; false = reservada (se declaro antes y se retiro).
+  es_referencia?: boolean;
+  referencia?: ReferenceContract | null;
+  clave_referencia?: boolean | null;
 }
 
 export interface CatalogSchemaResponse {
@@ -28,7 +34,7 @@ export interface CatalogSchemaResponse {
   fields: CatalogField[];
 
   // Solo llega con la funcion encendida en el backend y para el alta normal; sin ella no se envia Idempotency-Key.
-  capabilities?: { idempotent_create?: boolean };
+  capabilities?: { idempotent_create?: boolean; reference_keys?: boolean };
 }
 
 export async function getCatalogSchema(

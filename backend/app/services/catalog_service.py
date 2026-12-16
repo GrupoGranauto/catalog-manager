@@ -15,6 +15,8 @@ from app.config import settings
 from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, keyed_audit, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
 from app.services import required_observation
+from app.services import reference_guard
+from app.services import reference_read, reference_view
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_folders import catalog_folder_service
 from app.services.bq_policy import (
@@ -35,7 +37,7 @@ from app.services.bq_policy import (
     limits,
 )
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
-from app.services.record_filters import build_condition, key_expression, referenced_fields, where_clause
+from app.services.record_filters import FILTER_BY, build_condition, key_expression, referenced_fields, where_clause
 from app.services.field_limits import validate_field_value
 from app.services.record_filters import column as column_sql
 from app.utils import parallel, perf
@@ -96,18 +98,22 @@ MSG_TABLE_MISSING = (
 )
 
 
-def deletion_plan(delete_physical_table: bool, state: str | None) -> list[str]:
+def deletion_plan(delete_physical_table: bool, state: str | None, reference_keys: bool = False) -> list[str]:
     """Orden de la eliminacion definitiva (A-28). La fila principal de `catalogos` va SIEMPRE al final y la fase
-    fisica ocurre antes de tocar la metadata dependiente. Si `state` ya es TABLE_DELETED, la fase fisica no se repite."""
+    fisica ocurre antes de tocar la metadata dependiente. Si `state` ya es TABLE_DELETED, la fase fisica no se repite.
+    CAT-LOOKUP (con la funcion encendida): sin referencias entrantes antes de cualquier cambio, y la tabla de control del catalogo se elimina despues de la fase fisica."""
 
     steps = ["resolver_catalogo", "validar_solicitud"]
+
+    if reference_keys:
+        steps += ["validar_referencias_entrantes"]
 
     if delete_physical_table and state != DELETE_STATE_TABLE_DELETED:
         steps += ["validar_propiedad", "marcar_eliminando", "revalidar_propiedad", "eliminar_tabla", "marcar_tabla_eliminada"]
     elif state not in DELETE_IN_PROGRESS:
         steps += ["marcar_eliminando"]
 
-    return steps + ["eliminar_campos", "eliminar_catalogo"]
+    return steps + ["eliminar_campos"] + (["eliminar_control_referencia"] if reference_keys else []) + ["eliminar_catalogo"]
 
 
 class TableFetches:
@@ -115,10 +121,12 @@ class TableFetches:
     comparten UN viaje a BigQuery en vez de repetirlo; si dos hilos piden la misma tabla a la vez, el segundo espera al primero. No es una cache entre peticiones: vive lo que dura
     la lectura de registros que la crea, asi que no puede mostrar un estado mas viejo que esa misma peticion. Un error al leer no se guarda (el siguiente intento vuelve a leer)."""
 
-    def __init__(self, fetch):
+    def __init__(self, fetch, known: dict | None = None):
+        """`known`: tablas que ESTA misma peticion ya leyo (p. ej. las del plan de referencias)."""
+
         self._fetch = fetch
         self._lock = threading.Lock()
-        self._tables: dict = {}
+        self._tables: dict = dict(known or {})
 
     def get(self, table_ref: str):
         with self._lock:
@@ -880,6 +888,17 @@ class CatalogService:
                 status["pending"] = True
                 status["synchronized"] = False
 
+        # Campos REFERENCIA (CAT-LOOKUP): estado de `__ref`, solo si el catalogo la necesita o la conserva; una vista pendiente deja la tabla 'pendiente'.
+        if reference_read.has_reference_fields(catalog["catalogo_id"]):
+            reference = self.reference_view_status(catalog, fields, bq_table)
+
+            if reference["reference_view_required"] or reference["reference_view_exists"]:
+                status.update(reference)
+
+                if reference["reference_view_pending"]:
+                    status["pending"] = True
+                    status["synchronized"] = False
+
         # Catalogo historico: tambien la vista `__actual` (con tabla fisica): una vista pendiente deja la tabla 'pendiente'.
         if bq_table is not None and catalog_vigencia.is_historic(catalog):
             actual = self.actual_view_status(catalog, fields, bq_table, **({"fetch_view": actual_fetch} if actual_fetch is not None else {}))
@@ -909,6 +928,10 @@ class CatalogService:
 
         if calculated_fields_enabled():
             result["view"] = self.sync_calculated_view(catalog_id)
+
+        # Campos REFERENCIA: `<tabla>__ref`, sobre `__calc` si existe. Idempotente (firma).
+        if reference_read.has_reference_fields(catalog_id):
+            result["reference_view"] = self.sync_reference_view(catalog_id)
 
         # Catalogo HISTORICO: `<tabla>__actual` (versiones en vigor hoy), sobre `__calc` si existe. Idempotente (firma).
         if catalog_vigencia.is_historic(self.get_catalog(catalog_id)):
@@ -1278,6 +1301,9 @@ class CatalogService:
 
         fields = self.get_catalog_fields(catalog_id) if (search or filters) else []
 
+        if fields:
+            fields = reference_read.annotate_fields(fields, reference_read.specs(self.get_catalog(catalog_id)))
+
         return build_condition(fields, search, filters), referenced_fields(fields, search, filters)
 
     def _record_condition(self, catalog_id: str, search, filters):
@@ -1321,7 +1347,7 @@ class CatalogService:
 
         rows = self._run_data_query(query, self._data_job_config(OP_LIST, catalog, params))
 
-        return [dict(row.items()) for row in rows]
+        return reference_read.shape_rows([dict(row.items()) for row in rows], reference_read.specs(catalog))
 
     def count_records(
         self,
@@ -1337,9 +1363,11 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        return self._count_rows(catalog, table_ref, condition, referenced)
+        count_ref, where = self._count_source(catalog, catalog_id, self._vigencia_scope(catalog, vigencia), table_ref, condition)
 
-    def _count_rows(self, catalog: dict, table_ref: str, condition, referenced, fetches=None, after_preflight=None) -> dict:
+        return self._count_rows(catalog, count_ref, condition, referenced, where=where)
+
+    def _count_rows(self, catalog: dict, table_ref: str, condition, referenced, fetches=None, after_preflight=None, where: str | None = None) -> dict:
         """Conteo (comprobacion previa + consulta); la otra mitad de `list_records_page`. `after_preflight` (PERF-3, opcional) se llama cuando la comprobacion previa ya paso y antes de la consulta."""
 
         self._assert_readable(catalog, referenced, **({"fetches": fetches} if fetches is not None else {}))
@@ -1347,10 +1375,12 @@ class CatalogService:
         if after_preflight is not None:
             after_preflight()
 
+        scope = f" WHERE {where}" if where else ""
+
         if condition:
-            query = f"SELECT COUNT(*) AS total, COUNTIF({condition.sql}) AS matching FROM `{table_ref}`"
+            query = f"SELECT COUNT(*) AS total, COUNTIF({condition.sql}) AS matching FROM `{table_ref}`{scope}"
         else:
-            query = f"SELECT COUNT(*) AS total FROM `{table_ref}`"
+            query = f"SELECT COUNT(*) AS total FROM `{table_ref}`{scope}"
 
         rows = list(
             self._run_data_query(query, self._data_job_config(OP_COUNT, catalog, condition.params))
@@ -1379,9 +1409,17 @@ class CatalogService:
         rango no pagan un `SELECT *` de mas). Con `PERF_PARALLEL_READS=false` todo es en serie, como antes."""
 
         limit, offset = self.validate_paging(limit, offset)
-        catalog = self.get_catalog(catalog_id)
+        warmup = reference_read.warm(catalog_id)          # CL-10: la metadata de referencias se adelanta mientras se lee el catalogo (en frio)
+
+        try:
+            catalog = self.get_catalog(catalog_id)
+        finally:
+            if warmup is not None:
+                warmup.wait()          # ninguna lectura lanzada sobrevive a la peticion
+
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))
         condition, referenced = self._record_filter(catalog_id, search, filters)
+        count_ref, where = self._count_source(catalog, catalog_id, self._vigencia_scope(catalog, vigencia), table_ref, condition)
         fetches = TableFetches(self._fetch_table)
         speculative = {}
 
@@ -1393,7 +1431,7 @@ class CatalogService:
             speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches)
 
         try:
-            counts = self._count_rows(catalog, table_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None)
+            counts = self._count_rows(catalog, count_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None, where=where)
             self._remember_emptiness(catalog, counts["total"])
 
             data = []
@@ -1438,7 +1476,7 @@ class CatalogService:
 
         metadata_cache.set(self._empty_hint_key(catalog), total == 0)
 
-    def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None) -> dict:
+    def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None, by: str | None = None) -> dict:
         """Valores distintos de UNA columna con su conteo (para el filtro de cabecera), hasta
         MAX_DISTINCT_VALUES. Lee solo esa columna."""
 
@@ -1452,7 +1490,19 @@ class CatalogService:
             raise HTTPException(status_code=400, detail="Columna no valida para filtrar")
 
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))
-        key = key_expression(column_sql(field["nombre_campo"]), field["tipo"])
+        name, tipo = field["nombre_campo"], field["tipo"]
+
+        if by is not None:
+            # Campo REFERENCIA: valores de la llave (por omision) o de la presentacion.
+            spec = next((item for item in reference_read.specs(catalog) if item.field_name.upper() == name.upper()), None)
+
+            if spec is None or by not in FILTER_BY:
+                raise HTTPException(status_code=400, detail="El parametro «by» no es valido para esta columna")
+
+            if by == "presentacion":
+                name, tipo = reference_view.label_column(spec.field_name), spec.presentation_tipo
+
+        key = key_expression(column_sql(name), tipo)
 
         self._assert_readable(catalog, [field])
 
@@ -1523,6 +1573,12 @@ class CatalogService:
 
         self._assert_readable(catalog, [*referenced, *exported], internal=internal)
 
+        # CAT-LOOKUP: cada referencia exportada sale tambien con su presentacion y su estado (columnas de `__ref`, renombradas a la cabecera del archivo).
+        derived = reference_read.export_selection(reference_read.specs(catalog), field_names) if field_names else []
+
+        if derived:
+            select_list += ", " + ", ".join(quote_column(source) for source, _ in derived)
+
         query = f"""
         SELECT {select_list}
         FROM `{table_ref}`
@@ -1538,7 +1594,12 @@ class CatalogService:
             if len(rows) >= max_rows:
                 raise ExportTooLarge(max_rows)
 
-            rows.append(dict(row.items()))
+            item = dict(row.items())
+
+            for source, header in derived:
+                item[header] = item.pop(source, None)
+
+            rows.append(item)
 
         return rows
 
@@ -1601,7 +1662,7 @@ class CatalogService:
                 detail="Registro no encontrado",
             )
 
-        return result[0]
+        return reference_read.shape_rows(result, reference_read.specs(catalog))[0]
 
     def get_record_image_files(
         self,
@@ -1650,10 +1711,14 @@ class CatalogService:
         registro_id = str(uuid.uuid4())
         insert = self.prepare_record_insert(catalog_id, data, user, registro_id)
 
-        bigquery_service.client.query(
-            insert["query"],
-            job_config=insert["job_config"](),
-        ).result()
+        # CAT-LOOKUP etapa 2: con llave o referencias, el alta es una transaccion bajo las tablas de control (reintento acotado ante abortos).
+        if insert.get("guarded") is not None:
+            reference_guard.execute(insert["guarded"], insert["plain_config"])
+        else:
+            bigquery_service.client.query(
+                insert["query"],
+                job_config=insert["job_config"](),
+            ).result()
 
         return {
             "status": "ok",
@@ -1700,6 +1765,15 @@ class CatalogService:
 
             if is_calculated(allowed_fields[key]):
                 raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
+
+        # CAT-LOOKUP etapa 2: plan de llaves/referencias (None = catalogo no involucrado o metadata sin migrar). Normaliza la llave y las referencias antes de validar.
+        with reference_guard.record_tables() as seen_tables:
+            guard_plan = reference_guard.involved_plan(catalog)
+
+        normalized_refs = {}
+
+        if guard_plan is not None:
+            data, normalized_refs = reference_guard.clean_input(guard_plan, data, creating=True)
 
         required_observation.observe_create("record_create", catalog_id, fields, data)      # E1: solo registra; la validacion sigue abajo
 
@@ -1786,6 +1860,11 @@ class CatalogService:
             "@actualizado_por",
         ])
 
+        # Un catalogo con columna de estado escribe `_activo` explicito en cada alta (NULL solo significa activo heredado).
+        if guard_plan is not None and guard_plan.guards_inactive:
+            columns.append("`_activo`")
+            parameter_names.append("TRUE")
+
         query_parameters.extend([
             bigquery.ScalarQueryParameter(
                 "creado_por",
@@ -1800,10 +1879,13 @@ class CatalogService:
         ])
 
         # La entrada ya esta validada; antes de escribir se comprueba la propiedad y que la tabla fisica tenga TODAS las columnas del INSERT (409 table_out_of_sync, no un 500).
-        self.assert_managed_table(catalog)
+        # Protegido: ambas comprobaciones comparten el `get_table` que el plan ya hizo en esta peticion. Sin proteccion, el camino de siempre.
+        shared = {"fetches": TableFetches(self._fetch_table, seen_tables)} if guard_plan is not None else {}
+        self.assert_managed_table(catalog, **shared)
         self.assert_physical_columns(
             catalog,
             ["registro_id", *[field["nombre_campo"] for field in fields if field["nombre_campo"] in data], *INTERNAL_COLUMNS],
+            **shared,
         )
 
         columns_sql = ", ".join(columns)
@@ -1819,6 +1901,20 @@ class CatalogService:
             {values_sql}
         )
         """
+
+        if guard_plan is not None:
+            script = reference_guard.insert_script(guard_plan, normalized_refs, "@registro_id", query)
+
+            def guarded_config():
+                config = self._data_job_config(OP_RECORD_INSERT, catalog, list(query_parameters) + list(script.params), kind="dml")
+                reference_guard.labels_for(config)
+
+                return config
+
+            def plain_config():
+                return self._data_job_config(OP_RECORD_INSERT, catalog, query_parameters, kind="dml")
+
+            return {"catalog": catalog, "query": script.text(), "job_config": guarded_config, "guarded": script, "plain_config": plain_config}
 
         return {
             "catalog": catalog,
@@ -1878,6 +1974,15 @@ class CatalogService:
             if is_calculated(allowed_fields[key]):
                 raise HTTPException(status_code=400, detail=f"El campo {key} es calculado y no admite captura manual")
 
+        # CAT-LOOKUP etapa 2: plan de llaves/referencias (tambien en la correccion historica, que no puede cambiar la clave pero si campos REFERENCIA no versionados).
+        with reference_guard.record_tables() as seen_tables:
+            guard_plan = reference_guard.involved_plan(catalog)
+
+        normalized_refs = {}
+
+        if guard_plan is not None:
+            data, normalized_refs = reference_guard.clean_input(guard_plan, data, creating=False)
+
         # E1: solo registra (una correccion historica llega aqui con `_temporal`).
         required_observation.observe_update("historic_correction" if _temporal else "record_update", catalog_id, fields, data, current_record)
 
@@ -1935,8 +2040,9 @@ class CatalogService:
             "`actualizado_por` = @actualizado_por"
         )
 
-        self.assert_managed_table(catalog)
-        self.assert_physical_columns(catalog, ["registro_id", *data.keys(), "fecha_actualizacion", "actualizado_por"])
+        shared = {"fetches": TableFetches(self._fetch_table, seen_tables)} if guard_plan is not None else {}
+        self.assert_managed_table(catalog, **shared)
+        self.assert_physical_columns(catalog, ["registro_id", *data.keys(), "fecha_actualizacion", "actualizado_por"], **shared)
 
         set_sql = ",\n".join(set_clauses)
 
@@ -1946,6 +2052,19 @@ class CatalogService:
             {set_sql}
         WHERE registro_id = @registro_id
         """
+
+        if guard_plan is not None:
+            # Transaccion protegida: un registro inexistente se informa con el mismo 404 (REFERENCE_RECORD_NOT_FOUND) y no escribe nada.
+            script = reference_guard.update_script(guard_plan, normalized_refs, "@registro_id", query)
+
+            with reference_guard.record_not_found_as_404():
+                reference_guard.execute(script, lambda: self._data_job_config(OP_RECORD_UPDATE, catalog, query_parameters, kind="dml"))
+
+            return {
+                "status": "ok",
+                "message": "Registro actualizado correctamente",
+                "registro_id": registro_id,
+            }
 
         job_config = self._data_job_config(
             OP_RECORD_UPDATE, catalog, query_parameters, kind="dml"
@@ -1993,6 +2112,9 @@ class CatalogService:
             catalog["tabla_bigquery"]
         )
 
+        # CAT-LOOKUP etapa 2 (P4, §26): con llave declarada no hay borrado fisico ordinario. Otro catalogo involucrado borra bajo sus controles.
+        guard_plan = reference_guard.delete_plan(catalog)
+
         # Operacion destructiva: se consulta BigQuery siempre (sin cache).
         self.assert_managed_table(catalog, fresh=True)
 
@@ -2003,6 +2125,20 @@ class CatalogService:
         DELETE FROM `{project}.{dataset}.{table}`
         WHERE registro_id = @registro_id
         """
+
+        if guard_plan is not None:
+            script = reference_guard.delete_script(guard_plan, "@registro_id", query)
+
+            with reference_guard.record_not_found_as_404():
+                reference_guard.execute(script, lambda: self._data_job_config(
+                    OP_RECORD_DELETE, catalog, [bigquery.ScalarQueryParameter("registro_id", "STRING", registro_id)], kind="dml",
+                ))
+
+            return {
+                "status": "ok",
+                "message": "Registro eliminado correctamente",
+                "registro_id": registro_id,
+            }
 
         job_config = self._data_job_config(
             OP_RECORD_DELETE,
@@ -2089,6 +2225,21 @@ class CatalogService:
             actualizado_por = @actualizado_por
         WHERE registro_id = @registro_id
         """
+
+        guard_plan = reference_guard.involved_plan(catalog)
+
+        if guard_plan is not None:
+            script = reference_guard.update_script(guard_plan, {}, "@registro_id", query)
+            image_parameters = [
+                bigquery.ScalarQueryParameter("filename", "STRING", filename),
+                bigquery.ScalarQueryParameter("actualizado_por", "STRING", user),
+                bigquery.ScalarQueryParameter("registro_id", "STRING", registro_id),
+            ]
+
+            with reference_guard.record_not_found_as_404():
+                reference_guard.execute(script, lambda: self._data_job_config(OP_RECORD_UPDATE, catalog, image_parameters, kind="dml"))
+
+            return True
 
         job_config = self._data_job_config(
             OP_RECORD_UPDATE,
@@ -2350,6 +2501,14 @@ class CatalogService:
             ]
         )
 
+        # CAT-LOOKUP (ADR-LK-002): con la metadata migrada, un Historico NACE protegido (controles antes de su fila). Sin migrar, el alta es la de siempre.
+        born_protected = catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia}) and reference_guard.guards_active()
+
+        if born_protected:
+            reference_guard.born_protected_controls(organization_id, catalog_id)
+            catalog_columns = f"{catalog_columns.rstrip()},\n            proteccion_estado\n        "
+            catalog_values = f"{catalog_values.rstrip()},\n            '{reference_guard.PROTECTED}'\n        "
+
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
         control_insert = f"INSERT INTO `{base}.{FIELD_CONTROL_TABLE}` (catalogo_id, version, updated_at) VALUES (@catalogo_id, 0, CURRENT_TIMESTAMP())"
 
@@ -2553,10 +2712,22 @@ class CatalogService:
         # True SOLO en los alta internos de un catalogo recien creado (creacion e importacion): su id aun no es conocido por nadie mas, asi que no hay escritor concurrente posible y se evita la
         # transaccion (~5 s por campo). Cualquier otro alta (el endpoint publico) se serializa con la fila de control.
         fresh_catalog: bool = False,
+        # CAT-LOOKUP etapa 2: contrato `referencia` v1 de un campo REFERENCIA (None = campo normal). Solo por el endpoint publico, con el interruptor encendido.
+        referencia=None,
+        actor: dict | None = None,
     ):
         catalog = self.get_catalog(catalog_id)
 
         calculated = calculo is not None
+        reference = None
+
+        if referencia is not None:
+            if fresh_catalog:
+                raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_FIELD_INVALID, reason="fresh_catalog")
+
+            contract, origin_catalog, key_type = reference_guard.prepare_reference_field(catalog, referencia, tipo, calculated=calculated)
+            tipo = key_type
+            reference = (contract, origin_catalog, key_type)
 
         if calculated and not calculated_fields_enabled():
             raise CalculatedFieldRejection(400, MSG_CALCULATED_DISABLED, "calculated_disabled")
@@ -2609,11 +2780,24 @@ class CatalogService:
         elif check_physical:
             self._assert_no_type_clash(catalog, field_name, field_type)
 
+        if reference is not None:
+            # CAT-LOOKUP: una columna heredada (p. ej. de un campo desactivado) traeria valores que nadie valido contra el origen; el campo REFERENCIA exige columna nueva.
+            reference_guard.assert_name_never_used(catalog_id, field_name)
+            table = self._fetch_table(self._table_ref(catalog))
+
+            if table is not None and field_name.upper() in self._physical_types(table):
+                raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_FIELD_INVALID, reason="column_exists")
+
         campo_id = str(uuid.uuid4())
 
         # La columna `calculo` solo aparece en el INSERT de un campo calculado: crear un campo normal no la menciona (funciona igual con el esquema sin migrar).
         calculo_column = ",\n            calculo" if formula_json is not None else ""
         calculo_value = ",\n            PARSE_JSON(@calculo)" if formula_json is not None else ""
+
+        if reference is not None:
+            # Igual que `calculo`: la columna `referencia` solo aparece en el INSERT de un campo REFERENCIA (JSON como parametro de texto + PARSE_JSON).
+            calculo_column += ",\n            referencia"
+            calculo_value += ",\n            PARSE_JSON(@referencia)"
 
         query = f"""
         INSERT INTO `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
@@ -2686,16 +2870,27 @@ class CatalogService:
             # La formula ya normalizada por el motor viaja como PARAMETRO (texto) y BigQuery la convierte con PARSE_JSON: nunca se concatena al SQL.
             query_parameters.append(bigquery.ScalarQueryParameter("calculo", "STRING", formula_json))
 
+        reference_steps = None
+
+        if reference is not None:
+            contract, origin_catalog, key_type = reference
+            controls = reference_guard.ensure_reference_controls(catalog, origin_catalog, actor)
+            reference_steps = reference_guard.reference_field_steps(controls, contract)
+            query_parameters += reference_guard.reference_field_parameters(contract, key_type)
+
         if fresh_catalog:
             bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters)).result()
         else:
-            self._insert_field_serialized(catalog_id, query, query_parameters, calculo_column, calculo_value)
+            self._insert_field_serialized(catalog_id, query, query_parameters, calculo_column, calculo_value, reference_steps=reference_steps)
 
         result = {
             "status": "ok",
             "message": "Campo creado correctamente",
             "campo_id": campo_id,
         }
+
+        if reference is not None:
+            result["referencia"] = reference[0]
 
         if compiled is not None:
             result.update(self._calculated_summary(compiled, existing_fields))
@@ -2773,8 +2968,16 @@ class CatalogService:
             bigquery_service.client.query(
                 query,
                 job_config=build_job_config(OP_FIELD_BATCH, query_parameters=query_parameters, kind="dml", catalog_id=catalog_id),
+                # Con controles de referencias la libreria no reenvia el script ante errores ambiguos (las demas estructuras conservan su comportamiento).
+                **({"job_retry": None} if "ref_ctl_" in query else {}),
             ).result()
         except GoogleAPICallError as error:
+            # CAT-LOOKUP etapa 2: un RAISE de referencias (o su control ausente) es un rechazo estable; nada se escribio.
+            rejection = reference_guard.rejection_from_error(error) if not reference_guard.rc.is_serialization_abort(error) else None
+
+            if rejection is not None:
+                raise rejection from error
+
             # Marcas propias de quien llama (p. ej. el PUT de un campo): un conflicto LOGICO (orden ocupado, campo inexistente) no es un conflicto de infraestructura.
             for mark, build in (marks or {}).items():
                 if mark.lower() in str(error).lower():
@@ -2794,18 +2997,25 @@ class CatalogService:
                 ]) from error
 
             if self._is_structure_conflict(error):
-                raise field_structure.FieldStructureRejection([
+                conflict = field_structure.FieldStructureRejection([
                     field_structure.FieldIssue(field_structure.FIELD_STRUCTURE_CONFLICT, field_structure.MSG_STRUCTURE_CONFLICT, status=409),
-                ]) from error
+                ])
+                # Distingue el aborto por concurrencia (reintentable por quien llama) del nombre/orden ocupado (marca propia, definitivo).
+                conflict.concurrency_abort = reference_guard.rc.is_serialization_abort(error) and FIELD_STRUCTURE_CONFLICT_MARK.lower() not in str(error).lower()
+
+                raise conflict from error
 
             raise
 
-    def _insert_field_serialized(self, catalog_id: str, insert_sql: str, insert_parameters: list, calculo_column: str, calculo_value: str) -> None:
-        """Alta INDIVIDUAL de un campo con la misma exclusion que el lote: CONTROL -> COMPROBAR (nombre/orden activos, ya con el control) -> INSERT -> COMMIT."""
+    def _insert_field_serialized(self, catalog_id: str, insert_sql: str, insert_parameters: list, calculo_column: str, calculo_value: str,
+                                 reference_steps: tuple[str, list] | None = None) -> None:
+        """Alta INDIVIDUAL de un campo con la misma exclusion que el lote: CONTROL -> COMPROBAR (nombre/orden activos, ya con el control) -> INSERT -> COMMIT.
+        Campo REFERENCIA (CAT-LOOKUP etapa 2): ANTES, los controles de referencias (organizacion -> catalogos ascendentes) y sus comprobaciones (incluido el ciclo); reintento acotado."""
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
         script = f"""
           BEGIN TRANSACTION;
+{reference_steps[0] if reference_steps is not None else ''}
 {self._control_step(base)}
           IF (
             SELECT COUNT(*) FROM `{base}.catalogos_campos` c
@@ -2824,7 +3034,26 @@ class CatalogService:
           COMMIT TRANSACTION;
         """
 
-        self._run_structure_transaction(script, insert_parameters, catalog_id)
+        if reference_steps is None:
+            self._run_structure_transaction(script, insert_parameters, catalog_id)
+
+            return
+
+        for attempt in range(1, reference_guard.rc.MAX_ATTEMPTS + 1):
+            try:
+                self._run_structure_transaction(script, list(insert_parameters) + list(reference_steps[1]), catalog_id)
+
+                return
+            except field_structure.FieldStructureRejection as rejection:
+                # Un aborto por concurrencia (otra configuracion con los mismos controles) se reintenta: maximo 3 reintentos con espera aleatoria, despues 409 CATALOG_BUSY.
+                # Un nombre u orden ya ocupado (marca propia, comprobado con el control) NO es un aborto y se informa de inmediato. Nada se escribio en ningun intento.
+                if not getattr(rejection, "concurrency_abort", False):
+                    raise
+
+                if attempt >= reference_guard.rc.MAX_ATTEMPTS:
+                    raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.CATALOG_BUSY) from rejection
+
+                reference_guard.rc.pause_before_retry(attempt)
 
     @staticmethod
     def _view_status(vista: dict | None, calculated_involved: bool) -> dict:
@@ -3121,7 +3350,7 @@ class CatalogService:
 
         sync: dict = {}
         self._sync_view_after_normal_field_change(catalog_id, active, sync)
-        result["view"] = self._view_status(sync.get("vista"), any(is_calculated(f) for f in active))
+        result["view"] = self._view_status(sync.get("vista"), "vista" in sync or any(is_calculated(f) for f in active))
 
         return result
 
@@ -3296,7 +3525,9 @@ class CatalogService:
         """Tras cambiar un campo calculado: regenera la vista si ya hay tabla fisica. Un fallo NO deshace el cambio de metadata: las lecturas devuelven 409 (vista
         desactualizada) hasta que 'Actualizar tabla' la regenere, nunca valores calculados con una formula vieja."""
 
-        if not calculated_fields_enabled():
+        referenced = self._reference_view_involved(catalog_id)
+
+        if not calculated_fields_enabled() and not referenced:
             return None
 
         metadata_cache.clear()
@@ -3308,6 +3539,9 @@ class CatalogService:
                 return {"action": "pending", "reason": "table_missing"}
 
             result = self.sync_calculated_view(catalog_id)
+
+            if referenced:
+                result["reference_view"] = self.sync_reference_view(catalog_id)
 
             # Catalogo historico: `__actual` se construye sobre `__calc` si existe; se regenera para no dejarlo apuntando a un esquema obsoleto.
             if catalog_vigencia.is_historic(catalog):
@@ -3371,19 +3605,217 @@ class CatalogService:
 
             return self._actual_ref(catalog)
 
+        source = self._base_source(catalog, catalog_id, assert_fresh=True)
+
+        # CAT-LOOKUP: con campos REFERENCIA resueltos las lecturas salen de `__ref` (apoyada en `source`). Funcion apagada o sin referencias: sin cambios.
+        resolved = reference_read.specs(catalog)
+
+        if not resolved:
+            return source
+
+        self._assert_reference_fresh(catalog, catalog_id, resolved)
+
+        return self._reference_ref(catalog)
+
+    def _base_source(self, catalog: dict, catalog_id: str, assert_fresh: bool = False) -> str:
+        """Fuente de lectura SIN la vista `__ref`: la tabla fisica, o `__calc` si hay campos calculados activos con la funcion encendida (entonces, con `assert_fresh`, debe estar al dia)."""
+
         table_ref = self._table_ref(catalog)
 
-        if not calculated_fields_enabled():
-            return table_ref
+        if calculated_fields_enabled():
+            fields = self.get_catalog_fields(catalog_id)
 
-        fields = self.get_catalog_fields(catalog_id)
+            if any(is_calculated(field) for field in fields):
+                if assert_fresh:
+                    self._assert_view_fresh(catalog, fields, table_ref)
 
-        if not any(is_calculated(field) for field in fields):
-            return table_ref
+                return self._view_ref(catalog)
 
-        self._assert_view_fresh(catalog, fields, table_ref)
+        return table_ref
 
-        return self._view_ref(catalog)
+    def _count_source(self, catalog: dict, catalog_id: str, scope: str | None, read_ref: str, condition) -> tuple[str, str | None]:
+        """(fuente, predicado) del CONTEO (CL-10, C1). Con referencias resueltas las lecturas salen de `__ref`, pero `__ref` solo AGREGA columnas `_ref_*` a la fuente (LEFT JOIN contra un origen ya agregado por
+        llave: no filtra ni multiplica filas del destino), asi que contar sobre `__ref` o sobre su fuente es lo mismo mientras la condicion no use esas columnas. Entonces se cuenta sobre la fuente base
+        (la tabla fisica no factura bytes por un COUNT(*)) y, en un Historico con `vigencia = actual`, con el MISMO predicado de vigencia que `__actual`. La busqueda de texto y los filtros por presentacion usan `_ref_*`:
+        esos siguen contando sobre la fuente de lectura. `read_ref` ya paso las comprobaciones de frescura y el 409; aqui no se relajan."""
+
+        if not reference_read.specs(catalog):
+            return read_ref, None
+
+        if reference_view.COLUMN_PREFIX in (condition.sql if condition else ""):
+            return read_ref, None
+
+        predicate = actual_view.IN_FORCE_PREDICATE if (scope == "actual" and catalog_vigencia.is_historic(catalog)) else None
+
+        return self._base_source(catalog, catalog_id), predicate
+
+    # --- Vista `<tabla>__ref` (campos REFERENCIA, CAT-LOOKUP etapa 3). El DDL y la firma los arma reference_view (puro). ---
+
+    def _reference_ref(self, catalog: dict) -> str:
+        return reference_view.reference_ref(
+            self.validate_identifier(catalog["proyecto_bigquery"]),
+            self.validate_identifier(catalog["dataset_bigquery"]),
+            self.validate_identifier(catalog["tabla_bigquery"]),
+        )
+
+    def _reference_source(self, catalog: dict, fields: list[dict], physical_table):
+        """(columnas, fuente) sobre las que se construye `__ref`: las de `__calc` si hay calculados, o las visibles de la tabla."""
+
+        if calculated_fields_enabled() and any(is_calculated(field) and field.get("activo", True) for field in fields):
+            return self._view_plan(catalog, fields, physical_table).columns, self._view_ref(catalog)
+
+        physical = [column.name for column in physical_table.schema]
+        columns = actual_view.visible_columns([f for f in fields if not is_calculated(f)], physical, temporal_versions.TECHNICAL_COLUMNS)
+        # Estado de baja de un Normal con retencion: la lectura de la tabla ya lo devolvia y la vista lo conserva.
+        present = {name.upper() for name in physical}
+        columns += [name for name in ("_activo", "_fecha_baja") if name.upper() in present]
+
+        return columns, self._table_ref(catalog)
+
+    def _reference_plan(self, catalog: dict, fields: list[dict], physical_table, resolved):
+        try:
+            columns, source = self._reference_source(catalog, fields, physical_table)
+
+            return reference_view.build_reference_plan(
+                self.validate_identifier(catalog["proyecto_bigquery"]),
+                self.validate_identifier(catalog["dataset_bigquery"]),
+                self.validate_identifier(catalog["tabla_bigquery"]),
+                columns,
+                source,
+                resolved,
+                ownership_labels(catalog["catalogo_id"]),
+            )
+        except calculated_view.CalculatedViewError as error:
+            raise CalculatedFieldRejection(409, str(error), error.code) from error
+
+    def _reference_view_involved(self, catalog_id: str) -> bool:
+        """El catalogo tiene (o tuvo) campos REFERENCIA y la funcion esta encendida. Se llama tras guardar metadata: un fallo aqui no deshace el cambio."""
+
+        if not reference_read.switch_enabled():
+            return False
+
+        try:
+            metadata_cache.clear()
+
+            return reference_read.has_reference_fields(catalog_id)
+        except Exception:                                     # noqa: BLE001
+            logging.getLogger(__name__).error("No se pudo comprobar si el catalogo usa la vista de referencias", exc_info=True)
+
+            return False
+
+    def reference_view_status(self, catalog: dict, fields: list[dict], physical_table) -> dict:
+        """Estado de `__ref` frente a la metadata y al origen actuales: requerida / existe / sincronizada / pendiente."""
+
+        existing = self._fetch_table(self._reference_ref(catalog))
+        status = {"reference_view_exists": existing is not None}
+
+        try:
+            resolved = reference_read.specs(catalog)
+        except reference_guard.rk.ReferenceKeyRejection:
+            return {**status, "reference_view_required": True, "reference_view_synced": False, "reference_view_pending": True, "reference_view_blocked": True}
+
+        if existing is not None and not reference_view.is_owned_reference_view(existing, catalog["catalogo_id"]):
+            return {**status, "reference_view_required": bool(resolved), "reference_view_synced": False, "reference_view_pending": True, "reference_view_blocked": True}
+
+        if not resolved:
+            return {**status, "reference_view_required": False, "reference_view_synced": existing is None, "reference_view_pending": existing is not None}
+
+        synced = False
+
+        if existing is not None and physical_table is not None:
+            try:
+                synced = reference_view.reference_signature(existing) == self._reference_plan(catalog, fields, physical_table, resolved).signature
+            except CalculatedFieldRejection:
+                synced = False
+
+        return {**status, "reference_view_required": True, "reference_view_synced": synced, "reference_view_pending": not synced}
+
+    @invalidates_metadata
+    def sync_reference_view(self, catalog_id: str) -> dict:
+        """Crea, reemplaza o elimina `<tabla>__ref` para que coincida con la metadata. Solo con la funcion encendida. Idempotente por firma; un objeto ajeno con ese nombre -> 409."""
+
+        if not reference_read.enabled():
+            return {"action": "disabled"}
+
+        metadata_cache.clear()
+        catalog = self.get_catalog(catalog_id)
+        view_ref = self._reference_ref(catalog)
+        existing = self._fetch_table(view_ref)
+        owned = existing is not None and reference_view.is_owned_reference_view(existing, catalog["catalogo_id"])
+        resolved = reference_read.specs(catalog)
+
+        if existing is not None and not owned:
+            if not resolved:
+                return {"action": "none", "view": view_ref}
+
+            raise CalculatedFieldRejection(409, "Ya existe un objeto con el nombre de la vista de referencias y no es de este catalogo.", "view_name_taken")
+
+        if not resolved:
+            if existing is None:
+                return {"action": "none", "view": view_ref}
+
+            bigquery_service.client.delete_table(view_ref, not_found_ok=True)
+
+            return {"action": "dropped", "view": view_ref}
+
+        physical = self._fetch_table(self._table_ref(catalog))
+
+        if physical is None:
+            raise CalculatedFieldRejection(409, "Cree la tabla fisica antes de la vista de referencias.", "table_missing")
+
+        if not self._is_managed(physical, catalog):
+            raise UnmanagedTableError()
+
+        plan = self._reference_plan(catalog, self.get_catalog_fields(catalog_id), physical, resolved)
+
+        if existing is not None and reference_view.reference_signature(existing) == plan.signature:
+            return {"action": "unchanged", "view": view_ref}
+
+        bigquery_service.execute_query(plan.ddl)
+
+        return {"action": "updated" if existing is not None else "created", "view": view_ref, "columns": list(plan.columns)}
+
+    def _assert_reference_fresh(self, catalog: dict, catalog_id: str, resolved) -> None:
+        """`__ref` debe existir, ser de este catalogo y coincidir con la metadata; si no, 409 REFERENCE_VIEW_OUTDATED. El resultado positivo se reutiliza hasta 30 s."""
+
+        view_ref = self._reference_ref(catalog)
+        key = ("reference_fresh", view_ref, str(catalog["catalogo_id"]).strip().lower())
+        hit, _ = metadata_cache.get(key)
+
+        if hit:
+            return
+
+        view, physical = reference_read.fan_out(lambda: self._fetch_table(view_ref), lambda: self._fetch_table(self._table_ref(catalog)))
+        outdated = reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_VIEW_OUTDATED)
+
+        if view is None or physical is None or not reference_view.is_owned_reference_view(view, catalog["catalogo_id"]):
+            raise outdated
+
+        try:
+            expected = self._reference_plan(catalog, self.get_catalog_fields(catalog_id), physical, resolved).signature
+        except CalculatedFieldRejection:
+            raise outdated from None
+
+        if reference_view.reference_signature(view) != expected:
+            raise outdated
+
+        metadata_cache.set(key, True)
+
+    def _drop_reference_view(self, catalog: dict) -> bool:
+        """Elimina `__ref` SOLO si es de este catalogo. Con la metadata sin migrar y la funcion apagada no puede existir: no se consulta nada. Va despues de `__actual` y antes de `__calc`."""
+
+        if not reference_guard.guards_active():
+            return False
+
+        view_ref = self._reference_ref(catalog)
+        view = self._fetch_table(view_ref)
+
+        if view is None or not reference_view.is_owned_reference_view(view, catalog["catalogo_id"]):
+            return False
+
+        bigquery_service.client.delete_table(view_ref, not_found_ok=True)
+
+        return True
 
     # --- Vista `<tabla>__actual` (catalogo historico, H8/H14). El DDL y la firma los arma actual_view (puro). ---
 
@@ -3405,6 +3837,13 @@ class CatalogService:
         calculated = calculated_fields_enabled() and any(is_calculated(field) and field.get("activo", True) for field in fields)
 
         try:
+            resolved = reference_read.specs(catalog)
+
+            if resolved:
+                plan = self._reference_plan(catalog, fields, physical_table, resolved)
+
+                return actual_view.build_actual_plan(project, dataset, table, plan.columns, calculated, labels, source=plan.view_ref)
+
             if calculated:
                 columns = self._view_plan(catalog, fields, physical_table).columns
             else:
@@ -3428,7 +3867,7 @@ class CatalogService:
         if existing is not None and physical_table is not None:
             try:
                 synced = actual_view.actual_signature(existing) == self._actual_plan(catalog, fields, physical_table).signature
-            except CalculatedFieldRejection:
+            except (CalculatedFieldRejection, reference_guard.rk.ReferenceKeyRejection):
                 synced = False
 
         return {"actual_view_exists": existing is not None, "actual_view_synced": synced, "actual_view_pending": not synced}
@@ -3595,6 +4034,12 @@ class CatalogService:
                 detail=f"Tipo no soportado: {field_type}",
             )
 
+        if current is not None and str(current.get("tipo", "")).upper() != field_type:
+            # CAT-LOOKUP: el campo llave de referencia (declarado o reservado) no cambia de tipo. Solo con la funcion encendida.
+            from app.services.reference_key_service import reference_key_service
+
+            reference_key_service.assert_field_change_allowed(catalog_id, campo_id)
+
         for existing in existing_fields:
             if (
                 existing["campo_id"] != campo_id
@@ -3652,9 +4097,12 @@ class CatalogService:
         # de objetivos un cambio de TIPO tambien toma el control (con la comprobacion de version): una sola transaccion aunque cambien orden y tipo a la vez.
         type_changed = current is not None and field_type != str(current["tipo"]).upper()
 
+        # CAT-LOOKUP etapa 2: el cambio de tipo en un catalogo ORIGEN va en transaccion con su control (la llave y los campos que usan las referencias no cambian de tipo).
+        reference_steps = reference_guard.field_change_guard(catalog, campo_id, type_change=True) if type_changed else None
+
         self._execute_field_update(
             catalog_id, campo_id, query, query_parameters, orden, current is not None and current["orden"] != orden,
-            expected_version=expected_version if (objective and type_changed) else None,
+            expected_version=expected_version if (objective and type_changed) else None, reference_steps=reference_steps,
         )
 
         result = {
@@ -3667,12 +4115,23 @@ class CatalogService:
 
         return result
 
-    def _execute_field_update(self, catalog_id: str, campo_id: str, query: str, query_parameters: list, orden: int, order_changed: bool, expected_version: int | None = None) -> None:
+    def _execute_field_update(self, catalog_id: str, campo_id: str, query: str, query_parameters: list, orden: int, order_changed: bool, expected_version: int | None = None,
+                              reference_steps: tuple[str, list] | None = None) -> None:
         """Ejecuta el UPDATE de UN campo (PUT). Sin cambio de `orden` el flujo es el de siempre (una sentencia, sin transaccion: nombre y orden no cambian, la invariancia no esta en juego).
         Con cambio de `orden` TODO el UPDATE (etiqueta, tipo, obligatorio, orden, formula) va en una transaccion con la MISMA fila de control que las altas y el reorden: CONTROL -> comprobar
         que el orden no es de otro campo activo (ya con el control) -> UPDATE -> exigir 1 fila -> COMMIT. Se confirma todo junto o se revierte todo junto."""
 
         # `expected_version` (solo objetivos con cambio de tipo): la misma transaccion con la fila de control, con el control COMPARADO contra la version leida antes de evaluar la integridad.
+        if reference_steps is not None and not order_changed and expected_version is None:
+            # CAT-LOOKUP etapa 2: control de referencias del catalogo -> comprobaciones -> UPDATE -> 1 fila, en una transaccion.
+            self._run_structure_transaction(
+                f"BEGIN TRANSACTION;\n{reference_steps[0]}\n{query.strip()};\nIF @@row_count != 1 THEN RAISE USING MESSAGE = '{FIELD_PUT_MISSING_MARK}'; END IF;\nCOMMIT TRANSACTION;",
+                list(query_parameters) + list(reference_steps[1]), catalog_id,
+                marks={FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado")},
+            )
+
+            return
+
         if not order_changed and expected_version is None:
             job = bigquery_service.client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=query_parameters))
             job.result()
@@ -3688,8 +4147,14 @@ class CatalogService:
         if expected_version is not None:
             query_parameters = query_parameters + [bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version)]
 
+        if reference_steps is not None:
+            query_parameters = list(query_parameters) + list(reference_steps[1])
+
         script = f"""
           BEGIN TRANSACTION;
+
+          -- 0) CAT-LOOKUP etapa 2 (solo catalogo origen con cambio de tipo): control de referencias y comprobaciones.
+          {reference_steps[0] if reference_steps is not None else ''}
 
           -- 1) CONTROL: UPDATE de la fila del catalogo (exige exactamente una fila).
           {control.strip()}
@@ -3727,7 +4192,10 @@ class CatalogService:
         regenerar (sin cambios: no ejecuta DDL) y un fallo no deshace la metadata: la vista queda pendiente y las lecturas responden 409. Sin calculados o con la bandera apagada no hace nada
         y la respuesta es la de siempre."""
 
-        if calculated_fields_enabled() and any(is_calculated(field) for field in fields):
+        calculated = calculated_fields_enabled() and any(is_calculated(field) for field in fields)
+
+        # Un campo normal que cambia tambien altera el SELECT de `__ref` (y el de `__actual` apoyada en ella).
+        if calculated or self._reference_view_involved(catalog_id):
             result["vista"] = self._auto_sync_view(catalog_id)
 
     def _update_calculated_field(self, catalog_id, campo_id, etiqueta, tipo, orden, calculo, existing_fields, current) -> dict:
@@ -3815,13 +4283,16 @@ class CatalogService:
         if actual is not None and actual != sql_type(field_type):
             raise HTTPException(status_code=409, detail=MSG_TYPE_CLASH)
 
-    def _deactivate_field_guarded(self, catalog_id: str, campo_id: str, update_sql: str, query_parameters: list, expected_version: int) -> None:
+    def _deactivate_field_guarded(self, catalog_id: str, campo_id: str, update_sql: str, query_parameters: list, expected_version: int, reference_steps: tuple[str, list] | None = None) -> None:
         """Baja de UN campo de un catalogo de objetivos dentro de la transaccion con la fila de control: CONTROL (comparando la version leida antes de evaluar la integridad) -> UPDATE ->
         exigir 1 fila -> COMMIT. Un conflicto es FIELD_STRUCTURE_CONFLICT (409, nada escrito); un campo inexistente, 404."""
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
         script = f"""
           BEGIN TRANSACTION;
+
+          -- 0) CAT-LOOKUP etapa 2 (solo catalogo origen): control de referencias y comprobaciones.
+          {reference_steps[0] if reference_steps is not None else ''}
 
           -- 1) CONTROL: UPDATE de la fila del catalogo comparando la version leida antes de decidir.
           {self._guarded_control_step(base).strip()}
@@ -3838,7 +4309,7 @@ class CatalogService:
 
         self._run_structure_transaction(
             script,
-            list(query_parameters) + [bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version)],
+            list(query_parameters) + [bigquery.ScalarQueryParameter("expected_version", "INT64", expected_version)] + list(reference_steps[1] if reference_steps is not None else []),
             catalog_id,
             marks={FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado")},
         )
@@ -3851,6 +4322,38 @@ class CatalogService:
 
         if self._fetch_table(self._table_ref(catalog)) is not None:
             raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_CONFIGURATION_IMMUTABLE)
+
+    # --- CAT-LOOKUP, etapa 1: llave de referencia (logica en app/services/reference_key_service.py; apagada por defecto) ---
+
+    @invalidates_metadata
+    def set_reference_key(self, catalog_id: str, body, actor: dict) -> dict:
+        """Declara o retira la llave de referencia del catalogo (PUT /catalogs/{id}/reference-key)."""
+
+        from app.services.reference_key_service import reference_key_service
+
+        return reference_key_service.set_reference_key(catalog_id, body, actor)
+
+    def repair_reference_controls(self, catalog_id: str, actor: dict) -> dict:
+        """Reparacion auditada de las tablas de control de referencias del catalogo y de su organizacion."""
+
+        from app.services.reference_key_service import reference_key_service
+
+        return reference_key_service.repair_controls(catalog_id, actor)
+
+    # --- CAT-LOOKUP etapa 3: lectura de referencias (reference_read; solo SELECT) ----
+
+    def reference_options(self, catalog: dict, campo_id: str, q: str | None = None, limit: int | None = None, cursor: str | None = None) -> dict:
+        return reference_read.options(catalog, campo_id, q=q, limit=limit, cursor=cursor)
+
+    def incoming_references(self, catalog: dict) -> dict:
+        return reference_read.incoming_references(catalog)
+
+    def disable_reference_protection(self, catalog_id: str, actor: dict) -> dict:
+        """Salida auditada del modo protegido (solo SUPER_ADMIN)."""
+
+        from app.services.reference_key_service import reference_key_service
+
+        return reference_key_service.disable_protection(catalog_id, actor)
 
     @invalidates_metadata
     def set_vigencia_config(self, catalog_id: str, clave_negocio, versionado) -> dict:
@@ -3885,18 +4388,25 @@ class CatalogService:
         key_ids = [field["campo_id"] for field in candidate if field["clave_negocio"]]
         versioned_ids = [field["campo_id"] for field in candidate if field["versionado"]]
 
-        bigquery_service.client.query(
-            f"""
+        statement = f"""
             UPDATE `{base}.catalogos_campos`
             SET clave_negocio = campo_id IN UNNEST(@key_ids), versionado = campo_id IN UNNEST(@versioned_ids), fecha_actualizacion = CURRENT_TIMESTAMP()
             WHERE catalogo_id = @catalogo_id AND activo = TRUE
-            """,
-            job_config=bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ArrayQueryParameter("key_ids", "STRING", key_ids),
-                bigquery.ArrayQueryParameter("versioned_ids", "STRING", versioned_ids),
-                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
-            ]),
-        ).result()
+            """
+        parameters = [
+            bigquery.ArrayQueryParameter("key_ids", "STRING", key_ids),
+            bigquery.ArrayQueryParameter("versioned_ids", "STRING", versioned_ids),
+            bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+        ]
+        # CAT-LOOKUP (ADR-LK-002): en un catalogo protegido o con llave la configuracion cambia bajo su control.
+        guard = reference_guard.vigencia_guard(catalog)
+
+        if guard is not None:
+            self._run_structure_transaction(
+                f"BEGIN TRANSACTION;\n{guard[0]}\n{statement.strip()};\nCOMMIT TRANSACTION;", parameters + guard[1], catalog_id,
+            )
+        else:
+            bigquery_service.client.query(statement, job_config=bigquery.QueryJobConfig(query_parameters=parameters)).result()
 
         return {
             "status": "ok", "message": "Configuración de vigencia guardada",
@@ -3921,6 +4431,11 @@ class CatalogService:
         fields = self._fields_fresh(catalog_id) if objective else self.get_catalog_fields(catalog_id)
 
         self._assert_not_temporal_configuration(catalog, next((field for field in fields if field["campo_id"] == campo_id), None))
+
+        # CAT-LOOKUP: el campo llave de referencia (declarado o reservado) no se desactiva. Solo con la funcion encendida.
+        from app.services.reference_key_service import reference_key_service
+
+        reference_key_service.assert_field_change_allowed(catalog_id, campo_id)
 
         # Objetivos: no se elimina ni desactiva el ultimo STRING / DATE / NUMERIC normal y activo (un requisito que ya faltaba no bloquea; los calculados y los demas tipos no cuentan).
         guarded = False
@@ -3985,8 +4500,17 @@ class CatalogService:
             ]
         )
 
+        # CAT-LOOKUP etapa 2: en un catalogo ORIGEN la baja del campo se decide con su control tomado (no es la llave ni lo usa ninguna referencia).
+        reference_steps = reference_guard.field_change_guard(catalog, campo_id, type_change=False)
+
         if guarded:
-            self._deactivate_field_guarded(catalog_id, campo_id, query, job_config.query_parameters, expected_version)
+            self._deactivate_field_guarded(catalog_id, campo_id, query, job_config.query_parameters, expected_version, reference_steps=reference_steps)
+        elif reference_steps is not None:
+            self._run_structure_transaction(
+                f"BEGIN TRANSACTION;\n{reference_steps[0]}\n{query.strip()};\nIF @@row_count != 1 THEN RAISE USING MESSAGE = '{FIELD_PUT_MISSING_MARK}'; END IF;\nCOMMIT TRANSACTION;",
+                list(job_config.query_parameters) + list(reference_steps[1]), catalog_id,
+                marks={FIELD_PUT_MISSING_MARK: lambda: HTTPException(status_code=404, detail="Campo no encontrado")},
+            )
         else:
             job = bigquery_service.client.query(
                 query,
@@ -4039,6 +4563,22 @@ class CatalogService:
                 ),
             ]
         )
+
+        # CAT-LOOKUP etapa 2 (CL-06): un catalogo origen o destino de referencias se desactiva bajo los controles (organizacion -> catalogo); con referencias entrantes activas, 409.
+        if reference_guard.guards_active():
+            catalog = self.get_catalog(catalog_id)
+            guard = reference_guard.catalog_state_guard(catalog, query, organization_id=catalog.get("organizacion_id"))
+
+            if guard is not None:
+                try:
+                    reference_guard.run_catalog_state(guard, job_config.query_parameters, catalog.get("organizacion_id"))
+                except reference_guard.rk.ReferenceKeyRejection as rejection:
+                    if rejection.code == reference_guard.rk.REFERENCE_TARGET_INVALID:
+                        raise HTTPException(status_code=404, detail="Catalogo no encontrado o ya esta inactivo") from rejection
+
+                    raise
+
+                return {"status": "ok", "message": "Catalogo desactivado correctamente", "catalogo_id": catalog_id}
 
         job = bigquery_service.client.query(
             query,
@@ -4357,6 +4897,15 @@ class CatalogService:
             if self._is_self_approval(catalog.get("borrado_solicitado_por"), approver_usuario_id, approver_email):
                 raise CatalogIntegrityRejection(409, MSG_SELF_APPROVAL, "self_approval_not_allowed")
 
+        # CAT-LOOKUP (P5): un catalogo origen con referencias entrantes no se elimina; se comprueba antes de marcar o borrar nada.
+        from app.services.reference_key_service import guards_active as reference_guards_active, reference_key_service
+
+        reference_keys = reference_guards_active()          # no depende del interruptor: con la metadata migrada, las protecciones siguen activas
+
+        if reference_keys:
+            step("validar_referencias_entrantes")
+            reference_key_service.assert_catalog_deletable(catalog_id)
+
         state = catalog.get("borrado_estado") or None
         table_ref = self._table_ref(catalog)       # valida proyecto / dataset / tabla; nunca vienen del cliente
         physical = delete_physical_table is True
@@ -4369,7 +4918,28 @@ class CatalogService:
             step("marcar_eliminando")
 
             if not marked:
-                self._set_delete_state(catalog_id, DELETE_STATE_DELETING)
+                # CAT-LOOKUP etapa 2 (P5): con la metadata migrada, la marca DELETING de un catalogo involucrado en referencias se escribe bajo los controles y vuelve a comprobar,
+                # ya con ellos, que no hay referencias entrantes (activas o no): una referencia creada despues de la comprobacion previa no queda huerfana.
+                guard = reference_guard.catalog_state_guard(
+                    catalog,
+                    f"UPDATE `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos` SET borrado_estado = @state, fecha_actualizacion = CURRENT_TIMESTAMP() "
+                    "WHERE catalogo_id = @catalog_id AND borrado_solicitado = TRUE",
+                    organization_id=catalog.get("organizacion_id"), all_incoming=True,
+                ) if reference_keys else None
+
+                if guard is None:
+                    self._set_delete_state(catalog_id, DELETE_STATE_DELETING)
+                else:
+                    try:
+                        reference_guard.run_catalog_state(guard, [
+                            bigquery.ScalarQueryParameter("state", "STRING", DELETE_STATE_DELETING), bigquery.ScalarQueryParameter("catalog_id", "STRING", catalog_id),
+                        ], catalog.get("organizacion_id"))
+                    except reference_guard.rk.ReferenceKeyRejection as rejection:
+                        if rejection.code == reference_guard.rk.REFERENCE_TARGET_INVALID:
+                            raise DeleteInProgressError() from rejection
+
+                        raise
+
                 marked = True
 
             emit("DELETE_CATALOG_STARTED", metadata={"delete_physical_table": physical, "resumed": state in DELETE_IN_PROGRESS})
@@ -4409,6 +4979,7 @@ class CatalogService:
                     # Orden de dependencia: `__actual` (catalogo historico; se construye sobre `__calc` si existe, si no sobre la tabla), luego `__calc` (solo si es de este catalogo y la funcion esta
                     # encendida) y al final la tabla. Cada vista se elimina solo si es propia y una vista ausente no es un error. Si un DROP falla el estado sigue DELETING y el reintento continua.
                     self._drop_actual_view(catalog)
+                    self._drop_reference_view(catalog)
                     self._drop_calculated_view(catalog)
 
                     step("eliminar_tabla")
@@ -4439,6 +5010,11 @@ class CatalogService:
         bigquery_service.client.query(
             f"DELETE FROM `{base}.{FIELD_CONTROL_TABLE}` WHERE catalogo_id = @catalog_id", job_config=params
         ).result()
+
+        if reference_keys:
+            # §27: unico flujo que elimina una tabla de control de referencias, despues de la fase fisica y sin referencias entrantes (comprobado arriba).
+            step("eliminar_control_referencia")
+            reference_key_service.delete_catalog_controls(catalog_id, catalog.get("organizacion_id"), emit)
 
         # La fila principal, AL FINAL: mientras exista, un reintento puede localizar y validar lo que falte.
         step("eliminar_catalogo")

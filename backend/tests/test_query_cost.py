@@ -219,7 +219,7 @@ class GovernedClientPolicy(unittest.TestCase):
         config = self.configs()
 
         self.assertEqual(config.maximum_bytes_billed, limits.bq_list_max_bytes)
-        self.assertEqual(config.labels, {"app": "catalog-manager", "operation": "data-read"})
+        self.assertEqual(config.labels, {"app": "catalog-manager", "cm_protocol": "lk2", "operation": "data-read"})
 
     def test_las_consultas_de_metadatos_tienen_un_presupuesto_menor(self):
         self.client.query("SELECT * FROM `base-maestra-gn.catalog_manager.catalogos` WHERE x = 1")
@@ -239,7 +239,7 @@ class GovernedClientPolicy(unittest.TestCase):
         for sql in ("CREATE TABLE `p.d.t` (a STRING)", "ALTER TABLE `p.d.t` ADD COLUMN b STRING", "DROP TABLE `p.d.t`"):
             self.client.query(sql)
             self.assertIsNone(self.configs().maximum_bytes_billed, sql)
-            self.assertEqual(self.configs().labels, {"app": "catalog-manager", "operation": "ddl"})
+            self.assertEqual(self.configs().labels, {"app": "catalog-manager", "cm_protocol": "lk2", "operation": "ddl"})
 
     def test_lo_que_configura_el_llamador_se_respeta(self):
         config = build_job_config(bq_policy.OP_EXPORT, query_parameters=[], organization_id=ORG, catalog_id=CAT)
@@ -247,7 +247,7 @@ class GovernedClientPolicy(unittest.TestCase):
 
         sent = self.configs()
         self.assertEqual(sent.maximum_bytes_billed, limits.bq_export_max_bytes)
-        self.assertEqual(sent.labels, {"app": "catalog-manager", "operation": "export-records",
+        self.assertEqual(sent.labels, {"app": "catalog-manager", "cm_protocol": "lk2", "operation": "export-records",
                                        "organization": ORG, "catalog": CAT})
 
     def test_clasificacion_de_sentencias(self):
@@ -672,7 +672,7 @@ class DetailAndDistinct(CostBase):
         self.assertIn("LIMIT 1", sql)
         self.assertEqual(param_values(config), {"registro_id": "r1"})
         self.assertEqual(config.maximum_bytes_billed, limits.bq_detail_max_bytes)
-        self.assertEqual(config.labels, {"app": "catalog-manager", "operation": "get-record",
+        self.assertEqual(config.labels, {"app": "catalog-manager", "cm_protocol": "lk2", "operation": "get-record",
                                          "organization": ORG, "catalog": CAT})
 
     def test_valores_distintos_leen_una_columna_y_estan_acotados(self):
@@ -921,7 +921,7 @@ class DuplicateLookup(unittest.TestCase):
 
         _, config = inner.last()
         self.assertEqual(config.maximum_bytes_billed, limits.bq_duplicate_max_bytes)
-        self.assertEqual(config.labels, {"app": "catalog-manager", "operation": "duplicate-lookup",
+        self.assertEqual(config.labels, {"app": "catalog-manager", "cm_protocol": "lk2", "operation": "duplicate-lookup",
                                          "organization": ORG, "catalog": CAT})
 
     def test_claves_compuestas_no_se_confunden(self):

@@ -26,6 +26,7 @@ class TTLCache:
         self.max_entries = max_entries
         self._data: dict[Any, tuple[float, Any]] = {}
         self._lock = threading.Lock()
+        self.generation = 0          # sube con cada `clear()` (invalidacion)
 
     def get(self, key: Any) -> tuple[bool, Any]:
         now = time.monotonic()
@@ -45,27 +46,42 @@ class TTLCache:
             return True, value
 
     def set(self, key: Any, value: Any, ttl: float | None = None) -> None:
+        with self._lock:
+            self._put(key, value, ttl)
+
+    def _put(self, key: Any, value: Any, ttl: float | None) -> None:
         lifetime = self.default_ttl if ttl is None else ttl
 
         if lifetime <= 0:
             return
 
-        with self._lock:
-            if len(self._data) >= self.max_entries:
-                now = time.monotonic()
-                self._data = {
-                    k: v for k, v in self._data.items() if v[0] > now
-                }
+        if len(self._data) >= self.max_entries:
+            now = time.monotonic()
+            self._data = {
+                k: v for k, v in self._data.items() if v[0] > now
+            }
 
-                # Si sigue lleno, se descarta lo mas antiguo.
-                while len(self._data) >= self.max_entries:
-                    self._data.pop(next(iter(self._data)))
+            # Si sigue lleno, se descarta lo mas antiguo.
+            while len(self._data) >= self.max_entries:
+                self._data.pop(next(iter(self._data)))
 
-            self._data[key] = (time.monotonic() + lifetime, value)
+        self._data[key] = (time.monotonic() + lifetime, value)
 
     def clear(self) -> None:
         with self._lock:
             self._data.clear()
+            self.generation += 1
+
+    def set_if_current(self, key: Any, value: Any, generation: int) -> bool:
+        """Guarda solo si no hubo `clear()` desde que se leyo `generation` (comprobacion y escritura atomicas): un calculo que empezo antes de una invalidacion no vuelve a poner datos viejos."""
+
+        with self._lock:
+            if self.generation != generation:
+                return False
+
+            self._put(key, value, None)
+
+        return True
 
 
 # Identificacion del usuario (usuario + roles) por token verificado.

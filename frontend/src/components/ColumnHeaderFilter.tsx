@@ -124,7 +124,9 @@ function FilterPopover({
   onClose,
   onApply,
 }: FilterPopoverProps) {
-  const tipo = column.tipo.toUpperCase();
+  // Un campo REFERENCIA se filtra por su presentacion, que es texto aunque la llave sea un entero.
+  const reference = column.es_referencia === true;
+  const tipo = reference ? "STRING" : column.tipo.toUpperCase();
   const isDate = DATE_TYPES.includes(tipo);
   const isNumber = NUMBER_TYPES.includes(tipo);
   const isText = !isDate && !isNumber && tipo !== "BOOL";
@@ -142,7 +144,7 @@ function FilterPopover({
     let cancelled = false;
 
     authFetch(
-      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records/distinct?field=${encodeURIComponent(column.nombre_campo)}`
+      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records/distinct?field=${encodeURIComponent(column.nombre_campo)}${reference ? "&by=presentacion" : ""}`
     )
       .then(async (response) => {
         if (!response.ok) {
@@ -170,7 +172,7 @@ function FilterPopover({
     return () => {
       cancelled = true;
     };
-  }, [catalogId, column.nombre_campo, tipo]);
+  }, [catalogId, column.nombre_campo, tipo, reference]);
 
   const optionList = useMemo(() => options ?? [], [options]);
 

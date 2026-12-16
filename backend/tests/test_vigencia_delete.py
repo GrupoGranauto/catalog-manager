@@ -112,7 +112,7 @@ class NormalCatalogsUnchanged(ViewBase):
         self.approve()
 
         self.assertEqual(self.drops(), [REF])
-        self.assertEqual(self.w.calls, ["get_table", "set_state:DELETING", "get_table", f"delete_table:{REF}", "set_state:TABLE_DELETED", "delete_children", "delete_parent"],
+        self.assertEqual(self.w.calls, ["get_table", "get_table", "set_state:DELETING", "get_table", f"delete_table:{REF}", "set_state:TABLE_DELETED", "delete_children", "delete_parent"],
                          "un catalogo normal no consulta ni intenta eliminar `__actual`")
 
     def test_normal_con_calculados_elimina_calc_y_tabla(self):

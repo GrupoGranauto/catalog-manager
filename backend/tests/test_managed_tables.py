@@ -462,7 +462,7 @@ class DropOfForeignTable(ManagedBase):
 
         self.assertFalse(result["table_dropped"])
         self.assertNotIn("DROP", self.bq.heads())
-        self.assertEqual(self.bq.get_table_calls, [])
+        self.assertEqual([ref for ref in self.bq.get_table_calls if not ref.endswith(".catalogos_campos")], [])  # solo se lee el esquema de metadata (CAT-LOOKUP)
         self.assertIn(REF, self.bq.tables)
 
     def test_si_la_tabla_ya_no_existe_se_elimina_solo_el_catalogo_si_se_confirma(self):
@@ -524,12 +524,13 @@ class OwnershipCache(ManagedBase):
         self.set_table(labels=GOOD)
 
         catalog_service.get_records(CAT_A)  # llena el cache
-        before = len(self.bq.get_table_calls)
+        before = self.bq.get_table_calls.count(REF)
 
         catalog_service.delete_record(CAT_A, "r1")
         catalog_service.delete_record(CAT_A, "r1")
 
-        self.assertEqual(len(self.bq.get_table_calls) - before, 2)
+        # Solo la tabla del catalogo (la comprobacion de metadata de llaves de la etapa 2 consulta `catalogos_campos`, cacheada).
+        self.assertEqual(self.bq.get_table_calls.count(REF) - before, 2)
 
     def test_una_tabla_que_pierde_las_etiquetas_se_rechaza_en_lo_destructivo(self):
         self.set_table(labels=GOOD)

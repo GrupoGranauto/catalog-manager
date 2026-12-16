@@ -7,6 +7,7 @@ import { FormEvent, useEffect, useLayoutEffect, useRef, useState, type RefObject
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
+import ReferenceSelect from "@/components/ReferenceSelect";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
@@ -20,6 +21,7 @@ import {
   formatBusinessDate,
   rowVigenciaText,
 } from "@/lib/catalogVigencia";
+import { referenceCellOf } from "@/lib/referenceFields";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import {
   MSG_CREATE_UNCONFIRMED,
@@ -721,6 +723,33 @@ export default function DynamicRecordForm({
               const text = values[fieldName] ?? "";
               const fieldError = limited ? errorOf(field, text) : null;
               const locked = lockReason(field);
+
+              // CAT-LOOKUP: campo REFERENCIA. La llave viaja con el nombre del campo (control oculto); el selector solo ofrece llaves vigentes del origen y el servidor revalida al guardar.
+              if (field.es_referencia) {
+                const cell = referenceCellOf(initialData, fieldName);
+
+                return (
+                  <FormField
+                    key={field.campo_id}
+                    label={field.etiqueta}
+                    htmlFor={fieldName}
+                    required={field.obligatorio}
+                    hint={locked ?? undefined}
+                  >
+                    <ReferenceSelect
+                      catalogId={catalogId}
+                      campoId={field.campo_id}
+                      name={fieldName}
+                      id={fieldName}
+                      required={field.obligatorio}
+                      disabled={locked !== null}
+                      initialKey={initialText(fieldType, initialValue)}
+                      initialLabel={cell?.presentacion ?? null}
+                      initialState={cell?.estado ?? null}
+                    />
+                  </FormField>
+                );
+              }
 
               return (
                 <FormField
