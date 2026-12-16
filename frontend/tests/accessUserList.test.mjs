@@ -162,7 +162,7 @@ test("la lista recuerda busqueda, estado y pagina (sessionStorage, protegido con
   assert.match(manager, /window\.sessionStorage\.setItem\(ACCESS_LIST_STATE_KEY, JSON\.stringify\(\{ search, estado, page \}\)\)/);
   assert.equal((manager.match(/try \{/g) ?? []).length >= 2, true);
   assert.match(manager, /useSyncExternalStore\(subscribeNothing, \(\) => true, \(\) => false\)/);            // solo se dibuja en el navegador: sin diferencias con el HTML del servidor
-  assert.match(manager, /const \[initial\] = useState\(readSavedState\)/);
+  assert.match(manager, /const \[initial\] = useState\(\(\) => readSavedState\(initialEstado\)\)/);                 // `?estado=` de un indicador del resumen (ya validado por la pagina) gana sobre lo recordado
   assert.match(manager, /if \(next !== committedSearch\.current\) \{/);                                      // la pagina recordada no se reinicia al montar
 });
 

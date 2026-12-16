@@ -92,28 +92,33 @@ function UserRowMenu({ user, onDone }: { user: AccessUser; onDone: (message: str
 }
 
 // Lo ultimo que se vio (busqueda, estado y pagina), para conservarlo al volver desde la pagina de un usuario. Nunca se confia en su contenido.
-function readSavedState(): AccessListState {
+function readSavedState(requestedEstado: string): AccessListState {
+  let saved: AccessListState;
+
   try {
-    return parseListState(window.sessionStorage.getItem(ACCESS_LIST_STATE_KEY));
+    saved = parseListState(window.sessionStorage.getItem(ACCESS_LIST_STATE_KEY));
   } catch {
-    return parseListState(null);                       // sin almacenamiento (modo privado o bloqueado): se arranca de cero
+    saved = parseListState(null);                      // sin almacenamiento (modo privado o bloqueado): se arranca de cero
   }
+
+  // Un indicador del resumen enlaza con `?estado=` (la pagina lo entrega ya validado): gana sobre lo recordado y vuelve a la primera pagina.
+  return requestedEstado ? { ...saved, estado: requestedEstado, page: 1 } : saved;
 }
 
 const subscribeNothing = () => () => undefined;
 
 // La lista solo se dibuja en el navegador: asi el estado recordado se lee antes de la primera consulta y sin diferencias con el HTML del servidor.
-export default function AccessManager() {
+export default function AccessManager({ initialEstado = "" }: { initialEstado?: string }) {
   const hydrated = useSyncExternalStore(subscribeNothing, () => true, () => false);
 
-  return hydrated ? <AccessList /> : null;
+  return hydrated ? <AccessList initialEstado={initialEstado} /> : null;
 }
 
-function AccessList() {
+function AccessList({ initialEstado }: { initialEstado: string }) {
   const { appUser } = useAuth();
   const allowed = canSeeAccessMenu(appUser);
 
-  const [initial] = useState(readSavedState);
+  const [initial] = useState(() => readSavedState(initialEstado));
   const [searchInput, setSearchInput] = useState(initial.search);
   const [search, setSearch] = useState(initial.search);
   const [estado, setEstado] = useState(initial.estado);

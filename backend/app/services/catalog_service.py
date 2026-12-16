@@ -5,9 +5,11 @@ import random
 import threading
 import re
 import time
+import unicodedata
 import uuid
 
 from fastapi import HTTPException
+
 from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError, NotFound
 from google.cloud import bigquery
 
@@ -189,6 +191,7 @@ FIELD_BATCH_ROWS_MARK = "FIELD_BATCH_ROWS"                   # el INSERT no inse
 FIELD_ORDER_TAKEN_MARK = "FIELD_ORDER_TAKEN"                 # PUT de un campo: el nuevo `orden` ya es de OTRO campo activo (comprobado DESPUES de tomar el control)
 FIELD_PUT_MISSING_MARK = "FIELD_PUT_MISSING"                 # PUT de un campo: el UPDATE no afecto exactamente una fila (el campo no existe en este catalogo)
 FIELD_ORDER_CONFLICT_MARK = "FIELD_ORDER_CONFLICT"           # el UPDATE del reorden no afecto lo esperado: `expected` ya no coincide con el estado actual
+MAX_FIELD_DESCRIPTION = 300         # caracteres de la descripcion funcional de un campo
 MAX_CALCULATED_FIELDS = 20          # por catalogo; el limite de UNA formula es del motor, este es del catalogo
 MSG_CALCULATED_DISABLED = "Los campos calculados no estan habilitados."
 MSG_CALCULATED_CONVERSION = (
@@ -474,6 +477,7 @@ class CatalogService:
             c.activo"""
 
     def _field_columns(self, read_calculo: bool, alias: str = "") -> str:
+        # Quien use esta lista debe nombrar la tabla `cf`: `TO_JSON_STRING(<tabla>)` con el nombre de la tabla entre comillas invertidas no se reconoce como fila (BigQuery real, DEV 11/12/2026).
         prefix = f"{alias}." if alias else ""
         calculo_column = f",\n            TO_JSON_STRING({prefix}calculo) AS calculo" if read_calculo else ""
 
@@ -487,7 +491,8 @@ class CatalogService:
             {prefix}orden,
             {prefix}activo,
             COALESCE({prefix}clave_negocio, FALSE) AS clave_negocio,
-            COALESCE({prefix}versionado, FALSE) AS versionado{calculo_column}"""
+            COALESCE({prefix}versionado, FALSE) AS versionado,
+            JSON_VALUE(TO_JSON_STRING(cf), '$.descripcion') AS descripcion{calculo_column}"""
 
     def _catalog_bundle(self, catalog_id: str) -> dict:
         """{"row": fila del catalogo (cualquier estado), "fields": filas crudas de campos activos o None}. 404 si el catalogo no existe (no se cachea)."""
@@ -512,7 +517,7 @@ class CatalogService:
             # Un catalogo sin campos activos trae `campos` NULL (se interpreta como lista vacia).
             with_clause = f"""WITH campos_activos AS (
             SELECT catalogo_id, ARRAY_AGG(STRUCT({self._field_columns(True)}) ORDER BY orden) AS campos
-            FROM `{base}.catalogos_campos`
+            FROM `{base}.catalogos_campos` cf
             WHERE catalogo_id = @catalog_id
               AND activo = TRUE
             GROUP BY catalogo_id
@@ -584,7 +589,7 @@ class CatalogService:
 
         query = f"""
         SELECT{self._field_columns(read_calculo)}
-        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos`
+        FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.catalogos_campos` cf
         WHERE catalogo_id = @catalog_id
           AND activo = TRUE
         ORDER BY orden
@@ -622,6 +627,11 @@ class CatalogService:
         else:
             read_calculo = calculated or self._has_calculo_column()
             fields = self._query_field_rows(catalog_id, read_calculo)
+
+        for field in fields:
+            # Descripcion funcional (opcional; la columna puede no existir aun): ausente cuando no hay texto.
+            if field.get("descripcion") is None:
+                field.pop("descripcion", None)
 
         if read_calculo:
             for field in fields:
@@ -776,6 +786,45 @@ class CatalogService:
                 status_code=409,
                 detail="Ya existe una tabla con ese nombre en el dataset de la organizacion",
             )
+
+    def table_snapshot(self, catalog: dict) -> dict:
+        """Estado de la tabla fisica SOLO con su metadata (sin ningun job de consulta): `state` = ready | missing | foreign | unknown, y para `ready` el `num_rows` y la fecha de la
+        ultima modificacion. Nunca lanza: lo que no se puede leer es `unknown`."""
+
+        try:
+            table = self._fetch_table(self._table_ref(catalog))
+        except Exception:
+            logging.getLogger(__name__).warning("table_snapshot_failed catalog_id=%s", catalog.get("catalogo_id"), exc_info=True)
+
+            return {"state": "unknown"}
+
+        if table is None:
+            return {"state": "missing"}
+
+        if not self._is_managed(table, catalog):
+            return {"state": "foreign"}
+
+        rows = getattr(table, "num_rows", None)
+
+        return {"state": "ready", "num_rows": rows if isinstance(rows, int) else None, "modified": getattr(table, "modified", None)}
+
+    def catalogs_ready_for_capture(self, catalogs: list[dict]) -> set[str]:
+        """Ids de los catalogos (filas de `get_catalogs`) cuya tabla existe y es suya: la misma compuerta que aplica cada alta. Solo lee metadata de tablas; ante cualquier error el catalogo no se ofrece."""
+
+        def ready(catalog: dict):
+            try:
+                self.assert_managed_table(catalog)
+            except HTTPException:
+                return None
+            except Exception:
+                logging.getLogger(__name__).warning("capture_table_check_failed catalog_id=%s", catalog.get("catalogo_id"), exc_info=True)
+                return None
+
+            return catalog.get("catalogo_id")
+
+        checks = [deferred.get() for deferred in [parallel.submit(ready, catalog) for catalog in catalogs]]
+
+        return {catalog_id for catalog_id in checks if catalog_id}
 
     @cached_metadata
     def table_exists(self, catalog_id: str) -> bool:
@@ -4176,6 +4225,40 @@ class CatalogService:
                 f'No se puede cambiar el tipo del campo "{current["nombre_campo"]}": lo usan los campos calculados {", ".join(broken)}.',
                 "dependency_type_change",
             )
+
+    @invalidates_metadata
+    def set_field_description(self, catalog_id: str, campo_id: str, description) -> dict:
+        """Descripcion funcional de un campo (texto para quien captura o consulta; nunca informacion tecnica). Vacia = sin descripcion. No toca la tabla fisica."""
+
+        text = " ".join(str(description or "").split())
+
+        if len(text) > MAX_FIELD_DESCRIPTION:
+            raise HTTPException(status_code=400, detail=f"La descripción admite como máximo {MAX_FIELD_DESCRIPTION} caracteres.")
+
+        if any(unicodedata.category(char).startswith("C") for char in text):
+            raise HTTPException(status_code=400, detail="La descripción contiene caracteres no permitidos.")
+
+        if not any(field["campo_id"] == campo_id for field in self.get_catalog_fields(catalog_id)):
+            raise HTTPException(status_code=404, detail="Campo no encontrado")
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+
+        try:
+            bigquery_service.client.query(
+                f"UPDATE `{base}.catalogos_campos` SET descripcion = @descripcion, fecha_actualizacion = CURRENT_TIMESTAMP() WHERE catalogo_id = @catalogo_id AND campo_id = @campo_id AND activo = TRUE",
+                job_config=bigquery.QueryJobConfig(query_parameters=[
+                    bigquery.ScalarQueryParameter("descripcion", "STRING", text or None),
+                    bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id),
+                    bigquery.ScalarQueryParameter("campo_id", "STRING", campo_id),
+                ]),
+            ).result()
+        except BadRequest as error:
+            if "descripcion" in str(error).lower():
+                raise HTTPException(status_code=409, detail="Las descripciones de los campos todavía no están disponibles.") from None
+
+            raise
+
+        return {"status": "ok", "message": "Descripción guardada correctamente", "descripcion": text or None}
 
     @invalidates_metadata
     def update_catalog_field(

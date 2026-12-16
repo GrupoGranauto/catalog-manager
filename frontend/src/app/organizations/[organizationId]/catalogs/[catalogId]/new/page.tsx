@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import RecordCapture from "@/components/RecordCapture";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -5,6 +7,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
+import { getCatalogs } from "@/services/catalogs";
 
 interface NewRecordPageProps {
   params: Promise<{
@@ -33,6 +36,13 @@ export default async function NewRecordPage({
   }
 
   const schema = lookup.schema;
+
+  // URL directa sin permiso de captura o sin tabla válida: el catálogo explica su estado; el alta no se dibuja (el backend la rechaza igualmente).
+  const listing = await getCatalogs(organizationId, true, true);
+
+  if (!listing.data.some((catalog) => catalog.catalogo_id === catalogId && catalog.puede_capturar === true)) {
+    redirect(`/organizations/${organizationId}/catalogs/${catalogId}`);
+  }
 
   return (
     <PageContainer medium>

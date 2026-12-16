@@ -19,6 +19,7 @@ from app.services import audit_service as audit_mod
 from app.services import user_profile as profile_mod
 from app.services.access_service import AccessService
 from app.services.auth_service import auth_service
+from app.utils.cache import user_cache
 from app.services.email_login import UsernameLogin
 from app.services.identity_gateway import IdentityGateway, validate_password
 from app.services.job_titles import JobTitleService
@@ -408,6 +409,16 @@ class EmailChange(Audited):
         self.patch_settings(profile_email_change_enabled=False)
         self.assert_status(404, self.request)
         self.assertFalse(self.service.apply_email_change("uid-1", "nuevo@grupogranauto.mx"))
+
+    def test_al_aplicar_el_cambio_se_olvida_la_sesion_del_correo_anterior(self):
+        self.request()
+        user_cache.set("token-anterior", {"email": "anterior"})
+
+        self.assertFalse(self.service.apply_email_change("otro-uid", "nuevo@grupogranauto.mx"))
+        self.assertTrue(user_cache.get("token-anterior")[0])        # un correo sin cambio pedido no vacia nada
+
+        self.assertTrue(self.service.apply_email_change("uid-1", "nuevo@grupogranauto.mx"))
+        self.assertFalse(user_cache.get("token-anterior")[0])
 
 
 class Providers(Audited):

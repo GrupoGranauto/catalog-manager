@@ -73,3 +73,7 @@ Cuando se pueda crear un VIEWER real desde `/accesos` (ver `docs/administracion-
 ## Fuera de esta fase
 
 Dominios por organización, logos (el endpoint de logo y su URL lógica), límites de datos (120 / 15) y rediseño visual.
+
+## Nombres físicos de campos (2026-12-11)
+
+VIEWER y EDITOR reciben cada campo con un alias estable `c_<campo_id>` y su etiqueta; nunca el nombre físico de la columna, y los errores sustituyen las columnas por etiquetas. ADMIN y SUPER_ADMIN reciben los nombres reales. Los campos con función especial (`ESTATUS`, `FECHA_BAJA`, `FOTO`) se identifican por `funcion`. Detalle en `docs/dashboard-analisis.md` (`backend/app/services/field_names.py`).

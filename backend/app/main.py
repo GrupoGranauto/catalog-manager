@@ -12,6 +12,7 @@ from app.routes.admin import router as admin_router
 from app.routes.auth import router as auth_router
 from app.routes.auth import public_router as auth_public_router
 from app.routes.health import router as health_router
+from app.routes.dashboard import general_router as dashboard_general_router, router as dashboard_router
 from app.routes.organizations import router as organizations_router
 from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
@@ -183,6 +184,8 @@ RATE_LIMITED = [Depends(enforce_rate_limit)]
 app.include_router(auth_router, dependencies=RATE_LIMITED)
 app.include_router(auth_public_router)   # sin sesion: limite propio por IP y nombre de usuario
 app.include_router(organizations_router, dependencies=RATE_LIMITED)
+app.include_router(dashboard_router, dependencies=RATE_LIMITED)
+app.include_router(dashboard_general_router, dependencies=RATE_LIMITED)
 app.include_router(images_router, dependencies=RATE_LIMITED)
 app.include_router(catalogs_router, dependencies=RATE_LIMITED)
 app.include_router(users_router, dependencies=RATE_LIMITED)

@@ -14,6 +14,7 @@ import { authFetch } from "@/lib/authFetch";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { userDetail } from "@/lib/friendlyMessages";
 
 interface VendorStatusToggleProps {
   catalogId: string;
@@ -76,7 +77,7 @@ export default function VendorStatusToggle({
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo actualizar el estado");
+        throw new Error(userDetail(errorData.detail, "No se pudo actualizar el estado"));
       }
 
       setShowForm(false);

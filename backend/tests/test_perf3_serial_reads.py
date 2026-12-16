@@ -593,11 +593,11 @@ class ParallelModule(unittest.TestCase):
 # --- 6. solo lecturas -----------------------------------------------------------------------------------------------------------------------
 
 class ReadsOnlyGuard(unittest.TestCase):
-    def test_el_paralelismo_solo_se_usa_en_el_listado_de_registros_y_en_el_estado_de_tabla(self):
+    def test_el_paralelismo_solo_se_usa_en_lecturas_de_registros_tabla_y_captura(self):
         source = inspect.getsource(mod)
         users = [name for name, member in inspect.getmembers(mod.CatalogService, inspect.isfunction) if "parallel." in inspect.getsource(member)]
 
-        self.assertEqual(sorted(users), ["list_records_page", "table_sync_status"])
+        self.assertEqual(sorted(users), ["catalogs_ready_for_capture", "list_records_page", "table_sync_status"])
         self.assertNotIn("parallel.gather", source)                    # `gather` no se usa en el servicio de catalogos todavia
 
     def test_el_modulo_de_paralelismo_no_conoce_escrituras(self):

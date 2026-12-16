@@ -15,6 +15,8 @@ const ORG_PAGES: Record<string, string> = {
   edit: "Configuración",
   roles: "Roles y usuarios",
   audit: "Auditoría",
+  dashboard: "Inicio",
+  analytics: "Análisis y estadísticas",
 };
 
 // Migas de pan de una ruta (AI DS Page Header): función pura, sin rendering ni efectos. Las páginas de PRIMER NIVEL (Inicio, Accesos, Solicitudes de borrado) no llevan migas: devuelve

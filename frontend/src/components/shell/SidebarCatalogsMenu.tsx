@@ -27,7 +27,8 @@ export default function SidebarCatalogsMenu({
   onNavigate?: () => void;
 }) {
   const listId = useId();
-  const [open, setOpen] = useState(false);
+  // Lista visible desde el inicio; el chevron la oculta.
+  const [open, setOpen] = useState(true);
   const [seenCatalogId, setSeenCatalogId] = useState<string | null>(null);
 
   // Entrar a la ruta de un catálogo despliega el grupo (solo navegación; sin llamadas).

@@ -123,3 +123,7 @@ de código fuente contra `detail=str(error)`.
 Los endpoints `POST /catalogs/{id}/fields/batch` y `PUT /catalogs/{id}/fields/order` devuelven rechazos de validación con **código de máquina estable**: `detail` es un objeto
 `{"code", "message", "client_id"?, "field"?, "campo_id"?, "errors": [...]}` (la forma de objeto ya la usa la autorización, `{"code", "message"}`). El primer problema va en `detail`
 y todos en `detail.errors`. No incluyen SQL, tablas ni valores internos. Códigos y estados: [`catalog-field-batch-and-reorder.md`](catalog-field-batch-and-reorder.md).
+
+## Mensajes amigables en la interfaz (2026-12-11)
+
+El frontend pasa todo `detail` por `userDetail(...)` (`src/lib/friendlyMessages.ts`): si el texto parece técnico (trazas de excepción o de consulta) se sustituye por un mensaje claro; el detalle sigue en los logs del backend con el `request_id`. Los nombres de columna no llegan a VIEWER/EDITOR (ver `docs/visibilidad-infraestructura.md`).

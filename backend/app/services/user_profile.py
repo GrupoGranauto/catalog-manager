@@ -26,7 +26,7 @@ from app.config import settings
 from app.services.bigquery_service import bigquery_service
 from app.services.email_domains import is_email_domain_allowed
 from app.services.private_photo_storage import MAX_PHOTO_BYTES, new_reference, organization_segment, parts_of, private_photo_storage
-from app.utils.cache import invalidates_users
+from app.utils.cache import invalidate_user_access, invalidates_users
 
 logger = logging.getLogger(__name__)
 
@@ -611,6 +611,7 @@ class UserProfileService:
             return False
 
         self.repo.update_user_email(pending["usuario_id"], email)
+        invalidate_user_access()                    # la sesion con el correo anterior deja de servir ya, no al vencer la cache
         self.repo.upsert(pending["usuario_id"], {"cambio_correo_uid": None, "cambio_correo_nuevo": None, "cambio_correo_expira": None})
         self._audit({"usuario_id": pending["usuario_id"], "email": email}, pending["usuario_id"], ["email"])
 

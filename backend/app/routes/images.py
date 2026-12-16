@@ -13,6 +13,7 @@ from fastapi import (
 from starlette.concurrency import run_in_threadpool
 
 from app.services import reference_guard
+from app.services.field_names import names_for
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
@@ -65,6 +66,8 @@ async def upload_record_image(
     fields = catalog_service.get_catalog_fields(
         catalog_id
     )
+
+    field_name = names_for(current_user, catalog["organizacion_id"], catalog_id, lambda _: fields).inn(field_name)
 
     image_fields = {
         field["nombre_campo"]
@@ -252,6 +255,7 @@ def check_record_image_exists(
     fields = catalog_service.get_catalog_fields(
         catalog_id
     )
+    field_name = names_for(current_user, catalog["organizacion_id"], catalog_id, lambda _: fields).inn(field_name)
 
     image_fields = {
         field["nombre_campo"]

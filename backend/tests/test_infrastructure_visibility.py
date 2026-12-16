@@ -279,7 +279,8 @@ class ViewerAndEditorPayloads(HttpCase):
             _, _, payload = self.get("/catalogs?organization_id=orgA", actor)
 
             self.assertEqual([c["catalogo_id"] for c in payload["data"]], ["c1"])
-            self.assertEqual(set(payload["data"][0]), set(vis.CATALOG_FUNCTIONAL))
+            # Las claves que nombran columnas fisicas no viajan en el listado de VIEWER/EDITOR.
+            self.assertEqual(set(payload["data"][0]), set(vis.CATALOG_FUNCTIONAL) - {"campo_nombre_imagen", "campo_fecha_inicio"})
 
     def test_el_esquema_del_viewer_es_solo_lo_necesario_para_dibujar_la_tabla(self):
         _, _, payload = self.get("/catalogs/c1/schema", VIEWER)
@@ -296,7 +297,8 @@ class ViewerAndEditorPayloads(HttpCase):
         # Esquema funcional + `obligatorio` (formularios de captura); nada de la configuracion completa de campos (catalogo_id...).
         self.assertEqual(set(payload["fields"][0]), {"campo_id", "nombre_campo", "etiqueta", "tipo", "orden", "activo", "obligatorio"})
         self.assertNotIn("catalogo_id", payload["fields"][0])
-        self.assertEqual(payload["catalog"]["campo_nombre_imagen"], "NOMBRE")          # el formulario y la importacion lo necesitan
+        # El formulario y la importacion lo necesitan: viaja el alias del campo, nunca el nombre de la columna.
+        self.assertEqual((payload["catalog"]["campo_nombre_imagen"], payload["fields"][0]["nombre_campo"]), ("c_f1", "c_f1"))
         self.assertNotIn("permite_imagenes", payload["catalog"])
 
     def test_admin_y_super_admin_reciben_codigo_estado_y_permite_imagenes(self):
@@ -319,7 +321,16 @@ class ViewerAndEditorPayloads(HttpCase):
     def test_los_registros_siguen_llegando(self):
         _, _, payload = self.get("/catalogs/c1/records", VIEWER)
 
-        self.assertEqual(payload["data"], [{"NOMBRE": "Ana"}])
+        self.assertEqual(payload["data"], [{"c_f1": "Ana"}])
+
+    def test_ninguna_lectura_de_viewer_ni_editor_nombra_columnas_fisicas(self):
+        for actor in (VIEWER, EDITOR):
+            for path in ("/catalogs?organization_id=orgA", "/catalogs/c1", "/catalogs/c1/schema", "/catalogs/c1/records"):
+                with self.subTest(actor=actor["usuario_id"], path=path):
+                    status, text, _ = self.get(path, actor)
+
+                    self.assertEqual(status, 200)
+                    self.assertNotIn("NOMBRE", text)
 
     def test_auth_me_no_trae_infraestructura(self):
         _, text, payload = self.get("/auth/me", VIEWER)
@@ -387,7 +398,7 @@ class AdminAndSuperAdminPayloads(HttpCase):
         self.assertIn("proyecto_bigquery", by_id[A])
         self.assertNotIn("proyecto_bigquery", by_id[B])
         _, _, catalogs = self.get("/catalogs?organization_id=orgB", MIXED)
-        self.assertEqual(set(catalogs["data"][0]), set(vis.CATALOG_FUNCTIONAL))
+        self.assertEqual(set(catalogs["data"][0]), set(vis.CATALOG_FUNCTIONAL) - {"campo_nombre_imagen", "campo_fecha_inicio"})
 
 
 class ErrorsDoNotLeak(HttpCase):

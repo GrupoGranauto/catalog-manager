@@ -9,28 +9,25 @@ import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import FilterBar from "@/components/ui/FilterBar";
+import OrganizationLogo from "@/components/OrganizationLogo";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import RowActionsMenu, { RowMenuLink } from "@/components/ui/RowActionsMenu";
 import { btnRowPrimary } from "@/components/ui/buttons";
-import {
-  tableClass,
-  tbodyClass,
-  tdMutedClass,
-  tdWrapClass,
-  theadClass,
-  thClass,
-  trClass,
-} from "@/components/ui/table";
+import { formatCount } from "@/lib/dashboard";
+import { organizationHome } from "@/lib/navigation";
 import { lastOrganizationFirst } from "@/lib/profile";
 import { useMyProfile } from "@/lib/useMyProfile";
 import type { Organization } from "@/types/organization";
 
-// Listado de organizaciones: tabla desde 768 px y, por debajo, una tarjeta por organización (AI DS DataTable: < 768 px la fila pasa a card; la página nunca desborda). Acción directa: Abrir;
-// el resto (Editar, solo SUPER_ADMIN) va en el menú ⋮ de la fila.
+// Organizaciones autorizadas como tarjetas (la página nunca desborda): logotipo, nombre, catálogos y registros autorizados (si llegaron del resumen general) y acceso directo a su resumen.
+// El resto (Editar, solo SUPER_ADMIN) va en el menú ⋮ de la tarjeta.
 export default function OrganizationsGrid({
   organizations,
+  stats: statsById,
 }: {
   organizations: Organization[];
+  // Catálogos y registros que la persona puede ver por organización (resumen general); sin ellos la tarjeta solo muestra identidad y acceso.
+  stats?: Record<string, { catalogos: number; registros: number | null }>;
 }) {
   const [search, setSearch] = useState("");
   // La ultima organizacion utilizada se muestra primero y marcada; nunca se entra sola.
@@ -49,9 +46,9 @@ export default function OrganizationsGrid({
     lastId
   );
 
-  // El código y el proyecto son metadata administrativa: las columnas solo existen si el backend los envió (SUPER_ADMIN / ADMIN de esa organización).
-  const showCode = organizations.some((organization) => organization.codigo !== undefined);
+  // El código y el proyecto son metadata administrativa: solo se dibujan si el backend los envió (SUPER_ADMIN / ADMIN de esa organización).
   const showProject = organizations.some((organization) => organization.proyecto_bigquery !== undefined);
+  const showCode = organizations.some((organization) => organization.codigo !== undefined);
 
   return (
     <div className="space-y-4">
@@ -93,119 +90,67 @@ export default function OrganizationsGrid({
           />
         </Card>
       ) : (
-        <Card padded={false} className="overflow-hidden">
-          {/* Móvil (< 768 px): tarjetas, sin scroll horizontal. */}
-          <ul className="divide-y divide-line md:hidden">
-            {visible.map((organization) => (
-              <li key={organization.organizacion_id} className="flex items-center gap-3 p-4">
-                <Link
-                  href={`/organizations/${organization.organizacion_id}`}
-                  className="group flex min-w-0 flex-1 items-center gap-3"
-                >
-                  <OrgAvatar organization={organization} />
+        <ul id="organizaciones" aria-label="Organizaciones" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {visible.map((organization) => {
+            const stats = statsById?.[organization.organizacion_id];
 
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-ink group-hover:text-primary">
-                      {organization.nombre}
-                    </span>
+            return (
+              <li key={organization.organizacion_id}>
+                <Card className="flex h-full flex-col gap-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <Link href={organizationHome(organization.organizacion_id)} className="group flex min-w-0 items-center gap-3" aria-label={`Abrir ${organization.nombre}`}>
+                      <OrganizationLogo
+                        organizationId={organization.organizacion_id}
+                        organizationName={organization.nombre}
+                        variant="header"
+                        fallback={<OrgAvatar organization={organization} size="lg" />}
+                      />
 
-                    {showCode && organization.codigo && (
-                      <span className="block truncate text-xs text-muted">{organization.codigo}</span>
-                    )}
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-ink group-hover:text-primary">{organization.nombre}</span>
 
-                    {organization.organizacion_id === lastId && <Badge tone="primary">Última usada</Badge>}
-                  </span>
-                </Link>
+                        {showCode && organization.codigo && <span className="block truncate text-xs text-muted">{organization.codigo}</span>}
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <Link
-                    href={`/organizations/${organization.organizacion_id}`}
-                    aria-label={`Abrir ${organization.nombre}`}
-                    className={btnRowPrimary}
-                  >
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
-
-                  <SuperAdminOnly>
-                    <RowActionsMenu label={`Acciones de ${organization.nombre}`}>
-                      <RowMenuLink href={`/organizations/${organization.organizacion_id}/edit`} icon={Pencil}>
-                        Editar
-                      </RowMenuLink>
-                    </RowActionsMenu>
-                  </SuperAdminOnly>
-                </div>
-              </li>
-            ))}
-          </ul>
-
-          {/* Tablet y escritorio. */}
-          <div className="hidden overflow-x-auto md:block">
-            <table className={tableClass} aria-label="Organizaciones">
-              <thead className={theadClass}>
-                <tr>
-                  <th scope="col" className={thClass}>Organización</th>
-                  {showCode && <th scope="col" className={thClass}>Código</th>}
-                  {showProject && <th scope="col" className={`${thClass} hidden lg:table-cell`}>Proyecto BigQuery</th>}
-                  <th scope="col" className={`${thClass} text-right`}>Acciones</th>
-                </tr>
-              </thead>
-
-              <tbody className={tbodyClass}>
-                {visible.map((organization) => (
-                  <tr key={organization.organizacion_id} className={`${trClass} align-middle`}>
-                    <td className={tdWrapClass}>
-                      <Link
-                        href={`/organizations/${organization.organizacion_id}`}
-                        className="group flex items-center gap-3"
-                      >
-                        <OrgAvatar organization={organization} />
-
-                        <span className="min-w-0 truncate font-medium text-ink group-hover:text-primary">
-                          {organization.nombre}
-                        </span>
+                        {showProject && organization.proyecto_bigquery && <span className="block max-w-[14rem] truncate text-xs text-muted" title={organization.proyecto_bigquery}>{organization.proyecto_bigquery}</span>}
 
                         {organization.organizacion_id === lastId && <Badge tone="primary">Última usada</Badge>}
-                      </Link>
-                    </td>
+                      </span>
+                    </Link>
 
-                    {showCode && (
-                      <td className={tdMutedClass}>{organization.codigo ?? "—"}</td>
-                    )}
+                    <SuperAdminOnly>
+                      <RowActionsMenu label={`Acciones de ${organization.nombre}`}>
+                        <RowMenuLink href={`/organizations/${organization.organizacion_id}/edit`} icon={Pencil}>
+                          Editar
+                        </RowMenuLink>
+                      </RowActionsMenu>
+                    </SuperAdminOnly>
+                  </div>
 
-                    {showProject && (
-                      <td className={`${tdMutedClass} hidden lg:table-cell`}>
-                        <span className="block max-w-[16rem] truncate" title={organization.proyecto_bigquery}>
-                          {organization.proyecto_bigquery ?? "—"}
-                        </span>
-                      </td>
-                    )}
-
-                    <td className={tdWrapClass}>
-                      <div className="flex items-center justify-end gap-2">
-                        <Link
-                          href={`/organizations/${organization.organizacion_id}`}
-                          aria-label={`Abrir ${organization.nombre}`}
-                          className={btnRowPrimary}
-                        >
-                          <span className="hidden lg:inline">Abrir</span>
-                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                        </Link>
-
-                        <SuperAdminOnly>
-                          <RowActionsMenu label={`Acciones de ${organization.nombre}`}>
-                            <RowMenuLink href={`/organizations/${organization.organizacion_id}/edit`} icon={Pencil}>
-                              Editar
-                            </RowMenuLink>
-                          </RowActionsMenu>
-                        </SuperAdminOnly>
+                  {stats && (
+                    <dl className="grid grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <dt className="text-xs text-secondary">Catálogos</dt>
+                        <dd className="font-semibold tabular-nums text-ink">{formatCount(stats.catalogos)}</dd>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+
+                      <div>
+                        <dt className="text-xs text-secondary">Registros autorizados</dt>
+                        <dd className="font-semibold tabular-nums text-ink">{formatCount(stats.registros)}</dd>
+                      </div>
+                    </dl>
+                  )}
+
+                  <div className="mt-auto flex justify-end">
+                    <Link href={organizationHome(organization.organizacion_id)} aria-label={`Abrir ${organization.nombre}`} className={btnRowPrimary}>
+                      Abrir
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </Card>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

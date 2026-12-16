@@ -15,6 +15,7 @@ npx next dev --webpack -p 3100
 
 - Rol: `localStorage.qa_role = "admin" | "editor" | "viewer" | "super"` (por omisión admin); `localStorage.qa_signed_out` simula sesión cerrada.
 - `POST /__qa/state {"feature": false}` apaga la función de referencias y reinicia los datos; `{"consumers": true}` simula datos publicados de OBJ sobre «Clientes».
+- Navegación por rol: el mismo `POST /__qa/state` admite `{"organizations": 2, "singleCatalog": true, "role": "VIEWER"}` (acordeón, acceso directo y cambio de rol).
 - `GET /__qa/log` lista las escrituras recibidas (para comprobar contratos).
 - Datos: Clientes (origen, llave CLAVE), Ventas (campo REFERENCIA CLIENTE → Clientes), Plazas (normal), Precios (histórico).
 - Es una simulación: no sustituye la validación real en DEV.
@@ -22,3 +23,5 @@ npx next dev --webpack -p 3100
 ## Importador
 
 `import_server.py` ejecuta las rutas reales de importación (vista previa incluida) sin BigQuery. Arranca `python scripts/qa-harness/import_server.py 8766 http://127.0.0.1:8765` y el backend simulado con `QA_IMPORT_BACKEND=http://127.0.0.1:8766`.
+
+`POST /__qa/state` admite además `tableless: true` (el segundo catálogo sin tabla) y `revoked: ["Nombre"]` (catálogos retirados). Para cambiar de cuenta: «Cerrar sesión», fijar `localStorage.qa_role` y volver a entrar.

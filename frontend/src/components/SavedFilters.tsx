@@ -32,6 +32,7 @@ import {
 import { applicableView, currentDefinition, defaultSet, isUntouched, type SavedSet, type SavedSetsResponse, type ViewDefinition } from "@/lib/savedFilters";
 import { canManageCatalog } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
+import { userDetail } from "@/lib/friendlyMessages";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -47,7 +48,7 @@ async function requestSets(url: string, init?: RequestInit, failure = "No se pud
   const body = await response.json().catch(() => null);
 
   if (!response.ok || !body) {
-    throw new Error(typeof body?.detail === "string" ? body.detail : failure);
+    throw new Error(userDetail(body?.detail, failure));
   }
 
   return body as SavedSetsResponse;

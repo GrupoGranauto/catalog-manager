@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
+import InfoHint from "@/components/ui/InfoHint";
+import { fieldFunction } from "@/lib/fieldFunction";
 import ReferenceStatusBadge from "@/components/ReferenceStatusBadge";
 import SavedFilters from "@/components/SavedFilters";
 import { referenceCellOf } from "@/lib/referenceFields";
@@ -56,6 +58,7 @@ import { canDeleteRecords, canEditRecords, canManageCatalog, canViewHistory, has
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
 import { btnRowPrimary } from "@/components/ui/buttons";
+import { userDetail } from "@/lib/friendlyMessages";
 
 interface RecordsTableProps {
   organizationId: string;
@@ -135,7 +138,7 @@ function CellValue({
   if (field.tipo.toUpperCase() === "BOOL") {
     const on = Boolean(value);
 
-    if (field.nombre_campo === "ESTATUS") {
+    if (fieldFunction(field) === "estatus") {
       return <Badge tone={on ? "success" : "danger"}>{on ? "Activo" : "Baja"}</Badge>;
     }
 
@@ -289,9 +292,7 @@ export default function RecordsTable({
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
 
-          throw new Error(
-            body.detail || "No se pudieron cargar los registros"
-          );
+          throw new Error(userDetail(body.detail, "No se pudieron cargar los registros"));
         }
 
         return (await response.json()) as RecordsResponse;
@@ -404,6 +405,8 @@ export default function RecordsTable({
               {fields.map((field) => (
                 <th key={field.campo_id} scope="col" className={`${thStickyClass} ${headerAlignClass(field.tipo)}`.trim()}>
                   {field.etiqueta}
+
+                  {field.descripcion && <InfoHint text={field.descripcion} />}
 
                   {/* Campo calculado: valor de solo lectura que sale de la vista; filtra y ordena como cualquier columna (lo ejecuta el backend). */}
                   {field.calculado && <CalculatedBadge compact />}

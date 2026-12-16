@@ -68,6 +68,13 @@ ROUTE_SECURITY = {
     ("GET", "/me/profile"): (AUTHENTICATED, "", None),                          # solo la fila propia
     ("PUT", "/me/profile"): (AUTHENTICATED, "", "json"),
     ("PUT", "/me/last-organization"): (AUTHENTICATED, "", "json"),              # el servicio exige acceso a la organizacion indicada
+    ("GET", "/organizations/{organization_id}/dashboard"): ("READ", "", None),                   # Inicio: el rol decide que indicadores recibe
+    ("GET", "/organizations/{organization_id}/analytics"): ("READ", "", None),                   # Analisis: metricas temporales solo para ADMIN y SUPER_ADMIN
+    ("GET", "/dashboard/overview"): (AUTHENTICATED, "", None),                                   # Resumen general: el alcance sale de los roles de quien llama
+    ("GET", "/organizations/{organization_id}/favorites"): ("READ", "", None),
+    ("POST", "/organizations/{organization_id}/favorites/{catalog_id}"): ("READ", "", None),     # favorito PROPIO de un catalogo autorizado
+    ("DELETE", "/organizations/{organization_id}/favorites/{catalog_id}"): ("READ", "", None),
+    ("POST", "/organizations/{organization_id}/catalogs/{catalog_id}/usage"): ("READ", "", None),   # uso propio de un catalogo autorizado
     ("GET", "/access/options"): (ACCESS_ADMIN, "", None),
     ("GET", "/access/users"): (ACCESS_ADMIN, "", None),
     ("POST", "/access/users"): (ACCESS_ADMIN, "", "json"),
@@ -141,6 +148,7 @@ ROUTE_SECURITY = {
     ("PUT", "/catalogs/{catalog_id}/fields/order"): ("MANAGE_FIELDS", "", "json"),          # Paso D: reordenamiento en bloque
     ("PUT", "/catalogs/{catalog_id}/fields/{campo_id}"): ("MANAGE_FIELDS", "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/fields/{campo_id}"): ("MANAGE_FIELDS", "", None),
+    ("PUT", "/catalogs/{catalog_id}/fields/{campo_id}/description"): ("MANAGE_FIELDS", "", "json"),   # descripcion funcional del campo
     ("POST", "/catalogs"): ("MANAGE_CATALOG", "", "create_catalog"),
     ("POST", "/catalogs/{catalog_id}/create-table"): ("MANAGE_CATALOG", "", None),
     ("POST", "/catalogs/{catalog_id}/cancel-pending"): ("MANAGE_CATALOG", "", None),
@@ -219,7 +227,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 99)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 107)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -475,7 +483,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 25, "EDITOR": 39, "ADMIN": 63, "SUPER_ADMIN": 80})
+        self.assertEqual(allowed_by_role, {"VIEWER": 32, "EDITOR": 46, "ADMIN": 71, "SUPER_ADMIN": 88})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
@@ -484,7 +492,8 @@ class RoleMatrixAllRoutes(AuthzBase):
             "/users/roles/{usuario_organizacion_id}", "/catalogs/{catalog_id}", "/catalogs/{catalog_id}/fields/{campo_id}",
             "/catalogs/{catalog_id}/records/{registro_id}", "/catalogs/{catalog_id}/deletion-request",
             "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo", "/catalogs/{catalog_id}/reference-protection",
-            "/catalogs/{catalog_id}/filter-sets/{filter_id}", "/catalogs/{catalog_id}/filter-default", "/me/photo"]))
+            "/catalogs/{catalog_id}/filter-sets/{filter_id}", "/catalogs/{catalog_id}/filter-default", "/me/photo",
+            "/organizations/{organization_id}/favorites/{catalog_id}"]))
 
         for _, template, klass in deletes:
             minimum = {"READ": "VIEWER", "WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN", AUTHENTICATED: "VIEWER"}[klass]

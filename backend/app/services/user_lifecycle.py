@@ -69,6 +69,7 @@ class UserLifecycleRepository:
         for sql in (
             f"DELETE FROM {self._t('filtros_guardados')} WHERE usuario_id = @id AND alcance = 'PERSONAL'",
             f"DELETE FROM {self._t('usuario_vista')} WHERE usuario_id = @id",
+            f"DELETE FROM {self._t('preferencias_catalogo')} WHERE usuario_id = @id",
         ):
             try:
                 self._query(sql, id=usuario_id)

@@ -8,6 +8,9 @@ export interface CatalogField {
   catalogo_id: string;
   nombre_campo: string;
   etiqueta: string;
+  // Descripcion funcional (la ven todos los roles) y funcion convencional del campo: VIEWER y EDITOR reciben un alias en `nombre_campo`, no el nombre fisico de la columna.
+  descripcion?: string | null;
+  funcion?: "estatus" | "fecha_baja" | "foto" | null;
   tipo: string;
   obligatorio: boolean;
   orden: number;

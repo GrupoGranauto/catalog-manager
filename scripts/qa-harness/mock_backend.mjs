@@ -11,9 +11,23 @@ const F = { cKey: id(201), cName: id(202), vFolio: id(203), vClient: id(204), vM
 
 let state;
 let log;
+// Preferencias simuladas por rol (favoritos y usos) y descripciones de campo: viven en memoria y se reinician con /__qa/state.
+let prefs;
+let descriptions;
+let unavailableFavorites = false;
+const DEFAULT_DESCRIPTIONS = { [id(209)]: "Nombre completo de la persona, como aparece en su identificación.", [id(202)]: "Razón social o nombre comercial del cliente." };
+// Alcance simulado del QA de navegacion (sobrevive a los reinicios de datos): numero de organizaciones (1 o 2), un solo catalogo y rol retirado.
+const scope = { organizations: 1, singleCatalog: false, role: null, tableless: false, revoked: [] };
+const ORG2 = "00000000-0000-4000-8000-0000000000b2";
+const organizations = () => [
+  { organizacion_id: ORG, nombre: "Organización QA", codigo: "QA", activo: true },
+  { organizacion_id: ORG2, nombre: "Organización Norte", codigo: "QN", activo: true },
+].slice(0, scope.organizations);
 
 function reset(feature = true) {
   log = [];
+  prefs = {};
+  descriptions = {};
   state = {
     feature,
     referencesBroken: false,
@@ -118,6 +132,11 @@ function schemaFor(catalogId, role) {
   const fields = state.fields[catalogId].map((item) => {
     const { key, ref, ...base } = item;
     const out = { ...base };
+    const text = descriptions[item.campo_id] === undefined ? DEFAULT_DESCRIPTIONS[item.campo_id] : descriptions[item.campo_id];
+
+    if (text) {
+      out.descripcion = text;
+    }
 
     if (state.feature && ref) {
       out.es_referencia = true;
@@ -235,6 +254,152 @@ reset();
 
 const IMPORTS = process.env.QA_IMPORT_BACKEND ?? "";
 
+// --- Inicio, Analisis y estadisticas, favoritos (simulados con datos sinteticos; el contrato es el del backend real) -------------------------------------------------------------
+function visibleCatalogs(organizationId) {
+  const all = organizationId === ORG2 ? [{ ...cat(id(107), "Sucursales", "actual"), organizacion_id: ORG2 }] : Object.values(state.catalogs);
+
+  return (scope.singleCatalog ? all.slice(0, 1) : all).filter((item) => !scope.revoked.includes(item.nombre));
+}
+
+function prefsOf(role) {
+  prefs[role] ??= { [C.clientes]: { favorito: false, usos: 5 }, [C.ventas]: { favorito: true, usos: 1 } };
+
+  return prefs[role];
+}
+
+const countOf = (catalogId) => (state.rows[catalogId] ?? []).filter((item) => item._activo !== false).length;
+const MODIFIED = "2026-12-09T18:30:00Z";
+
+// Hora de calculo de los indicadores: cambia con cada `refresh=true` (la caché simulada se reinicia).
+let calculated = "2026-12-11T17:00:00Z";
+let refreshes = 0;
+
+function stamp(url) {
+  if (url.searchParams.get("refresh") === "true") {
+    refreshes += 1;
+    calculated = new Date(Date.UTC(2026, 11, 11, 17, refreshes)).toISOString();
+  }
+
+  return calculated;
+}
+
+function generalRoute(response, url, role) {
+  const effective = role === "SUPER_ADMIN" ? role : scope.role ?? role;
+  const list = organizations();
+  const body = {
+    actualizado: stamp(url),
+    indicadores: { organizaciones: list.length, catalogos_disponibles: 3 * list.length, catalogos_activos: 3 * list.length, registros: 12 * list.length },
+    organizaciones: list.map((item) => ({ organizacion_id: item.organizacion_id, nombre: item.nombre, catalogos: 3, registros: 12 })),
+  };
+
+  if (isAdmin(effective)) {
+    body.administracion = { catalogos_inactivos: list.length, usuarios: { activos: 4, inactivos: 1 }, solicitudes: { catalogos: 1, usuarios: 0 }, errores: { total: 3, dias: 30 } };
+  }
+
+  return json(response, 200, body);
+}
+
+function card(item) {
+  return { catalogo_id: item.catalogo_id, nombre: item.nombre, descripcion: item.descripcion, registros: countOf(item.catalogo_id), modificado: MODIFIED, disponible: true };
+}
+
+function days(from, to) {
+  const out = [];
+
+  for (let time = Date.parse(from); time <= Date.parse(to); time += 86_400_000) {
+    out.push(new Date(time).toISOString().slice(0, 10));
+  }
+
+  return out;
+}
+
+function periodOf(url) {
+  const kind = url.searchParams.get("period") ?? "month";
+  const today = "2026-12-11";
+  const start = { month: "2026-12-01", "7d": "2026-12-05", "30d": "2026-11-12" }[kind] ?? url.searchParams.get("start");
+  const end = kind === "custom" ? url.searchParams.get("end") : today;
+
+  return { tipo: kind, desde: start, hasta: end, zona: "America/Hermosillo" };
+}
+
+async function dashboardRoute(response, request, url, method, role, found) {
+  const effective = role === "SUPER_ADMIN" ? role : scope.role ?? role;
+  const organizationId = found[1];
+  const visible = visibleCatalogs(organizationId);
+  const mine = prefsOf(effective);
+  const authorized = new Set(visible.map((item) => item.catalogo_id));
+
+  if (found[0].endsWith("/usage")) {
+    const entry = (mine[found[2]] ??= { favorito: false, usos: 0 });
+
+    entry.usos += 1;
+
+    return json(response, 200, { status: "ok" });
+  }
+
+  if (found[2] === "favorites" && found[3]) {
+    if (!authorized.has(found[3])) {
+      return json(response, 403, { detail: "No tienes permiso para realizar esta acción." });
+    }
+
+    if (unavailableFavorites) {
+      return json(response, 503, { detail: "Los favoritos todavía no están disponibles." });
+    }
+
+    if (method === "POST" && !mine[found[3]]?.favorito && Object.entries(mine).filter(([catalogId, item]) => item.favorito && authorized.has(catalogId)).length >= 5) {
+      return json(response, 409, { detail: "Puedes fijar hasta 5 catálogos favoritos en esta organización. Quita uno para agregar otro." });
+    }
+
+    (mine[found[3]] ??= { favorito: false, usos: 0 }).favorito = method === "POST";
+
+    return json(response, 200, { status: "ok", favorito: method === "POST" });
+  }
+
+  if (found[2] === "favorites") {
+    return json(response, 200, { disponible: !unavailableFavorites, favoritos: Object.entries(mine).filter(([catalogId, item]) => item.favorito && authorized.has(catalogId)).map(([catalogId]) => catalogId).sort() });
+  }
+
+  if (found[2] === "dashboard") {
+    const active = visible.filter((item) => item.activo);
+    const favoritos = active.filter((item) => mine[item.catalogo_id]?.favorito).map(card);
+    const frecuentes = active.filter((item) => !mine[item.catalogo_id]?.favorito && (mine[item.catalogo_id]?.usos ?? 0) >= 3).map(card).slice(0, 4);
+    const body = {
+      organizacion_id: organizationId, rol: effective, actualizado: stamp(url),
+      indicadores: { catalogos_disponibles: visible.length, catalogos_activos: active.length, registros: active.reduce((sum, item) => sum + countOf(item.catalogo_id), 0) },
+      favoritos, frecuentes, ultimas_modificaciones: active.slice(0, 5).map((item, index) => ({ catalogo_id: item.catalogo_id, catalogo: item.nombre, operacion: ["altas", "cambios", "bajas", "importaciones"][index % 4], responsable: "Persona Editora", fecha: MODIFIED })), favoritos_disponibles: !unavailableFavorites,
+    };
+
+    if (isAdmin(effective)) {
+      body.administracion = {
+        catalogos_inactivos: 1, usuarios: { activos: 4, inactivos: 1 }, solicitudes: { catalogos: 1, usuarios: null }, errores: { total: 3, dias: 30 },
+        actividad: [{ accion: "CREATE_RECORD", resultado: "SUCCESS", fecha: MODIFIED, catalogo: "Clientes", usuario: "Persona Editora" }, { accion: "DELETE_CATALOG_FAILED", resultado: "FAILURE", fecha: MODIFIED, catalogo: "Plazas", usuario: "Persona Admin" }],
+      };
+    }
+
+    return json(response, 200, body);
+  }
+
+  const period = periodOf(url);
+  const body = {
+    organizacion_id: organizationId, rol: effective, periodo: period, tiene_metricas_temporales: isAdmin(effective),
+    distribucion_registros: visible.filter((item) => item.activo).map((item) => ({ catalogo_id: item.catalogo_id, nombre: item.nombre, registros: countOf(item.catalogo_id) })).sort((a, b) => b.registros - a.registros),
+  };
+
+  if (isAdmin(effective)) {
+    const range = days(period.desde, period.hasta);
+    const wave = (index, base) => (index * 7 + base) % 5;
+
+    body.administracion = {
+      actividad_registros: range.map((dia, index) => ({ dia, altas: wave(index, 1), cambios: wave(index, 2), bajas: index % 4 === 0 ? 1 : 0, importaciones: index % 6 === 0 ? 2 : 0, total: 0 })),
+      actividad_administrativa: { por_dia: range.map((dia, index) => ({ dia, total: wave(index, 3) })), por_categoria: [{ categoria: "accesos", total: 6 }, { categoria: "catalogos", total: 2 }, { categoria: "campos", total: 4 }, { categoria: "configuracion", total: 0 }] },
+      errores: { total: 3, por_dia: range.map((dia, index) => ({ dia, total: index === 2 ? 3 : 0 })), por_accion: [{ accion: "DELETE_CATALOG_FAILED", total: 2 }, { accion: "IMAGE_TRASH_PENDING", total: 1 }] },
+      usuarios: [{ rol: "ADMIN", activos: 1, inactivos: 0 }, { rol: "EDITOR", activos: 1, inactivos: 0 }, { rol: "VIEWER", activos: 2, inactivos: 1 }],
+    };
+  }
+
+  return json(response, 200, body);
+}
+
 // Administracion de usuarios simulada (personas sinteticas): permisos fijos, desactivacion, solicitud y aprobacion, y ultimo filtro.
 const people = [
   { usuario_id: "u-editor", email: "editora@qa.invalid", nombre: "Persona Editora", rol: "EDITOR", total: 2 },
@@ -270,6 +435,12 @@ createServer(async (request, response) => {
 
         reset(body.feature !== false);
         state.referencesBroken = body.consumers === true;
+        scope.organizations = body.organizations ?? 1;
+        scope.singleCatalog = body.singleCatalog === true;
+        scope.role = body.role ?? null;
+        scope.tableless = body.tableless === true;
+        scope.revoked = body.revoked ?? [];
+        unavailableFavorites = body.favoritesUnavailable === true;
       }
 
       return json(response, 200, { feature: state.feature });
@@ -306,8 +477,39 @@ createServer(async (request, response) => {
       log.push({ method, path, role, body: method === "POST" || method === "PUT" ? await Promise.resolve().then(() => null) : null });
     }
 
+    if (path === "/dashboard/overview") {
+      return generalRoute(response, url, role);
+    }
+
+    const dashboard = /^\/organizations\/([^/]+)\/(dashboard|analytics|favorites)(?:\/([^/]+))?$/.exec(path) ?? /^\/organizations\/([^/]+)\/catalogs\/([^/]+)\/usage$/.exec(path);
+
+    if (dashboard) {
+      return dashboardRoute(response, request, url, method, role, dashboard);
+    }
+
+    if (/^\/catalogs\/[^/]+\/fields\/[^/]+$/.test(path) && method === "PUT") {
+      log[log.length - 1].body = await bodyOf(request);
+
+      return json(response, 200, { status: "ok" });
+    }
+
+    const description = /^\/catalogs\/([^/]+)\/fields\/([^/]+)\/description$/.exec(path);
+
+    if (description && method === "PUT") {
+      if (!isAdmin(scope.role ?? role)) {
+        return json(response, 403, { detail: "No tienes permiso para realizar esta acción." });
+      }
+
+      const body = await bodyOf(request);
+
+      descriptions[description[2]] = body.descripcion ?? null;
+      log[log.length - 1].body = body;
+
+      return json(response, 200, { status: "ok", descripcion: body.descripcion ?? null });
+    }
+
     if (path === "/auth/me") {
-      return json(response, 200, { usuario_id: `qa-${role}`, email: `${role.toLowerCase()}@qa.invalid`, nombre: `QA ${role}`, is_super_admin: role === "SUPER_ADMIN", can_manage_access: isAdmin(role), roles: [{ organizacion_id: ORG, rol: role === "SUPER_ADMIN" ? "ADMIN" : role }] });
+      return json(response, 200, { usuario_id: `qa-${role}`, email: `${role.toLowerCase()}@qa.invalid`, nombre: `QA ${role}`, is_super_admin: role === "SUPER_ADMIN", can_manage_access: isAdmin(role), roles: organizations().map((item) => ({ organizacion_id: item.organizacion_id, rol: role === "SUPER_ADMIN" ? "ADMIN" : scope.role ?? role })) });
     }
 
     if (path === "/access/options") {
@@ -372,7 +574,7 @@ createServer(async (request, response) => {
     }
 
     if (path === "/organizations") {
-      return json(response, 200, { total: 1, data: [{ organizacion_id: ORG, nombre: "Organización QA", codigo: "QA", activo: true }] });
+      return json(response, 200, { total: organizations().length, data: organizations() });
     }
 
     if (path === `/organizations/${ORG}/catalog-datasets`) {
@@ -390,7 +592,14 @@ createServer(async (request, response) => {
     }
 
     if (path === "/catalogs" && method === "GET") {
-      return json(response, 200, { total: Object.keys(state.catalogs).length, data: Object.values(state.catalogs) });
+      const all = url.searchParams.get("organization_id") === ORG2 ? [{ ...cat(id(107), "Sucursales", "actual"), organizacion_id: ORG2 }] : Object.values(state.catalogs);
+      const visible = (scope.singleCatalog ? all.slice(0, 1) : all).filter((item) => !scope.revoked.includes(item.nombre));
+      // `capture`: con `tableless` el segundo catalogo no tiene tabla; VIEWER nunca captura.
+      const data = url.searchParams.get("capture") === "true"
+        ? visible.map((item, index) => ({ ...item, puede_capturar: (scope.role ?? role) !== "VIEWER" && !(scope.tableless && index === 1) }))
+        : visible;
+
+      return json(response, 200, { total: data.length, data });
     }
 
     const match = /^\/catalogs\/([^/]+)(?:\/(.*))?$/.exec(path);
@@ -402,6 +611,10 @@ createServer(async (request, response) => {
     const catalogId = match[1];
     const rest = match[2] ?? "";
 
+    if (scope.revoked.includes(state.catalogs[catalogId].nombre)) {
+      return json(response, 403, { detail: "No tienes permiso para realizar esta acción" });
+    }
+
     if (rest === "" && method === "GET") {
       return json(response, 200, state.catalogs[catalogId]);
     }
@@ -411,7 +624,7 @@ createServer(async (request, response) => {
     }
 
     if (rest === "table-status") {
-      return json(response, 200, { exists: true, pending: false, status: "ready" });
+      return json(response, 200, { exists: true, pending: false, status: "ready", physical_fields: [], missing_columns: [], type_mismatches: [] });
     }
 
     if (rest === "records" && method === "GET") {

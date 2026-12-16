@@ -13,7 +13,7 @@ import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportScopeFor, exportVigenciaParam, recordStateParam, type ExportScope } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
-import { canViewHistory } from "@/lib/uiPermissions";
+import { canViewCatalogAdminMetadata, canViewHistory } from "@/lib/uiPermissions";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
   describeFilter,
@@ -49,7 +49,9 @@ export default function ExportButton({
     columns.map((c) => c.nombre_campo)
   );
   const { search, setSearch, filters, setFilters, recordState, listScope } = useRecordsView();
-  const seesHistory = canViewHistory(useRole(organizationId));
+  const role = useRole(organizationId);
+  const seesHistory = canViewHistory(role);
+  const seesTechnical = canViewCatalogAdminMetadata(role);
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
   const [scope, setScope] = useState<ExportScope>(DEFAULT_EXPORT_SCOPE);
   const panelScope = exportScopeFor(listScope, seesHistory ? scope : DEFAULT_EXPORT_SCOPE);
@@ -229,10 +231,14 @@ export default function ExportButton({
                   className="h-4 w-4 rounded border-line accent-primary"
                 />
                 <span>
-                  {column.etiqueta}{" "}
-                  <span className="text-xs text-muted">
-                    {column.nombre_campo}
-                  </span>
+                  {column.etiqueta}
+                  {/* El nombre fisico de la columna solo lo ven ADMIN y SUPER_ADMIN: VIEWER y EDITOR solo conocen etiquetas. */}
+                  {seesTechnical && (
+                    <>
+                      {" "}
+                      <span className="text-xs text-muted">{column.nombre_campo}</span>
+                    </>
+                  )}
                 </span>
               </label>
             ))}

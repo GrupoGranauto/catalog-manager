@@ -40,6 +40,7 @@ class Base(unittest.TestCase):
             return SimpleNamespace(organization_id=ORG, role=self.role, catalog={"catalogo_id": CAT, "organizacion_id": ORG, "modo_vigencia": "historico" if self.historic else "actual"})
 
         self.catalog_service = mock.Mock()
+        self.catalog_service.get_catalog_fields.return_value = []          # VIEWER/EDITOR traducen nombres de columna: sin campos, nada que traducir
         self.catalog_service.get_catalog.return_value = {"catalogo_id": CAT, "organizacion_id": ORG, "modo_vigencia": "historico" if self.historic else "actual"}
 
         for patcher in (

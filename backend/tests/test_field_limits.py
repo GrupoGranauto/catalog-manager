@@ -380,6 +380,31 @@ class DirectApi(ServiceCase):
 
         self.assertEqual(self.client.writes(), [])
 
+    def test_post_y_put_con_texto_o_decimales_en_un_entero_responden_400_y_no_500(self):
+        # Hallazgo de la etapa 27 (DEV): un valor no numerico en un campo entero llegaba a BigQuery ("Bad int64 value") y respondia 500.
+        cases = (
+            ({"NOMBRE": "Ana", "EDAD": "abc"}, 'El campo "EDAD" debe ser un número entero.'),
+            ({"NOMBRE": "Ana", "EDAD": "1.5"}, 'El campo "EDAD" debe ser un número entero.'),
+            ({"NOMBRE": "Ana", "EDAD": True}, 'El campo "EDAD" debe ser un número entero.'),
+            ({"NOMBRE": "Ana", "SUELDO": "doce"}, 'El campo "SUELDO" debe ser un número.'),
+        )
+
+        for method, path in (("POST", "/catalogs/c1/records"), ("PUT", "/catalogs/c1/records/r1")):
+            for body, detail in cases:
+                with self.subTest(method=method, body=body):
+                    status, payload = self.call(method, path, body)
+
+                    self.assertEqual(status, 400)
+                    self.assertEqual(payload["detail"], detail)
+
+        self.assertEqual(self.client.writes(), [])
+
+    def test_un_entero_escrito_como_texto_sigue_aceptandose(self):
+        status, _ = self.call("POST", "/catalogs/c1/records", {"NOMBRE": "Ana", "EDAD": "30", "SUELDO": "1500.50"})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.client.writes()), 1)
+
     def test_put_no_obliga_a_corregir_el_dato_anterior_que_se_reenvia(self):
         status, _ = self.call("PUT", "/catalogs/c1/records/r1", {"NOMBRE": "Ana B", "DESCRIPCION": "d" * 150})
 
@@ -538,6 +563,69 @@ class Docs(unittest.TestCase):
         for needle in ("60 caracteres", "12 dígitos", "INT64", "NUMERIC", "alta", "edición", "importación", "API", "legacy", "no se trunca", "STRING_MAX_LENGTH",
                        "NUMERIC_MAX_DIGITS", "El campo", "notación científica", "ceros"):
             self.assertIn(needle, text)
+
+
+class NumericValues(unittest.TestCase):
+    """Un valor que no es numerico nunca llega a BigQuery: 400 amable en lugar del 500 por "Bad int64 value" (DEV 11/12/2026)."""
+
+    def test_texto_o_decimales_en_un_campo_entero_se_rechazan(self):
+        for value in ("abc", "12abc", "", " ", "1,5", "12.5", 12.5, True, "NaN", "Infinity", decimal.Decimal("3.1")):
+            with self.subTest(value=value), self.assertRaises(HTTPException) as caught:
+                limits.validate_field_value({"nombre_campo": "MONTO", "tipo": "INT64"}, value)
+
+            self.assertEqual(caught.exception.status_code, 400)
+            self.assertEqual(caught.exception.detail, 'El campo "MONTO" debe ser un número entero.')
+
+    def test_enteros_validos_pasan_con_o_sin_signo_y_como_texto(self):
+        for value in (0, 7, -3, "42", " 42 ", "-5", "+8", "12.0", 3.0, decimal.Decimal("4")):
+            with self.subTest(value=value):
+                limits.validate_field_value({"nombre_campo": "MONTO", "tipo": "INT64"}, value)
+
+    def test_texto_en_un_campo_numerico_o_decimal_se_rechaza_y_los_decimales_validos_pasan(self):
+        for kind in ("NUMERIC", "FLOAT64"):
+            for value in ("abc", "1,5", "NaN"):
+                with self.subTest(kind=kind, value=value), self.assertRaises(HTTPException) as caught:
+                    limits.validate_field_value({"nombre_campo": "IMPORTE", "tipo": kind}, value)
+
+                self.assertEqual(caught.exception.detail, 'El campo "IMPORTE" debe ser un número.')
+
+            for value in (12.5, "12.50", 3, "-0.25"):
+                with self.subTest(kind=kind, ok=value):
+                    limits.validate_field_value({"nombre_campo": "IMPORTE", "tipo": kind}, value)
+
+    def test_nulo_y_otros_tipos_no_se_tocan(self):
+        limits.validate_field_value({"nombre_campo": "A", "tipo": "INT64"}, None)
+        limits.validate_field_value({"nombre_campo": "B", "tipo": "STRING"}, "abc")
+        limits.validate_field_value({"nombre_campo": "C", "tipo": "DATE"}, "no es fecha")             # sus propias validaciones, fuera de esta regla
+
+    def test_el_alta_responde_400_y_no_llama_a_bigquery(self):
+        with mock.patch.object(cs_mod, "bigquery_service") as bq:
+            with self.assertRaises(HTTPException) as caught:
+                limits.validate_field_value({"nombre_campo": "MONTO", "tipo": "INT64"}, "abc")
+
+        self.assertEqual(caught.exception.status_code, 400)
+        bq.client.query.assert_not_called()
+
+
+class NonFiniteImportValues(unittest.TestCase):
+    """Importacion: «inf», «Infinity» o «NaN» en campos numericos nunca llegan a BigQuery (antes OverflowError o rechazo de BigQuery = 500)."""
+
+    def test_la_importacion_tolerante_los_deja_vacios(self):
+        for text, kind in (("inf", "INT64"), ("Infinity", "INT64"), ("-inf", "INT64"), ("NaN", "INT64"), ("NaN", "NUMERIC"), ("Infinity", "NUMERIC"), ("-Infinity", "NUMERIC")):
+            with self.subTest(text=text, kind=kind):
+                self.assertEqual(import_mod.cast_value(text, kind)[0], None)
+
+    def test_la_importacion_estricta_los_reporta_como_error_de_fila(self):
+        for text, kind in (("inf", "INT64"), ("NaN", "INT64"), ("NaN", "NUMERIC"), ("Infinity", "NUMERIC")):
+            with self.subTest(text=text, kind=kind):
+                with self.assertRaises(ValueError):
+                    import_mod.parse_value_strict(text, kind)
+
+    def test_los_numeros_normales_no_cambian(self):
+        self.assertEqual(import_mod.cast_value("30", "INT64")[0], 30)
+        self.assertEqual(import_mod.cast_value("2.9", "INT64")[0], 2)                 # comportamiento previo: se trunca
+        self.assertEqual(import_mod.cast_value("1500.50", "NUMERIC")[0], decimal.Decimal("1500.50"))
+        self.assertEqual(import_mod.parse_value_strict("1500.50", "NUMERIC")[0], decimal.Decimal("1500.50"))
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import {
   type Bootstrap,
 } from "@/lib/accessGate";
 import { auth } from "@/lib/firebase";
+import { shouldRecheck } from "@/lib/navigation";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -57,6 +58,8 @@ interface AuthContextValue {
   accessDenied: boolean;
   clearAccessDenied: () => void;
   retry: () => void;
+  // Vuelve a preguntar los permisos sin desmontar la aplicacion (como mucho una vez por minuto).
+  recheck: () => void;
   getToken: () => Promise<string | null>;
   // uid de la sesion de Firebase en este instante (no el del ultimo render): sirve para saber si la cuenta cambio en otra ventana.
   getUid: () => string | null;
@@ -70,6 +73,7 @@ const AuthContext = createContext<AuthContextValue>({
   accessDenied: false,
   clearAccessDenied: () => {},
   retry: () => {},
+  recheck: () => {},
   getToken: async () => null,
   getUid: () => null,
 });
@@ -87,7 +91,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // uid ya autorizado: en un refresco horario del token se vuelve a comprobar sin desmontar la aplicacion.
   const authorizedUid = useRef<string | null>(null);
 
-  const verifyAccess = useCallback(async (current: User, silent: boolean) => {
+  const lastCheckedAt = useRef(0);
+
+  // `periodic`: comprobacion de fondo; un fallo pasajero (red, 503) no expulsa a nadie. Un 401 o la falta de acceso se aplican siempre.
+  const verifyAccess = useCallback(async (current: User, silent: boolean, periodic = false) => {
+    lastCheckedAt.current = Date.now();
+
     if (!silent) {
       setBootstrap("checking");
     }
@@ -106,6 +115,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authorizedUid.current = current.uid;
         setAppUser(await response.json());
         setBootstrap("authorized");
+        return;
+      }
+
+      if (periodic && response.status !== 401 && response.status !== 403) {
         return;
       }
 
@@ -132,6 +145,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setBootstrap("error");
     } catch {
+      if (periodic) {
+        return;
+      }
+
       authorizedUid.current = null;
       setAppUser(null);
       setBootstrap("error");
@@ -175,6 +192,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [verifyAccess]);
 
+  const recheck = useCallback(() => {
+    const current = auth.currentUser;
+
+    if (current && authorizedUid.current === current.uid && shouldRecheck(lastCheckedAt.current, Date.now())) {
+      void verifyAccess(current, true, true);
+    }
+  }, [verifyAccess]);
+
   const clearAccessDenied = useCallback(() => setAccessDenied(false), []);
 
   async function getToken() {
@@ -195,6 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessDenied,
         clearAccessDenied,
         retry,
+        recheck,
         getToken,
         getUid,
       }}

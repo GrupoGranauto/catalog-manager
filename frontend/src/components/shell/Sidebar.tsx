@@ -2,10 +2,13 @@
 
 import {
   Archive,
+  ChartColumn,
+  ChevronDown,
   ClipboardList,
   Columns3,
   Home,
   KeyRound,
+  LayoutDashboard,
   Library,
   LogOut,
   Settings,
@@ -18,7 +21,7 @@ import {
 import { signOut } from "firebase/auth";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import BrandLogo from "@/components/shell/BrandLogo";
 import { parseShellPath } from "@/components/shell/routes";
@@ -30,6 +33,7 @@ import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
 import { canSeeAccessMenu } from "@/lib/accessAdmin";
+import { organizationAnalytics, organizationHome, toggleOrganization } from "@/lib/navigation";
 import { badgeAriaLabel, badgeText, canSeeDeletionRequests, navLabel, shouldShowBadge } from "@/lib/deletionRequestsBadge";
 import { auth } from "@/lib/firebase";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
@@ -48,6 +52,10 @@ interface NavItem {
 interface NavSection {
   title?: string;
   items: NavItem[];
+  // Organización dueña de los elementos (para el submenú de catálogos).
+  organizationId?: string;
+  // Varias organizaciones: se dibujan como acordeón en lugar de elementos.
+  accordion?: string[];
 }
 
 // Acción del pie del menú (Ajustes, Cerrar sesión): como un elemento de navegación; contraído, solo el icono con tooltip y etiqueta accesible.
@@ -98,27 +106,49 @@ export default function Sidebar({
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
 
+  // Organizaciones autorizadas (GET /organizations ya filtra por rol). Con una, su menú está desde el inicio; con varias, un acordeón con una abierta a la vez.
+  const organizationIds = Object.keys(organizationNames);
+  const useAccordion = organizationIds.length > 1 && !collapsed;
+  const shownOrgId = orgId ?? (organizationIds.length === 1 ? organizationIds[0] : null);
+  const [openOrg, setOpenOrg] = useState<string | null>(orgId);
+  const [seenOrg, setSeenOrg] = useState<string | null>(orgId);
+  const accordionId = useId();
+
+  if (orgId !== seenOrg) {
+    setSeenOrg(orgId);
+
+    if (orgId) {
+      setOpenOrg(orgId);
+    }
+  }
+
+  const visibleOrgId = useAccordion ? openOrg : shownOrgId;
+
   // Catálogos del submenú: los publica la página de la organización (sin llamada nueva). Si se entra directo a otra ruta de la organización, una sola lectura del MISMO endpoint existente
   // (el backend ya filtra por rol). Un fallo no rompe el menú: «Catálogos» queda sin hijos.
-  const orgCatalogs = orgId ? catalogs[orgId] : undefined;
-  const publishedByPage = orgId !== null && afterOrg.length === 0;
+  const orgCatalogs = visibleOrgId ? catalogs[visibleOrgId] : undefined;
+  const publishedByPage = visibleOrgId !== null && visibleOrgId === orgId && afterOrg.length === 0;
 
   useEffect(() => {
-    if (!orgId || orgCatalogs !== undefined || publishedByPage) {
+    if (!visibleOrgId || orgCatalogs !== undefined || publishedByPage) {
       return;
     }
 
-    void refreshCatalogs(orgId);
-  }, [orgId, orgCatalogs, publishedByPage, refreshCatalogs]);
+    void refreshCatalogs(visibleOrgId);
+  }, [visibleOrgId, orgCatalogs, publishedByPage, refreshCatalogs]);
+
+  // Una sola organizacion: «Inicio» es su dashboard. Varias: «Inicio» es el resumen general con el selector y cada organizacion tiene su «Resumen de organización».
+  const singleOrgId = organizationIds.length === 1 ? organizationIds[0] : null;
+  const homeHref = singleOrgId ? organizationHome(singleOrgId) : "/";
 
   const sections: NavSection[] = [
     {
       items: [
         {
           label: "Inicio",
-          href: "/",
+          href: homeHref,
           icon: Home,
-          active: pathname === "/" || pathname === "/organizations/new",
+          active: pathname === "/" || pathname === "/organizations/new" || (singleOrgId !== null && pathname === homeHref),
         },
       ],
     },
@@ -145,24 +175,43 @@ export default function Sidebar({
     });
   }
 
-  if (orgId) {
-    const orgBase = `/organizations/${orgId}`;
-    const inInactive = afterOrg[0] === "catalogs" && afterOrg[1] === "inactive";
-    const role = effectiveRole(appUser, orgId);
+  function organizationItems(organizationId: string): NavItem[] {
+    const orgBase = `/organizations/${organizationId}`;
+    const here = organizationId === orgId;
+    const inInactive = here && afterOrg[0] === "catalogs" && afterOrg[1] === "inactive";
+    const role = effectiveRole(appUser, organizationId);
 
-    const items: NavItem[] = [
+    const items: NavItem[] = [];
+
+    if (organizationId !== singleOrgId) {
+      items.push({
+        label: "Resumen de organización",
+        href: organizationHome(organizationId),
+        icon: LayoutDashboard,
+        active: here && afterOrg[0] === "dashboard",
+      });
+    }
+
+    items.push(
       {
         label: "Catálogos",
         href: orgBase,
         icon: Library,
         isCatalogs: true,
         active:
+          here &&
           !catalogId &&
           !inInactive &&
           (afterOrg.length === 0 ||
             (afterOrg[0] === "catalogs" && afterOrg[1] === "new")),
       },
-    ];
+      {
+        label: "Análisis y estadísticas",
+        href: organizationAnalytics(organizationId),
+        icon: ChartColumn,
+        active: here && afterOrg[0] === "analytics",
+      }
+    );
 
     // Catálogos inactivos es administración del catálogo: solo ADMIN y SUPER_ADMIN (rol efectivo de la sesión; el backend autoriza cada petición).
     if (canManageCatalog(role)) {
@@ -181,20 +230,27 @@ export default function Sidebar({
           label: "Roles y usuarios",
           href: `${orgBase}/roles`,
           icon: Users,
-          active: afterOrg[0] === "roles",
+          active: here && afterOrg[0] === "roles",
         },
         {
           label: "Auditoría",
           href: `${orgBase}/audit`,
           icon: ClipboardList,
-          active: afterOrg[0] === "audit",
+          active: here && afterOrg[0] === "audit",
         }
       );
     }
 
+    return items;
+  }
+
+  if (useAccordion) {
+    sections.push({ title: "Organizaciones", items: [], accordion: organizationIds });
+  } else if (shownOrgId) {
     sections.push({
-      title: organizationNames[orgId] || "Organización",
-      items,
+      title: organizationNames[shownOrgId] || "Organización",
+      items: organizationItems(shownOrgId),
+      organizationId: shownOrgId,
     });
   }
 
@@ -238,6 +294,69 @@ export default function Sidebar({
           : []),
       ],
     });
+  }
+
+  function renderItem(item: NavItem, ownerId: string | undefined) {
+    const Icon = item.icon;
+
+    if (item.isCatalogs && ownerId) {
+      return (
+        <li key={item.href}>
+          <SidebarCatalogsMenu
+            organizationId={ownerId}
+            href={item.href}
+            active={item.active}
+            catalogs={catalogs[ownerId] ?? []}
+            activeCatalogId={ownerId === orgId ? catalogId : null}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+          />
+        </li>
+      );
+    }
+
+    // Con pendientes, el nombre accesible dice cuantas hay (no depende del color ni del numero dibujado, que es solo visual).
+    const hasBadge = shouldShowBadge(item.badge);
+    const accessibleName = navLabel(item.label, item.badge);
+
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          onClick={onNavigate}
+          aria-current={item.active ? "page" : undefined}
+          aria-label={collapsed || hasBadge ? accessibleName : undefined}
+          title={collapsed || hasBadge ? accessibleName : undefined}
+          className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
+            collapsed ? "justify-center" : "gap-3 px-3"
+          } ${
+            item.active
+              ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
+              : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
+          }`}
+        >
+          <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          {!collapsed && <span className="truncate">{item.label}</span>}
+
+          {/* Navegacion pendiente de ESTE enlace (entre el clic y la primera respuesta de la ruta). */}
+          <LinkPendingHint className={`absolute top-1/2 -translate-y-1/2 ${collapsed ? "left-0.5" : "right-2"}`} />
+
+          {hasBadge && item.badge != null && (
+            <span
+              data-pending-badge="true"
+              aria-hidden="true"
+              title={badgeAriaLabel(item.badge)}
+              // En la esquina del icono (expandido y contraido): al final de la fila quitaba espacio a la etiqueta y «Solicitudes de borrado» quedaba truncada.
+              className={`absolute top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-sidebar ${
+                collapsed ? "right-1" : "left-[1.625rem]"
+              }`}
+            >
+              {badgeText(item.badge)}
+            </span>
+          )}
+        </Link>
+      </li>
+    );
   }
 
   const organizationName = orgId ? organizationNames[orgId] : undefined;
@@ -291,68 +410,38 @@ export default function Sidebar({
               ))}
 
             <ul className="space-y-1">
-              {section.items.map((item) => {
-                const Icon = item.icon;
-
-                if (item.isCatalogs && orgId) {
-                  return (
-                    <li key={item.href}>
-                      <SidebarCatalogsMenu
-                        organizationId={orgId}
-                        href={item.href}
-                        active={item.active}
-                        catalogs={orgCatalogs ?? []}
-                        activeCatalogId={catalogId}
-                        collapsed={collapsed}
-                        onNavigate={onNavigate}
-                      />
-                    </li>
-                  );
-                }
-
-                // Con pendientes, el nombre accesible dice cuantas hay (no depende del color ni del numero dibujado, que es solo visual).
-                const hasBadge = shouldShowBadge(item.badge);
-                const accessibleName = navLabel(item.label, item.badge);
+              {section.accordion?.map((id) => {
+                const expanded = openOrg === id;
+                const name = organizationNames[id] || "Organización";
+                const panelId = `${accordionId}-${id}`;
 
                 return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={onNavigate}
-                      aria-current={item.active ? "page" : undefined}
-                      aria-label={collapsed || hasBadge ? accessibleName : undefined}
-                      title={collapsed || hasBadge ? accessibleName : undefined}
-                      className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
-                        collapsed ? "justify-center" : "gap-3 px-3"
-                      } ${
-                        item.active
-                          ? "bg-sidebar-active text-sidebar-active-fg before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-full before:bg-accent"
-                          : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
-                      }`}
-                    >
-                      <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                  <li key={id}>
+                    <div className="flex items-center rounded-md text-sidebar-muted transition-colors duration-100 hover:bg-sidebar-hover hover:text-sidebar-fg">
+                      <Link href={`/organizations/${id}`} onClick={onNavigate} title={name} className="min-w-0 flex-1 truncate px-3 py-2.5 text-sm font-medium">
+                        {name}
+                      </Link>
 
-                      {/* Navegacion pendiente de ESTE enlace (entre el clic y la primera respuesta de la ruta). */}
-                      <LinkPendingHint className={`absolute top-1/2 -translate-y-1/2 ${collapsed ? "left-0.5" : "right-2"}`} />
+                      <button
+                        type="button"
+                        onClick={() => setOpenOrg(toggleOrganization(openOrg, id))}
+                        aria-expanded={expanded}
+                        aria-controls={panelId}
+                        aria-label={`${expanded ? "Ocultar" : "Mostrar"} ${name}`}
+                        className="mr-1.5 rounded-md p-1.5 transition hover:bg-sidebar-hover hover:text-sidebar-fg"
+                      >
+                        <ChevronDown className={`h-4 w-4 transition-transform duration-100 ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+                      </button>
+                    </div>
 
-                      {hasBadge && item.badge != null && (
-                        <span
-                          data-pending-badge="true"
-                          aria-hidden="true"
-                          title={badgeAriaLabel(item.badge)}
-                          // En la esquina del icono (expandido y contraido): al final de la fila quitaba espacio a la etiqueta y «Solicitudes de borrado» quedaba truncada.
-                          className={`absolute top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-sidebar ${
-                            collapsed ? "right-1" : "left-[1.625rem]"
-                          }`}
-                        >
-                          {badgeText(item.badge)}
-                        </span>
-                      )}
-                    </Link>
+                    <ul id={panelId} hidden={!expanded} className="ml-2 mt-1 space-y-1">
+                      {expanded && organizationItems(id).map((item) => renderItem(item, id))}
+                    </ul>
                   </li>
                 );
               })}
+
+              {section.items.map((item) => renderItem(item, section.organizationId))}
             </ul>
           </div>
         ))}

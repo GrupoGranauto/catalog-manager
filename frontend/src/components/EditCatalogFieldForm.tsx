@@ -23,6 +23,8 @@ import {
   resultTypeOf,
 } from "@/lib/calculatedFields";
 import { submitFieldEdit } from "@/lib/fieldEdit";
+import { MAX_FIELD_DESCRIPTION, MSG_DESCRIPTION_FAILED, descriptionChanged, descriptionPath, descriptionRemaining } from "@/lib/fieldDescription";
+import { userDetail } from "@/lib/friendlyMessages";
 import {
   FIELD_TYPES,
   MSG_TYPE_LOCKED,
@@ -78,6 +80,7 @@ export default function EditCatalogFieldForm({
   const busy = useRef(false);
 
   const [etiqueta, setEtiqueta] = useState(field.etiqueta);
+  const [descripcion, setDescripcion] = useState(field.descripcion ?? "");
   const [tipo, setTipo] = useState(field.tipo.toUpperCase());
   const [obligatorio, setObligatorio] = useState(field.obligatorio);
 
@@ -119,6 +122,23 @@ export default function EditCatalogFieldForm({
             body: JSON.stringify(payload),
           }),
       );
+
+      if (result.outcome === "saved" && descriptionChanged(field.descripcion, descripcion)) {
+        // La descripcion es funcional (no toca la tabla): va en su propia solicitud, despues de los demas cambios del campo.
+        const response = await authFetch(`${API_URL}${descriptionPath(catalogId, field.campo_id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ descripcion: descripcion.trim() === "" ? null : descripcion.trim() }),
+        });
+
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+
+          setError(`${MSG_DESCRIPTION_FAILED}${typeof body?.detail === "string" ? ` ${userDetail(body.detail, "")}` : ""}`.trim());
+
+          return;
+        }
+      }
 
       if (result.outcome === "saved") {
         // Solo con la confirmacion del backend: se muestra el exito y se vuelve a la lista.
@@ -166,6 +186,24 @@ export default function EditCatalogFieldForm({
                   disabled={locked}
                   value={etiqueta}
                   onChange={(event) => setEtiqueta(event.target.value)}
+                  className={inputClass}
+                />
+              </FormField>
+
+              <FormField
+                label="Descripción"
+                htmlFor="descripcion"
+                hint={`Explica para qué sirve el campo; se muestra con un icono de información. ${descriptionRemaining(descripcion)} caracteres disponibles.`}
+                className="sm:col-span-2"
+              >
+                <textarea
+                  id="descripcion"
+                  name="descripcion"
+                  rows={2}
+                  maxLength={MAX_FIELD_DESCRIPTION}
+                  disabled={locked}
+                  value={descripcion}
+                  onChange={(event) => setDescripcion(event.target.value)}
                   className={inputClass}
                 />
               </FormField>

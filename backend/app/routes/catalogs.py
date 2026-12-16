@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services import catalog_type, catalog_vigencia, record_idempotency, reference_guard, reference_read, saved_filters
+from app.services import catalog_type, catalog_vigencia, field_names, import_config, record_idempotency, reference_guard, reference_read, saved_filters
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
@@ -225,13 +225,20 @@ router = APIRouter(
 )
 
 
+def field_view(current_user: dict, organization_id: str, catalog_id: str):
+    """Nombres de columna tal como los ve quien llama: reales para ADMIN/SUPER_ADMIN, alias para VIEWER/EDITOR (services/field_names.py)."""
+
+    return field_names.names_for(current_user, organization_id, catalog_id, catalog_service.get_catalog_fields)
+
+
 @router.get("")
 def get_catalogs(
     organization_id: str,
     activo: bool = True,
+    capture: bool = False,
     current_user: dict = Depends(get_current_user),
 ):
-    authorize_organization(current_user, organization_id, Permission.READ)
+    context = authorize_organization(current_user, organization_id, Permission.READ)
 
     catalogs = catalog_service.get_catalogs(
         organization_id,
@@ -244,8 +251,21 @@ def get_catalogs(
     if scope is not None:
         catalogs = [catalog for catalog in catalogs if catalog.get("catalogo_id") in scope]
 
+    # `capture=true` (listado y alta): anota en que catalogos se puede capturar ahora (rol con captura, catalogo activo y tabla valida). Se calcula ANTES de recortar la metadata fisica.
+    ready = None
+
+    if capture:
+        ready = catalog_service.catalogs_ready_for_capture(catalogs) if activo and can(context.role, Permission.WRITE_RECORDS) else set()
+
     # Metadata de infraestructura (proyecto, dataset, tabla fisica, rutas): solo SUPER_ADMIN y el ADMIN de la organizacion; VIEWER/EDITOR no la reciben.
     catalogs = serialize_catalogs(current_user, catalogs)
+
+    # VIEWER/EDITOR: las dos claves que nombran columnas fisicas no viajan en el listado (el detalle y el esquema las entregan con alias).
+    if field_names.is_restricted(current_user, organization_id):
+        catalogs = [{key: value for key, value in catalog.items() if key not in field_names.CATALOG_FIELD_KEYS} for catalog in catalogs]
+
+    if ready is not None:
+        catalogs = [{**catalog, "puede_capturar": catalog.get("catalogo_id") in ready} for catalog in catalogs]
 
     return {
         "total": len(catalogs),
@@ -259,8 +279,9 @@ def get_catalog(
     current_user: dict = Depends(get_current_user),
 ):
     catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
+    names = field_view(current_user, catalog["organizacion_id"], catalog_id)
 
-    return serialize_catalog(current_user, catalog)
+    return names.catalog_out(serialize_catalog(current_user, catalog))
 
 
 @router.get("/{catalog_id}/schema")
@@ -274,10 +295,12 @@ def get_catalog_schema(
         catalog_id
     )
 
+    names = field_view(current_user, catalog["organizacion_id"], catalog_id)
+
     response = {
-        "catalog": serialize_catalog(current_user, catalog),
+        "catalog": names.catalog_out(serialize_catalog(current_user, catalog)),
         # VIEWER recibe solo el esquema minimo para dibujar la tabla (columna, etiqueta, orden, tipo); la configuracion de campos no sale.
-        "fields": serialize_fields(current_user, catalog["organizacion_id"], reference_read.mark_schema_fields(catalog_id, fields)),
+        "fields": names.schema_out(serialize_fields(current_user, catalog["organizacion_id"], reference_read.mark_schema_fields(catalog_id, fields))),
     }
 
     # E2: se anuncia SOLO encendida y solo para el alta normal; apagada, la respuesta es la de siempre.
@@ -511,6 +534,30 @@ def update_catalog_field(
     return result
 
 
+@router.put("/{catalog_id}/fields/{campo_id}/description")
+def set_catalog_field_description(
+    catalog_id: str,
+    campo_id: str,
+    data: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Descripcion funcional del campo (la que ven todos con el icono de informacion). Solo quien administra campos; no modifica la tabla fisica."""
+
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_FIELDS).organization_id
+    result = catalog_service.set_field_description(catalog_id, campo_id, data.get("descripcion"))
+
+    audit_service.event(
+        current_user,
+        AuditAction.UPDATE_FIELD,
+        organization_id=organization_id,
+        catalog_id=catalog_id,
+        field=campo_id,
+        metadata={"description_changed": True},
+    )
+
+    return result
+
+
 @router.delete("/{catalog_id}/fields/{campo_id}")
 def delete_catalog_field(
     catalog_id: str,
@@ -723,18 +770,25 @@ def get_catalog_records(
     if vigencia == "todos":
         authorize_catalog(current_user, catalog_id, Permission.VIEW_HISTORY)
 
-    parsed_filters = parse_filters_param(filters)
+    names = field_view(current_user, organization_id, catalog_id)
+    parsed_filters = names.filters_in(parse_filters_param(filters))
 
     try:
-        return catalog_service.list_records_page(
-            catalog_id,
-            limit=limit,
-            offset=offset,
-            search=search,
-            filters=parsed_filters,
-            vigencia=vigencia,
-            **({"estado": estado} if isinstance(estado, str) else {}),
-        )
+        with names.errors():
+            page = catalog_service.list_records_page(
+                catalog_id,
+                limit=limit,
+                offset=offset,
+                search=search,
+                filters=parsed_filters,
+                vigencia=vigencia,
+                **({"estado": estado} if isinstance(estado, str) else {}),
+            )
+
+        if names.restricted:
+            page = {**page, "data": [names.record(item) for item in page["data"]]}
+
+        return page
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "list-records")
         raise
@@ -761,8 +815,10 @@ def get_catalog_distinct_values(
 
     try:
         options = {name: value for name, value in (("by", by), ("estado", estado), ("vigencia", vigencia)) if isinstance(value, str)}
+        names = field_view(current_user, organization_id, catalog_id)
 
-        return catalog_service.get_distinct_values(catalog_id, field, **options)
+        with names.errors():
+            return catalog_service.get_distinct_values(catalog_id, names.inn(field), **options)
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "distinct-values")
         raise
@@ -772,9 +828,10 @@ def get_catalog_distinct_values(
 def get_filter_sets(catalog_id: str, current_user: dict = Depends(get_current_user)):
     """Predeterminado del catalogo y conjuntos de filtros PROPIOS de quien pregunta. Debe poder usarlos cualquiera que pueda ver los registros."""
 
-    authorize_catalog(current_user, catalog_id, Permission.READ)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+    names = field_view(current_user, organization_id, catalog_id)
 
-    return saved_filters.list_sets(catalog_id, current_user["usuario_id"])
+    return names.filter_sets_out(saved_filters.list_sets(catalog_id, current_user["usuario_id"]))
 
 
 @router.put("/{catalog_id}/filter-sets")
@@ -782,9 +839,14 @@ def save_filter_set(catalog_id: str, data: dict = Body(...), current_user: dict 
     # Preferencia personal: basta con poder ver los registros; no cambia el catalogo ni lo que ven otros.
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
-    return saved_filters.save_personal(
-        organization_id, catalog_id, current_user["usuario_id"], data.get("name"), data.get("definition"), data.get("default", False),
-    )
+    names = field_view(current_user, organization_id, catalog_id)
+
+    with names.errors():
+        result = saved_filters.save_personal(
+            organization_id, catalog_id, current_user["usuario_id"], data.get("name"), names.definition_in(data.get("definition")), data.get("default", False),
+        )
+
+    return names.filter_sets_out(result)
 
 
 @router.put("/{catalog_id}/filter-default")
@@ -801,9 +863,10 @@ def save_catalog_filter_default(catalog_id: str, data: dict = Body(...), current
 @router.delete("/{catalog_id}/filter-sets/{filter_id}")
 def delete_filter_set(catalog_id: str, filter_id: str, current_user: dict = Depends(get_current_user)):
     # Solo el dueno puede eliminar su conjunto (el servicio filtra por usuario): basta con poder ver los registros.
-    authorize_catalog(current_user, catalog_id, Permission.READ)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+    names = field_view(current_user, organization_id, catalog_id)
 
-    return saved_filters.delete_personal(catalog_id, current_user["usuario_id"], filter_id)
+    return names.filter_sets_out(saved_filters.delete_personal(catalog_id, current_user["usuario_id"], filter_id))
 
 
 @router.delete("/{catalog_id}/filter-default")
@@ -821,14 +884,19 @@ def delete_catalog_filter_default(catalog_id: str, current_user: dict = Depends(
 def get_last_view(catalog_id: str, current_user: dict = Depends(get_current_user)):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
-    return saved_filters.get_last_view(organization_id, catalog_id, current_user["usuario_id"])
+    names = field_view(current_user, organization_id, catalog_id)
+
+    return names.filter_sets_out(saved_filters.get_last_view(organization_id, catalog_id, current_user["usuario_id"]))
 
 
 @router.put("/{catalog_id}/last-view")
 def save_last_view(catalog_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
-    return saved_filters.save_last_view(organization_id, catalog_id, current_user["usuario_id"], data.get("definition"))
+    names = field_view(current_user, organization_id, catalog_id)
+
+    with names.errors():
+        return saved_filters.save_last_view(organization_id, catalog_id, current_user["usuario_id"], names.definition_in(data.get("definition")))
 
 
 @router.get("/{catalog_id}/export")
@@ -867,6 +935,8 @@ def export_catalog_records(
             authorize_catalog(current_user, catalog_id, Permission.VIEW_HISTORY)
 
     fields = catalog_service.get_catalog_fields(catalog_id)
+    names = field_view(current_user, catalog["organizacion_id"], catalog_id)
+    columns = names.columns_in(columns)
 
     # Exportacion rapida: SOLO el predeterminado que fijo administracion. Se ignora lo que mande el cliente (filtros, busqueda, columnas e historial).
     quick = isinstance(preset, str) and bool(preset)
@@ -883,7 +953,7 @@ def export_catalog_records(
         search = definition.get("search") or ""
         estado = definition.get("estado") if catalog.get("conserva_bajas") else None
     else:
-        parsed_filters = parse_filters_param(filters)
+        parsed_filters = names.filters_in(parse_filters_param(filters))
 
     if columns:
         requested = {c.strip().upper() for c in columns.split(",") if c.strip()}
@@ -893,7 +963,7 @@ def export_catalog_records(
         if unknown:
             raise HTTPException(
                 status_code=400,
-                detail=f"Columnas no validas: {', '.join(sorted(unknown))}",
+                detail=names.text(f"Columnas no validas: {', '.join(sorted(unknown))}"),
             )
 
         # Se respeta el orden del catalogo, no el orden en que se eligieron.
@@ -950,6 +1020,9 @@ def export_catalog_records(
             detail="Ningun registro coincide con la busqueda y los filtros elegidos",
         )
 
+    # VIEWER/EDITOR: el archivo lleva las etiquetas visibles como cabeceras, no los nombres de columna.
+    file_fields = names.export_headers(file_fields)
+
     if format == "csv":
         content = catalog_export_service.build_csv(file_fields, records)
         media_type = "text/csv; charset=utf-8"
@@ -1004,7 +1077,7 @@ def get_catalog_record(
     if not can(context.role, Permission.VIEW_HISTORY) and temporal_service.is_superseded(catalog_id, record):
         raise HTTPException(status_code=404, detail="Registro no encontrado")
 
-    return record
+    return field_view(current_user, context.organization_id, catalog_id).record(record)
 
 
 def create_record_with_key(catalog_id: str, data: dict, current_user: dict, organization_id: str, raw_key: str):
@@ -1191,6 +1264,15 @@ def create_catalog_record(
     idempotency_key: str | None = Header(default=None, alias=record_idempotency.HEADER),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
+    names = field_view(current_user, organization_id, catalog_id)
+    data = names.values_in(data)
+
+    with names.errors():
+        return create_record_request(catalog_id, data, current_user, organization_id, idempotency_key)
+
+
+def create_record_request(catalog_id: str, data: dict, current_user: dict, organization_id: str, idempotency_key: str | None):
+    """Alta ya autorizada y con los nombres reales de columna."""
 
     # Catalogo con historial por vigencia: la alta crea una ENTIDAD (version 1) con fecha efectiva opcional (por omision hoy en Hermosillo).
     if catalog_vigencia.is_historic(catalog_service.get_catalog(catalog_id)):
@@ -1247,22 +1329,25 @@ def update_catalog_record(
     current_user: dict = Depends(get_current_user),
 ):
     catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
+    names = field_view(current_user, catalog["organizacion_id"], catalog_id)
+    data = names.values_in(data)          # de aqui en adelante, nombres reales de columna
 
     # Catalogo con historial por vigencia: esto es una CORRECCION en sitio de campos no versionados de UNA version (no crea version). Corregir una version CERRADA exige MANAGE_CATALOG;
     # cambiar un campo versionado exige una nueva vigencia (409 TEMPORAL_VERSION_REQUIRED).
     if catalog_vigencia.is_historic(catalog):
         try:
-            classified = temporal_service.classify_correction(catalog_id, registro_id, data)
+            with names.errors():
+                classified = temporal_service.classify_correction(catalog_id, registro_id, data)
 
-            if classified["closed"]:
-                authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG)
+                if classified["closed"]:
+                    authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG)
 
-            result = temporal_service.correct(
-                catalog_id, registro_id, data, current_user["usuario_id"], classified,
-                before_overwrite=lambda changes, metadata: record_overwritten_values(
-                    current_user, AuditAction.VERSION_CORRECTED, catalog["organizacion_id"], catalog_id, registro_id, changes, metadata,
-                ),
-            )
+                result = temporal_service.correct(
+                    catalog_id, registro_id, data, current_user["usuario_id"], classified,
+                    before_overwrite=lambda changes, metadata: record_overwritten_values(
+                        current_user, AuditAction.VERSION_CORRECTED, catalog["organizacion_id"], catalog_id, registro_id, changes, metadata,
+                    ),
+                )
         except catalog_vigencia.TemporalRejection as error:
             audit_temporal_rejection(current_user, AuditAction.VERSION_CORRECTED, error, catalog["organizacion_id"], catalog_id)
             raise
@@ -1270,6 +1355,9 @@ def update_catalog_record(
         if result.get("changed_fields"):
             action = AuditAction.VERSION_CREATED if result.get("new_version") else AuditAction.VERSION_CORRECTED
             audit_temporal_success(current_user, action, result, catalog["organizacion_id"], catalog_id)
+
+        if names.restricted and "changed_fields" in result:
+            result = {**result, "changed_fields": names.out_list(result["changed_fields"])}
 
         return result
 
@@ -1308,7 +1396,8 @@ def update_catalog_record(
 
     # El valor que nombra la imagen alimenta nombres de archivo en el FTP: un
     # valor con forma de ruta se rechaza antes de escribir nada.
-    validate_image_name_value(catalog, data)
+    with names.errors():
+        validate_image_name_value(catalog, data)
 
     # Plan de renombrado de fotos. TODO se valida ANTES de tocar BigQuery o el
     # FTP: un valor malicioso termina en 400 sin ninguna llamada al FTP.
@@ -1365,13 +1454,14 @@ def update_catalog_record(
                     (image_field, old_filename, new_filename)
                 )
 
-    result = catalog_service.update_record(
-        catalog_id=catalog_id,
-        registro_id=registro_id,
-        data=data,
-        user=current_user["usuario_id"],
-        current_record=current_record,
-    )
+    with names.errors():
+        result = catalog_service.update_record(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+            data=data,
+            user=current_user["usuario_id"],
+            current_record=current_record,
+        )
 
     # A-16: UN evento por actualizacion con los NOMBRES de los campos cambiados; no se guardan ni los valores
     # anteriores ni los nuevos (son datos de negocio/clientes).
@@ -1491,6 +1581,12 @@ def download_import_template(
 
     fields = catalog_service.get_catalog_fields(catalog_id)
 
+    # VIEWER/EDITOR: plantilla con las etiquetas visibles (la importacion acepta nombre o etiqueta).
+    if field_names.is_restricted(current_user, catalog.get("organizacion_id")):
+        labels = {field["nombre_campo"]: field["etiqueta"] for field in fields}
+        catalog = {**catalog, "campo_nombre_imagen": labels.get(catalog.get("campo_nombre_imagen"), catalog.get("campo_nombre_imagen"))}
+        fields = [{**field, "nombre_campo": field["etiqueta"]} for field in fields]
+
     return Response(
         content=catalog_import_service.build_template(catalog, fields),
         media_type=(
@@ -1526,14 +1622,18 @@ async def import_records_into_catalog(
             raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
 
         parsed_mapping = parse_json_form("mapping", mapping if isinstance(mapping, str) else None, dict) or None
+        names = field_view(current_user, organization_id, catalog_id)
+        parsed_key_fields = names.in_list(parsed_key_fields)
+        parsed_mapping = names.values_in(parsed_mapping)
 
         # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
         # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
         content = await read_import_upload(file)
 
         async with _import_slots:
-            result = await run_in_threadpool(
-                catalog_import_service.import_records_into_catalog,
+            with names.errors(), import_config.visible_names_only(names.restricted):
+                result = await run_in_threadpool(
+                    catalog_import_service.import_records_into_catalog,
                 catalog_id=catalog_id,
                 filename=file.filename or "",
                 content=content,
@@ -1569,7 +1669,7 @@ async def import_records_into_catalog(
         },
     )
 
-    return result
+    return names.strings(result) if names.restricted else result
 
 
 @router.post("/{catalog_id}/import-preview")
@@ -1584,7 +1684,8 @@ async def preview_records_import(
 ):
     """Vista previa de la importacion a un catalogo existente. Mismos permisos y validaciones que importar; no escribe nada (ni auditoria)."""
 
-    authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS)
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS).organization_id
+    names = field_view(current_user, organization_id, catalog_id)
 
     parsed_key_fields = parse_json_form("key_fields", key_fields if isinstance(key_fields, str) else None, list) or []
 
@@ -1596,17 +1697,20 @@ async def preview_records_import(
     content = await read_import_upload(file)
 
     async with _import_slots:
-        return await run_in_threadpool(
-            catalog_import_service.preview_records,
-            catalog_id=catalog_id,
-            filename=file.filename or "",
-            content=content,
-            user=current_user["usuario_id"],
-            mapping=parsed_mapping,
-            key_fields=parsed_key_fields,
-            on_duplicate=on_duplicate if isinstance(on_duplicate, str) else "skip",
-            effective_date=fecha_efectiva if isinstance(fecha_efectiva, str) else None,
-        )
+        with names.errors(), import_config.visible_names_only(names.restricted):
+            preview = await run_in_threadpool(
+                catalog_import_service.preview_records,
+                catalog_id=catalog_id,
+                filename=file.filename or "",
+                content=content,
+                user=current_user["usuario_id"],
+                mapping=names.values_in(parsed_mapping),
+                key_fields=names.in_list(parsed_key_fields),
+                on_duplicate=on_duplicate if isinstance(on_duplicate, str) else "skip",
+                effective_date=fecha_efectiva if isinstance(fecha_efectiva, str) else None,
+            )
+
+    return names.import_preview_out(preview)
 
 
 @router.post("/preview-file")
@@ -1878,7 +1982,13 @@ def get_entity_history(
     context = authorize_catalog(current_user, catalog_id, Permission.READ)
 
     # Sin permiso de historial solo se entrega la situacion actual (en vigor, programada o la baja vigente), que es lo que necesitan las operaciones del registro.
-    return temporal_service.history(catalog_id, entidad_id, full=can(context.role, Permission.VIEW_HISTORY))
+    result = temporal_service.history(catalog_id, entidad_id, full=can(context.role, Permission.VIEW_HISTORY))
+    names = field_view(current_user, context.organization_id, catalog_id)
+
+    if names.restricted:
+        result = {**result, "versiones": [{**version, "valores": names.record(version.get("valores"))} for version in result.get("versiones") or []]}
+
+    return result
 
 
 @router.post("/{catalog_id}/entities/{entidad_id}/versions")
@@ -1890,15 +2000,21 @@ def create_entity_version(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
+    names = field_view(current_user, organization_id, catalog_id)
+
     try:
-        result = temporal_service.change(
-            catalog_id, entidad_id, data.get("values") or {}, data.get("fecha_efectiva"), data.get("expected_version"), current_user["usuario_id"],
-        )
+        with names.errors():
+            result = temporal_service.change(
+                catalog_id, entidad_id, names.values_in(data.get("values") or {}), data.get("fecha_efectiva"), data.get("expected_version"), current_user["usuario_id"],
+            )
     except catalog_vigencia.TemporalRejection as error:
         audit_temporal_rejection(current_user, AuditAction.VERSION_CREATED, error, organization_id, catalog_id, entidad_id)
         raise
 
     audit_temporal_success(current_user, AuditAction.VERSION_CREATED, result, organization_id, catalog_id)
+
+    if names.restricted and "changed_fields" in result:
+        result = {**result, "changed_fields": names.out_list(result["changed_fields"])}
 
     return result
 
@@ -1932,10 +2048,13 @@ def reactivate_entity(
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS).organization_id
 
+    names = field_view(current_user, organization_id, catalog_id)
+
     try:
-        result = temporal_service.reactivate(
-            catalog_id, entidad_id, data.get("fecha_inicio"), data.get("expected_version"), current_user["usuario_id"], data.get("values"),
-        )
+        with names.errors():
+            result = temporal_service.reactivate(
+                catalog_id, entidad_id, data.get("fecha_inicio"), data.get("expected_version"), current_user["usuario_id"], names.values_in(data.get("values")),
+            )
     except catalog_vigencia.TemporalRejection as error:
         audit_temporal_rejection(current_user, AuditAction.ENTITY_REACTIVATED, error, organization_id, catalog_id, entidad_id)
         raise

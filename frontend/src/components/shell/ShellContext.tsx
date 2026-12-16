@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -13,6 +14,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { authFetch } from "@/lib/authFetch";
 import { canSeeDeletionRequests } from "@/lib/deletionRequestsBadge";
+import { sessionSignature } from "@/lib/navigation";
 import type { OrganizationColors } from "@/lib/orgColors";
 import {
   ORGANIZATIONS_CHANGED_EVENT,
@@ -72,13 +74,7 @@ const ShellContext = createContext<ShellContextValue>({
   setPageTitleSlot: () => {},
 });
 
-export function ShellProvider({
-  children,
-  needsOrganizations,
-}: {
-  children: ReactNode;
-  needsOrganizations: boolean;
-}) {
+export function ShellProvider({ children }: { children: ReactNode }) {
   const { user, appUser } = useAuth();
   const deletionRequestsCount = useDeletionRequestsCount(canSeeDeletionRequests(appUser));
 
@@ -103,10 +99,18 @@ export function ShellProvider({
       window.removeEventListener(ORGANIZATIONS_CHANGED_EVENT, handleChanged);
   }, []);
 
-  // Una sola lectura del endpoint existente GET /organizations, solo cuando
-  // se está dentro de una organización, para poder mostrar su nombre real.
+  // Cambiaron la persona o sus roles: las organizaciones autorizadas se vuelven a leer.
+  const signature = sessionSignature(appUser);
+  const [seenSignature, setSeenSignature] = useState(signature);
+
+  if (signature !== seenSignature) {
+    setSeenSignature(signature);
+    setLoaded(false);
+  }
+
+  // Una sola lectura del endpoint existente GET /organizations: el menú muestra desde el inicio las organizaciones autorizadas.
   useEffect(() => {
-    if (!user || !needsOrganizations || loaded) {
+    if (!user || loaded) {
       return;
     }
 
@@ -151,7 +155,7 @@ export function ShellProvider({
     return () => {
       cancelled = true;
     };
-  }, [user, needsOrganizations, loaded]);
+  }, [user, loaded, seenSignature]);
 
   const setLabel = useCallback((key: string, label: string) => {
     setLabels((current) =>
@@ -163,8 +167,11 @@ export function ShellProvider({
 
   const [catalogs, setCatalogsState] = useState<Record<string, SidebarCatalog[]>>({});
 
+  const listedOrganizations = useRef(new Set<string>());
+
   const setCatalogs = useCallback(
     (organizationId: string, list: SidebarCatalog[]) => {
+      listedOrganizations.current.add(organizationId);
       setCatalogsState((current) =>
         sameCatalogs(current[organizationId], list)
           ? current
@@ -180,6 +187,12 @@ export function ShellProvider({
         const response = await authFetch(
           `${API_URL}/catalogs?organization_id=${encodeURIComponent(organizationId)}&activo=true`
         );
+
+        // Sin acceso ya a esa organización: sus catálogos dejan de listarse.
+        if (response.status === 403 || response.status === 404) {
+          setCatalogs(organizationId, []);
+          return;
+        }
 
         if (!response.ok) {
           return;
@@ -198,6 +211,21 @@ export function ShellProvider({
     },
     [setCatalogs]
   );
+
+  // Al volver a comprobar la sesión se releen las listas ya mostradas: un catálogo retirado no se queda en el menú.
+  const checkedUser = useRef(appUser);
+
+  useEffect(() => {
+    if (checkedUser.current === appUser) {
+      return;
+    }
+
+    checkedUser.current = appUser;
+
+    if (appUser) {
+      listedOrganizations.current.forEach((organizationId) => void refreshCatalogs(organizationId));
+    }
+  }, [appUser, refreshCatalogs]);
 
   const value = useMemo(
     () => ({

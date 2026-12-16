@@ -95,7 +95,7 @@ class CatalogExportService:
         buffer = io.StringIO()
         writer = csv.writer(buffer)
 
-        writer.writerow([f["nombre_campo"] for f in fields])
+        writer.writerow([f.get("encabezado") or f["nombre_campo"] for f in fields])
 
         for record in records:
             writer.writerow(
@@ -110,7 +110,7 @@ class CatalogExportService:
         sheet = workbook.active
         sheet.title = "Registros"
 
-        sheet.append([f["nombre_campo"] for f in fields])
+        sheet.append([f.get("encabezado") or f["nombre_campo"] for f in fields])
 
         for record in records:
             sheet.append(

@@ -15,6 +15,7 @@ import Can from "@/components/Can";
 import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
 import { OrganizationTabList, OrganizationTabPanel, OrganizationTabsProvider } from "@/components/OrganizationTabs";
+import FavoriteStar from "@/components/dashboard/FavoriteStar";
 import { SidebarCatalogsSync } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -38,6 +39,7 @@ import {
   trClass,
 } from "@/components/ui/table";
 import { getCatalogs } from "@/services/catalogs";
+import { getFavorites } from "@/services/dashboard";
 import { getOrganizations } from "@/services/organizations";
 import { isRedirectError } from "@/services/api";
 import type { Catalog, CatalogsResponse } from "@/types/catalog";
@@ -72,12 +74,17 @@ export default async function OrganizationPage({
 
   // Catálogos y datos de la organización (endpoint existente, solo para la
   // cabecera) se piden a la vez; cada resultado se evalúa por separado.
-  const [catalogsResult, organizationsResult] = await Promise.all([
-    getCatalogs(organizationId).then(
+  const [catalogsResult, organizationsResult, favoritesResult] = await Promise.all([
+    getCatalogs(organizationId, true, true).then(
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null as CatalogsResponse | null, error })
     ),
     getOrganizations().then(
+      (data) => ({ data, error: null as unknown }),
+      (error: unknown) => ({ data: null, error })
+    ),
+    // Favoritos propios (una lectura ligera). Un fallo solo oculta las estrellas: el listado sigue funcionando.
+    getFavorites(organizationId).then(
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null, error })
     ),
@@ -127,6 +134,13 @@ export default async function OrganizationPage({
   }
 
   const organizationName = organization?.nombre || "Organización";
+
+  if (favoritesResult.error !== null && isRedirectError(favoritesResult.error)) {
+    throw favoritesResult.error;
+  }
+
+  const favoritesAvailable = favoritesResult.data?.disponible === true;
+  const favoriteIds = new Set(favoritesResult.data?.favoritos ?? []);
 
   const newCatalogHref = `/organizations/${organizationId}/catalogs/new`;
 
@@ -203,9 +217,21 @@ export default async function OrganizationPage({
                   </Link>
 
                   <div className="flex shrink-0 items-center gap-2">
+                    {favoritesAvailable && (
+                      <FavoriteStar organizationId={organizationId} catalogId={catalog.catalogo_id} catalogName={catalog.nombre} initial={favoriteIds.has(catalog.catalogo_id)} />
+                    )}
+
                     <Link href={href} aria-label={`Abrir ${catalog.nombre}`} className={btnRowPrimary}>
                       <ChevronRight className="h-4 w-4" aria-hidden="true" />
                     </Link>
+
+                    <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                      {catalog.puede_capturar === true && (
+                        <Link href={`${href}/new`} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </Can>
 
                     <QuickExportButton catalogId={catalog.catalogo_id} catalogName={catalog.nombre} />
 
@@ -277,6 +303,10 @@ export default async function OrganizationPage({
 
                       <td className={tdWrapClass}>
                         <div className="flex items-center justify-end gap-2">
+                          {favoritesAvailable && (
+                            <FavoriteStar organizationId={organizationId} catalogId={catalog.catalogo_id} catalogName={catalog.nombre} initial={favoriteIds.has(catalog.catalogo_id)} />
+                          )}
+
                           <Link
                             href={href}
                             aria-label={`Abrir ${catalog.nombre}`}
@@ -285,6 +315,14 @@ export default async function OrganizationPage({
                             <span className="hidden lg:inline">Abrir</span>
                             <ChevronRight className="h-4 w-4" aria-hidden="true" />
                           </Link>
+
+                          <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                            {catalog.puede_capturar === true && (
+                              <Link href={`${href}/new`} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                                <Plus className="h-4 w-4" aria-hidden="true" />
+                              </Link>
+                            )}
+                          </Can>
 
                           <QuickExportButton catalogId={catalog.catalogo_id} catalogName={catalog.nombre} />
 

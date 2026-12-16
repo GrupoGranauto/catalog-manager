@@ -11,18 +11,24 @@ export function getAuth() {
 
 export class GoogleAuthProvider {}
 
+const listeners = new Set();
+const announce = () => queueMicrotask(() => listeners.forEach((callback) => callback(auth.currentUser)));
+
 export function onIdTokenChanged(_auth, callback) {
+  listeners.add(callback);
   queueMicrotask(() => callback(auth.currentUser));
 
-  return () => {};
+  return () => listeners.delete(callback);
 }
 
 export async function signOut() {
   localStorage.setItem("qa_signed_out", "1");
+  announce();
 }
 
 export async function signInWithPopup() {
   localStorage.removeItem("qa_signed_out");
+  announce();
 
   return { user: user() };
 }

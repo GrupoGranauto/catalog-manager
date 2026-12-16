@@ -15,6 +15,8 @@ export interface ColumnFilter {
 export interface FilterableColumn {
   nombre_campo: string;
   etiqueta: string;
+  // Funcion convencional (estatus, fecha de baja, foto): VIEWER y EDITOR reciben un alias en `nombre_campo`.
+  funcion?: "estatus" | "fecha_baja" | "foto" | null;
   tipo: string;
   // Campo calculado: se exporta como valor final pero no es importable.
   calculado?: boolean;

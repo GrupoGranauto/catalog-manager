@@ -116,7 +116,12 @@ test("semántica de tabla: todo <th> con scope=\"col\" y toda tabla de datos con
     const code = source(file);
 
     assert.doesNotMatch(code, /<th className=/, `${file}: <th> sin scope`);
-    assert.ok(count(code, "<th ") >= 1 || file === "components/OrganizationsGrid.tsx", file);
+    if (file === "components/OrganizationsGrid.tsx") {
+      assert.match(code, /<ul id="organizaciones" aria-label="Organizaciones"/, `${file}: lista de tarjetas sin nombre accesible`);        // tarjetas, no tabla
+      continue;
+    }
+
+    assert.ok(count(code, "<th ") >= 1, file);
     assert.match(code, /<table className=\{tableClass\} aria-label="[^"]+">/, `${file}: tabla sin aria-label`);
   }
 });
@@ -455,7 +460,7 @@ test("Registros y Accesos usan TableFooter (un solo generador del texto del rang
 // --- Responsive y MINOR-2 ---------------------------------------------------------------------------------------------------------------------
 
 test("D-P3-3: Organizaciones, Catálogos, Inactivos, Solicitudes y Accesos usan tarjetas < 768 px y tabla desde 768 px (sin scroll horizontal en móvil)", () => {
-  for (const file of ["components/OrganizationsGrid.tsx", ORG_PAGE, INACTIVE_PAGE, "app/deletion-requests/page.tsx", "components/access/AccessManager.tsx"]) {
+  for (const file of [ORG_PAGE, INACTIVE_PAGE, "app/deletion-requests/page.tsx", "components/access/AccessManager.tsx"]) {
     const code = source(file);
 
     assert.match(code, /<ul className="divide-y divide-line md:hidden">/, `${file}: tarjetas`);
@@ -464,17 +469,17 @@ test("D-P3-3: Organizaciones, Catálogos, Inactivos, Solicitudes y Accesos usan 
   }
 });
 
-test("MINOR-2: la tabla de organizaciones no muestra «Código» ni dos acciones en móvil; el dato sigue en la tarjeta y en escritorio", () => {
+test("Resumen general: las organizaciones son tarjetas (logotipo, nombre, catálogos, registros autorizados y una sola acción directa) sin desbordes", () => {
   const code = source("components/OrganizationsGrid.tsx");
-  const mobile = code.slice(code.indexOf('<ul className="divide-y divide-line md:hidden">'), code.indexOf('<div className="hidden overflow-x-auto md:block">'));
-  const desktop = code.slice(code.indexOf('<div className="hidden overflow-x-auto md:block">'));
 
-  assert.match(mobile, /showCode && organization\.codigo/);                                            // el código sigue como dato secundario de la tarjeta
-  assert.match(desktop, /showCode && <th scope="col" className=\{thClass\}>Código<\/th>/);             // y como columna desde 768 px
-  assert.match(desktop, /hidden lg:table-cell/);                                                       // el proyecto solo desde 1024 px
-  assert.doesNotMatch(mobile, /<table|overflow-x-auto|min-w-\[|min-w-max/);                                        // sin desbordes en la tarjeta
-  assert.equal(count(mobile, "<Link"), 2);                                                             // enlace de identidad + una acción directa (Abrir)
-  assert.match(mobile, /<RowActionsMenu label=\{`Acciones de \$\{organization\.nombre\}`\}>/);
+  assert.doesNotMatch(code, /<table|<th |overflow-x-auto|min-w-\[|min-w-max|sm:hidden|sm:block/);
+  assert.match(code, /<OrganizationLogo[\s\S]*?fallback=\{<OrgAvatar organization=\{organization\} size="lg" \/>\}/);   // logotipo propio; sin logo, el avatar de la organización
+  assert.match(code, /showCode && organization\.codigo/);                                              // el código sigue como dato secundario (solo si llegó)
+  assert.match(code, /Registros autorizados/);
+  assert.match(code, /formatCount\(stats\.registros\)/);                                              // un total no calculable se dice «No disponible», nunca 0
+  assert.equal(count(code, "className={btnRowPrimary}"), 1);                                          // una acción directa (Abrir); Editar va en el menú de la tarjeta
+  assert.match(code, /<RowActionsMenu label=\{`Acciones de \$\{organization\.nombre\}`\}>/);
+  assert.match(code, /organizationHome\(organization\.organizacion_id\)/);                            // acceso directo al resumen de la organización
 });
 
 test("tarjetas móviles: conservan información primaria, estado y acciones (sin perder datos críticos)", () => {

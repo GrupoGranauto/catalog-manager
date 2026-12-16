@@ -2,6 +2,8 @@
 
 Todo es puro (en memoria, sin BigQuery) y se aplica igual en la vista previa y en la importacion."""
 
+import contextlib
+import contextvars
 import datetime
 import decimal
 import re
@@ -10,6 +12,29 @@ from fastapi import HTTPException
 
 from app.services.field_limits import measure as exceeded_limit
 from app.utils.sql_identifiers import validate_new_field_name
+
+# VIEWER/EDITOR solo conocen NOMBRES VISIBLES (etiquetas): las cabeceras de un archivo no se reconocen por el nombre fisico de la columna. La ruta lo activa con `visible_names_only`
+# alrededor de la importacion; el contexto viaja al hilo que ejecuta la tarea. ADMIN y SUPER_ADMIN siguen aceptando nombre fisico o etiqueta.
+_VISIBLE_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("import_visible_names_only", default=False)
+
+
+@contextlib.contextmanager
+def visible_names_only(enabled: bool):
+    token = _VISIBLE_ONLY.set(bool(enabled))
+
+    try:
+        yield
+    finally:
+        _VISIBLE_ONLY.reset(token)
+
+
+def header_names(field: dict) -> list[str]:
+    """Textos con los que un archivo puede referirse a un campo: la etiqueta y, solo para quien conoce la estructura, el nombre fisico."""
+
+    label = str(field.get("etiqueta") or "").strip() or str(field["nombre_campo"])
+
+    return [label] if _VISIBLE_ONLY.get() else [str(field["nombre_campo"]), label]
+
 
 SAMPLE_ROWS = 20
 SAMPLE_TEXT = 100
@@ -127,7 +152,7 @@ def suggest_mapping(fields: list[dict], headers: list, normalize) -> dict:
     mapping, used = {}, set()
 
     for field in fields:
-        accepted = {normalize(field["nombre_campo"]), normalize(field["etiqueta"])}
+        accepted = {normalize(name) for name in header_names(field)}
         found = [index for index, header in enumerate(headers) if index not in used and normalize(str(header or "")) in accepted]
         mapping[field["nombre_campo"]] = found[0] if len(found) == 1 else None
 

@@ -764,6 +764,7 @@ export default function DynamicRecordForm({
                   <FormField
                     key={field.campo_id}
                     label={field.etiqueta}
+                  info={field.descripcion}
                     htmlFor={fieldName}
                     hint={MSG_CALCULATED_NOT_CAPTURED}
                   >
@@ -797,6 +798,7 @@ export default function DynamicRecordForm({
                   <FormField
                     key={field.campo_id}
                     label={field.etiqueta}
+                  info={field.descripcion}
                     htmlFor={fieldName}
                     required={field.obligatorio}
                     hint={locked ?? undefined}
@@ -820,6 +822,7 @@ export default function DynamicRecordForm({
                 <FormField
                   key={field.campo_id}
                   label={field.etiqueta}
+                  info={field.descripcion}
                   htmlFor={fieldName}
                   required={field.obligatorio}
                   error={fieldError}
@@ -942,6 +945,7 @@ export default function DynamicRecordForm({
                   <FormField
                     key={field.campo_id}
                     label={field.etiqueta}
+                  info={field.descripcion}
                     htmlFor={fieldName}
                     required={field.obligatorio}
                   >

@@ -4,6 +4,8 @@ export interface Catalog {
   nombre: string;
   descripcion: string | null;
   campo_nombre_imagen: string | null;
+  // Solo en el listado pedido con `capture`: el rol permite capturar y la tabla del catálogo es válida.
+  puede_capturar?: boolean;
   // Tipo de catalogo: `normal` | `objetivos` (inmutable despues de crearlo). Metadata anterior sin valor = normal (ver lib/catalogType.ts).
   tipo_catalogo?: "normal" | "objetivos" | null;
   // Modo de vigencia: `actual` | `historico` (inmutable despues de crear el catalogo). Metadata anterior sin valor = actual (ver lib/catalogVigencia.ts).

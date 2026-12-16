@@ -4,7 +4,9 @@ import { ArrowLeft, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useRef, useState, type ReactNode } from "react";
 
+import { useRole } from "@/components/Can";
 import { SampleTable, ValidationSummary } from "@/components/ImportPreview";
+import { canViewCatalogAdminMetadata } from "@/lib/uiPermissions";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
@@ -94,6 +96,8 @@ export default function ImportRecordsForm({
   const [review, setReview] = useState<ImportValidation | null>(null);
   const analysisRequest = useRef(0);
 
+  // El nombre fisico de la columna solo lo ven ADMIN y SUPER_ADMIN; EDITOR trabaja con etiquetas (el backend acepta ambas en el archivo).
+  const seesTechnical = canViewCatalogAdminMetadata(useRole(organizationId));
   const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
   const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
 
@@ -371,7 +375,7 @@ export default function ImportRecordsForm({
               <p>
                 {MSG_IMPORT_CALCULATED_NOTE}{" "}
                 <span className="text-secondary">
-                  Campos calculados de este catálogo: {calculatedFields.map((field) => field.nombre_campo).join(", ")}.
+                  Campos calculados de este catálogo: {calculatedFields.map((field) => (seesTechnical ? field.nombre_campo : field.etiqueta || field.nombre_campo)).join(", ")}.
                 </span>
               </p>
             </Alert>
@@ -401,7 +405,7 @@ export default function ImportRecordsForm({
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     {analysis.campos.map((field) => (
-                      <FormField key={field.nombre_campo} label={`${field.nombre_campo} (${field.tipo})`} htmlFor={`map-${field.nombre_campo}`} required={field.obligatorio}>
+                      <FormField key={field.nombre_campo} label={`${seesTechnical ? field.nombre_campo : field.etiqueta || field.nombre_campo} (${field.tipo})`} htmlFor={`map-${field.nombre_campo}`} required={field.obligatorio}>
                         <select
                           id={`map-${field.nombre_campo}`}
                           value={mapping[field.nombre_campo] ?? ""}
@@ -470,7 +474,7 @@ export default function ImportRecordsForm({
                       onChange={() => toggleKey(option.nombre_campo)}
                       className="h-4 w-4 rounded border-line accent-primary"
                     />
-                    {option.nombre_campo}
+                    {seesTechnical ? option.nombre_campo : option.etiqueta || option.nombre_campo}
                   </label>
                 ))}
               </div>

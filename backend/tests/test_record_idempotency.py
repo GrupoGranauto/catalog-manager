@@ -595,7 +595,7 @@ class ValidationAfterSuccess(Base):
     def test_validacion_sin_operacion_previa_conserva_el_error_original(self):
         status, body, _ = self.post(new_key(), {"NOTA": "x"})
 
-        self.assertEqual((status, body["detail"], self.bq.queries), (400, "Campo obligatorio faltante: NOMBRE", []))
+        self.assertEqual((status, body["detail"], self.bq.queries), (400, "Campo obligatorio faltante: Nombre", []))          # EDITOR: la etiqueta, no la columna
 
     def test_validacion_con_estado_ilegible_es_503_y_no_un_400_enganoso(self):
         self.bq.get_job_errors = [ServiceUnavailable("caido")]

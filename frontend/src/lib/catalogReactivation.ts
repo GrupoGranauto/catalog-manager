@@ -2,6 +2,8 @@
 //
 // El backend sigue siendo la fuente de verdad: no se inserta nada en el menú antes de la respuesta, y si la reactivación falla el menú no se toca.
 
+import { userDetail } from "./friendlyMessages.ts";
+
 export const MSG_REACTIVATE_FAILED = "No se pudo reactivar el catálogo";
 
 export interface ReactivationResponse {
@@ -20,7 +22,7 @@ export async function reactivateCatalog(
   if (!response.ok) {
     const errorData = await response.json();
 
-    throw new Error(errorData.detail || MSG_REACTIVATE_FAILED);
+    throw new Error(userDetail(errorData.detail, MSG_REACTIVATE_FAILED));
   }
 
   try {

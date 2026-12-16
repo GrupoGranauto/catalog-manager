@@ -326,6 +326,32 @@ class ListingRoutes(AuthzBase):
         self.assertEqual(status, 200)
         self.assertEqual(self.ids(body), ["c1"])                # solo si estuviera asignado (las asignaciones solo cubren catalogos activos)
 
+    def capture(self, who, ready, activo="true"):
+        self.actor = who
+        asked = []
+        self.service.catalogs_ready_for_capture = lambda rows: asked.extend(r["catalogo_id"] for r in rows) or set(ready)
+        status, body = self.get_json(f"/catalogs?organization_id={A}&activo={activo}&capture=true")
+
+        return status, {c["catalogo_id"]: c["puede_capturar"] for c in body["data"]}, asked
+
+    def test_captura_exige_rol_y_tabla_valida(self):
+        self.assertEqual(self.capture(ADMIN_A, ["c1", "c3"])[:2], (200, {"c1": True, "c3": True, "c4": False}))
+        self.assertEqual(self.capture(EDITOR_A, [])[1], {c: False for c in self.capture(EDITOR_A, [])[1]})
+
+    def test_captura_solo_comprueba_los_catalogos_asignados(self):
+        editor = person("editor-3", [(A, "EDITOR")], [(A, "c3")])
+
+        self.assertEqual(self.capture(editor, ["c1", "c3"]), (200, {"c3": True}, ["c3"]))
+
+    def test_viewer_e_inactivos_nunca_capturan_ni_se_comprueban_tablas(self):
+        self.assertEqual(self.capture(VIEWER_A, ["c1"]), (200, {"c1": False}, []))
+
+        status, flags, asked = self.capture(ADMIN_A, ["c1"], activo="false")
+        self.assertEqual((status, set(flags.values()), asked), (200, {False}, []))
+
+    def test_sin_capture_el_listado_es_el_de_siempre(self):
+        self.assertNotIn("puede_capturar", self.catalogs(ADMIN_A)[1]["data"][0])
+
     def organizations(self, who):
         self.actor = who
         status, body = self.get_json("/organizations")

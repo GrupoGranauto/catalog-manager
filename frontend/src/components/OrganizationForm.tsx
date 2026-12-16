@@ -16,6 +16,7 @@ import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
 import type { Organization } from "@/types/organization";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
+import { userDetail } from "@/lib/friendlyMessages";
 
 interface OrganizationFormProps {
   organization?: Organization;
@@ -86,10 +87,10 @@ export default function OrganizationForm({
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(
-          errorData.detail ||
-            (isEdit
-              ? "No se pudo actualizar la organización"
-              : "No se pudo crear la organización")
+          userDetail(
+            errorData.detail,
+            isEdit ? "No se pudo actualizar la organización" : "No se pudo crear la organización"
+          )
         );
       }
 

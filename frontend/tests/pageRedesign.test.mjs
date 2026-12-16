@@ -224,12 +224,11 @@ test("la lista de campos no se anida en otra tarjeta (la tabla ya es su propio r
   assert.match(page, /\) : \(\s*\/\*[^*]*\*\/\s*<CatalogFieldsTable/);
 });
 
-test("organizaciones y catalogos son tablas compactas con la accion de abrir y la accion destructiva separada", () => {
+test("organizaciones son tarjetas y catalogos una tabla compacta, con la accion de abrir y la accion destructiva separada", () => {
   const grid = source("components/OrganizationsGrid.tsx");
   const org = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(grid, /<table className=\{tableClass\} aria-label="Organizaciones">/);
-  assert.doesNotMatch(grid, /grid gap-4 sm:grid-cols-2 xl:grid-cols-4/);
+  assert.match(grid, /<ul id="organizaciones" aria-label="Organizaciones" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">/);   // Organizaciones: tarjetas (resumen general); Catálogos sigue siendo tabla
   assert.match(org, /<table className=\{tableClass\} aria-label="Catálogos">/);
   assert.doesNotMatch(org, /grid gap-4 sm:grid-cols-2 xl:grid-cols-3/);
   assert.match(org, /aria-label=\{`Abrir \$\{catalog\.nombre\}`\}/);

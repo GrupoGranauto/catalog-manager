@@ -17,6 +17,8 @@ import {
   type FilterableColumn,
 } from "@/lib/columnFilters";
 import type { DistinctValuesResponse } from "@/services/records";
+import { fieldFunction } from "@/lib/fieldFunction";
+import { userDetail } from "@/lib/friendlyMessages";
 
 interface ColumnHeaderFilterProps {
   column: FilterableColumn;
@@ -162,7 +164,7 @@ function FilterPopover({
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
 
-          throw new Error(body.detail || "No se pudieron cargar los valores");
+          throw new Error(userDetail(body.detail, "No se pudieron cargar los valores"));
         }
 
         return (await response.json()) as DistinctValuesResponse;
@@ -240,7 +242,7 @@ function FilterPopover({
 
   // ESTATUS se ve como Activo / Baja en la tabla; aquí se nombra igual.
   const labelFor = (o: { key: string; label: string }) =>
-    column.nombre_campo === "ESTATUS" && tipo === "BOOL"
+    fieldFunction(column) === "estatus" && tipo === "BOOL"
       ? o.key === "true"
         ? "Activo"
         : o.key === "false"

@@ -222,7 +222,7 @@ test("sin catalogos o con error de carga no hay submenu vacio ni chevron: solo l
   assert.match(menu, /const hasChildren = catalogs\.length > 0;/);
   assert.match(menu, /\{hasChildren && \(\s*<button/);
   assert.match(menu, /\{hasChildren && \(\s*<div\s+id=\{listId\}/);
-  assert.match(source("components/shell/Sidebar.tsx"), /catalogs=\{orgCatalogs \?\? \[\]\}/);
+  assert.match(source("components/shell/Sidebar.tsx"), /catalogs=\{catalogs\[ownerId\] \?\? \[\]\}/);
 });
 
 test("catalogo activo resaltado y grupo desplegado automaticamente al entrar a la ruta de un catalogo", () => {
@@ -234,7 +234,7 @@ test("catalogo activo resaltado y grupo desplegado automaticamente al entrar a l
   assert.match(menu, /aria-current=\{current \? "true" : undefined\}/);
   assert.match(menu, /if \(activeCatalogId !== seenCatalogId\) \{[\s\S]*?shouldAutoExpandCatalogs\(activeCatalogId\)[\s\S]*?setOpen\(true\)/);
   assert.match(menu, /bg-sidebar-active font-medium text-sidebar-active-fg/);
-  assert.match(source("components/shell/Sidebar.tsx"), /activeCatalogId=\{catalogId\}/);              // el id sale de la URL (parseShellPath)
+  assert.match(source("components/shell/Sidebar.tsx"), /activeCatalogId=\{ownerId === orgId \? catalogId : null\}/);   // el id sale de la URL (parseShellPath)
 });
 
 test("colapsado, Catalogos es solo el icono con tooltip y navega normalmente (sin hijos ni popovers)", () => {
@@ -257,10 +257,10 @@ test("los catalogos salen de los datos ya disponibles; el unico respaldo es el M
   assert.match(page, /<SidebarCatalogsSync\s+organizationId=\{organizationId\}\s+catalogs=\{response\.data\.map\(/);   // la pagina publica lo que ya cargo
   const shell = source("components/shell/ShellContext.tsx");
 
-  assert.match(sidebar, /const publishedByPage = orgId !== null && afterOrg\.length === 0;/);              // en la pagina de la organizacion no hay llamada extra
-  assert.match(sidebar, /void refreshCatalogs\(orgId\);/);                                                   // el respaldo reutiliza la misma funcion del contexto
+  assert.match(sidebar, /const publishedByPage = visibleOrgId !== null && visibleOrgId === orgId && afterOrg\.length === 0;/);              // en la pagina de la organizacion no hay llamada extra
+  assert.match(sidebar, /void refreshCatalogs\(visibleOrgId\);/);                                                   // el respaldo reutiliza la misma funcion del contexto
   assert.match(shell, /`\$\{API_URL\}\/catalogs\?organization_id=\$\{encodeURIComponent\(organizationId\)\}&activo=true`/);
-  assert.match(services, /`\/catalogs\?organization_id=\$\{encodeURIComponent\(organizationId\)\}&activo=\$\{activo\}`/);   // misma ruta y parametros
+  assert.match(services, /`\/catalogs\?organization_id=\$\{encodeURIComponent\(organizationId\)\}&activo=\$\{activo\}\$\{capture \? \"&capture=true\" : \"\"\}`/);   // misma ruta y parametros
   assert.match(shell, /\} catch \{\s*\/\/ Sin lectura el submenú conserva su lista/);                      // un fallo no rompe el menu
   assert.doesNotMatch(sidebar + shell, /activo=false/);                                                      // los inactivos no se mezclan
 });

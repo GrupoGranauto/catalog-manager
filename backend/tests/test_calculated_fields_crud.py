@@ -202,6 +202,15 @@ class FieldsReading(unittest.TestCase):
         self.assertIsNone(fields[0]["calculo"])
         self.assertEqual(fields[1]["calculo"], AGE_FORMULA)
 
+    def test_la_descripcion_se_lee_de_la_fila_con_alias_en_ambas_consultas(self):
+        """BigQuery rechaza TO_JSON_STRING(<tabla>) sin alias (DEV 11/12/2026: "Unrecognized name: catalogos_campos"): la fila debe llamarse `cf` en FROM."""
+
+        for enabled in (False, True):
+            sql, _ = self.read([{"campo_id": "1", "nombre_campo": "NOMBRE", "tipo": "STRING", "orden": 1, "activo": True, "descripcion": "Texto"}], enabled)
+            self.assertIn("JSON_VALUE(TO_JSON_STRING(cf), '$.descripcion') AS descripcion", sql)
+            self.assertRegex(sql, r"FROM `[^`]*\.catalogos_campos` cf\b")
+            self.assertNotIn("TO_JSON_STRING(catalogos_campos)", sql)
+
     def test_apagada_la_consulta_y_las_filas_son_las_de_siempre(self):
         sql, fields = self.read([{"campo_id": "1", "nombre_campo": "NOMBRE", "tipo": "STRING", "orden": 1, "activo": True}], False)
 

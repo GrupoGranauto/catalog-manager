@@ -695,7 +695,7 @@ class RejectionAudit(AuthzBase):
 class RouteCoverage(unittest.TestCase):
     PUBLIC_OR_SELF_FILTERED = {"/", "/health", "/auth/me", "/organizations"}      # /organizations GET filtra por usuario
     # Solo la fila de quien llama (no aceptan ids). username-login es previa a la sesion y solo devuelve el correo con la contrasena correcta.
-    SELF_ONLY = {"/me/profile", "/me/photo", "/me/photo/restore", "/me/email-change", "/auth/username-login"}
+    SELF_ONLY = {"/me/profile", "/me/photo", "/me/photo/restore", "/me/email-change", "/auth/username-login", "/dashboard/overview"}
 
     def test_toda_ruta_de_recursos_autoriza_por_organizacion_o_es_solo_super_admin(self):
         uncovered = []

@@ -8,6 +8,7 @@ import ExportButton from "@/components/ExportButton";
 import { NewRecordButton, QuickCaptureProvider } from "@/components/QuickCapture";
 import RecordsTable from "@/components/RecordsTable";
 import { RecordsViewProvider } from "@/components/RecordsViewProvider";
+import CatalogUsagePing from "@/components/dashboard/CatalogUsagePing";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -19,6 +20,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import PageMeta from "@/components/ui/PageMeta";
 
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
+import { fieldFunction } from "@/lib/fieldFunction";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getRecords, type RecordsResponse } from "@/services/records";
@@ -95,8 +97,8 @@ export default async function CatalogPage({
     .sort((a, b) => a.orden - b.orden);
 
   const hasEstadoFields =
-    fields.some((field) => field.nombre_campo === "ESTATUS") &&
-    fields.some((field) => field.nombre_campo === "FECHA_BAJA");
+    fields.some((field) => fieldFunction(field) === "estatus") &&
+    fields.some((field) => fieldFunction(field) === "fecha_baja");
 
   const tablaBigquery = schemaResponse.catalog.tabla_bigquery;
   // Catalogo con historial por vigencia: el modo sale SOLO de `modo_vigencia` de la metadata (nunca del nombre ni de las columnas tecnicas).
@@ -120,6 +122,8 @@ export default async function CatalogPage({
         autoStartField={schemaResponse.catalog.campo_fecha_inicio}
         idempotentCreate={schemaResponse.capabilities?.idempotent_create === true}
       >
+        <CatalogUsagePing organizationId={organizationId} catalogId={catalogId} />
+
         <BreadcrumbLabel
           labelKey={`catalog:${catalogId}`}
           label={schemaResponse.catalog.nombre}

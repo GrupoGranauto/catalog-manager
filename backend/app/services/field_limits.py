@@ -112,6 +112,46 @@ def measure(field_type, value) -> tuple[str, int] | None:
     return None
 
 
+INTEGER_TYPES = frozenset({"INT64"})
+DECIMAL_TYPES = frozenset({"NUMERIC", "BIGNUMERIC", "FLOAT64"})
+NOT_A_NUMBER = "not_a_number"
+NOT_AN_INTEGER = "not_an_integer"
+
+
+def not_numeric(field_type, value) -> str | None:
+    """`NOT_AN_INTEGER` / `NOT_A_NUMBER` si el valor NO puede guardarse en un campo entero / numerico; None si cumple, es nulo o el tipo no es numerico.
+
+    Sin esta comprobacion BigQuery rechaza el parametro ("Bad int64 value") y la persona recibia un error interno 500.
+    """
+
+    kind = str(field_type or "").upper()
+
+    if value is None or kind not in INTEGER_TYPES | DECIMAL_TYPES:
+        return None
+
+    wanted = NOT_AN_INTEGER if kind in INTEGER_TYPES else NOT_A_NUMBER
+
+    if isinstance(value, bool):
+        return wanted
+
+    if isinstance(value, int):
+        return None
+
+    number = _decimal_of(value)
+
+    if number is None or not number.is_finite():
+        return wanted
+
+    if kind in INTEGER_TYPES and number != number.to_integral_value():
+        return wanted
+
+    return None
+
+
+def numeric_message(field_name: str, problem: str) -> str:
+    return f'El campo "{field_name}" debe ser un número entero.' if problem == NOT_AN_INTEGER else f'El campo "{field_name}" debe ser un número.'
+
+
 def limit_reason(kind: str) -> str:
     """Motivo corto (filas de una importacion): `maximo 60 caracteres` / `maximo 12 digitos`."""
 
@@ -130,6 +170,13 @@ def limit_message(field_name: str, kind: str) -> str:
 
 def validate_field_value(field: dict, value) -> None:
     """Rechaza (400, mensaje funcional) un valor que excede el limite de su campo. Se llama ANTES de cualquier escritura en BigQuery."""
+
+    problem = not_numeric(field.get("tipo"), value)
+
+    if problem is not None:
+        logger.info("Valor rechazado por no ser numerico: campo=%s tipo=%s", field.get("nombre_campo"), str(field.get("tipo")).upper())
+
+        raise HTTPException(status_code=400, detail=numeric_message(str(field.get("nombre_campo")), problem))
 
     exceeded = measure(field.get("tipo"), value)
 

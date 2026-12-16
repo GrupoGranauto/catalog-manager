@@ -42,8 +42,9 @@ function compile(file, done) {
   const target = outputOf(file);
   // Node ESM no resuelve "next/link" ni "next/navigation" sin extension (Next los publica como carpetas con CommonJS); se apuntan a su archivo.
   const withNextEntryPoints = outputText.replace(/(from\s+["'])(next\/(?:link|navigation))(["'])/g, "$1$2.js$3");
-  const code = withNextEntryPoints.replace(/(from\s+["'])(@\/[^"']+)(["'])/g, (_match, open, specifier, close) => {
-    const dependency = sourceOf(specifier);
+  const code = withNextEntryPoints.replace(/(from\s+["'])((?:@\/|\.{1,2}\/)[^"']+?)(?:\.ts)?(["'])/g, (_match, open, specifier, close) => {
+    // Los modulos puros de lib/ se importan entre si con ruta relativa y extension .ts (Node las ejecuta directo): se resuelven contra el archivo que los importa.
+    const dependency = specifier.startsWith("@/") ? sourceOf(specifier) : sourceOf(`@/${path.relative(SRC, path.resolve(path.dirname(file), specifier)).split(path.sep).join("/")}`);
 
     compile(dependency, done);
 

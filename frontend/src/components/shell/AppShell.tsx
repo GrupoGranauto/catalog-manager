@@ -1,10 +1,11 @@
 "use client";
 
 import { X } from "lucide-react";
-import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import EntryGate from "@/components/shell/EntryGate";
 import RememberOrganization from "@/components/shell/RememberOrganization";
+import SessionSync from "@/components/shell/SessionSync";
 import Sidebar from "@/components/shell/Sidebar";
 import { ShellProvider } from "@/components/shell/ShellContext";
 import Topbar from "@/components/shell/Topbar";
@@ -42,7 +43,6 @@ function readCollapsed(): boolean {
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // El control que abrió el cajón (☰ del header): al cerrarlo el foco vuelve ahí. El cajón recibe el foco al abrirse.
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -137,8 +137,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, [drawerOpen]);
 
   return (
-    <ShellProvider needsOrganizations={pathname.startsWith("/organizations/")}>
+    <ShellProvider>
       <RememberOrganization />
+      <SessionSync />
 
       {/* Primer elemento enfocable de la página (AI DS App Shell): aparece al recibir el foco y salta directo al contenido. */}
       <a
@@ -187,7 +188,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           />
 
           <main id="main-content" tabIndex={-1} className="app-content flex-1 focus:outline-none">
-            {children}
+            <EntryGate>{children}</EntryGate>
           </main>
         </div>
       </div>

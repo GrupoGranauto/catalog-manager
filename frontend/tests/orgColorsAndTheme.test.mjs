@@ -60,7 +60,7 @@ test("el avatar es UN componente compartido que aplica los colores sin atributo 
 });
 
 test("OrganizationsGrid y vista previa usan el mismo avatar con los colores de la organizacion (la marca del menu contraido ya es el isotipo oficial)", () => {
-  assert.match(source("components/OrganizationsGrid.tsx"), /<OrgAvatar organization=\{organization\} \/>/);
+  assert.match(source("components/OrganizationsGrid.tsx"), /<OrgAvatar organization=\{organization\} size="lg" \/>/);
   assert.doesNotMatch(source("components/shell/Sidebar.tsx"), /OrgAvatar/);
   assert.match(source("components/OrganizationAppearanceFields.tsx"), /<OrgAvatar organization=\{\{ nombre: name \|\| "Organización", color_icono_fondo: preview\.background, color_icono_texto: preview\.text \}\} size="lg" \/>/);
 });

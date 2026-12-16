@@ -3,6 +3,8 @@
 // Contrato real (backend/app/services/catalog_vigencia.py): `detail = { code, message, rows?, errors?, error_count?, reason? }`. Se mapea por CODIGO; nunca se parsea el texto del servidor.
 // Un rechazo ajeno al historial (texto, validacion de FastAPI, red) cae a su mensaje o al de respaldo; jamas se muestra «[object Object]».
 
+import { userDetail } from "./friendlyMessages.ts";
+
 export const TEMPORAL_CODES = {
   VERSION_CONFLICT: "TEMPORAL_VERSION_CONFLICT",
   VERSION_REQUIRED: "TEMPORAL_VERSION_REQUIRED",
@@ -123,9 +125,9 @@ export function parseTemporalFailure(status: number, body: unknown, fallback: st
   if (code) {
     message = TEMPORAL_MESSAGES[code];
   } else if (typeof detail === "string" && detail) {
-    message = detail;
+    message = userDetail(detail, fallback);
   } else if (info && typeof info.message === "string" && info.message) {
-    message = info.message;
+    message = userDetail(info.message, fallback);
   } else if (Array.isArray(detail)) {
     message = "Los datos enviados no son válidos.";
   } else if (status >= 500) {

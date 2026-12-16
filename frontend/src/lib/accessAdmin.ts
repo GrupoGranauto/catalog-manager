@@ -3,6 +3,8 @@
 // La AUTORIZACION vive en el backend (/access): aqui solo se evita enviar peticiones que el backend rechazaria y se explican los errores. No hay una
 // segunda matriz de permisos: que organizaciones y catalogos se ofrecen lo decide lo que el backend devuelve en /access/options.
 
+import { userDetail } from "./friendlyMessages.ts";
+
 export const ASSIGNABLE_ROLES = ["VIEWER", "EDITOR", "ADMIN"] as const;
 export type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 
@@ -250,7 +252,7 @@ export function parseApiError(status: number, body: unknown, fallback: string): 
   const detail = typeof body === "object" && body !== null ? (body as { detail?: unknown }).detail : undefined;
 
   if (typeof detail === "string") {
-    return { code: null, message: detail, requiresConfirmation: false };
+    return { code: null, message: userDetail(detail, fallback), requiresConfirmation: false };
   }
 
   if (Array.isArray(detail)) {
@@ -266,7 +268,7 @@ export function parseApiError(status: number, body: unknown, fallback: string): 
 
     return {
       code: typeof code === "string" ? code : null,
-      message: typeof message === "string" && message ? message : fallback,
+      message: typeof message === "string" && message ? userDetail(message, fallback) : fallback,
       requiresConfirmation: confirm === true,
     };
   }

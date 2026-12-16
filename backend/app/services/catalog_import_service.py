@@ -311,14 +311,17 @@ def cast_value(text: str | None, field_type: str):
         try:
             # Comportamiento previo para valores con decimales: se trunca.
             return int(float(text)), bq_type
-        except ValueError:
+        except (ValueError, OverflowError):              # «inf»/«Infinity»: int(float(...)) lanza OverflowError (antes terminaba en 500)
             return None, bq_type
 
     if field_type == "NUMERIC":
         try:
-            return decimal.Decimal(text), bq_type
+            number = decimal.Decimal(text)
         except decimal.InvalidOperation:
             return None, bq_type
+
+        # NaN/Infinity no caben en NUMERIC: BigQuery rechazaria el parametro y la importacion terminaria en 500.
+        return (number if number.is_finite() else None), bq_type
 
     if field_type == "BOOL":
         return text.strip().upper() in ("TRUE", "1", "SI", "SÍ", "YES"), bq_type
@@ -377,6 +380,9 @@ def parse_value_strict(text: str, field_type: str):
         try:
             number = decimal.Decimal(text)
         except decimal.InvalidOperation:
+            raise ValueError(f"'{text}' no es un numero")
+
+        if not number.is_finite():                       # NaN/Infinity: error de la fila, nunca un 500 de BigQuery
             raise ValueError(f"'{text}' no es un numero")
 
         exceeded = exceeded_limit("NUMERIC", number)
@@ -465,13 +471,10 @@ def match_columns(fields: list[dict], headers: list, naming_field: str, referenc
     pointer = 0
     problems = []
     # CAT-LOOKUP: nombres y etiquetas EXACTOS del catalogo (una cabecera que sea un campo real nunca se ignora).
-    exact_names = {str(value).strip().casefold() for field in fields for value in (field["nombre_campo"], field["etiqueta"])}
+    exact_names = {str(value).strip().casefold() for field in fields for value in import_config.header_names(field)}
 
     for field in fields:
-        accepted = {
-            normalize_header(field["nombre_campo"]),
-            normalize_header(field["etiqueta"]),
-        }
+        accepted = {normalize_header(name) for name in import_config.header_names(field)}
 
         if pointer < len(headers) and normalize_header(headers[pointer]) in accepted:
             column_of_field.append(pointer)
@@ -479,7 +482,8 @@ def match_columns(fields: list[dict], headers: list, naming_field: str, referenc
 
             # Tras un campo REFERENCIA se ignoran sus dos columnas derivadas de la exportacion (presentacion y estado): nunca escriben.
             if field["nombre_campo"] in reference_names:
-                derived = {reference_view.presentation_header(field["nombre_campo"]).casefold(), reference_view.state_header(field["nombre_campo"]).casefold()}
+                derived_names = import_config.header_names(field)        # el archivo puede venir con nombres o con etiquetas (solo etiquetas para VIEWER/EDITOR)
+                derived = {header(name).casefold() for name in derived_names for header in (reference_view.presentation_header, reference_view.state_header)}
 
                 while pointer < len(headers):
                     text = str(headers[pointer] or "").strip().casefold()
