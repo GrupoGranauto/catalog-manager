@@ -3,7 +3,7 @@
 import { UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
@@ -11,6 +11,8 @@ import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 interface AssignRoleFormProps {
   organizationId: string;
@@ -31,6 +33,10 @@ export default function AssignRoleForm({
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const formRef = useRef<HTMLFormElement>(null);
+  const formDirty = useFormDirty(formRef);
+  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty, busy: saving });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,14 +75,15 @@ export default function AssignRoleForm({
         );
       }
 
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as { usuario_pendiente?: boolean; message?: string } | null;
 
       // Si la persona aún no había iniciado sesión, se avisa que el rol queda
       // listo para cuando entre.
-      setNotice(result.usuario_pendiente ? result.message : null);
+      setNotice(result?.usuario_pendiente ? (result.message ?? null) : null);
 
       form.reset();
-      router.refresh();
+      formDirty.check();
+      unsaved.leave(() => router.refresh());
 
     } catch (err) {
       setError(
@@ -91,7 +98,7 @@ export default function AssignRoleForm({
   }
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form ref={formRef} onSubmit={handleSubmit} onChange={formDirty.check}>
       <div className="flex flex-wrap items-end gap-4">
         <FormField
           label="Correo del usuario"
@@ -103,6 +110,7 @@ export default function AssignRoleForm({
             id="role_email"
             name="email"
             type="email"
+            readOnly={saving}
             required
             placeholder="persona@grupogranauto.mx"
             className={inputClass}
@@ -152,6 +160,8 @@ export default function AssignRoleForm({
           {error}
         </Alert>
       )}
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }

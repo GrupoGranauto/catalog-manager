@@ -14,9 +14,9 @@ from google.api_core.exceptions import BadRequest, Conflict, GoogleAPICallError,
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, keyed_audit, objective_rules, temporal_sql, temporal_versions
+from app.services import actual_view, calculated_fields, calculated_view, catalog_identity, catalog_type, catalog_vigencia, field_structure, image_integrity, image_operations, keyed_audit, objective_rules, temporal_sql, temporal_versions
 from app.services.catalog_dataset_service import catalog_dataset_service
-from app.services import required_observation
+from app.services import required_enforcement, required_observation
 from app.services import reference_guard
 from app.services import reference_read, reference_view
 from app.services.bigquery_service import bigquery_service
@@ -1803,8 +1803,9 @@ class CatalogService:
             "registro_id": registro_id,
         }
 
-    def prepare_record_insert(self, catalog_id: str, data: dict, user: str, registro_id: str) -> dict:
-        """Todo lo que ocurre ANTES de escribir un alta normal (validaciones y preflights). Devuelve el catalogo, el SQL y una FABRICA de la configuracion del job. No escribe."""
+    def prepare_record_insert(self, catalog_id: str, data: dict, user: str, registro_id: str, one_fetch: bool = False) -> dict:
+        """Todo lo que ocurre ANTES de escribir un alta normal (validaciones y preflights). Devuelve el catalogo, el SQL y una FABRICA de la configuracion del job. No escribe.
+        `one_fetch` (E3): las dos comprobaciones de la tabla fisica comparten una sola lectura, tambien sin proteccion."""
 
         require_actor(user)
 
@@ -1853,6 +1854,7 @@ class CatalogService:
             data, normalized_refs = reference_guard.clean_input(guard_plan, data, creating=True)
 
         required_observation.observe_create("record_create", catalog_id, fields, data)      # E1: solo registra; la validacion sigue abajo
+        required_enforcement.check_create(fields, data)          # D2: solo con REQUIRED_FIELD_ENFORCEMENT=on
 
         for field in fields:
             field_name = field["nombre_campo"]
@@ -1957,7 +1959,7 @@ class CatalogService:
 
         # La entrada ya esta validada; antes de escribir se comprueba la propiedad y que la tabla fisica tenga TODAS las columnas del INSERT (409 table_out_of_sync, no un 500).
         # Protegido: ambas comprobaciones comparten el `get_table` que el plan ya hizo en esta peticion. Sin proteccion, el camino de siempre.
-        shared = {"fetches": TableFetches(self._fetch_table, seen_tables)} if guard_plan is not None else {}
+        shared = {"fetches": TableFetches(self._fetch_table, seen_tables)} if guard_plan is not None or one_fetch else {}
         self.assert_managed_table(catalog, **shared)
         self.assert_physical_columns(
             catalog,
@@ -1997,6 +1999,7 @@ class CatalogService:
             "catalog": catalog,
             "query": query,
             "job_config": lambda: self._data_job_config(OP_RECORD_INSERT, catalog, query_parameters, kind="dml"),
+            "insert": {"table": f"{project}.{dataset}.{table}", "columns": columns, "values": parameter_names, "params": query_parameters},          # E3: une varias altas en una sentencia
         }
 
     def update_record(
@@ -2062,6 +2065,7 @@ class CatalogService:
 
         # E1: solo registra (una correccion historica llega aqui con `_temporal`).
         required_observation.observe_update("historic_correction" if _temporal else "record_update", catalog_id, fields, data, current_record)
+        required_enforcement.check_update(fields, data, current_record)          # D2: solo con REQUIRED_FIELD_ENFORCEMENT=on
 
         # Limites de entrada: solo sobre lo que se modifica. Un valor existente que se reenvia sin cambios (dato anterior al limite) no obliga a corregirlo.
         for key, value in data.items():
@@ -2392,6 +2396,40 @@ class CatalogService:
             )
 
         return True
+
+    def prepare_image_update(self, catalog_id: str, registro_id: str, field_name: str, filename: str, user: str, previous: str | None) -> dict:
+        """E3: cambio del nombre de la foto de un registro para confirmarlo junto con su operacion (misma forma que `prepare_record_insert`). Solo escribe si el registro sigue teniendo
+        la foto `previous`. No escribe."""
+
+        require_actor(user)
+        filename = clean_image_value(field_name, filename)
+        catalog = self.get_catalog(catalog_id)
+        column = quote_column(field_name)
+
+        if field_name not in {field["nombre_campo"] for field in self.get_catalog_fields(catalog_id) if field["tipo"].upper() == "IMAGEN"}:
+            raise HTTPException(status_code=400, detail=f"El campo {field_name} no es de tipo IMAGEN")
+
+        self.assert_managed_table(catalog)
+        self.assert_physical_columns(catalog, ["registro_id", field_name, "fecha_actualizacion", "actualizado_por"])
+
+        query = f"""
+        UPDATE `{self._table_ref(catalog)}`
+        SET {column} = @filename, fecha_actualizacion = CURRENT_TIMESTAMP(), actualizado_por = @actualizado_por
+        WHERE registro_id = @registro_id AND IFNULL({column}, '') = @previous
+        """
+        parameters = [bigquery.ScalarQueryParameter(name, "STRING", value)
+                      for name, value in (("filename", filename), ("actualizado_por", user), ("registro_id", registro_id), ("previous", previous or ""))]
+
+        def config():
+            return self._data_job_config(OP_RECORD_UPDATE, catalog, parameters, kind="dml")
+
+        guard_plan = reference_guard.involved_plan(catalog)
+        prepared = {"catalog": catalog, "query": query, "job_config": config}
+
+        if guard_plan is not None:
+            prepared.update(guarded=reference_guard.update_script(guard_plan, {}, "@registro_id", query), plain_config=config)
+
+        return prepared
 
     def update_image_filename(
         self,
@@ -2893,6 +2931,21 @@ class CatalogService:
 
         return [dict(row.items()) for row in rows]
 
+    @staticmethod
+    def _assert_image_not_required(current: dict | None, field_type: str | None, required: bool, allowed: bool = False) -> None:
+        """D8: no se crea ni se activa «Obligatorio» en una imagen: ningun registro podria crearse. Lo ya configurado no se altera. `allowed`: el catalogo tiene el alta con foto (E3) y el
+        campo es su unica imagen."""
+
+        if image_integrity.activates_required_image(current, field_type, required) and not (current is not None and allowed):
+            raise CatalogIntegrityRejection(400, image_integrity.MSG_IMAGE_NOT_REQUIRED, image_integrity.CODE_IMAGE_REQUIRED_UNAVAILABLE)
+
+    @staticmethod
+    def _assert_single_required_image(existing_fields, adds_image: bool) -> None:
+        """D3: con la foto obligatoria el catalogo tiene una sola imagen; otra lo dejaria sin alta con foto. Solo con E3 encendida o en drenado."""
+
+        if adds_image and image_operations.honors() and image_operations.required_image(existing_fields):
+            raise CatalogIntegrityRejection(409, image_integrity.MSG_SINGLE_REQUIRED_IMAGE, image_integrity.CODE_SINGLE_REQUIRED_IMAGE)
+
     @invalidates_metadata
     def create_catalog_field(
         self,
@@ -2938,10 +2991,13 @@ class CatalogService:
                 detail=f"Tipo no soportado: {field_type}",
             )
 
+        self._assert_image_not_required(None, field_type, obligatorio)
+
         # A-29: un campo NUEVO cumple la politica estricta (gramatica + no reservado); no se corrige en silencio.
         field_name = validate_new_field_name(nombre_campo)
 
         existing_fields = self.get_catalog_fields(catalog_id)
+        self._assert_single_required_image(existing_fields, field_type == "IMAGEN")
 
         for existing in existing_fields:
             if canonical(existing["nombre_campo"]) == canonical(field_name):
@@ -3329,6 +3385,7 @@ class CatalogService:
             body, existing_fields, calculated_enabled=calculated_fields_enabled(), max_calculated=MAX_CALCULATED_FIELDS,
         )
 
+        self._assert_single_required_image(existing_fields, any(item.tipo == "IMAGEN" for item in planned))
         physical_issues = self._batch_physical_issues(catalog, planned)
 
         if physical_issues:
@@ -4300,6 +4357,10 @@ class CatalogService:
                 status_code=400,
                 detail=f"Tipo no soportado: {field_type}",
             )
+
+        others = [item for item in existing_fields if item["campo_id"] != campo_id]
+        self._assert_image_not_required(current, field_type, obligatorio, image_operations.available(catalog, [*others, {"tipo": field_type}]))
+        self._assert_single_required_image(others, field_type == "IMAGEN" and current is not None and str(current.get("tipo", "")).upper() != "IMAGEN")
 
         if current is not None and str(current.get("tipo", "")).upper() != field_type:
             # CAT-LOOKUP: el campo llave de referencia (declarado o reservado) no cambia de tipo. Solo con la funcion encendida.

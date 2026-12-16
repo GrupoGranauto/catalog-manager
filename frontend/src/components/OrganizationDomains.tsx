@@ -22,6 +22,8 @@ import {
   type OrganizationDomainsResponse,
 } from "@/lib/emailDomains";
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -44,6 +46,11 @@ export default function OrganizationDomains({ organizationId }: { organizationId
   const guard = useRef(createActionGuard());
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const unsaved = useUnsavedChanges({
+    dirty: newDomain.trim() !== "" || (editing !== null && editing.text !== domains?.find((domain) => domain.domain_id === editing.id)?.dominio),
+    busy,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -170,6 +177,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                       <input
                         aria-label="Dominio"
                         value={editing.text}
+                        disabled={busy}
                         onChange={(event) => setEditing({ id: domain.domain_id, text: event.target.value })}
                         className={`${inputClass} max-w-xs`}
                       />
@@ -178,7 +186,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                         Guardar
                       </LoadingButton>
 
-                      <button type="button" onClick={() => setEditing(null)} className={`${btnSecondary} ${btnSmall}`}>
+                      <button type="button" onClick={() => setEditing(null)} disabled={busy} className={`${btnSecondary} ${btnSmall}`}>
                         Cancelar
                       </button>
                     </div>
@@ -242,6 +250,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
                 <input
                   id="new_domain"
                   value={newDomain}
+                  disabled={busy}
                   onChange={(event) => setNewDomain(event.target.value)}
                   placeholder="@empresa.mx"
                   aria-invalid={addError !== null}
@@ -250,7 +259,7 @@ export default function OrganizationDomains({ organizationId }: { organizationId
               </FormField>
 
               <label className="flex items-center gap-2 pb-2 text-sm text-ink">
-                <input type="checkbox" checked={newPrimary} onChange={(event) => setNewPrimary(event.target.checked)} className="h-4 w-4 accent-primary" />
+                <input type="checkbox" checked={newPrimary} disabled={busy} onChange={(event) => setNewPrimary(event.target.checked)} className="h-4 w-4 accent-primary" />
                 Principal
               </label>
 
@@ -290,6 +299,8 @@ export default function OrganizationDomains({ organizationId }: { organizationId
         }}
         onCancel={() => setDisabling(null)}
       />
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </SectionCard>
   );
 }

@@ -749,7 +749,7 @@ test("el formulario guarda por LOTE: una solicitud al endpoint batch, sin POST s
   assert.doesNotMatch(form, /setTimeout|setInterval/);
   // Un segundo envio (Enter repetido, doble clic antes de pintar) no arranca otro guardado.
   assert.match(form, /if \(saving\.current \|\| createdNotice\) \{\s*return;\s*\}/);
-  assert.match(form, /saving\.current = true;[\s\S]*?finally \{\s*saving\.current = false;\s*setSubmitting\(false\);/);
+  assert.match(form, /saving\.current = true;[\s\S]*?finally \{[^}]*if \(!completed\) \{\s*saving\.current = false;\s*setSubmitting\(false\);/);
   // Se valida todo antes de enviar nada.
   assert.ok(form.indexOf("firstInvalidRow(rows, fields)") < form.indexOf("await submitBatch("));
   assert.match(form, /invalidIds=\{invalidIds\}/);
@@ -770,7 +770,7 @@ test("los conflictos recargan la estructura, conservan los borradores y nunca re
 test("si la vista de calculados queda pendiente no se navega solo y se avisa", () => {
   const form = source("components/NewCatalogFieldForm.tsx");
 
-  assert.match(form, /const pending = viewNotice\(result\.view\);\s*if \(pending\) \{\s*setCreatedNotice\(pending\);\s*return;\s*\}\s*router\.push\(fieldsPath\);/);
+  assert.match(form, /const pending = viewNotice\(result\.view\);\s*if \(pending\) \{\s*setCreatedNotice\(pending\);\s*return;\s*\}\s*completed = true;\s*unsaved\.leave\(\(\) => \{\s*router\.push\(fieldsPath\);/);
   assert.match(form, /Campos creados correctamente\./);
   assert.match(form, /Ir a los campos/);
 });

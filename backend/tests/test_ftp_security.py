@@ -489,7 +489,7 @@ class ApiBase(FtpTestCase):
             mock.patch.object(image_cleanup_service, "confirm_deleted", lambda refs: None),
             mock.patch.object(image_cleanup_service, "cancel", lambda refs: None),
             mock.patch.object(image_cleanup_service, "_set_state", lambda *a, **k: True),
-            mock.patch.object(image_cleanup_service, "_referenced_elsewhere", lambda row: False),
+            mock.patch.object(image_cleanup_service, "referenced_elsewhere", lambda row: False),
         ]
 
         for p in patchers:

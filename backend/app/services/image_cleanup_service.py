@@ -24,7 +24,7 @@ from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 
 from app.config import settings
-from app.services import ftp_trash
+from app.services import ftp_trash, image_operations
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import OP_DATA_READ, build_job_config
 from app.services.catalog_folders import images_folder
@@ -140,7 +140,7 @@ class ImageCleanupService:
 
     # --- 2) Mover (idempotente) --------------------------------------------------------------------
 
-    def _referenced_elsewhere(self, row: dict) -> bool:
+    def referenced_elsewhere(self, row: dict) -> bool:
         """True si OTRO registro vivo referencia el mismo archivo en la misma carpeta (mismo catalogo o catalogos hermanos
         de la organizacion que comparten carpeta). Ante cualquier duda tecnica la excepcion sube (no se mueve nada)."""
 
@@ -227,11 +227,15 @@ class ImageCleanupService:
         cleanup_id = row["cleanup_id"]
 
         try:
-            if self._referenced_elsewhere(row):
+            if self.referenced_elsewhere(row):
                 self._set_state(cleanup_id, SKIPPED_SHARED, RETRYABLE, attempt=True)
                 return SKIPPED_SHARED
 
             folder = self._validated_folder(row)                                # A-01: no confia en lo almacenado
+
+            if image_operations.name_reserved(folder, row["archivo"]):          # E3: puede ser ya la foto de un alta sin confirmar
+                raise RuntimeError("el nombre lo tiene una operacion en curso")
+
             outcome = ftp_trash.trash_image(folder, row["archivo"], row["destino"])
             state = MISSING if outcome == ftp_trash.MISSING else COMPLETED
             self._set_state(cleanup_id, state, RETRYABLE, attempt=True)

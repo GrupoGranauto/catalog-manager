@@ -149,7 +149,8 @@ export default function TableSyncGuard({
     const onClick = (event: MouseEvent) => {
       const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
 
-      if (!anchor || !isPlainNavigationClick(event, { target: anchor.target, hasDownload: anchor.hasAttribute("download") })) {
+      // Ya lo detuvo un formulario con cambios sin guardar: si la persona confirma, el clic se repite y llega aqui.
+      if (event.defaultPrevented || !anchor || !isPlainNavigationClick(event, { target: anchor.target, hasDownload: anchor.hasAttribute("download") })) {
         return;
       }
 

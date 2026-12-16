@@ -23,9 +23,11 @@ import {
 import { postClose, postNewVersion, postReactivate } from "@/lib/temporalApi";
 import { needsReload, type TemporalFailure } from "@/lib/temporalErrors";
 import { MSG_TIMESTAMP_HINT, stepOf } from "@/lib/recordIntegrity";
-import { displayValue, editedValues, parseAll, textOf, type ValueField } from "@/lib/temporalValues";
+import { displayValue, editedValues, parseAll, parseFieldText, textOf, type ValueField } from "@/lib/temporalValues";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 export type EntityActionKind = "version" | "close" | "reactivate";
 
@@ -98,13 +100,15 @@ export default function EntityActionDialog({
   const editsValues = kind === "version" || kind === "reactivate";
 
   const [date, setDate] = useState("");
-  const [texts, setTexts] = useState<Record<string, string>>(() =>
+  const [initialTexts] = useState<Record<string, string>>(() =>
     Object.fromEntries(versionedFields.map((field) => [field.nombre_campo, textOf(field.tipo, currentValues[field.nombre_campo])])),
   );
+  const [texts, setTexts] = useState(initialTexts);
   const [submitting, setSubmitting] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  const unsaved = useUnsavedChanges({ dirty: date !== "" || versionedFields.some((field) => texts[field.nombre_campo] !== initialTexts[field.nombre_campo]), busy: submitting });
 
   const today = todayHermosillo();
   const dateProblem = effectiveDateError(date);
@@ -119,6 +123,12 @@ export default function EntityActionDialog({
 
   const blockingProblem = dateProblem ?? valuesProblem ?? noChangesProblem;
 
+  const fieldProblem = (field: ActionField): string | null => {
+    const value = parseFieldText(field, texts[field.nombre_campo] ?? "");
+
+    return value.ok ? null : value.message;
+  };
+
   async function handleSubmit() {
     if (submitting) {
       return;
@@ -127,9 +137,12 @@ export default function EntityActionDialog({
     setTouched(true);
 
     if (blockingProblem) {
+      const invalid = dateProblem ? undefined : (versionedFields.find((field) => fieldProblem(field) !== null) ?? versionedFields[0]);
+
+      document.getElementById(invalid ? `entity-action-${invalid.nombre_campo}` : "entity-action-date")?.focus();
+
       return;
     }
-
 
     if (!submitGuard.tryStart()) {
       return;
@@ -145,21 +158,22 @@ export default function EntityActionDialog({
           ? await postClose(catalogId, entityId, buildClosePayload({ closeDate: date, expectedVersion }))
           : await postReactivate(catalogId, entityId, buildReactivatePayload({ startDate: date, expectedVersion, values: changes }));
 
-    submitGuard.finish();
-    setSubmitting(false);
-
+    // Aplicada, o con el registro cambiado por otra persona: el dialogo sigue bloqueado hasta cerrarse.
     if (result.ok) {
-      onDone(text.success);
+      unsaved.leave(() => onDone(text.success));
 
       return;
     }
 
     if (needsReload(result.failure)) {
       // Nada se sobrescribe: se cierra el dialogo y el padre recarga la entidad para que el usuario revise y reintente.
-      onReload(result.failure);
+      unsaved.leave(() => onReload(result.failure));
 
       return;
     }
+
+    submitGuard.finish();
+    setSubmitting(false);
 
     setError(result.failure.message);
   }
@@ -172,11 +186,8 @@ export default function EntityActionDialog({
       title={`${text.title} · ${entityLabel}`}
       description={kind === "close" ? "No elimina el historial: el registro deja de aparecer como vigente después de esa fecha." : undefined}
       // Mientras la operacion esta activa el dialogo no se cierra (Escape, fondo o Cancelar).
-      onClose={() => {
-        if (!submitting) {
-          onClose();
-        }
-      }}
+      busy={submitting}
+      onClose={() => unsaved.request(onClose)}
       size="lg"
     >
       <LoadingOverlay active={submitting} label={text.loading} description="Puede tardar unos segundos. No cierres esta ventana.">
@@ -229,6 +240,7 @@ export default function EntityActionDialog({
                     htmlFor={`entity-action-${field.nombre_campo}`}
                     required={field.obligatorio}
                     hint={field.tipo.toUpperCase() === "TIMESTAMP" ? MSG_TIMESTAMP_HINT : undefined}
+                    error={touched ? fieldProblem(field) : null}
                   >
                     {field.tipo.toUpperCase() === "BOOL" ? (
                       <select
@@ -313,7 +325,7 @@ export default function EntityActionDialog({
           )}
 
           <ButtonGroup>
-            <button type="button" onClick={onClose} disabled={submitting} className={btnSecondary}>
+            <button type="button" onClick={() => unsaved.request(onClose)} disabled={submitting} className={btnSecondary}>
               <X className="h-4 w-4" aria-hidden="true" />
               Cancelar
             </button>
@@ -327,6 +339,8 @@ export default function EntityActionDialog({
           </ButtonGroup>
         </form>
       </LoadingOverlay>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </Modal>
   );
 }

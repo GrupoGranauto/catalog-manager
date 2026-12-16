@@ -4,10 +4,12 @@ import { Save, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-import FormField, { inputClass } from "@/components/ui/FormField";
+import FormField, { inputClass, messageId } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import ReferenceSelect from "@/components/ReferenceSelect";
+import SavedRecordPhoto from "@/components/SavedRecordPhoto";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
@@ -21,7 +23,9 @@ import {
   formatBusinessDate,
   rowVigenciaText,
 } from "@/lib/catalogVigencia";
+import { decodedImageProblem, recordImageProblem } from "@/lib/recordImage";
 import { referenceCellOf } from "@/lib/referenceFields";
+import { announceSaved } from "@/lib/savedNotice";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import {
   MSG_CREATE_UNCONFIRMED,
@@ -33,8 +37,10 @@ import {
   isAmbiguousStatus,
   isRequiredImageRejection,
   isUnchanged,
+  requiredFieldMessage,
   requiredImageMessage,
   stepOf,
+  unreadableValueMessage,
   unverifiedImageMessage,
 } from "@/lib/recordIntegrity";
 import {
@@ -56,7 +62,13 @@ import {
 } from "@/lib/fieldLimits";
 import type { CatalogField } from "@/services/catalogSchema";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
+
+interface FieldProblem {
+  name: string;
+  message: string;
+}
 
 interface DynamicRecordFormProps {
   organizationId: string;
@@ -119,6 +131,11 @@ export default function DynamicRecordForm({
   const formRef = useRef<HTMLFormElement | null>(null);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
+  // Errores por campo de la ultima validacion y campo que recibe el foco (`turn`: el mismo campo puede volver a fallar).
+  const [problems, setProblems] = useState<FieldProblem[]>([]);
+  const [errorFocus, setErrorFocus] = useState({ name: undefined as string | undefined, turn: 0 });
+  const [uploading, setUploading] = useState(false);
+  const formDirty = useFormDirty(formRef);
   // Alta normal sin confirmacion (red caida, 5xx o respuesta ilegible): el registro pudo crearse y el servidor no admite una clave de idempotencia, asi que no se reenvia.
   const [unconfirmed, setUnconfirmed] = useState(false);
   // Lo que YA quedo guardado en este formulario; vive fuera del render porque decide que se vuelve a enviar en un reintento.
@@ -215,6 +232,43 @@ export default function DynamicRecordForm({
   // Hay un envio sin resolver: salir lleva a la lista (recargada) y la operacion se conserva.
   const unresolved = operation.activity === null && ["pending", "mismatch", "failed", "review"].includes(outcome.kind);
 
+  // Un envio sin confirmar ya salio (y se conserva): salir no pierde nada de lo capturado.
+  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty && !operation.locked && !unresolved && !unconfirmed && !savedBefore, busy: saving });
+
+  // Con los campos ya habilitados otra vez, el foco va al primero con error.
+  useEffect(() => {
+    if (errorFocus.name) {
+      document.getElementById(errorFocus.name)?.focus();
+    }
+  }, [errorFocus]);
+
+  // Un fallo general (servidor, red): el foco quedo en un control deshabilitado; va al mensaje.
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (error !== null && (document.activeElement === null || document.activeElement === document.body)) {
+      errorRef.current?.focus();
+    }
+  }, [error]);
+
+  const problemOf = (name: string) => problems.find((item) => item.name === name)?.message ?? null;
+
+  // Al corregir un campo desaparece su error.
+  function clearProblem(name: string) {
+    setProblems((current) => (current.some((item) => item.name === name) ? current.filter((item) => item.name !== name) : current));
+  }
+
+  function showProblems(found: FieldProblem[]) {
+    setProblems(found);
+    setErrorFocus((current) => ({ name: found[0].name, turn: current.turn + 1 }));
+  }
+
+  // Cualquier cambio del formulario, nativo o del selector de referencia.
+  function handleChange(name: string) {
+    clearProblem(name);
+    formDirty.check();
+  }
+
   // Al enviar, el boton se deshabilita y el foco cae al documento. Cuando aparece un aviso ya sin actividad, el foco va al aviso (no es un control: Tab continua desde ahi).
   const noticeRef = useRef<HTMLDivElement | null>(null);
   const settledNotice = notice && operation.activity === null ? `${notice.title}\n${notice.text}` : null;
@@ -268,15 +322,6 @@ export default function DynamicRecordForm({
 
     const another = anotherRef.current;
 
-    // En el historico automatico no hay fecha efectiva que pedir: la vigencia sale del campo de fecha inicial.
-    if (historic && !autoStartField && mode === "create") {
-      setDateTouched(true);
-
-      if (effectiveDateError(effectiveDate)) {
-        return;
-      }
-    }
-
     // Ya guardado por completo (falta que la navegacion termine) o alta sin confirmar: nada mas se envia.
     if (progress.current.completed || progress.current.unconfirmed || (operationBlocked && progress.current.createdId === undefined)) {
       return;
@@ -289,6 +334,7 @@ export default function DynamicRecordForm({
     setSaving(true);
     setSavingAnother(another);
     setError(null);
+    setProblems([]);
 
     // Con el registro ya creado en un intento anterior, el reintento actualiza ESE registro.
     const existingId = mode === "edit" ? registroId : progress.current.createdId;
@@ -319,8 +365,19 @@ export default function DynamicRecordForm({
       // Imagenes obligatorias sin archivo elegido.
       const missingImages: CatalogField[] = [];
 
-      // Se valida otra vez al enviar (cubre el autocompletado y cualquier cambio que no disparara el evento).
-      const problems: string[] = [];
+      // Se valida otra vez al enviar (cubre el autocompletado y cualquier cambio que no disparara el evento). Se reunen TODOS los errores, cada uno con su campo.
+      const found: FieldProblem[] = [];
+
+      // En el historico automatico no hay fecha efectiva que pedir: la vigencia sale del campo de fecha inicial.
+      if (historic && !autoStartField && mode === "create") {
+        setDateTouched(true);
+
+        const problem = effectiveDateError(effectiveDate);
+
+        if (problem) {
+          found.push({ name: "fecha_efectiva", message: problem });
+        }
+      }
 
       for (const field of fields) {
         // Un campo calculado es de solo lectura: nunca forma parte del payload (el backend tambien lo rechaza con 400).
@@ -337,6 +394,7 @@ export default function DynamicRecordForm({
         }
 
         const value = formData.get(fieldName);
+        const label = field.etiqueta || field.nombre_campo;
 
         if (fieldType === "IMAGEN") {
           if (
@@ -347,6 +405,12 @@ export default function DynamicRecordForm({
 
             // Una imagen que ya subio en un intento anterior no se vuelve a subir.
             if (!progress.current.uploaded.has(key)) {
+              const problem = recordImageProblem(value);
+
+              if (problem) {
+                found.push({ name: fieldName, message: `${label}: ${problem}` });
+              }
+
               imageFiles.push({
                 fieldName,
                 file: value,
@@ -354,7 +418,12 @@ export default function DynamicRecordForm({
               });
             }
           } else if (field.obligatorio) {
-            missingImages.push(field);
+            // Sin foto anterior que comprobar, falta y punto.
+            if (mode === "create" || !registroId || String(initialData[fieldName] ?? "").trim() === "") {
+              found.push({ name: fieldName, message: requiredImageMessage(label) });
+            } else {
+              missingImages.push(field);
+            }
           }
 
           // En edición no mandamos FOTO al PUT
@@ -368,11 +437,23 @@ export default function DynamicRecordForm({
 
         const text = value === null ? "" : value.toString();
 
+        // Captura a medias (fecha incompleta, letras en un numero): el navegador la entrega como vacia.
+        if (hasUnreadableValue(form, fieldName)) {
+          found.push({ name: fieldName, message: unreadableValueMessage(label) });
+          continue;
+        }
+
         // En edición solo se envía lo que cambió: lo demás no se revalida (dato anterior al límite) ni se reconvierte (sin pérdida de precisión ni de zona horaria).
         if (
           updating &&
           isUnchanged(fieldType, text, progress.current.saved[fieldName] ?? initialText(fieldType, initialData[fieldName]))
         ) {
+          continue;
+        }
+
+        // Solo espacios tambien es vacio. Un valor heredado vacio que no se toco no llega aqui.
+        if (field.obligatorio && text.trim() === "") {
+          found.push({ name: fieldName, message: requiredFieldMessage(label) });
           continue;
         }
 
@@ -386,7 +467,7 @@ export default function DynamicRecordForm({
         const problem = errorOf(field, text);
 
         if (problem) {
-          problems.push(problem);
+          found.push({ name: fieldName, message: problem });
           continue;
         }
 
@@ -396,7 +477,7 @@ export default function DynamicRecordForm({
             const parsed = parseNumericInput(fieldType, text);
 
             if (!parsed.ok) {
-              problems.push(parsed.message);
+              found.push({ name: fieldName, message: `${label}: ${parsed.message}` });
             } else {
               payload[fieldName] = parsed.value;
             }
@@ -418,26 +499,34 @@ export default function DynamicRecordForm({
         }
       }
 
-      if (problems.length > 0) {
-        setError(problems[0]);
+      if (found.length > 0) {
+        showProblems(found);
         return;
+      }
+
+      for (const image of imageFiles) {
+        const problem = await decodedImageProblem(image.file);
+
+        if (problem) {
+          const owner = fields.find((item) => item.nombre_campo === image.fieldName);
+
+          found.push({ name: image.fieldName, message: `${owner?.etiqueta || image.fieldName}: ${problem}` });
+        }
       }
 
       // Imagen obligatoria: se comprueba ANTES de escribir nada. En una edicion vale la foto actual solo si el servidor confirma que el archivo existe.
       for (const field of missingImages) {
         const label = field.etiqueta || field.nombre_campo;
-
-        if (mode === "create" || !registroId || String(initialData[field.nombre_campo] ?? "").trim() === "") {
-          setError(requiredImageMessage(label));
-          return;
-        }
-
-        const status = await currentImageStatus(catalogId, registroId, field.nombre_campo);
+        const status = await currentImageStatus(catalogId, registroId ?? "", field.nombre_campo);
 
         if (status !== "available") {
-          setError(status === "unknown" ? unverifiedImageMessage(label) : requiredImageMessage(label));
-          return;
+          found.push({ name: field.nombre_campo, message: status === "unknown" ? unverifiedImageMessage(label) : requiredImageMessage(label) });
         }
+      }
+
+      if (found.length > 0) {
+        showProblems(found);
+        return;
       }
 
       let finalRegistroId = existingId;
@@ -565,6 +654,8 @@ export default function DynamicRecordForm({
       // Si hay imagen nueva, subirla después
       // de crear/actualizar el registro.
       for (const image of imageFiles) {
+        setUploading(true);
+
         const imageData = new FormData();
 
         imageData.append(
@@ -606,16 +697,19 @@ export default function DynamicRecordForm({
       progress.current.completed = true;
       operationRef.current?.complete();
 
-      if (onSaved) {
-        onSaved(another);
-        return;
-      }
+      unsaved.leave(() => {
+        if (onSaved) {
+          onSaved(another);
+          return;
+        }
 
-      router.push(
-        `/organizations/${organizationId}/catalogs/${catalogId}`
-      );
+        announceSaved(catalogId, "Cambios guardados.");
+        router.push(
+          `/organizations/${organizationId}/catalogs/${catalogId}`
+        );
 
-      router.refresh();
+        router.refresh();
+      });
 
     } catch (err) {
       setError(
@@ -625,13 +719,14 @@ export default function DynamicRecordForm({
       );
     } finally {
       submitGuard.finish();
+      setUploading(false);
       // Tras el exito el boton sigue ocupado hasta que la navegacion reemplaza el formulario.
       setSaving(progress.current.completed);
     }
   }
 
   // Salir con algo ya guardado (o posiblemente guardado) vuelve a una lista recargada.
-  function handleCancel() {
+  function discard() {
     // Solo olvida una operacion que ya termino con exito (la persona ya lo sabe).
     if (savedBefore || progress.current.createdId !== undefined) {
       operationRef.current?.complete();
@@ -643,13 +738,12 @@ export default function DynamicRecordForm({
       return;
     }
 
-    if (progress.current.createdId === undefined && !progress.current.unconfirmed && !savedBefore && !unresolved) {
-      router.back();
-      return;
-    }
-
+    // Siempre a la lista: «atras» puede ser otro sitio o ninguno (enlace directo, pestana nueva).
     router.push(`/organizations/${organizationId}/catalogs/${catalogId}`);
-    router.refresh();
+
+    if (mode === "edit" || progress.current.createdId !== undefined || progress.current.unconfirmed || savedBefore || unresolved) {
+      router.refresh();
+    }
   }
 
   function createFailureMessage(message: string): string {
@@ -672,6 +766,8 @@ export default function DynamicRecordForm({
       errorOf(field, values[field.nombre_campo] ?? "") !== null
   );
 
+  const savingLabel = uploading ? "Subiendo imagen..." : "Guardando...";
+
   const operationAlert = notice && (
     <div ref={noticeRef} tabIndex={-1} className="rounded-lg">
       <Alert tone={notice.tone} title={notice.title} data-operation-notice>
@@ -682,22 +778,30 @@ export default function DynamicRecordForm({
   );
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
+    // Sin la validacion nativa: los errores se muestran junto a cada campo, todos a la vez, y tambien detecta los valores con solo espacios.
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-6">
       {savedBefore && operationAlert}
 
       <div
-        // Con un envio sin confirmar hecho desde aqui, los datos no se editan: reintentar manda exactamente lo mismo.
-        inert={operation.locked}
+        // Mientras guarda, y con un envio sin confirmar hecho desde aqui, los datos no se editan: reintentar manda exactamente lo mismo.
+        inert={operation.locked || saving}
         data-record-fields
-        className={
-          imageFields.length > 0
-            ? stacked
-              ? "space-y-6"
-              : "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]"
-            : ""
-        }
+        data-error-focus={errorFocus.name}
+        onInput={(event) => handleChange((event.target as HTMLInputElement).name)}
+        onChange={(event) => handleChange((event.target as HTMLInputElement).name)}
+        className="@container"
       >
-        <SectionCard title={historic && mode === "edit" ? "Corrección de la versión" : "Información del registro"}>
+        <div
+          // La foto va al lado solo si caben dos columnas de datos y un panel util; se mide el espacio real del formulario (menu lateral, dialogo), no la ventana.
+          className={
+            imageFields.length > 0
+              ? stacked
+                ? "space-y-6"
+                : "grid items-start gap-6 @[55rem]:grid-cols-[minmax(0,1fr)_18rem]"
+              : ""
+          }
+        >
+        <SectionCard layout={imageFields.length > 0 ? "stack" : "split"} title={historic && mode === "edit" ? "Corrección de la versión" : "Información del registro"}>
           {historic && mode === "edit" && (
             <div role="note" data-correction-note className="mb-5 rounded-lg border border-info-border bg-info-soft p-3 text-sm text-info">
               <p>
@@ -741,7 +845,8 @@ export default function DynamicRecordForm({
             </div>
           )}
 
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="@container">
+          <div className="grid gap-5 @[35rem]:grid-cols-2">
             {dataFields.map((field) => {
               const fieldName =
                 field.nombre_campo;
@@ -787,7 +892,7 @@ export default function DynamicRecordForm({
 
               const limited = LIMITED_TYPES.includes(fieldType);
               const text = values[fieldName] ?? "";
-              const fieldError = limited ? errorOf(field, text) : null;
+              const fieldError = (limited ? errorOf(field, text) : null) ?? problemOf(fieldName);
               const locked = lockReason(field);
 
               // CAT-LOOKUP: campo REFERENCIA. La llave viaja con el nombre del campo (control oculto); el selector solo ofrece llaves vigentes del origen y el servidor revalida al guardar.
@@ -802,6 +907,7 @@ export default function DynamicRecordForm({
                     htmlFor={fieldName}
                     required={field.obligatorio}
                     hint={locked ?? undefined}
+                    error={fieldError}
                   >
                     <ReferenceSelect
                       catalogId={catalogId}
@@ -810,6 +916,9 @@ export default function DynamicRecordForm({
                       id={fieldName}
                       required={field.obligatorio}
                       disabled={locked !== null}
+                      invalid={fieldError !== null}
+                      describedBy={locked || fieldError ? messageId(fieldName) : undefined}
+                      onValueChange={() => handleChange(fieldName)}
                       initialKey={initialText(fieldType, initialValue)}
                       initialLabel={cell?.presentacion ?? null}
                       initialState={cell?.estado ?? null}
@@ -927,10 +1036,12 @@ export default function DynamicRecordForm({
               );
             })}
           </div>
+          </div>
         </SectionCard>
 
         {imageFields.length > 0 && (
           <SectionCard
+            layout="stack"
             title={imageFields.length > 1 ? "Imágenes" : "Fotografía"}
           >
             <div className="space-y-5">
@@ -948,14 +1059,18 @@ export default function DynamicRecordForm({
                   info={field.descripcion}
                     htmlFor={fieldName}
                     required={field.obligatorio}
+                    error={problemOf(fieldName)}
                   >
                     {mode === "edit" &&
                       initialValue !== null &&
                       initialValue !== undefined &&
                       String(initialValue).trim() !== "" && (
-                        <p className="mb-2 break-all text-sm text-muted">
-                          Archivo actual: {String(initialValue)}
-                        </p>
+                        <>
+                          {registroId && <SavedRecordPhoto catalogId={catalogId} registroId={registroId} fieldName={fieldName} label={field.etiqueta || fieldName} />}
+                          <p className="mb-2 break-all text-sm text-muted">
+                            Archivo actual: {String(initialValue)}
+                          </p>
+                        </>
                       )}
 
                     <UploadZone
@@ -968,8 +1083,14 @@ export default function DynamicRecordForm({
                           : false
                       }
                       title="Arrastra una imagen aquí o haz clic para seleccionar"
-                      hint="Formatos: JPG, PNG, WEBP"
+                      hint="JPG, PNG o WEBP de hasta 5 MB"
                       preview
+                      clearable
+                      validate={recordImageProblem}
+                      // Se ejecuta antes que el aviso de cambio del formulario: ese mismo evento no debe borrar el motivo.
+                      onProblem={(message) => message && window.setTimeout(() => setProblems((current) => [...current.filter((item) => item.name !== fieldName), { name: fieldName, message: `${message} No se agregó.` }]), 0)}
+                      invalid={problemOf(fieldName) !== null}
+                      describedBy={problemOf(fieldName) ? messageId(fieldName) : undefined}
                     />
                   </FormField>
                 );
@@ -977,13 +1098,30 @@ export default function DynamicRecordForm({
             </div>
           </SectionCard>
         )}
+        </div>
       </div>
 
       {!savedBefore && operationAlert}
 
       {error && (
-        <Alert tone="danger">
-          {error}
+        <div ref={errorRef} tabIndex={-1} className="rounded-lg">
+          <Alert tone="danger">
+            {error}
+          </Alert>
+        </div>
+      )}
+
+      {problems.length > 0 && (
+        <Alert tone="danger" title={problems.length > 1 ? "Revisa los campos marcados:" : undefined}>
+          {problems.length > 1 ? (
+            <ul className="list-disc pl-5">
+              {problems.map((item) => (
+                <li key={item.name}>{item.message}</li>
+              ))}
+            </ul>
+          ) : (
+            problems[0].message
+          )}
         </Alert>
       )}
 
@@ -991,7 +1129,7 @@ export default function DynamicRecordForm({
 
         <button
           type="button"
-          onClick={handleCancel}
+          onClick={() => unsaved.request(discard)}
           disabled={saving}
           className={btnSecondary}
         >
@@ -1003,7 +1141,7 @@ export default function DynamicRecordForm({
           <LoadingButton
             variant="secondary"
             loading={saving && savingAnother}
-            loadingLabel="Guardando..."
+            loadingLabel={savingLabel}
             disabled={saving || hasFieldErrors || unconfirmed || operationBlocked}
             onClick={() => {
               anotherRef.current = true;
@@ -1015,13 +1153,22 @@ export default function DynamicRecordForm({
           </LoadingButton>
         )}
 
-        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving && !savingAnother} loadingLabel="Guardando..." disabled={saving || hasFieldErrors || unconfirmed || operationBlocked}>
+        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving && !savingAnother} loadingLabel={savingLabel} disabled={saving || hasFieldErrors || unconfirmed || operationBlocked}>
           {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar y cerrar"}
         </LoadingButton>
 
       </FormActions>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
+}
+
+// Un control numerico o de fecha con texto que el navegador no pudo interpretar (su valor llega vacio).
+function hasUnreadableValue(form: HTMLFormElement, name: string): boolean {
+  const control = form.elements?.namedItem(name);
+
+  return control !== null && control !== undefined && "validity" in control && (control as HTMLInputElement).validity.badInput;
 }
 
 // Un controlador por formulario; se crea solo en el navegador (efectos y manejadores), nunca durante el render. Si cambia la capacidad se crea otro (lo pendiente vive en el almacenamiento).

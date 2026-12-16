@@ -8,6 +8,7 @@ import ExportButton from "@/components/ExportButton";
 import { NewRecordButton, QuickCaptureProvider } from "@/components/QuickCapture";
 import RecordsTable from "@/components/RecordsTable";
 import { RecordsViewProvider } from "@/components/RecordsViewProvider";
+import SavedNotice from "@/components/SavedNotice";
 import CatalogUsagePing from "@/components/dashboard/CatalogUsagePing";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
@@ -130,6 +131,8 @@ export default async function CatalogPage({
         />
 
         <PageContainer>
+          <SavedNotice catalogId={catalogId} />
+
           <PageHeader
             title={schemaResponse.catalog.nombre}
             status={

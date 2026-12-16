@@ -292,6 +292,7 @@ class Photos(unittest.TestCase):
     def test_ninguna_ruta_lista_fotos_ni_directorios(self):
         routes = list(images_routes.router.routes)
         self.assertEqual(sorted((tuple(sorted(r.methods)), r.path) for r in routes), [
+            (("GET",), "/images/catalogs/{catalog_id}/records/{registro_id}"),                  # D6: la foto de UN registro
             (("GET",), "/images/catalogs/{catalog_id}/records/{registro_id}/exists"),
             (("POST",), "/images/catalogs/{catalog_id}/records/{registro_id}"),
         ])

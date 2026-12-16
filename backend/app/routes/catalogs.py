@@ -1,16 +1,17 @@
 import asyncio
 import datetime
+import hashlib
 import json
 import logging
 import os
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services import catalog_type, catalog_vigencia, field_names, import_config, record_idempotency, reference_guard, reference_read, saved_filters
+from app.services import catalog_type, catalog_vigencia, field_names, image_operations, import_config, record_idempotency, reference_guard, reference_read, saved_filters
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
@@ -22,11 +23,13 @@ from app.services.bq_policy import MAX_FILTERS_PARAM_LENGTH, QueryBudgetExceeded
 from app.services.catalog_service import MSG_RECORD_CREATED, UNSET, CalculatedFieldRejection, CatalogIntegrityRejection, ExportTooLarge, UnmanagedTableError, catalog_service
 from app.services.image_cleanup_service import image_cleanup_service
 from app.services.ftp_service import (
+    ALLOWED_IMAGE_EXTENSIONS,
     UnsafeFtpFilename,
     UnsafeFtpPath,
     UnsafeFtpValue,
     ftp_service,
 )
+from app.services.image_service import process_uploaded_image, processing_slots, read_upload_limited
 from app.services.tabular_file_service import read_import_upload
 from app.services.catalog_folders import images_folder
 from app.services.visibility import serialize_catalog, serialize_catalogs, serialize_fields
@@ -306,6 +309,10 @@ def get_catalog_schema(
     # E2: se anuncia SOLO encendida y solo para el alta normal; apagada, la respuesta es la de siempre.
     if record_idempotency.enabled() and not catalog_vigencia.is_historic(catalog):
         response["capabilities"] = {"idempotent_create": True}
+
+    # E3: se anuncia SOLO encendida y en un catalogo compatible; sin el anuncio la interfaz conserva el alta y la subida por separado.
+    if image_operations.available(catalog, fields):
+        response.setdefault("capabilities", {})["image_create"] = True
 
     # CAT-LOOKUP etapa 4: se anuncia SOLO con la funcion encendida y la metadata migrada; apagada, la respuesta es la de siempre y la interfaz no muestra nada de referencias.
     if reference_read.enabled():
@@ -1256,6 +1263,76 @@ def get_record_operation(
     return record_operation_status(catalog_id, operation_key, current_user)
 
 
+@router.get("/{catalog_id}/image-operations/{operation_key}")
+def get_image_operation(
+    catalog_id: str,
+    operation_key: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """E3: estado de UN alta con foto del PROPIO usuario. Solo lee; mismos permisos que crear."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    if not image_operations.honors():
+        return {"operation": {"state": "not_found"}}
+
+    return image_operations.status(catalog_id, current_user, operation_key)
+
+
+@router.post("/{catalog_id}/records/with-image")
+async def create_catalog_record_with_image(
+    catalog_id: str,
+    background: BackgroundTasks,
+    data: str = Form(...),
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias=record_idempotency.HEADER),
+):
+    """E3: crea el registro y guarda su foto en UNA operacion. O quedan los dos, o no queda ninguno; repetir con la misma clave nunca crea otro registro."""
+
+    # En otro hilo: autorizar puede consultar BigQuery y esta ruta no debe detener a las demas peticiones.
+    catalog = await run_in_threadpool(lambda: authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog)
+    await run_in_threadpool(lambda: authorize_catalog(current_user, catalog_id, Permission.UPLOAD_IMAGE))
+    organization_id = catalog["organizacion_id"]
+    fields = await run_in_threadpool(catalog_service.get_catalog_fields, catalog_id)
+
+    if not (image_operations.honors() and image_operations.compatible(catalog, fields)):
+        raise image_operations.Rejection(409, "IMAGE_CREATE_UNAVAILABLE", image_operations.MSG_NOT_COMPATIBLE)
+
+    extension = os.path.splitext(file.filename or "")[1].lower()
+
+    if extension not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Formato de imagen no permitido")
+
+    record_idempotency.parse_key(idempotency_key)
+    values = parse_json_form("data", data, dict) or {}
+
+    # La imagen se valida y se recodifica ANTES de consultar o escribir nada (A-07).
+    raw = await read_upload_limited(file)
+
+    async with processing_slots:
+        processed = await run_in_threadpool(process_uploaded_image, raw, extension, getattr(file, "content_type", None))
+
+    def run():
+        names = field_view(current_user, organization_id, catalog_id)
+
+        with names.errors():
+            real = names.values_in(values)
+            validate_image_name_value(catalog, real)
+
+            return image_operations.create(
+                catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key,
+            )
+
+    result = await run_in_threadpool(run)
+    background.add_task(image_operations.sweep_if_due)
+
+    if result["state"] == "in_progress":
+        return JSONResponse(status_code=202, content={"operation": {"state": "in_progress"}}, headers={"Retry-After": "3"}, background=background)
+
+    return {"status": "ok", "message": MSG_RECORD_CREATED, "registro_id": result["registro_id"], "operation": {"state": "succeeded", "replayed": result["replayed"]}}
+
+
 @router.post("/{catalog_id}/records")
 def create_catalog_record(
     catalog_id: str,
@@ -1287,6 +1364,9 @@ def create_record_request(catalog_id: str, data: dict, current_user: dict, organ
         audit_temporal_success(current_user, AuditAction.ENTITY_CREATED, result, organization_id, catalog_id)
 
         return result
+
+    if image_operations.enabled():
+        image_operations.assert_created_with_image(catalog_service.get_catalog(catalog_id), catalog_service.get_catalog_fields(catalog_id), data)
 
     # E2: solo el alta NORMAL (el historico ya evita altas duplicadas con su clave de negocio). En CUALQUIER modo una clave de nuestro formato sigue el protocolo o no se escribe; apagada, otra
     # cabecera se ignora como siempre.
@@ -1454,14 +1534,30 @@ def update_catalog_record(
                     (image_field, old_filename, new_filename)
                 )
 
-    with names.errors():
-        result = catalog_service.update_record(
-            catalog_id=catalog_id,
-            registro_id=registro_id,
-            data=data,
-            user=current_user["usuario_id"],
-            current_record=current_record,
-        )
+    # E3: el nombre nuevo se comprueba y se reserva ANTES de guardar los datos; si esta ocupado no se guarda nada.
+    rename_operation = None
+
+    if rename_plan and image_operations.available(catalog, [{"tipo": "IMAGEN"} for _ in image_fields]):
+        rename_operation = image_operations.begin_rename(catalog, folder, registro_id, *rename_plan[0], current_user)
+        rename_plan = []
+    else:
+        for _, _, new_filename in rename_plan:
+            image_operations.assert_name_not_reserved(folder, new_filename)
+
+    try:
+        with names.errors():
+            result = catalog_service.update_record(
+                catalog_id=catalog_id,
+                registro_id=registro_id,
+                data=data,
+                user=current_user["usuario_id"],
+                current_record=current_record,
+            )
+    except HTTPException:
+        if rename_operation is not None:
+            image_operations.cancel_rename(rename_operation)          # rechazo: no se guardo nada. Un fallo sin respuesta clara lo resuelve la limpieza mirando el registro
+
+        raise
 
     # A-16: UN evento por actualizacion con los NOMBRES de los campos cambiados; no se guardan ni los valores
     # anteriores ni los nuevos (son datos de negocio/clientes).
@@ -1481,6 +1577,9 @@ def update_catalog_record(
             field=", ".join(changed_fields),
             metadata={"changed_fields": changed_fields},
         )
+
+    if rename_operation is not None and image_operations.finish_rename(rename_operation, current_user["usuario_id"]) == "pending":
+        result = {**result, "image_rename": "pending"}                # los datos ya estan guardados; el cambio de nombre se completa despues
 
     for image_field, old_filename, new_filename in rename_plan:
         try:

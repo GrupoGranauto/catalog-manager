@@ -477,18 +477,20 @@ class AuditService:
 
         raise RuntimeError("Auditoria unica sin intentos disponibles")
 
-    def insert_statement(self, row: dict) -> tuple[str, list]:
-        columns = list(row)
-        query = (
-            f"INSERT INTO `{self._audit_table()}` ({', '.join(columns)}, fecha_evento) "
-            f"VALUES ({', '.join('@' + c for c in columns)}, CURRENT_TIMESTAMP())"
-        )
-        params = [
-            bigquery.ScalarQueryParameter(c, "INT64" if c == "codigo_estado" else "STRING", row[c])
-            for c in columns
-        ]
+    def insert_parts(self, row: dict) -> dict:
+        """Las piezas del INSERT del evento, para escribirlo dentro de la transaccion de otra operacion (image_journal une las de varias en una sentencia)."""
 
-        return query, params
+        return {
+            "table": self._audit_table(),
+            "columns": [*row, "fecha_evento"],
+            "values": [*(f"@{column}" for column in row), "CURRENT_TIMESTAMP()"],
+            "params": [bigquery.ScalarQueryParameter(c, "INT64" if c == "codigo_estado" else "STRING", row[c]) for c in row],
+        }
+
+    def insert_statement(self, row: dict) -> tuple[str, list]:
+        parts = self.insert_parts(row)
+
+        return f"INSERT INTO `{parts['table']}` ({', '.join(parts['columns'])}) VALUES ({', '.join(parts['values'])})", parts["params"]
 
     def _write(self, row: dict, **job_options):
         query, params = self.insert_statement(row)

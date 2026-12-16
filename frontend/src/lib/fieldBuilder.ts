@@ -14,7 +14,7 @@ import {
   type ServerErrorField,
 } from "@/lib/fieldNames";
 import { dropOn, moveById, type MoveDirection } from "@/lib/fieldOrder";
-import { fieldTypeShort } from "@/lib/fieldTypes";
+import { fieldTypeShort, isImageType } from "@/lib/fieldTypes";
 import { parseStructureFailure, type StructureFailure, type StructureIssue } from "@/lib/structureErrors";
 
 export { MSG_NAME_REQUIRED };
@@ -113,7 +113,10 @@ export function updateRow(rows: readonly FieldRow[], id: number, changes: Partia
 const CONTROL_OF_CHANGE: Partial<Record<keyof FieldRow, RowErrorField>> = { nombre_campo: "nombre", etiqueta: "etiqueta", tipo: "tipo", draft: "formula" };
 
 // Un error del servidor asociado a un control se retira en cuanto se edita ESE control (el siguiente envio lo vuelve a comprobar). Un error general se conserva hasta reenviar.
-export function applyChanges(row: FieldRow, changes: Partial<FieldRow>): Partial<FieldRow> {
+export function applyChanges(row: FieldRow, requested: Partial<FieldRow>): Partial<FieldRow> {
+  // Cambiar a imagen apaga «Obligatorio» (todavia no se admite en imagenes).
+  const changes = requested.tipo !== undefined && isImageType(requested.tipo) ? { ...requested, obligatorio: false } : requested;
+
   if (row.status !== "error") {
     return changes;
   }
@@ -327,7 +330,7 @@ export function buildBatchField(row: FieldRow): Record<string, unknown> {
     return { ...base, obligatorio: false, calculo: buildBatchFormula(row.draft) };
   }
 
-  return { ...base, tipo: row.tipo, obligatorio: row.obligatorio };
+  return { ...base, tipo: row.tipo, obligatorio: row.obligatorio && !isImageType(row.tipo) };
 }
 
 export const pendingRows = (rows: readonly FieldRow[]): FieldRow[] => rows.filter((row) => row.status !== "done");

@@ -268,7 +268,7 @@ test("Cancelar en nuevo/editar campo navega a la lista de Campos con una ruta (n
     // Directo, o con la ruta de Campos en una constante `fieldsPath` (la edicion la reutiliza al guardar y al cancelar).
     assert.match(
       code,
-      /router\.push\(`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`\)|const fieldsPath = `\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`;[\s\S]*onClick=\{\(\) => router\.push\(fieldsPath\)\}/,
+      /router\.push\(`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`\)|const fieldsPath = `\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/fields`;[\s\S]*onClick=\{\(\) => unsaved\.request\(\(\) => router\.push\(fieldsPath\)\)\}/,
       path,
     );
   }

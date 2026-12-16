@@ -36,6 +36,7 @@ import { canSeeAccessMenu } from "@/lib/accessAdmin";
 import { organizationAnalytics, organizationHome, toggleOrganization } from "@/lib/navigation";
 import { badgeAriaLabel, badgeText, canSeeDeletionRequests, navLabel, shouldShowBadge } from "@/lib/deletionRequestsBadge";
 import { auth } from "@/lib/firebase";
+import { requestLeave } from "@/lib/unsavedChanges";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
@@ -451,7 +452,7 @@ export default function Sidebar({
         <div className={`shrink-0 space-y-1 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
           <FooterButton icon={Settings} label="Ajustes" collapsed={collapsed} haspopup onClick={() => setSettingsOpen(true)} />
 
-          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => void signOut(auth)} />
+          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => requestLeave(() => void signOut(auth))} />
         </div>
 
         {/* Usuario al pie (AI DS): divisor + avatar con isotipo + nombre y rol. */}

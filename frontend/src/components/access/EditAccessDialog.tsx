@@ -24,6 +24,8 @@ import {
 import { createActionGuard } from "@/lib/asyncAction";
 import { AccessApiError, addCatalogs, changeRole, revokeCatalog, revokeOrganization } from "@/services/access";
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 interface EditAccessDialogProps {
   user: AccessUser;
@@ -68,6 +70,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
   const roleProblem =
     validateRoleChange({ from: assignment.rol, to: newRole, catalogIds: roleCatalogIds }) ??
     (missingOther ? "Selecciona al menos un catálogo en cada organización." : null);
+
+  const unsaved = useUnsavedChanges({ dirty: newRole !== assignment.rol || addIds.length > 0, busy });
 
   async function run(action: (confirmLastAdmin: boolean) => Promise<unknown>, confirmLastAdmin = false) {
     if (!guard.current.tryStart()) {
@@ -129,7 +133,8 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             <Badge tone="neutral">{assignment.organizacion_nombre}</Badge>
           </span>
         }
-        onClose={onClose}
+        busy={busy}
+        onClose={() => unsaved.request(onClose)}
       >
         <div className="space-y-6">
           <section aria-labelledby="edit-role">
@@ -140,7 +145,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
                 <select
                   id="edit_rol"
                   value={newRole}
-                  disabled={sharedBlocked}
+                  disabled={sharedBlocked || busy}
                   onChange={(event) => {
                     setNewRole(event.target.value);
                     setRoleCatalogIds([]);
@@ -180,7 +185,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             )}
 
             {roleChangeNeedsCatalogs(assignment.rol, newRole) && (
-              <div className="mt-3">
+              <div className="mt-3" inert={busy}>
                 <FormField label="Catálogos" required hint="Un ADMIN que pasa a VIEWER o EDITOR no conserva «todos»: elige al menos uno.">
                   <CatalogPicker idPrefix="role-cat" catalogs={organizationCatalogs} selected={roleCatalogIds} onChange={setRoleCatalogIds} />
                 </FormField>
@@ -188,7 +193,7 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
             )}
 
             {othersNeedingCatalogs.map((item) => (
-              <div key={item.organizacion_id} className="mt-3">
+              <div key={item.organizacion_id} className="mt-3" inert={busy}>
                 <FormField label={`Catálogos en ${item.organizacion_nombre}`} required>
                   <CatalogPicker
                     idPrefix={`role-cat-${item.organizacion_id}`}
@@ -234,15 +239,17 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
                   </ul>
                 )}
 
-                <FormField label="Agregar catálogos">
-                  <CatalogPicker
-                    idPrefix="add-cat"
-                    catalogs={organizationCatalogs}
-                    selected={addIds}
-                    disabledIds={assignedIds}
-                    onChange={setAddIds}
-                  />
-                </FormField>
+                <div inert={busy}>
+                  <FormField label="Agregar catálogos">
+                    <CatalogPicker
+                      idPrefix="add-cat"
+                      catalogs={organizationCatalogs}
+                      selected={addIds}
+                      disabledIds={assignedIds}
+                      onChange={setAddIds}
+                    />
+                  </FormField>
+                </div>
 
                 <LoadingButton
                   variant="secondary"
@@ -269,12 +276,14 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
               </button>
             )}
 
-            <button type="button" onClick={onClose} className={btnSecondary}>
+            <button type="button" onClick={() => unsaved.request(onClose)} disabled={busy} className={btnSecondary}>
               Cerrar
             </button>
           </div>
         </div>
       </Modal>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
 
       <ConfirmDialog
         open={pending?.kind === "revokeCatalog"}

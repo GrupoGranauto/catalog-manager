@@ -28,6 +28,8 @@ import {
 } from "@/lib/grantMultiple";
 import { AccessApiError, grantOrganization } from "@/services/access";
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 interface GrantAccessDialogProps {
   user: Pick<AccessUser, "usuario_id" | "email"> | null;
@@ -54,6 +56,7 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
   const [selection, setSelection] = useState<GrantSelection>(() =>
     organizations.length === 1 ? selectOrganization(EMPTY_SELECTION, organizations[0].organizacion_id) : EMPTY_SELECTION
   );
+  const [initialSelection] = useState(selection);
   const [rol, setRol] = useState<string>("VIEWER");
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -63,6 +66,8 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
 
   // Solo organizaciones que siguen ofreciendose (tras conceder o refrescar no queda estado huerfano).
   const current = useMemo(() => keepOnly(selection, organizations.map((org) => org.organizacion_id)), [selection, organizations]);
+
+  const unsaved = useUnsavedChanges({ dirty: rol !== "VIEWER" || JSON.stringify(current) !== JSON.stringify(initialSelection), busy: saving });
 
   const scoped = needsCatalogs(rol);
   const plan = planGrants({ scoped, organizations, selection: current });
@@ -115,13 +120,14 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
       title="Conceder acceso"
       description={user ? <span className="break-all">{user.email}</span> : undefined}
       // No se cierra mientras hay peticiones en curso (evita dudas sobre lo que ya se envio).
-      onClose={saving ? () => undefined : onClose}
+      busy={saving}
+      onClose={() => unsaved.request(onClose)}
     >
       {organizations.length === 0 ? (
         <p className="text-sm text-muted">Esta persona ya tiene acceso a todas las organizaciones que puedes administrar.</p>
       ) : (
         <form onSubmit={handleSubmit}>
-          <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1">
+          <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1" inert={saving}>
             <FormField label="Organizaciones" htmlFor="grant_org" required error={touched && noOrganization ? MSG_SELECT_ORGANIZATION : null}>
               <MultiSelect
                 id="grant_org"
@@ -202,7 +208,7 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
           </div>
 
           <ButtonGroup className="pt-4">
-            <button type="button" onClick={onClose} disabled={saving} className={btnSecondary}>
+            <button type="button" onClick={() => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
               <X className="h-4 w-4" aria-hidden="true" />
               Cancelar
             </button>
@@ -213,6 +219,8 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
           </ButtonGroup>
         </form>
       )}
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </Modal>
   );
 }

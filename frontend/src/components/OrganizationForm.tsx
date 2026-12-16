@@ -2,11 +2,12 @@
 
 import { Plus, Save, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
 import OrganizationAppearanceFields, { MSG_INVALID_COLOR } from "@/components/OrganizationAppearanceFields";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
@@ -14,7 +15,9 @@ import { authFetch } from "@/lib/authFetch";
 import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
 import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
 import type { Organization } from "@/types/organization";
+import { useFieldProblems } from "@/lib/useFieldProblems";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 import { userDetail } from "@/lib/friendlyMessages";
 
@@ -40,15 +43,27 @@ export default function OrganizationForm({
   const [name, setName] = useState(organization?.nombre ?? "");
   const [iconBackground, setIconBackground] = useState(initialColors.background);
   const [iconText, setIconText] = useState(initialColors.text);
+  const formRef = useRef<HTMLFormElement>(null);
+  const fieldProblems = useFieldProblems(formRef);
+  const formDirty = useFormDirty(formRef);
+  const unsaved = useUnsavedChanges({
+    dirty: formDirty.dirty || iconBackground !== initialColors.background || iconText !== initialColors.text,
+    busy: saving,
+  });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (!fieldProblems.validate()) {
+      return;
+    }
 
     const background = normalizeHex(iconBackground);
     const text = normalizeHex(iconText);
 
     if (!background || !text) {
       setError(`Color del icono no válido. ${MSG_INVALID_COLOR}`);
+      document.getElementById(background ? "color_icono_texto_hex" : "color_icono_fondo_hex")?.focus();
       return;
     }
 
@@ -59,12 +74,14 @@ export default function OrganizationForm({
     setSaving(true);
     setError(null);
 
+    let completed = false;
+
     try {
       const form = event.currentTarget;
       const formData = new FormData(form);
 
       const payload = {
-        nombre: String(formData.get("nombre") || ""),
+        nombre: String(formData.get("nombre") || "").trim(),
         codigo: String(formData.get("codigo") || "").toUpperCase(),
         proyecto_bigquery: String(formData.get("proyecto_bigquery") || ""),
         dataset_catalogos: String(formData.get("dataset_catalogos") || ""),
@@ -85,10 +102,12 @@ export default function OrganizationForm({
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
+        // Un fallo del servidor puede no traer JSON: se muestra el mensaje propio, no el error tecnico.
+        const errorData = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+
         throw new Error(
           userDetail(
-            errorData.detail,
+            errorData?.detail,
             isEdit ? "No se pudo actualizar la organización" : "No se pudo crear la organización"
           )
         );
@@ -97,24 +116,40 @@ export default function OrganizationForm({
       // El menú lateral vuelve a leer las organizaciones para mostrar al instante los nuevos colores.
       window.dispatchEvent(new Event(ORGANIZATIONS_CHANGED_EVENT));
 
-      router.push("/");
-      router.refresh();
+      completed = true;
+      unsaved.leave(() => {
+        router.push("/");
+        router.refresh();
+      });
 
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Ocurrió un error inesperado"
       );
     } finally {
-      submitGuard.finish();
-      setSaving(false);
+      // Ya guardado, el formulario sigue bloqueado hasta salir (sin un segundo envio).
+      if (!completed) {
+        submitGuard.finish();
+        setSaving(false);
+      }
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      onChange={(event) => {
+        formDirty.check();
+        fieldProblems.clear(event);
+      }}
+      noValidate
+      className="space-y-6"
+    >
+      <div className="space-y-6" inert={saving}>
       <SectionCard title="Información general">
         <div className="grid gap-5 sm:grid-cols-2">
-          <FormField label="Nombre" htmlFor="nombre" required>
+          <FormField label="Nombre" htmlFor="nombre" required error={fieldProblems.problems.nombre}>
             <input
               id="nombre"
               name="nombre"
@@ -126,13 +161,14 @@ export default function OrganizationForm({
             />
           </FormField>
 
-          <FormField label="Código" htmlFor="codigo" required>
+          <FormField label="Código" htmlFor="codigo" required error={fieldProblems.problems.codigo}>
             <input
               id="codigo"
               name="codigo"
               type="text"
               required
               pattern="[A-Za-z0-9_\-]+"
+              title="Solo letras, números, guion y guion bajo"
               placeholder="HUERPEL"
               defaultValue={organization?.codigo}
               className={inputClass}
@@ -143,6 +179,7 @@ export default function OrganizationForm({
             label="Proyecto de BigQuery"
             htmlFor="proyecto_bigquery"
             required
+            error={fieldProblems.problems.proyecto_bigquery}
           >
             <input
               id="proyecto_bigquery"
@@ -159,6 +196,7 @@ export default function OrganizationForm({
             label="Dataset de catálogos"
             htmlFor="dataset_catalogos"
             required
+            error={fieldProblems.problems.dataset_catalogos}
           >
             <input
               id="dataset_catalogos"
@@ -205,6 +243,7 @@ export default function OrganizationForm({
         onBackgroundChange={setIconBackground}
         onTextChange={setIconText}
       />
+      </div>
 
       {error && (
         <Alert tone="danger">
@@ -215,7 +254,7 @@ export default function OrganizationForm({
       <FormActions>
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => unsaved.request(() => router.push("/"))}
           disabled={saving}
           className={btnSecondary}
         >
@@ -232,6 +271,8 @@ export default function OrganizationForm({
           {isEdit ? "Guardar" : "Crear organización"}
         </LoadingButton>
       </FormActions>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }

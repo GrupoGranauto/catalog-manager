@@ -18,6 +18,14 @@ IMAGE_TYPE = "IMAGEN"
 CODE_IMAGE_FIELD_REQUIRED = "image_field_required"
 CODE_IMAGE_NAME_FIELD_REQUIRED = "image_name_field_required"
 CODE_IMAGE_NAME_FIELD_INVALID = "image_name_field_invalid"
+CODE_IMAGE_REQUIRED_UNAVAILABLE = "image_required_unavailable"
+
+# D8: mismo texto que la interfaz (FieldAdditionalSettings.tsx).
+MSG_IMAGE_NOT_REQUIRED = "Por ahora un campo de imagen no puede ser obligatorio."
+
+# D3: una sola foto por registro en los catalogos con foto obligatoria.
+CODE_SINGLE_REQUIRED_IMAGE = "single_required_image"
+MSG_SINGLE_REQUIRED_IMAGE = "Este catálogo tiene una foto obligatoria y solo admite un campo de imagen. Quita «Obligatorio» de la foto actual antes de agregar otra."
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,15 @@ def _is_image(field: dict) -> bool:
 
 def _active(fields) -> list[dict]:
     return [field for field in fields if field.get("activo", True)]
+
+
+def activates_required_image(current: dict | None, field_type: str | None, required) -> bool:
+    """True si la operacion dejaria obligatorio un campo IMAGEN que no lo era ya (campo nuevo, activacion, o cambio de tipo). Conservarlo o desactivarlo se permite."""
+
+    if not required or str(field_type or "").upper() != IMAGE_TYPE:
+        return False
+
+    return not (current is not None and _is_image(current) and bool(current.get("obligatorio")))
 
 
 def allows_images(catalog: dict) -> bool:

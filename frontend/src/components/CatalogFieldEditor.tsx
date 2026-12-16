@@ -5,7 +5,7 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import type { CalculableField } from "@/lib/calculatedFields";
 import { KIND_LABEL, withKind, type FieldKind, type FieldRow, type RowProblems } from "@/lib/fieldBuilder";
-import { FIELD_TYPES, fieldTypeLabel } from "@/lib/fieldTypes";
+import { FIELD_TYPES, fieldTypeLabel, isImageType } from "@/lib/fieldTypes";
 import Alert from "@/components/ui/Alert";
 
 interface CatalogFieldEditorProps {
@@ -152,6 +152,7 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
         <FieldAdditionalSettings
           requiredId={`obligatorio-${row.id}`}
           calculated={calculated}
+          imageBlocked={!calculated && isImageType(row.tipo)}
           obligatorio={row.obligatorio}
           onObligatorioChange={(value) => onChange({ obligatorio: value })}
           disabled={locked}

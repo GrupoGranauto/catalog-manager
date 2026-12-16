@@ -2,7 +2,7 @@ import posixpath
 import re
 import ssl
 from dataclasses import dataclass
-from ftplib import FTP, FTP_TLS
+from ftplib import FTP, FTP_TLS, error_perm
 from io import BytesIO
 
 from app.config import settings
@@ -186,6 +186,32 @@ def tls_context() -> ssl.SSLContext:
     return context
 
 
+class ImageTooLargeToRead(ValueError):
+    """El archivo remoto supera el tope de lectura."""
+
+
+def retrieve(ftp, name: str, max_bytes: int) -> bytes | None:
+    """RETR acotado en la conexion dada. None solo si el servidor responde 550 (no existe)."""
+
+    buffer = BytesIO()
+
+    def collect(chunk):
+        if buffer.tell() + len(chunk) > max_bytes:
+            raise ImageTooLargeToRead("archivo demasiado grande")
+
+        buffer.write(chunk)
+
+    try:
+        ftp.retrbinary(f"RETR {name}", collect)
+    except error_perm as error:
+        if str(error).startswith("550"):
+            return None
+
+        raise
+
+    return buffer.getvalue()
+
+
 class FTPService:
 
     # --- Validacion expuesta como parte del servicio ---------------------
@@ -351,6 +377,27 @@ class FTPService:
                 files = ftp.nlst()
 
             return filename in files
+
+        finally:
+            try:
+                ftp.quit()
+            except Exception:
+                ftp.close()
+
+    def read_image(self, folder: OrgFolder, filename: str, max_bytes: int) -> bytes | None:
+        """Contenido de UN archivo de la carpeta, o None si no existe. Se corta en cuanto supera `max_bytes` (ImageTooLargeToRead): nunca se lee completo un archivo
+        inesperado. Solo lectura."""
+
+        folder = self._folder(folder)
+        filename = safe_filename(filename)
+
+        ftp = self.connect()
+
+        try:
+            with perf.span(perf.CAT_STORAGE, "ftp_read", backend="ftps"):
+                ftp.cwd(folder.path)
+
+                return retrieve(ftp, filename, max_bytes)
 
         finally:
             try:

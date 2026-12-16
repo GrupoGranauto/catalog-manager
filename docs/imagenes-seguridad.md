@@ -116,3 +116,11 @@ imágenes WEBP"); con `ENVIRONMENT=production` el servicio **no arranca** si fal
 el `Dockerfile` falla al construir la imagen si Pillow no trae el codec. La lógica WEBP se
 validó con Pillow 12.3.0 (68 tests, sin omitir); falta ejecutar la suite una vez con 13.0.0
 en Linux/CI (A-22).
+
+## Ver la foto guardada
+
+`GET /images/catalogs/{catalog_id}/records/{registro_id}?field_name=…` entrega la foto de un registro a quien tenga `READ` en el catálogo (D6). No recibe ni devuelve el nombre del archivo ni su ruta; el tipo sale del contenido, con un tope de 10 MB, y la respuesta es `private, no-store`. Los catálogos históricos responden 404.
+
+## Alta, reemplazo y renombrado recuperables (E3)
+
+Apagados por omisión. Ver `adr-e3-alta-con-fotografia.md`.

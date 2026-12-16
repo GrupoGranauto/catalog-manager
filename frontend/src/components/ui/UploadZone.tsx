@@ -3,6 +3,8 @@
 import { UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
+import { btnSecondary, btnSmall } from "@/components/ui/buttons";
+
 interface UploadZoneProps {
   id: string;
   name: string;
@@ -16,6 +18,14 @@ interface UploadZoneProps {
   // Variante compacta (opt-in): una fila con el icono a la izquierda y menos alto. Solo cambia la presentacion; el input, el arrastre y el envio son los mismos.
   compact?: boolean;
   onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
+  // Revisa el archivo al elegirlo: con problema no se conserva y `onProblem` recibe el motivo (null = archivo aceptado o retirado).
+  validate?: (file: File) => string | null;
+  onProblem?: (message: string | null) => void;
+  // Error del campo (FormField): marca el control y lo enlaza con su mensaje.
+  invalid?: boolean;
+  describedBy?: string;
+  // Muestra «Quitar selección» con un archivo elegido (opt-in). Solo vacía el control: no toca nada ya guardado.
+  clearable?: boolean;
 }
 
 function formatSize(bytes: number): string {
@@ -39,6 +49,11 @@ export default function UploadZone({
   preview = false,
   compact = false,
   onChange,
+  validate,
+  onProblem,
+  invalid = false,
+  describedBy,
+  clearable = false,
 }: UploadZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -56,7 +71,15 @@ export default function UploadZone({
   }, []);
 
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    const selected = event.target.files?.[0] || null;
+    let selected = event.target.files?.[0] || null;
+    const problem = selected && validate ? validate(selected) : null;
+
+    if (problem) {
+      event.target.value = "";
+      selected = null;
+    }
+
+    onProblem?.(problem);
 
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
@@ -89,6 +112,17 @@ export default function UploadZone({
     }
   }
 
+  // Igual que elegir un archivo: el mismo evento avisa al formulario.
+  function handleClear() {
+    if (!inputRef.current) {
+      return;
+    }
+
+    inputRef.current.value = "";
+    inputRef.current.dispatchEvent(new Event("change", { bubbles: true }));
+    inputRef.current.focus();
+  }
+
   return (
     <div>
       <input
@@ -99,6 +133,8 @@ export default function UploadZone({
         accept={accept}
         required={required}
         disabled={disabled}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         onChange={handleChange}
         className="peer sr-only"
       />
@@ -116,6 +152,8 @@ export default function UploadZone({
         } peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40 peer-disabled:cursor-not-allowed peer-disabled:opacity-60 ${
           dragging
             ? "border-primary bg-primary-soft"
+            : invalid
+            ? "border-danger bg-surface"
             : "border-line bg-primary-soft/30 hover:border-primary/50 hover:bg-primary-soft/60"
         }`}
       >
@@ -152,6 +190,12 @@ export default function UploadZone({
         )}
         </span>
       </label>
+
+      {clearable && file && (
+        <button type="button" onClick={handleClear} disabled={disabled} className={`${btnSecondary} ${btnSmall} mt-2`}>
+          Quitar selección
+        </button>
+      )}
     </div>
   );
 }

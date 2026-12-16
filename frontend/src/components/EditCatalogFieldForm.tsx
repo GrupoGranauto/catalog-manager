@@ -6,6 +6,7 @@ import { FormEvent, useRef, useState } from "react";
 
 import CalculatedFormulaEditor from "@/components/CalculatedFormulaEditor";
 import FieldAdditionalSettings from "@/components/FieldAdditionalSettings";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import FormActions from "@/components/ui/FormActions";
@@ -25,8 +26,11 @@ import {
 import { submitFieldEdit } from "@/lib/fieldEdit";
 import { MAX_FIELD_DESCRIPTION, MSG_DESCRIPTION_FAILED, descriptionChanged, descriptionPath, descriptionRemaining } from "@/lib/fieldDescription";
 import { userDetail } from "@/lib/friendlyMessages";
+import { useFieldProblems } from "@/lib/useFieldProblems";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import {
   FIELD_TYPES,
+  isImageType,
   MSG_TYPE_LOCKED,
   MSG_TYPE_REPAIR,
   fieldTypeLabel,
@@ -93,6 +97,21 @@ export default function EditCatalogFieldForm({
   const nameOf = (campoId: string) => fields.find((item) => item.campo_id === campoId)?.nombre_campo ?? campoId;
   const fieldsPath = `/organizations/${organizationId}/catalogs/${catalogId}/fields`;
   const locked = saving || saved;
+  const formRef = useRef<HTMLFormElement>(null);
+  const fieldProblems = useFieldProblems(formRef);
+  // D8: hasta que exista el alta con imagen no se activa «Obligatorio» en una imagen. Lo ya configurado se conserva y se puede desactivar.
+  const requiredBlocked = isImageType(tipo) && !(isImageType(field.tipo) && field.obligatorio);
+  const required = !requiredBlocked && obligatorio;
+  const unsaved = useUnsavedChanges({
+    dirty:
+      !saved &&
+      (etiqueta !== field.etiqueta ||
+        descripcion !== (field.descripcion ?? "") ||
+        tipo !== field.tipo.toUpperCase() ||
+        (!isCalculated && obligatorio !== field.obligatorio) ||
+        formulaChanged),
+    busy: saving,
+  });
 
   // Objetivos: tipos a los que este campo NO puede cambiar porque dejarian en cero un requisito (es el unico campo contable de su tipo). Con dos del mismo tipo no se bloquea nada. Es una guia: el
   // backend rechaza igual con 409 OBJECTIVE_REQUIRED_FIELD (estado desactualizado, otro cliente). Un calculado no cuenta ni cambia de tipo a mano. `obligatorio` no interviene.
@@ -102,7 +121,7 @@ export default function EditCatalogFieldForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (busy.current || saved) {
+    if (busy.current || saved || !fieldProblems.validate()) {
       return;
     }
 
@@ -112,7 +131,7 @@ export default function EditCatalogFieldForm({
 
     try {
       const result = await submitFieldEdit(
-        { isCalculated, etiqueta, currentOrden: field.orden, currentTipo: field.tipo, selectedTipo: tipo, obligatorio, typeLock, formulaChanged, draft, fields },
+        { isCalculated, etiqueta, currentOrden: field.orden, currentTipo: field.tipo, selectedTipo: tipo, obligatorio: required, typeLock, formulaChanged, draft, fields },
         (payload) =>
           authFetch(`${API_URL}/catalogs/${catalogId}/fields/${field.campo_id}`, {
             method: "PUT",
@@ -143,8 +162,10 @@ export default function EditCatalogFieldForm({
       if (result.outcome === "saved") {
         // Solo con la confirmacion del backend: se muestra el exito y se vuelve a la lista.
         setSaved(true);
-        router.push(fieldsPath);
-        router.refresh();
+        unsaved.leave(() => {
+          router.push(fieldsPath);
+          router.refresh();
+        });
         return;
       }
 
@@ -156,7 +177,7 @@ export default function EditCatalogFieldForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmit} onChange={fieldProblems.clear} noValidate className="space-y-6">
       <LoadingOverlay active={saving} label="Guardando cambios...">
         <div className="space-y-6">
           <SectionCard title="Información del campo">
@@ -177,7 +198,7 @@ export default function EditCatalogFieldForm({
                 />
               </FormField>
 
-              <FormField label="Etiqueta visible" htmlFor="etiqueta" required>
+              <FormField label="Etiqueta visible" htmlFor="etiqueta" required error={fieldProblems.problems.etiqueta}>
                 <input
                   id="etiqueta"
                   name="etiqueta"
@@ -284,7 +305,8 @@ export default function EditCatalogFieldForm({
             <FieldAdditionalSettings
               requiredId="obligatorio"
               calculated={isCalculated}
-              obligatorio={obligatorio}
+              obligatorio={required}
+              imageBlocked={requiredBlocked}
               onObligatorioChange={setObligatorio}
               disabled={locked}
               protection={protection}
@@ -309,7 +331,7 @@ export default function EditCatalogFieldForm({
 
         <button
           type="button"
-          onClick={() => router.push(fieldsPath)}
+          onClick={() => unsaved.request(() => router.push(fieldsPath))}
           disabled={saving}
           className={btnSecondary}
         >
@@ -322,6 +344,8 @@ export default function EditCatalogFieldForm({
         </LoadingButton>
 
       </FormActions>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }

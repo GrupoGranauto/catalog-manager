@@ -1,33 +1,36 @@
-import asyncio
 import logging
 import os
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
     HTTPException,
+    Response,
     UploadFile,
 )
 from starlette.concurrency import run_in_threadpool
 
-from app.services import reference_guard
+from app.services import catalog_vigencia, image_operations, reference_guard
 from app.services.field_names import names_for
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
 from app.services.ftp_service import (
     ALLOWED_IMAGE_EXTENSIONS,
+    ImageTooLargeToRead,
     UnsafeFtpFilename,
     UnsafeFtpPath,
     UnsafeFtpValue,
     ftp_service,
 )
 from app.services.image_service import (
-    MAX_CONCURRENT_PROCESSING,
     process_uploaded_image,
+    processing_slots as _processing_slots,
     read_upload_limited,
+    sniff_format,
 )
 from app.utils.auth import get_current_user
 from app.utils.ops_events import emit_error
@@ -36,8 +39,11 @@ from app.utils.authorization import Permission, authorize_catalog
 logger = logging.getLogger(__name__)
 
 
-# Decodificar imagenes es CPU y memoria: se limita cuantas se procesan a la vez.
-_processing_slots = asyncio.Semaphore(MAX_CONCURRENT_PROCESSING)
+# Foto guardada: mismo tope que admite la subida, con margen para archivos anteriores a ese limite.
+MAX_STORED_IMAGE_BYTES = 10 * 1024 * 1024
+MEDIA_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+MSG_PHOTO_MISSING = "La fotografía no está disponible."
+MSG_PHOTO_UNAVAILABLE = "No se pudo leer la fotografía. Inténtalo de nuevo."
 
 
 router = APIRouter(
@@ -53,6 +59,7 @@ router = APIRouter(
 async def upload_record_image(
     catalog_id: str,
     registro_id: str,
+    background: BackgroundTasks = None,
     field_name: str = Form(...),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
@@ -163,6 +170,16 @@ async def upload_record_image(
     reference_guard.assert_record_active(catalog, registro_id)
 
     try:
+        # E3: reemplazo recuperable (la foto anterior va a la papelera y un reintento retoma el intento anterior).
+        if image_operations.available(catalog, fields):
+            await run_in_threadpool(image_operations.replace, catalog, organization, record, registro_id, field_name, filename, content, extension, current_user)
+            if background is not None:
+                background.add_task(image_operations.sweep_if_due)
+
+            return {"status": "ok", "message": "Imagen subida correctamente", "filename": filename}
+
+        image_operations.assert_name_not_reserved(folder, filename)
+
         # Politica de sobrescritura: solo se reemplaza la imagen ACTUAL de este mismo
         # registro. Si el archivo ya existe y no es la imagen guardada en este registro
         # (otro registro con el mismo nombre, otro catalogo de la organizacion...), no
@@ -328,3 +345,50 @@ def check_record_image_exists(
             status_code=400,
             detail="Nombre de archivo no permitido",
         )
+
+
+@router.get(
+    "/catalogs/{catalog_id}/records/{registro_id}"
+)
+def read_record_image(
+    catalog_id: str,
+    registro_id: str,
+    field_name: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """La foto guardada de UN registro, para quien puede leer el catalogo (incluido VIEWER). Entrega solo los bytes: ni nombre de archivo, ni carpeta, ni direccion.
+    Lo que no sea una imagen JPG, PNG o WEBP no se entrega."""
+
+    catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
+    organization = catalog_service.get_organization(catalog["organizacion_id"])
+    fields = catalog_service.get_catalog_fields(catalog_id)
+    field_name = names_for(current_user, catalog["organizacion_id"], catalog_id, lambda _: fields).inn(field_name)
+
+    if field_name not in {field["nombre_campo"] for field in fields if field["tipo"].upper() == "IMAGEN"}:
+        raise HTTPException(status_code=400, detail="Campo de imagen no valido")
+
+    # Un historico no tiene fotografias; asi tampoco se expone por aqui una version ya sustituida.
+    if catalog_vigencia.is_historic(catalog):
+        raise HTTPException(status_code=404, detail=MSG_PHOTO_MISSING)
+
+    filename = catalog_service.get_record(catalog_id=catalog_id, registro_id=registro_id).get(field_name)
+
+    if not filename or not (catalog["ruta_imagenes"] or organization["ruta_ftp_base"]):
+        raise HTTPException(status_code=404, detail=MSG_PHOTO_MISSING)
+
+    try:
+        content = ftp_service.read_image(images_folder(organization, catalog), str(filename), MAX_STORED_IMAGE_BYTES)
+    except (UnsafeFtpValue, ImageTooLargeToRead):
+        content = None
+    except Exception:
+        logger.exception("No se pudo leer la foto del registro %s", registro_id)
+        emit_error(route="/images/catalogs/{catalog_id}/records/{registro_id}", method="GET")
+
+        raise HTTPException(status_code=503, detail=MSG_PHOTO_UNAVAILABLE)
+
+    media_type = MEDIA_TYPES.get(sniff_format(content[:16]) or "") if content else None
+
+    if media_type is None:
+        raise HTTPException(status_code=404, detail=MSG_PHOTO_MISSING)
+
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

@@ -6,6 +6,9 @@ import Alert from "@/components/ui/Alert";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { requestLeave } from "@/lib/unsavedChanges";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import PhotoField from "@/components/ui/PhotoField";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
@@ -31,13 +34,15 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
 
 // Mi perfil (vista compacta, fotografia a la derecha). La persona edita nombre, correo, telefono, contrasena y fotografia; nombre de usuario, puesto y organizaciones son de solo
 // lectura y el rol no se muestra. Correo y telefono solo cambian ya verificados.
-function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId: string; onClose: () => void }) {
+function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile; userId: string; onClose: () => void; onBusy: (busy: boolean) => void }) {
   const { user } = useAuth();
   const [nombre, setNombre] = useState(profile.nombre);
   const [telefono, setTelefono] = useState(profile.telefono ?? "");
   // `undefined` = sin cambios en la fotografia.
   const [foto, setFoto] = useState<string | null | undefined>(undefined);
   const [email, setEmail] = useState("");
+  // Correo cuyo enlace de verificacion ya se envio: deja de contar como un cambio sin guardar.
+  const [sentEmail, setSentEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [confirmPhone, setConfirmPhone] = useState<((value: string) => Promise<void>) | null>(null);
@@ -48,6 +53,10 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
   const phoneChanged = telefono.trim() !== (profile.telefono ?? "");
   // Un telefono nuevo necesita verificacion por SMS; borrarlo no.
   const needsCode = phoneChanged && telefono.trim() !== "";
+  const unsaved = useUnsavedChanges({
+    dirty: nombre.trim() !== profile.nombre || phoneChanged || foto !== undefined || email.trim() !== sentEmail || password !== "" || code.trim() !== "",
+    busy: busy !== null,
+  });
   const providers = new Set(user?.providerData.map((provider) => provider.providerId));
   const signedWithPhone = providers.has("phone") && AUTH_METHODS.phone;
 
@@ -57,6 +66,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
     }
 
     setBusy(name);
+    onBusy(true);
     setNotice(null);
 
     try {
@@ -70,6 +80,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
     } finally {
       submitGuard.finish();
       setBusy(null);
+      onBusy(false);
     }
   }
 
@@ -161,6 +172,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
                   onClick={() => void run("email", async () => {
                     if (!user) return;
                     await changeEmail(user, email);
+                    setSentEmail(email.trim());
 
                     return "Revisa el correo nuevo y abre el enlace para confirmar el cambio.";
                   })}
@@ -198,7 +210,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
           {confirmPhone && (
             <FormField label="Código SMS" htmlFor="profile_code">
               <div className="flex gap-2">
-                <input id="profile_code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={(event) => setCode(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
+                <input id="profile_code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} disabled={disabled} value={code} onChange={(event) => setCode(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
                 <LoadingButton variant="secondary" className={btnSmall} loading={busy === "code"} loadingLabel="Verificando..." disabled={disabled || code.trim().length < 6} onClick={verifyCode}>
                   Confirmar código
                 </LoadingButton>
@@ -210,7 +222,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
             <FormField label="Contraseña" htmlFor="profile_password" hint="Se cambia con un enlace a tu correo.">
               <div className="flex flex-wrap gap-2">
                 {signedWithPhone && (
-                  <input id="profile_password" type="password" autoComplete="new-password" maxLength={128} value={password} placeholder="Contraseña nueva" onChange={(event) => setPassword(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
+                  <input id="profile_password" type="password" autoComplete="new-password" maxLength={128} disabled={disabled} value={password} placeholder="Contraseña nueva" onChange={(event) => setPassword(event.target.value)} className={`${inputClass} min-w-0 flex-1`} />
                 )}
                 {signedWithPhone && (
                   <LoadingButton
@@ -298,7 +310,7 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button type="button" onClick={onClose} disabled={busy !== null} className={btnSecondary}>
+        <button type="button" onClick={() => unsaved.request(onClose)} disabled={busy !== null} className={btnSecondary}>
           Cancelar
         </button>
 
@@ -306,16 +318,19 @@ function ProfileForm({ profile, userId, onClose }: { profile: MyProfile; userId:
           Guardar perfil
         </LoadingButton>
       </div>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }
 
 export default function ProfileDialog({ open, profile, onClose }: { open: boolean; profile: MyProfile | null; onClose: () => void }) {
   const { appUser } = useAuth();
+  const [busy, setBusy] = useState(false);
 
   return (
-    <Modal open={open} size="lg" title="Mi perfil" onClose={onClose}>
-      {profile && appUser ? <ProfileForm profile={profile} userId={appUser.usuario_id} onClose={onClose} /> : <p className="text-sm text-muted">Cargando tu perfil...</p>}
+    <Modal open={open} size="lg" busy={busy} title="Mi perfil" onClose={() => requestLeave(onClose)}>
+      {profile && appUser ? <ProfileForm profile={profile} userId={appUser.usuario_id} onClose={onClose} onBusy={setBusy} /> : <p className="text-sm text-muted">Cargando tu perfil...</p>}
     </Modal>
   );
 }

@@ -628,10 +628,12 @@ class ImportObservationTests(unittest.TestCase):
         self.assertEqual([v for v in capture.violations() if v[0] == "id-FOTO"], [("id-FOTO", "missing", "omitted", "would_reject", 2)])
 
     def run_import(self, existing=None, **kwargs):
+        # D4: con la foto obligatoria el archivo se rechaza completo antes de observar; aqui la foto es opcional.
         client = FakeClient(existing)
+        fields = [f("FOTO", "IMAGEN", obligatorio=False) if field["nombre_campo"] == "FOTO" else field for field in self.FIELDS]
 
         with mock.patch.object(catalog_service, "get_catalog", return_value={"catalogo_id": "cat-1", "organizacion_id": "o", "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t"}), \
-                mock.patch.object(catalog_service, "table_exists", return_value=True), mock.patch.object(catalog_service, "get_catalog_fields", return_value=self.FIELDS), \
+                mock.patch.object(catalog_service, "table_exists", return_value=True), mock.patch.object(catalog_service, "get_catalog_fields", return_value=fields), \
                 mock.patch.object(catalog_service, "assert_physical_columns"), mock.patch("app.services.catalog_import_service.bigquery_service") as bq, \
                 mock.patch("uuid.uuid4", return_value="rid-fijo"):
             bq.client = client

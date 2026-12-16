@@ -130,10 +130,13 @@ ROUTE_SECURITY = {
     ("GET", "/catalogs/{catalog_id}/records/distinct"): ("READ", "field=X", None),
     ("GET", "/catalogs/{catalog_id}/records/{registro_id}"): ("READ", "", None),
     ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}/exists"): ("READ", "field_name=FOTO", None),
+    ("GET", "/images/catalogs/{catalog_id}/records/{registro_id}"): ("READ", "field_name=FOTO", None),       # D6: la foto guardada de un registro
     ("GET", "/catalogs/{catalog_id}/export"): ("EXPORT", "", None),
     ("GET", "/catalogs/{catalog_id}/record-operations/{operation_key}"): ("WRITE_RECORDS", "", None),   # E2: estado de un alta propia (idempotencia)
     ("POST", "/catalogs/{catalog_id}/record-operations/{operation_key}/close"): ("WRITE_RECORDS", "", None),   # E2-5: cierre de un alta propia
     ("POST", "/catalogs/{catalog_id}/records"): ("WRITE_RECORDS", "", "json"),
+    ("GET", "/catalogs/{catalog_id}/image-operations/{operation_key}"): ("WRITE_RECORDS", "", None),    # E3: estado de un alta con foto propia
+    ("POST", "/catalogs/{catalog_id}/records/with-image"): ("WRITE_RECORDS", "", "record_image"),       # E3: exige ademas UPLOAD_IMAGE (mismo rol)
     ("PUT", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", None),
     ("POST", "/catalogs/{catalog_id}/records/{registro_id}/reactivate"): ("MANAGE_CATALOG", "", None),   # baja logica: reactivar es solo de administradores
@@ -227,7 +230,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 107)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 110)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -483,7 +486,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 32, "EDITOR": 46, "ADMIN": 71, "SUPER_ADMIN": 88})
+        self.assertEqual(allowed_by_role, {"VIEWER": 33, "EDITOR": 49, "ADMIN": 74, "SUPER_ADMIN": 91})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

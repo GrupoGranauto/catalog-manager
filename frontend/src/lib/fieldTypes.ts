@@ -77,3 +77,5 @@ export function typesCompatibleWith(actualSqlType: string): FieldType[] {
 export function typeToSend(lock: TypeLock, currentType: string, chosen: string | null): string {
   return lock === "locked" ? currentType.toUpperCase() : (chosen || currentType).toUpperCase();
 }
+
+export const isImageType = (type: string): boolean => type.toUpperCase() === "IMAGEN";

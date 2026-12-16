@@ -13,10 +13,10 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from app.services import bq_policy, catalog_type, catalog_vigencia
+from app.services import bq_policy, catalog_type, catalog_vigencia, image_operations
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
-from app.services import required_observation
+from app.services import required_enforcement, required_observation
 from app.services import reference_guard
 from app.services import import_config
 from app.services import reference_import
@@ -909,6 +909,7 @@ class CatalogImportService:
             )
 
         catalog = catalog_service.get_catalog(catalog_id)
+        image_operations.assert_importable(catalog_service.get_catalog_fields(catalog_id))          # D4
 
         # Catalogo con historial por vigencia (H-C): importacion inicial atomica de entidades NUEVAS con una fecha efectiva comun; no hay actualizacion ni upsert.
         if catalog_vigencia.is_historic(catalog):
@@ -1026,9 +1027,16 @@ class CatalogImportService:
         update_rows = []
         duplicates = []
         seen_keys = set()
+        # D2 (solo con REQUIRED_FIELD_ENFORCEMENT=on): un obligatorio cuya columna no viene en el archivo rechaza las filas NUEVAS; una fila que actualiza no lo toca.
+        absent = "; ".join(f"{name}: es obligatorio" for name in required_enforcement.missing_columns(fields, column_of_field))
 
         for row_index, parsed in valid_rows:
             if not key_indexes:
+                if absent:
+                    skipped += 1
+                    errors.append(f"Fila {row_index}: {absent}")
+                    continue
+
                 insert_rows.append((row_index, parsed))
                 continue
 
@@ -1059,6 +1067,11 @@ class CatalogImportService:
                     update_rows.append((row_index, existing_keys[key], parsed))
                 else:
                     duplicates.append(f"Fila {row_index}: ya existe ({label})")
+                continue
+
+            if absent:
+                skipped += 1
+                errors.append(f"Fila {row_index}: {absent}")
                 continue
 
             insert_rows.append((row_index, parsed))
@@ -1288,6 +1301,7 @@ class CatalogImportService:
         """Vista previa para un catalogo existente: columnas del archivo, campos destino y, con `mapping`, lo que haria la importacion (misma ruta de codigo, sin escribir)."""
 
         catalog = catalog_service.get_catalog(catalog_id)
+        image_operations.assert_importable(catalog_service.get_catalog_fields(catalog_id))
 
         if not catalog_service.table_exists(catalog_id):
             raise HTTPException(status_code=400, detail="La tabla fisica de este catalogo aun no existe. Creala primero.")

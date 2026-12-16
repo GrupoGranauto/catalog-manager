@@ -114,6 +114,7 @@ OP_CATALOG_IDENTITY = "catalog-identity"  # transaccion de unicidad de identidad
 OP_REFERENCE_KEY = "reference-key"        # CAT-LOOKUP: transaccion de declaracion / retiro de llave de referencia (con tablas de control)
 OP_REFERENCE_CONTROL = "reference-control"  # CAT-LOOKUP: creacion / diagnostico / eliminacion de tablas de control de referencias
 OP_REFERENCE_OPTIONS = "reference-options"  # CAT-LOOKUP etapa 3: una pagina de opciones del selector de un campo REFERENCIA
+OP_IMAGE_OPERATION = "image-operation"     # E3: registro de operaciones con fotografia
 OP_DML = "dml"
 OP_DDL = "ddl"
 

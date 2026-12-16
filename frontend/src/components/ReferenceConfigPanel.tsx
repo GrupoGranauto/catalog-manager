@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import Alert from "@/components/ui/Alert";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import SectionCard from "@/components/ui/SectionCard";
@@ -53,6 +55,8 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
 
   // --- llave de referencia ---
   const [keyChoice, setKeyChoice] = useState(declared?.campo_id ?? reserved?.campo_id ?? "");
+  // Llave confirmada por el servidor: la eleccion pendiente se compara con ella.
+  const [storedKey, setStoredKey] = useState(keyChoice);
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyMessage, setKeyMessage] = useState<Message>(null);
   const [incoming, setIncoming] = useState<IncomingReference[] | null>(null);
@@ -67,6 +71,11 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
   const [showProblems, setShowProblems] = useState(false);
   const [fieldBusy, setFieldBusy] = useState(false);
   const [fieldMessage, setFieldMessage] = useState<Message>(null);
+
+  const unsaved = useUnsavedChanges({
+    dirty: JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT) || keyChoice !== storedKey,
+    busy: keyBusy || fieldBusy,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -128,7 +137,9 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
       }
 
       setKeyMessage({ tone: "success", text: campoId ? "La llave de referencia quedó declarada." : "La llave de referencia se retiró; sigue reservada." });
-      router.refresh();
+      setStoredKey(keyChoice);
+      // Primero se retira la guarda de «Atrás»: su retroceso descartaria esta recarga.
+      unsaved.leave(() => router.refresh());
     } catch (failure) {
       setKeyMessage({ tone: "danger", text: failure instanceof Error ? failure.message : "No se pudo guardar la llave." });
     } finally {
@@ -143,6 +154,14 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
 
     if (Object.keys(problems).length > 0 || originFields === null) {
       setShowProblems(true);
+
+      const ids = { nombre_campo: "reference-name", etiqueta: "reference-label", origenId: "reference-origin", presentacionId: "reference-shown" };
+      const first = (Object.keys(ids) as (keyof typeof ids)[]).find((key) => problems[key] !== undefined);
+
+      if (first) {
+        document.getElementById(ids[first])?.focus();
+      }
+
       return;
     }
 
@@ -173,7 +192,7 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
       setDraft(EMPTY_DRAFT);
       setShowProblems(false);
       setFieldMessage({ tone: "info", text: "Campo de referencia creado. Usa «Actualizar tabla» para que se pueda capturar y consultar." });
-      router.refresh();
+      unsaved.leave(() => router.refresh());
     } catch (failure) {
       setFieldMessage({ tone: "danger", text: failure instanceof Error ? failure.message : "No se pudo crear el campo." });
     } finally {
@@ -245,7 +264,7 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
 
       <SectionCard title="Campo de referencia" description="Crea un campo que apunta a registros de otro catálogo de la organización. Se captura eligiendo un registro y se muestra con su nombre." layout="stack">
         <form onSubmit={createField} noValidate className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2" inert={fieldBusy}>
             <FormField label="Nombre del campo" htmlFor="reference-name" required error={problems.nombre_campo}>
               <input id="reference-name" value={draft.nombre_campo} onChange={(event) => setDraft({ ...draft, nombre_campo: event.target.value })} aria-invalid={problems.nombre_campo !== undefined} className={inputClass} />
             </FormField>
@@ -293,7 +312,7 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
 
           {originFields !== null && declaredKey(originFields) === null && draft.origenId !== "" && <Alert tone="warning">{MSG_NO_KEY_IN_ORIGIN}</Alert>}
 
-          <Switch id="reference-required" checked={draft.obligatorio} onChange={(checked) => setDraft({ ...draft, obligatorio: checked })} label="Obligatorio" description="El registro no se guarda sin una referencia." />
+          <Switch id="reference-required" disabled={fieldBusy} checked={draft.obligatorio} onChange={(checked) => setDraft({ ...draft, obligatorio: checked })} label="Obligatorio" description="El registro no se guarda sin una referencia." />
 
           {fieldMessage && <Alert tone={fieldMessage.tone}>{fieldMessage.text}</Alert>}
 
@@ -302,6 +321,8 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
           </LoadingButton>
         </form>
       </SectionCard>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </div>
   );
 }

@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     # como "off" con un aviso: es telemetria y un error de captura no debe impedir el arranque ni activarla. Por eso es `str` y no `Literal`. Se lee al arrancar: cambiarlo exige reiniciar.
     required_field_observation: str = "off"
 
+    # D2: exigencia de campos obligatorios (app/services/required_enforcement.py). "off" (por defecto) = las validaciones de siempre; "on" = rechaza null, "" y solo espacios en altas y en campos
+    # modificados. Cualquier otro valor se trata como "off" con un aviso. Se lee al arrancar. Antes de activarla en un entorno se revisa lo registrado por el observador.
+    required_field_enforcement: str = "off"
+
     # PHASE-4A / E2: idempotencia del alta normal (app/services/record_idempotency.py). "off" (por defecto) = la cabecera Idempotency-Key se ignora; "drain" = se respeta pero no nace ningun envio nuevo
     # (solo consulta, respuesta de lo existente y cierre); "on" = activa. Cualquier otro valor se trata como "off" con un aviso. Se lee al arrancar. Activar: off -> drain -> on.
     # En CUALQUIER modo una clave nunca se escribe sin el protocolo; "off" con IDEMPOTENT_CREATE_IDENTITY resuelve, consulta y cierra como "drain". "on" rechaza el alta normal sin clave (428).
@@ -119,6 +123,11 @@ class Settings(BaseSettings):
     # E2: conciliacion de CREATE_RECORD de las altas con clave (app/services/keyed_audit.py). "off" (por defecto) = no corre nada; "hourly" = una corrida por hora entre todas las instancias.
     # Obligatoria con IDEMPOTENT_CREATE=on; debe seguir en "hourly" en drain y off despues de haber usado "on".
     audit_reconcile: str = "off"
+
+    # E3: alta con fotografia en una sola operacion, reemplazo y renombrado recuperables (app/services/image_operations.py). "off" (por defecto) = todo funciona como siempre; "drain" = no nacen
+    # operaciones nuevas, pero se consultan, se limpian y siguen protegiendo sus nombres de archivo; "on" = activa. Cualquier otro valor se trata como "off" con un aviso. Se lee al arrancar.
+    # "drain" y "on" exigen la tabla de scripts/migrate_image_operations_table.py. Retirar: on -> drain (hasta que no queden pendientes) -> off.
+    image_operations: str = "off"
 
     # A-28 cuatro ojos: con FOUR_EYES_DELETE_APPROVAL_ENABLED=true quien solicito la eliminacion de un catalogo no puede aprobarla (409 `self_approval_not_allowed`).
     # Apagado por defecto: mientras exista un solo SUPER_ADMIN efectivo, encenderlo bloquearia todas las eliminaciones. Solo restringe APROBAR (no rechazar ni reactivar).

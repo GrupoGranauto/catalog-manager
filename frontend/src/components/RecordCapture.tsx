@@ -5,6 +5,7 @@ import { useState, type ComponentProps } from "react";
 
 import DynamicRecordForm from "@/components/DynamicRecordForm";
 import Alert from "@/components/ui/Alert";
+import { announceSaved } from "@/lib/savedNotice";
 
 export type RecordCaptureFields = Pick<
   ComponentProps<typeof DynamicRecordForm>,
@@ -29,6 +30,8 @@ export default function RecordCapture({ dialog, ...form }: RecordCaptureProps) {
       router.refresh();
       return;
     }
+
+    announceSaved(form.catalogId, "Registro guardado.");
 
     if (dialog) {
       dialog.onSaved();

@@ -68,6 +68,23 @@ Aplica a la importación a un catálogo existente (modos «omitir» y «actualiz
 - Los mensajes son los del backend en forma y texto.
 - **Constantes paralelas, no una única fuente:** hoy el límite existe dos veces, `STRING_MAX_LENGTH = 60` en `backend/app/services/field_limits.py` y `STRING_MAX_LENGTH = 60` en `frontend/src/lib/fieldLimits.ts` (y `FOLDER_MAX_LENGTH = 60` en `catalog_folders.py` y `lib/catalogFolder.ts`). No hay metadata ni endpoint que exponga los límites al frontend. **Si se cambia el límite global, hay que actualizar ambos lados** (y sus tests); el backend sigue siendo la validación definitiva y el frontend solo previene el error.
 
+## Campos obligatorios
+
+Vacío significa `null`, `""` o solo espacios. `0` y `false` son valores.
+
+- **Frontend (siempre activo):** el formulario de registros no envía un obligatorio vacío, en alta ni en un campo modificado. Un valor heredado que ya estaba vacío no impide editar los demás campos.
+- **Servidor:** `backend/app/services/required_enforcement.py`, gobernado por `REQUIRED_FIELD_ENFORCEMENT` (`off` por omisión, `on`; cualquier otro valor equivale a `off` y deja un aviso sin mostrarlo). Se lee al arrancar y el modo resuelto queda en el log. Con `off` no cambia nada. Con `on` responde **400** (`Campo obligatorio faltante: …` o `Campo obligatorio vacio: …`) en alta, edición, corrección, nueva vigencia y reingreso, antes de escribir.
+- **Importación con `on`:** si al archivo le falta la columna de un obligatorio, se omiten y se informan las filas nuevas; las que actualizan no se ven afectadas. Una imagen nunca viene en un archivo: si la foto del catálogo es obligatoria, la vista previa y la importación se rechazan completas con un mensaje claro (D4), con E3 encendida o no.
+- **Observación:** `REQUIRED_FIELD_OBSERVATION` es independiente y sigue sin rechazar nada. Orden previsto: observar, revisar lo registrado y después decidir la exigencia en cada entorno.
+- **Imágenes (D8, siempre activo):** no se puede crear un campo IMAGEN obligatorio, activar «Obligatorio» en uno existente ni convertir en IMAGEN un campo obligatorio (`image_required_unavailable`; en el lote, `FIELD_IMAGE_REQUIRED_UNAVAILABLE`). Lo ya configurado se conserva y se puede desactivar. Con `IMAGE_OPERATIONS=on` y un catálogo compatible (una sola imagen) se permite activarlo en esa imagen, y no se admite una segunda mientras sea obligatoria. E3 está apagada por omisión y no debe activarse todavía: ver `adr-e3-alta-con-fotografia.md`.
+
+## Captura segura
+
+- **Errores por campo:** `FormField` enlaza el mensaje con el control (`aria-describedby`, `aria-invalid`); al enviar se muestran todos y el foco va al primero. Registros: `DynamicRecordForm`; formularios nativos: `lib/formProblems.ts` y `lib/useFieldProblems.ts`.
+- **Cambios sin guardar (D1):** `lib/useUnsavedChanges.ts` y `lib/unsavedChanges.ts`. Con cambios, salir por enlace, Atrás, X, Escape, Cancelar o Cerrar sesión abre «Tienes cambios sin guardar»; al cerrar o recargar la pestaña avisa el navegador. Volver al valor original deja de contar como cambio. Durante un guardado no se puede salir ni editar.
+- **Fotografías:** `lib/recordImage.ts` aplica los límites del servidor (JPG, PNG o WEBP; 5 MB; 10 000 px por lado; 30 megapíxeles) y rechaza archivos vacíos o dañados antes de guardar. El servidor sigue siendo la validación definitiva.
+- **Guardado:** la lista confirma «Registro guardado.» o «Cambios guardados.»; una respuesta de error sin JSON muestra un mensaje propio.
+
 ## Pendiente (fuera de esta fase)
 
 Límites por campo configurables, dominios por organización, logos y rediseño visual.

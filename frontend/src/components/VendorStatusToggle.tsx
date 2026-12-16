@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
+import Alert from "@/components/ui/Alert";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
@@ -76,8 +77,9 @@ export default function VendorStatusToggle({
       );
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(userDetail(errorData.detail, "No se pudo actualizar el estado"));
+        const errorData = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+
+        throw new Error(userDetail(errorData?.detail, "No se pudo actualizar el estado"));
       }
 
       setShowForm(false);
@@ -120,13 +122,14 @@ export default function VendorStatusToggle({
           </RowMenuItem>
         )}
 
-        <Modal open={showForm && estatus} title="Dar de baja" onClose={() => setShowForm(false)}>
+        <Modal open={showForm && estatus} title="Dar de baja" busy={saving} onClose={() => setShowForm(false)}>
           <div className="flex flex-col gap-3 whitespace-normal">
             <label className="text-sm font-medium text-ink">
               Fecha de baja
               <input
                 type="date"
                 value={fecha}
+                disabled={saving}
                 onChange={(e) => setFecha(e.target.value)}
                 className="mt-1.5 block rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
@@ -153,7 +156,7 @@ export default function VendorStatusToggle({
               </button>
             </div>
 
-            {error && <p className="text-xs text-danger">{error}</p>}
+            {error && <Alert tone="danger">{error}</Alert>}
           </div>
         </Modal>
 
@@ -213,6 +216,7 @@ export default function VendorStatusToggle({
       <input
         type="date"
         value={fecha}
+        disabled={saving}
         onChange={(e) => setFecha(e.target.value)}
         aria-label="Fecha de baja"
         className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
@@ -239,7 +243,7 @@ export default function VendorStatusToggle({
         </button>
       </div>
 
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </div>
   );
 }

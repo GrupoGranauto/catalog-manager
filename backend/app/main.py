@@ -25,9 +25,11 @@ from app.services.ftp_service import (
     UnsafeFtpValue,
 )
 from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
+from app.services.image_operations import log_startup_mode as log_image_operations_mode
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
 from app.services.keyed_audit import ReconcileScheduler
 from app.services.record_idempotency import log_startup_mode as log_idempotency_mode
+from app.services.required_enforcement import log_startup_mode as log_enforcement_mode
 from app.services.required_observation import log_startup_mode
 from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
@@ -52,7 +54,9 @@ configure_logging()
 logging.getLogger("app").info("Catalog Manager starting %s", describe(settings))
 # PHASE-4A / E1: sin esta linea no habria evidencia del modo efectivo del observador (en "off" no registra nada mas).
 log_startup_mode()
+log_enforcement_mode()
 log_idempotency_mode()
+log_image_operations_mode()
 
 
 # En produccion no se publica la documentacion interactiva de la API.
@@ -115,7 +119,11 @@ async def clear_metadata_cache_after_writes(request, call_next):
 # Se agrega ANTES que CORS para quedar por dentro: asi el 413 lleva cabeceras CORS.
 app.add_middleware(
     BodySizeLimitMiddleware,
-    rules=[("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE)],
+    rules=[
+        ("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE),
+        # E3: la foto y los datos del registro, que tienen el mismo margen que el resto del formulario.
+        ("POST", r"/catalogs/[^/]+/records/with-image/?", MAX_UPLOAD_REQUEST_SIZE),
+    ],
 )
 
 # Logo de la organizacion: 2 MB (+ multipart), con su propio mensaje; el limite de las fotos de registros (5 MB) no cambia.

@@ -10,6 +10,7 @@ import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { isObjectivesCatalog } from "@/lib/catalogType";
@@ -34,6 +35,7 @@ import {
 } from "@/lib/fieldBuilder";
 import type { MoveDirection } from "@/lib/fieldOrder";
 import { useListReorder } from "@/lib/useListReorder";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import type { CatalogField } from "@/services/catalogSchema";
 import Alert from "@/components/ui/Alert";
 
@@ -101,6 +103,11 @@ export default function NewCatalogFieldForm({
     onMove: (id, direction) => handleMove(id, direction),
     onDrop: (from, to) => handleReorder(from, to),
     disabled: submitting || createdNotice !== null || rows.some((row) => row.status === "done"),
+  });
+  // Un borrador sin tocar no es un cambio.
+  const unsaved = useUnsavedChanges({
+    dirty: createdNotice === null && (rows.length > 1 || JSON.stringify(rows[0]) !== JSON.stringify(emptyRow(rows[0].id))),
+    busy: submitting,
   });
   const fieldsPath = `/organizations/${organizationId}/catalogs/${catalogId}/fields`;
 
@@ -174,6 +181,8 @@ export default function NewCatalogFieldForm({
     setSubmitting(true);
     setRows((current) => current.map((row) => (row.status === "done" ? row : { ...row, status: "saving", error: undefined, errorField: undefined, issues: undefined })));
 
+    let completed = false;
+
     try {
       const result = await submitBatch(rows, fields, (payload) =>
         authFetch(`${API_URL}/catalogs/${catalogId}/fields/batch`, {
@@ -186,7 +195,7 @@ export default function NewCatalogFieldForm({
       );
 
       if (result.outcome === "nothing-to-save") {
-        router.push(fieldsPath);
+        unsaved.leave(() => router.push(fieldsPath));
         return;
       }
 
@@ -208,8 +217,11 @@ export default function NewCatalogFieldForm({
           return;
         }
 
-        router.push(fieldsPath);
-        router.refresh();
+        completed = true;
+        unsaved.leave(() => {
+          router.push(fieldsPath);
+          router.refresh();
+        });
         return;
       }
 
@@ -218,7 +230,7 @@ export default function NewCatalogFieldForm({
       if (failure.kind === "structure-conflict" || failure.kind === "order-conflict") {
         // Otra operacion toco la estructura: se recargan los campos existentes (los borradores se conservan) y se pide revisar. NUNCA se reintenta solo.
         setNotice({ tone: "warning", text: failure.kind === "structure-conflict" ? MSG_CONFLICT_RELOADED : MSG_ORDER_RELOADED });
-        router.refresh();
+        unsaved.leave(() => router.refresh());
         return;
       }
 
@@ -243,8 +255,11 @@ export default function NewCatalogFieldForm({
       // Control ausente, permisos, red u otro rechazo: el detalle real, sin ocultarlo.
       setGeneralError(failure.message);
     } finally {
-      saving.current = false;
-      setSubmitting(false);
+      // Ya creados, la pantalla sigue bloqueada hasta salir.
+      if (!completed) {
+        saving.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
@@ -337,7 +352,7 @@ export default function NewCatalogFieldForm({
 
           <button
             type="button"
-            onClick={() => router.push(`/organizations/${organizationId}/catalogs/${catalogId}/fields`)}
+            onClick={() => unsaved.request(() => router.push(fieldsPath))}
             disabled={submitting}
             className={btnSecondary}
           >
@@ -351,6 +366,8 @@ export default function NewCatalogFieldForm({
 
         </FormActions>
       )}
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }

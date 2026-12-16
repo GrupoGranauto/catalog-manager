@@ -23,7 +23,7 @@ from app.services import catalog_vigencia as vig
 from app.services import temporal_sql
 from app.services import temporal_versions as tv
 from app.services.bigquery_service import bigquery_service
-from app.services import required_observation
+from app.services import required_enforcement, required_observation
 from app.services import reference_guard
 from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
@@ -300,6 +300,7 @@ class TemporalService:
 
         desde = desde or today()
         required_observation.observe_create("historic_create", catalog_id, ctx["normal"], values or {})        # E1: solo registra
+        required_enforcement.check_create(ctx["normal"], values or {})        # D2: solo con REQUIRED_FIELD_ENFORCEMENT=on
         values = dict(self._validate_values(ctx, values or {}, require_all=True))
         guard_plan = reference_guard.involved_plan(ctx["catalog"])
         new_key, refs = None, {}
@@ -354,6 +355,7 @@ class TemporalService:
 
         current = next(r for r in rows if r[tv.COL_TO] is None)
         required_observation.observe_update("historic_new_version", catalog_id, ctx["normal"], values, current)        # E1: solo registra
+        required_enforcement.check_update(ctx["normal"], values, current)        # D2
         key_names = {f["nombre_campo"] for f in ctx["keys"]}
 
         if any(name in key_names and values[name] != current.get(name) for name in values):
@@ -449,6 +451,7 @@ class TemporalService:
             raise vig.TemporalRejection(vig.TEMPORAL_VERSION_CONFLICT)
 
         required_observation.observe_update("historic_reactivate", catalog_id, ctx["normal"], values, last)        # E1: solo registra
+        required_enforcement.check_update(ctx["normal"], values, last)        # D2
         key_names = {f["nombre_campo"] for f in ctx["keys"]}
 
         if any(name in key_names and values[name] != last.get(name) for name in values):
@@ -627,6 +630,9 @@ class TemporalService:
             result = self.change(catalog_id, row[tv.COL_ENTITY], changes, today().isoformat(), int(row[tv.COL_VERSION]), user)
 
             return {**result, "new_version": True}
+
+        # D2: antes de registrar los valores anteriores (una correccion rechazada no deja constancia de un cambio que no ocurrio). `update_record` lo comprueba igual.
+        required_enforcement.check_update(classified["ctx"]["normal"], classified["data"], row)
 
         # Historico automatico: la correccion en sitio sobrescribe la version, asi que los valores anteriores se registran ANTES (si no se pueden registrar, `before_overwrite` aborta la escritura).
         if classified["ctx"]["catalog"].get("campo_fecha_inicio") and before_overwrite:

@@ -10,6 +10,7 @@ La extension y el Content-Type son solo indicios; la autoridad es el contenido.
 Un archivo que no pasa algo de esto se rechaza ANTES de abrir ninguna conexion FTP.
 """
 
+import asyncio
 import io
 import warnings
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ MAX_WIDTH = 10_000
 MAX_HEIGHT = 10_000
 MAX_PIXELS = 30_000_000
 MAX_CONCURRENT_PROCESSING = 2
+processing_slots = asyncio.Semaphore(MAX_CONCURRENT_PROCESSING)          # uno para todo el proceso: la subida y el alta con foto
 
 # El cuerpo de la peticion (multipart) puede pesar un poco mas que el archivo.
 MULTIPART_OVERHEAD = 64 * 1024

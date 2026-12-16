@@ -313,7 +313,7 @@ test("alta: la fecha efectiva es explicita y viaja en el cuerpo", () => {
 
   assert.match(form, /const \[effectiveDate, setEffectiveDate\] = useState\(""\)/);                                  // sin «hoy» silencioso
   assert.match(form, /buildCreateEntityPayload\(payload, effectiveDate\)/);
-  assert.match(form, /if \(effectiveDateError\(effectiveDate\)\) \{\s*return;/);
+  assert.match(form, /const problem = effectiveDateError\(effectiveDate\);/);
 });
 
 test("cuerpos de peticion: expected_version real y campos que cambian", () => {
@@ -485,7 +485,7 @@ test("las operaciones mantienen el loader real, bloquean el doble envio y no cie
   assert.match(dialog, /if \(submitting\) \{\s*return;\s*\}/);                                                              // segundo envio ignorado
   assert.match(dialog, /loading=\{submitting\}/);
   assert.match(dialog, /disabled=\{submitting\}/);
-  assert.match(dialog, /if \(!submitting\) \{\s*onClose\(\);/);                                                            // Escape / fondo bloqueados
+  assert.match(dialog, /busy=\{submitting\}\s*onClose=\{\(\) => unsaved\.request\(onClose\)\}/);                                                            // Escape / fondo bloqueados
   assert.doesNotMatch(dialog, /setTimeout|setInterval/);                                                                     // sin temporizadores artificiales
 
   const drawer = source("components/EntityHistoryDrawer.tsx");
@@ -497,7 +497,7 @@ test("las operaciones mantienen el loader real, bloquean el doble envio y no cie
 test("version obsoleta: no se sobrescribe, se recarga el historial y se pide revisar", () => {
   const dialog = source("components/EntityActionDialog.tsx");
 
-  assert.match(dialog, /if \(needsReload\(result\.failure\)\) \{[\s\S]*?onReload\(result\.failure\);/);
+  assert.match(dialog, /if \(needsReload\(result\.failure\)\) \{[\s\S]*?onReload\(result\.failure\)\);/);
   assert.match(dialog, /expectedVersion,\s*$/m);
 
   const drawer = source("components/EntityHistoryDrawer.tsx");

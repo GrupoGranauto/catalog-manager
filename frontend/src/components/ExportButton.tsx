@@ -376,7 +376,8 @@ export default function ExportButton({
               icon={<Download className="h-4 w-4" aria-hidden="true" />}
               onClick={() => void handleDownload()}
               loading={downloading}
-              loadingLabel="Preparando exportación..."
+              loadingLabel="Preparando..."
+              loadingName="Preparando exportación..."
               disabled={selected.length === 0 || downloading}
             >
               Descargar

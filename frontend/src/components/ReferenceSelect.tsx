@@ -31,11 +31,16 @@ interface ReferenceSelectProps {
   initialKey?: string;
   initialLabel?: string | null;
   initialState?: string | null;
+  // Error del campo (FormField): marca el control y lo enlaza con su mensaje.
+  invalid?: boolean;
+  describedBy?: string;
+  // Se eligio o se quito una llave (no hay evento nativo de cambio: la llave viaja en un control oculto).
+  onValueChange?: () => void;
 }
 
 // Selector con busqueda de un campo REFERENCIA (combobox). Solo ofrece llaves vigentes y unicas del origen: el servidor devuelve llave y presentacion y nada mas. Muestra el nombre antes que la llave
 // y busca por ambos. Cada busqueda es una consulta: se espera a que deje de teclear.
-export default function ReferenceSelect({ catalogId, campoId, name, id, required, disabled, initialKey = "", initialLabel = null, initialState = null }: ReferenceSelectProps) {
+export default function ReferenceSelect({ catalogId, campoId, name, id, required, disabled, initialKey = "", initialLabel = null, initialState = null, invalid = false, describedBy, onValueChange }: ReferenceSelectProps) {
   const baseId = useId();
   const controlId = id ?? `${baseId}-control`;
   const listId = `${baseId}-list`;
@@ -113,11 +118,13 @@ export default function ReferenceSelect({ catalogId, campoId, name, id, required
     setSelected({ key: optionValue(option), label: option.presentacion });
     setText("");
     setOpen(false);
+    onValueChange?.();
   }
 
   function clear() {
     setSelected({ key: "", label: null });
     setText("");
+    onValueChange?.();
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -131,7 +138,11 @@ export default function ReferenceSelect({ catalogId, campoId, name, id, required
     } else if (event.key === "Enter" && open && active >= 0 && options[active]) {
       event.preventDefault();
       choose(options[active]);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && open) {
+      // Cierra solo la lista: el dialogo que la contiene no debe recibir este Escape.
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
       setOpen(false);
     }
   }
@@ -153,6 +164,8 @@ export default function ReferenceSelect({ catalogId, campoId, name, id, required
           aria-autocomplete="list"
           aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
           aria-required={required || undefined}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           autoComplete="off"
           disabled={disabled}
           value={open ? text : summary}

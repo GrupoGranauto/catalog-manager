@@ -45,7 +45,8 @@ test("backend apagado: sin cabecera, sin consultas y sin guardar nada (el alta d
   assert.equal(view.calls.length, 1);
   assert.equal(storage.names().length, 0);
   assert.equal(view.notice(), null);
-  assert.equal(view.locked(), false);
+  // Tras guardar, los campos quedan bloqueados hasta que se navega: lo que se escribiera ahi ya no se guardaria.
+  assert.equal(view.locked(), true);
   assert.deepEqual(view.navigations, [LIST]);
 });
 

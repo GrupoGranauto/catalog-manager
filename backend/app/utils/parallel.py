@@ -53,6 +53,11 @@ class Deferred:
             except BaseException:  # noqa: BLE001 - el error de una lectura descartada no cambia la respuesta
                 pass
 
+    def ready(self) -> bool:
+        """`get()` no tendria que esperar a otro hilo: ya termino, o es diferida y se ejecutara en el actual."""
+
+        return self._done or self._future is None or self._future.done()
+
     def get(self):
         if not self._done:
             with self._lock:
@@ -73,8 +78,8 @@ class Deferred:
         return self._value
 
 
-def submit(fn: Callable[..., Any], *args, **kwargs) -> Deferred:
-    """Lanza `fn` en paralelo (si esta habilitado) o la deja diferida hasta `get()`."""
+def submit(fn: Callable[..., Any], *args, executor: ThreadPoolExecutor | None = None, **kwargs) -> Deferred:
+    """Lanza `fn` en paralelo (si esta habilitado) o la deja diferida hasta `get()`. `executor`: pool propio de quien llama, para esperas que no son de BigQuery."""
 
     if not parallel_enabled():
         return Deferred(fn, args, kwargs)
@@ -82,7 +87,7 @@ def submit(fn: Callable[..., Any], *args, **kwargs) -> Deferred:
     context = contextvars.copy_context()
 
     try:
-        future = _executor.submit(context.run, fn, *args, **kwargs)
+        future = (executor or _executor).submit(context.run, fn, *args, **kwargs)
     except RuntimeError:          # pool cerrado (apagado del proceso): se degrada a diferido
         return Deferred(fn, args, kwargs)
 

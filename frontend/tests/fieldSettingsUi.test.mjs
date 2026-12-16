@@ -242,7 +242,7 @@ test("el formulario de edicion repite la estructura del de creacion: Informacion
 test("el formulario de edicion guarda con loader real, bloquea el doble envio y no muestra exito antes del backend", () => {
   const form = source("components/EditCatalogFieldForm.tsx");
 
-  assert.match(form, /if \(busy\.current \|\| saved\) \{\s*return;\s*\}/);
+  assert.match(form, /if \(busy\.current \|\| saved \|\| !fieldProblems\.validate\(\)\) \{\s*return;\s*\}/);
   assert.match(form, /busy\.current = true;[\s\S]*?finally \{\s*busy\.current = false;\s*setSaving\(false\);/);
   assert.match(form, /<LoadingButton type="submit" icon=\{<Save className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Guardando cambios\.\.\." disabled=\{saved\}>/);
   assert.match(form, /<LoadingOverlay active=\{saving\} label="Guardando cambios\.\.\."/);

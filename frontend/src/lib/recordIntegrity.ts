@@ -79,6 +79,12 @@ export const MSG_RETRY_IMAGE = "Vuelve a guardar para reintentar; no se creará 
 // Con estos estados el servidor (o un intermediario) pudo haber aplicado el alta antes de fallar.
 export const isAmbiguousStatus = (status: number): boolean => status >= 500 || status === 408;
 
+// --- validacion por campo ---------------------------------------------------------------------------------------------------------------------
+
+export const requiredFieldMessage = (label: string) => `${label} es obligatorio.`;
+
+export const unreadableValueMessage = (label: string) => `${label}: el valor está incompleto o no es válido.`;
+
 // --- imagen obligatoria -----------------------------------------------------------------------------------------------------------------------
 
 export const MSG_REQUIRED_IMAGE_SERVER =

@@ -279,7 +279,7 @@ test("NewCatalogForm: dataset desde las opciones, bloqueo del envio, recarga tra
   assert.match(form, /datasetBigquery: datasets\.state\.selected/);
   assert.match(form, /appendDataset\(uploadData, datasets\.state\.selected\)/);
   assert.match(form, /!datasetReady/, "el boton se bloquea sin un dataset valido");
-  assert.match(form, /if \(!datasetReady\) \{\s*return;/, "el submit tambien se protege");
+  assert.match(form, /if \(!datasetReady \|\| !fieldProblems\.validate\(\)\) \{\s*return;/, "el submit tambien se protege");
   assert.match(form, /datasets\.reload\(true\)/, "tras NOT_ALLOWED / NOT_FOUND se recargan las opciones");
   assert.match(form, /setCatalogType\("normal"\)/, "al adjuntar un archivo el tipo vuelve a Normal");
   assert.doesNotMatch(form, /proyecto_bigquery|raw_catalogos|"base-maestra/, "ningun proyecto ni dataset fijo en el formulario");

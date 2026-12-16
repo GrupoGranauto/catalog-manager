@@ -30,7 +30,7 @@ _ARGS_LENGTH = 5
 
 _QUERY_TAIL = re.compile(r"\?\S*")
 # E2: la clave de idempotencia viaja como ultimo segmento de la consulta de estado y tampoco se registra.
-_OPERATION_KEY = re.compile(r"(/record-operations/)[^/\s?\"]+")
+_OPERATION_KEY = re.compile(r"(/(?:record|image)-operations/)[^/\s?\"]+")
 
 
 def _redact_key(text: str) -> str:
@@ -58,7 +58,7 @@ class QueryStringRedactionFilter(logging.Filter):
         except Exception:
             message = str(record.msg)
 
-        if "?" in message or "/record-operations/" in message:
+        if "?" in message or "-operations/" in message:
             record.msg = _redact_key(_QUERY_TAIL.sub("", message))
             record.args = None
 

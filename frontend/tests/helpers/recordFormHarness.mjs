@@ -46,9 +46,14 @@ const SHIMS = {
     import { createActionGuard } from "../lib/asyncAction.mjs";
     export function useSubmitGuard() { return useState(createActionGuard)[0]; }
   `,
+  // Sin DOM no hay cambios que detectar: salir y cerrar ejecutan la accion directamente (la logica real se prueba en unsavedChanges.test.mjs y en navegador).
+  unsaved: `
+    export const useFormDirty = () => ({ dirty: false, check() {} });
+    export const useUnsavedChanges = (state) => { globalThis.__formHarness.unsaved = state; return { request: (action) => action(), leave: (action) => action(), dialog: {} }; };
+  `,
 };
 
-const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/lib/useGuardedAction": "./guard.mjs", "@/context/AuthContext": "./authContext.mjs" };
+const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/lib/useGuardedAction": "./guard.mjs", "@/lib/useUnsavedChanges": "./unsaved.mjs", "@/context/AuthContext": "./authContext.mjs" };
 
 async function compileComponent() {
   mkdirSync(OUT, { recursive: true });
@@ -108,7 +113,7 @@ export async function mountRecordForm(props, respond, environment = {}) {
   const store = { slots: [], cursor: 0, calls: [], navigations: [], files: {}, typed: {}, effects: [], effectCursor: 0 };
 
   store.appUser = environment.appUser === undefined ? { usuario_id: "user-synthetic" } : environment.appUser;
-  store.window = { localStorage: environment.storage ?? null, addEventListener: () => {}, removeEventListener: () => {} };
+  store.window = { localStorage: environment.storage ?? null, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true };
 
   store.router = {
     push: (href) => store.navigations.push(href),
@@ -227,6 +232,7 @@ export async function mountRecordForm(props, respond, environment = {}) {
       button.props.onClick();
     },
     locked: () => elements((item) => item.props["data-record-fields"] !== undefined)[0].props.inert,
+    elements,
     calls: store.calls,
     navigations: store.navigations,
     posts: () => store.calls.filter((call) => call.method === "POST" && /\/records$/.test(call.url)),
@@ -284,6 +290,10 @@ export async function mountRecordForm(props, respond, environment = {}) {
       button.props.onClick();
       await pending;
     },
+    // Error visible de cada campo (FormField), en el orden de la pantalla.
+    fieldErrors: () => Object.fromEntries(elements((item) => item.type?.name === "FormField" && item.props.error).map((item) => [item.props.htmlFor, item.props.error])),
+    // Campo al que el formulario pide llevar el foco tras una validacion.
+    focusTarget: () => elements((item) => item.props["data-error-focus"] !== undefined)[0]?.props["data-error-focus"],
     // Texto de las alertas visibles.
     alerts: () => elements((element) => element.type?.name === "Alert").map((element) => textOf(element.props.children)).join(" | "),
     submitButton: () => elements((element) => element.props.type === "submit")[0]?.props,

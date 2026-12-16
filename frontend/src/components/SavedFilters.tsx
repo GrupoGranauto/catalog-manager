@@ -358,7 +358,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
         Filtros guardados
       </button>
 
-      <Modal open={open} title="Filtros guardados" description="Aplica un conjunto o guarda la vista actual. Tus conjuntos solo los ves tú." onClose={() => setOpen(false)}>
+      <Modal open={open} busy={saving !== null || deleting} title="Filtros guardados" description="Aplica un conjunto o guarda la vista actual. Tus conjuntos solo los ves tú." onClose={() => setOpen(false)}>
         <div className="space-y-4" data-saved-filters>
           {entries.length === 0 ? (
             <p className="text-sm text-muted">Todavía no hay conjuntos guardados.</p>
@@ -402,11 +402,11 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
             <p className="text-xs text-muted">{summary.length > 0 ? summary.join(" · ") : "Sin búsqueda ni filtros."}</p>
 
             <FormField label="Nombre" htmlFor="saved_filter_name" hint="Con un nombre existente se sustituye ese conjunto.">
-              <input id="saved_filter_name" type="text" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} className={inputClass} />
+              <input id="saved_filter_name" type="text" value={name} disabled={saving !== null} maxLength={60} onChange={(event) => setName(event.target.value)} className={inputClass} />
             </FormField>
 
             <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" checked={asDefault} onChange={(event) => setAsDefault(event.target.checked)} className="h-4 w-4 rounded border-line accent-primary" />
+              <input type="checkbox" checked={asDefault} disabled={saving !== null} onChange={(event) => setAsDefault(event.target.checked)} className="h-4 w-4 rounded border-line accent-primary" />
               Usar como mi predeterminado
             </label>
 

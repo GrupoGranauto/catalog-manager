@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.services import calculated_fields
+from app.services import calculated_fields, image_integrity
 from app.utils.sql_identifiers import FIELD_NAME, MSG_INVALID_FIELD, MSG_RESERVED_FIELD, SQL_TYPES, canonical, is_reserved
 
 MAX_BATCH_FIELDS = 100                    # por solicitud; NO es un limite de campos por catalogo
@@ -34,6 +34,7 @@ FIELD_NAME_RESERVED = "FIELD_NAME_RESERVED"
 FIELD_NAME_DUPLICATE = "FIELD_NAME_DUPLICATE"
 FIELD_LABEL_INVALID = "FIELD_LABEL_INVALID"
 FIELD_TYPE_UNSUPPORTED = "FIELD_TYPE_UNSUPPORTED"
+FIELD_IMAGE_REQUIRED_UNAVAILABLE = "FIELD_IMAGE_REQUIRED_UNAVAILABLE"
 FIELD_ORDER_INVALID = "FIELD_ORDER_INVALID"
 FIELD_ORDER_CONFLICT = "FIELD_ORDER_CONFLICT"
 FIELD_REFERENCE_INVALID = "FIELD_REFERENCE_INVALID"
@@ -287,6 +288,10 @@ def plan_batch(body, existing_fields: list[dict], *, calculated_enabled: bool, m
             item["ok"] = False
         elif declared is None and not calculated:
             issues.append(FieldIssue(FIELD_TYPE_UNSUPPORTED, "El tipo es obligatorio en un campo normal.", client_id=cid, field="tipo"))
+            item["ok"] = False
+
+        if required is True and not calculated and isinstance(declared, str) and image_integrity.activates_required_image(None, declared, True):
+            issues.append(FieldIssue(FIELD_IMAGE_REQUIRED_UNAVAILABLE, image_integrity.MSG_IMAGE_NOT_REQUIRED, client_id=cid, field="obligatorio"))
             item["ok"] = False
 
         item.update(name=name, label=label, required=required, order=order, calculo=calculo, calculated=calculated, declared=declared.upper() if isinstance(declared, str) else None)

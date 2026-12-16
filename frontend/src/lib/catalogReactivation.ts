@@ -20,9 +20,9 @@ export async function reactivateCatalog(
   const response = await send();
 
   if (!response.ok) {
-    const errorData = await response.json();
+    const errorData = await response.json().catch(() => null);
 
-    throw new Error(userDetail(errorData.detail, MSG_REACTIVATE_FAILED));
+    throw new Error(userDetail(errorData?.detail, MSG_REACTIVATE_FAILED));
   }
 
   try {

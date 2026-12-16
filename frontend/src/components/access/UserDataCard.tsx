@@ -7,8 +7,10 @@ import Card from "@/components/ui/Card";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import PhotoField from "@/components/ui/PhotoField";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import type { AccessUser } from "@/lib/accessAdmin";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import { AccessApiError, getJobTitles, updateAccessUser, type JobTitles } from "@/services/access";
 
 // Nombre, nombre de usuario, puesto y fotografia: datos globales de la persona. Los edita quien administra alguna de sus organizaciones; el cambio aplica en todas.
@@ -23,7 +25,11 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
   const submitGuard = useSubmitGuard();
   const editable = user.datos_editables !== false;
   const total = user.organizaciones_total ?? 0;
-  const changed = nombre.trim() !== user.nombre || username.trim() !== (user.nombre_usuario ?? "") || puestoId !== (user.puesto_id ?? "") || foto !== null;
+  // Lo ultimo que confirmo el servidor (la ficha puede tardar en recargarse, y la fotografia no la vuelve a montar).
+  const [saved, setSaved] = useState<string | null>(null);
+  const current = JSON.stringify([nombre.trim(), username.trim(), puestoId, foto]);
+  const changed = current !== saved && (nombre.trim() !== user.nombre || username.trim() !== (user.nombre_usuario ?? "") || puestoId !== (user.puesto_id ?? "") || foto !== null);
+  const unsaved = useUnsavedChanges({ dirty: editable && changed, busy: saving });
 
   useEffect(() => {
     let active = true;
@@ -55,6 +61,7 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
         ...(username.trim() && username.trim() !== (user.nombre_usuario ?? "") ? { nombre_usuario: username.trim() } : {}),
         ...(puestoId && puestoId !== (user.puesto_id ?? "") ? { puesto_id: puestoId } : {}),
       });
+      setSaved(current);
       onChanged();
     } catch (err) {
       setError(err instanceof AccessApiError ? err.message : "Ocurrió un error inesperado.");
@@ -105,6 +112,8 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
             </LoadingButton>
           </div>
         )}
+
+        <UnsavedChangesDialog {...unsaved.dialog} />
       </form>
     </Card>
   );

@@ -316,7 +316,7 @@ test("editar un calculado cambia etiqueta, orden y formula; el tipo y obligatori
   assert.match(form, /label="Tipo resultante"[\s\S]*?readOnly\s+disabled/);
   // Obligatorio es el interruptor compartido, apagado y bloqueado en un calculado.
   assert.match(form, /<FieldAdditionalSettings[\s\S]*?calculated=\{isCalculated\}/);
-  assert.match(source("components/FieldAdditionalSettings.tsx"), /checked=\{calculated \? false : obligatorio\}\s*onChange=\{onObligatorioChange\}\s*disabled=\{disabled \|\| calculated\}/);
+  assert.match(source("components/FieldAdditionalSettings.tsx"), /checked=\{calculated \|\| imageBlocked \? false : obligatorio\}\s*onChange=\{onObligatorioChange\}\s*disabled=\{disabled \|\| calculated \|\| imageBlocked\}/);
   // Un calculado no manda tipo ni obligatorio (el payload vive en lib/fieldEdit.ts).
   const lib = source("lib/fieldEdit.ts");
   const calculatedBranch = lib.slice(lib.indexOf("if (input.isCalculated) {"), lib.indexOf("return { payload: { etiqueta: input.etiqueta, tipo:"));

@@ -102,6 +102,8 @@ ROUTES = [
     ("IMPORT_RECORDS", "POST", "/catalogs/c1/import-records", "file"),
     ("IMPORT_RECORDS", "POST", "/catalogs/preview-file", "preview"),
     ("UPLOAD_IMAGE", "POST", "/images/catalogs/c1/records/r1", "image"),
+    ("WRITE_RECORDS", "POST", "/catalogs/c1/records/with-image", "record_image"),
+    ("WRITE_RECORDS", "GET", "/catalogs/c1/image-operations/k1", None),
     ("IMPORT_FILE", "POST", "/catalogs/import-file", "import_file"),
     ("MANAGE_FIELDS", "POST", "/catalogs/c1/fields", "json"),
     ("MANAGE_FIELDS", "PUT", "/catalogs/c1/fields/f1", "json"),
@@ -188,6 +190,8 @@ def body_for(kind, organization=ORG_A):
         return multipart({"organization_id": organization, "nombre": "n", "tabla_bigquery": "t"})
     if kind == "image":
         return multipart({"field_name": "FOTO"})
+    if kind == "record_image":
+        return multipart({"data": "{}"})
     if kind == "logo":
         return [("content-type", "multipart/form-data; boundary=xyz")], (
             b'--xyz\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--xyz--\r\n')

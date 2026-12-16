@@ -228,7 +228,7 @@ test("LoadingButton cargando: deshabilitado, aria-busy, texto del proceso y load
 test("las acciones con espera de los formularios usan LoadingButton (loader institucional), no un texto que cambia", () => {
   const files = [
     ["components/NewCatalogForm.tsx", 'loadingLabel={hasFile && !review ? "Revisando archivo..." : "Creando catálogo..."}'],
-    ["components/DynamicRecordForm.tsx", 'loadingLabel="Guardando..."'],
+    ["components/DynamicRecordForm.tsx", "loadingLabel={savingLabel}"],
     ["components/OrganizationForm.tsx", "Creando organización..."],
     ["components/AssignRoleForm.tsx", 'loadingLabel="Asignando..."'],
     ["components/access/AddUserDialog.tsx", 'loadingLabel="Agregando..."'],
@@ -490,7 +490,7 @@ test("todo formulario o boton con espera toma la guarda sincrona antes de enviar
 
     assert.match(code, /const submitGuard = useSubmitGuard\(\);/, file);
     assert.match(code, /if \(!submitGuard\.tryStart\(\)\) \{\s*return;\s*\}/, file);
-    assert.match(code, /\} finally \{\s*submitGuard\.finish\(\);/, `${file}: el turno se libera siempre`);
+    assert.match(code, /\} finally \{[^}]{0,200}?submitGuard\.finish\(\);/, `${file}: el turno se libera siempre`);
   }
 
   assert.match(source("components/ImportRecordsForm.tsx"), /const templateGuard = useSubmitGuard\(\);/);                  // la descarga de plantilla tiene su propio turno

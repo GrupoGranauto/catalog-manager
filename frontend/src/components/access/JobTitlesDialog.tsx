@@ -6,9 +6,12 @@ import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import Modal from "@/components/ui/Modal";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { requestLeave } from "@/lib/unsavedChanges";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import { AccessApiError, createJobTitle, getJobTitles, updateJobTitle, type JobTitles } from "@/services/access";
 
 type Title = JobTitles["data"][number];
@@ -16,13 +19,14 @@ type Title = JobTitles["data"][number];
 const describeError = (error: unknown) => (error instanceof AccessApiError ? error.message : "Ocurrió un error inesperado.");
 
 // Catalogo global de puestos: alta, cambio de nombre y baja logica (un puesto dado de baja deja de ofrecerse; quien lo tiene lo conserva).
-function JobTitlesList() {
+function JobTitlesList({ onBusy }: { onBusy: (busy: boolean) => void }) {
   const [titles, setTitles] = useState<JobTitles | null>(null);
   const [nombre, setNombre] = useState("");
   const [editing, setEditing] = useState<Title | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const submitGuard = useSubmitGuard();
+  const unsaved = useUnsavedChanges({ dirty: nombre.trim() !== (editing?.nombre ?? ""), busy: busy !== null });
 
   useEffect(() => {
     let active = true;
@@ -43,6 +47,7 @@ function JobTitlesList() {
     }
 
     setBusy(name);
+    onBusy(true);
     setError(null);
 
     try {
@@ -54,6 +59,7 @@ function JobTitlesList() {
     } finally {
       submitGuard.finish();
       setBusy(null);
+      onBusy(false);
     }
   }
 
@@ -78,7 +84,7 @@ function JobTitlesList() {
     <div className="space-y-4">
       <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
         <FormField label={editing ? "Cambiar nombre" : "Nuevo puesto"} htmlFor="job_title_name" className="min-w-0 flex-1">
-          <input id="job_title_name" data-autofocus maxLength={80} value={nombre} onChange={(event) => setNombre(event.target.value)} className={inputClass} />
+          <input id="job_title_name" data-autofocus maxLength={80} disabled={busy !== null} value={nombre} onChange={(event) => setNombre(event.target.value)} className={inputClass} />
         </FormField>
 
         <LoadingButton type="submit" loading={busy === "save"} loadingLabel="Guardando..." disabled={busy !== null || !nombre.trim()}>
@@ -88,6 +94,7 @@ function JobTitlesList() {
         {editing && (
           <button
             type="button"
+            disabled={busy !== null}
             className={btnSecondary}
             onClick={() => {
               setEditing(null);
@@ -136,14 +143,18 @@ function JobTitlesList() {
           ))}
         </ul>
       )}
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </div>
   );
 }
 
 export default function JobTitlesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+
   return (
-    <Modal open={open} size="lg" title="Puestos" description="Catálogo común a todas las organizaciones. Un puesto no concede permisos." onClose={onClose}>
-      <JobTitlesList />
+    <Modal open={open} size="lg" busy={busy} title="Puestos" description="Catálogo común a todas las organizaciones. Un puesto no concede permisos." onClose={() => requestLeave(onClose)}>
+      <JobTitlesList onBusy={setBusy} />
     </Modal>
   );
 }

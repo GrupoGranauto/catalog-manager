@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useRef, useState, type MouseEve
 import RecordCapture, { type RecordCaptureFields } from "@/components/RecordCapture";
 import Modal from "@/components/ui/Modal";
 import { btnPrimary } from "@/components/ui/buttons";
+import { requestLeave } from "@/lib/unsavedChanges";
 
 const QuickCaptureContext = createContext<(() => void) | null>(null);
 
@@ -16,18 +17,17 @@ export function QuickCaptureProvider({ catalogName, children, ...form }: RecordC
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  // Hay algo escrito: un Escape accidental ya no cierra.
-  const [touched, setTouched] = useState(false);
   const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const openCapture = useCallback(() => {
     setExpanded(false);
-    setTouched(false);
     setOpen(true);
   }, []);
 
   const onBusyChange = useCallback((value: boolean) => {
     busy.current = value;
+    setSaving(value);
   }, []);
 
   // Ya guardado: se cierra aunque el formulario siga marcado como ocupado (lo esta hasta que desaparece).
@@ -52,10 +52,11 @@ export function QuickCaptureProvider({ catalogName, children, ...form }: RecordC
         open={open}
         title="Nuevo registro"
         description={catalogName}
-        onClose={close}
+        // X y Escape: con algo capturado pregunta el formulario.
+        onClose={() => requestLeave(close)}
+        busy={saving}
         size={expanded ? "full" : "lg"}
         closeOnOverlay={false}
-        closeOnEscape={!touched}
         headerAction={
           <button
             type="button"
@@ -69,7 +70,7 @@ export function QuickCaptureProvider({ catalogName, children, ...form }: RecordC
           </button>
         }
       >
-        <div data-quick-capture onInput={() => setTouched(true)} onChange={() => setTouched(true)}>
+        <div data-quick-capture>
           <RecordCapture {...form} dialog={{ stacked: !expanded, onClose: close, onSaved: finish, onBusyChange }} />
         </div>
       </Modal>

@@ -61,8 +61,21 @@ export function isFloorEntry(state: unknown): boolean {
   return marked(state, FLOOR_MARK);
 }
 
+// Guardas activas por historial (la mas reciente al final). Con dos a la vez (estructura pendiente en Campos + un formulario con cambios sin guardar) comparten el centinela y solo responde
+// la mas reciente; `settling` = una se esta retirando y su propio history.back() no es un intento de salir.
+interface ActiveGuard {
+  ownsFloor: boolean;
+}
+
+const active = new WeakMap<object, { guards: ActiveGuard[]; settling: boolean }>();
+
 export function installBackGuard(env: BackGuardEnv, options: BackGuardOptions): { dispose: () => void } {
   const { history, location } = env;
+  const shared = active.get(history) ?? { guards: [], settling: false };
+  const self: ActiveGuard = { ownsFloor: false };
+
+  active.set(history, shared);
+  shared.guards.push(self);
 
   const pushGuard = () => history.pushState({ [GUARD_MARK]: true }, "", location.href);
 
@@ -72,9 +85,14 @@ export function installBackGuard(env: BackGuardEnv, options: BackGuardOptions): 
 
     history.replaceState({ ...current, [FLOOR_MARK]: true }, "", location.href);
     pushGuard();
+    self.ownsFloor = true;
   }
 
   const onPopState = (event: PopStateLike) => {
+    if (shared.settling || shared.guards[shared.guards.length - 1] !== self) {
+      return;
+    }
+
     // Cayo en un centinela: es la cima protegida (Atras desde una pagina de la seccion, o Adelante hasta ella).
     if (isGuardEntry(event.state)) {
       return;
@@ -112,6 +130,37 @@ export function installBackGuard(env: BackGuardEnv, options: BackGuardOptions): 
 
       disposed = true;
       env.removeEventListener("popstate", onPopState);
+      shared.guards.splice(shared.guards.indexOf(self), 1);
+
+      const next = shared.guards[shared.guards.length - 1];
+
+      if (next) {
+        if (!isGuardEntry(history.state) || !self.ownsFloor) {
+          return;
+        }
+
+        // Debajo queda una guarda mas antigua. Si esta se retira estando encima, su piso deja de serlo; si era la otra quien lo usaba, lo hereda.
+        if (shared.guards.some((guard) => guard.ownsFloor)) {
+          shared.settling = true;
+
+          const onSettled = () => {
+            env.removeEventListener("popstate", onSettled);
+
+            if (isFloorEntry(history.state)) {
+              history.replaceState({ ...(history.state as MarkedState), [FLOOR_MARK]: false }, "", location.href);
+            }
+
+            shared.settling = false;
+          };
+
+          env.addEventListener("popstate", onSettled);
+          history.back();
+        } else {
+          next.ownsFloor = true;
+        }
+
+        return;
+      }
 
       // Sin oyente ya, bajar del centinela al piso (misma URL) deja el historial como estaba antes de la guarda.
       if (isGuardEntry(history.state)) {

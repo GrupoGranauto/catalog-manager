@@ -198,8 +198,9 @@ test("proteccion de doble envio, carga y modal que no se cierra a medias", () =>
   assert.match(grant, /inFlight\.current = false;/);
   // UI-LOADERS-1: el boton es un LoadingButton (loader institucional): `loading` lo deshabilita mientras dura la solicitud y `disabled` conserva el problema del plan.
   assert.match(grant, /<LoadingButton type="submit" icon=\{<Check className="h-4 w-4" aria-hidden="true" \/>\} loading=\{saving\} loadingLabel="Concediendo\.\.\." disabled=\{plan\.problem !== null\}>\s*Conceder acceso\s*<\/LoadingButton>/);
-  assert.match(grant, /onClose=\{saving \? \(\) => undefined : onClose\}/);
-  assert.match(grant, /<button type="button" onClick=\{onClose\} disabled=\{saving\}/);
+  // Guardando no se cierra por ninguna via; con cambios sin guardar se pregunta antes.
+  assert.match(grant, /busy=\{saving\}\s*onClose=\{\(\) => unsaved\.request\(onClose\)\}/);
+  assert.match(grant, /<button type="button" onClick=\{\(\) => unsaved\.request\(onClose\)\} disabled=\{saving\}/);
 });
 
 test("exito cierra y refresca; error parcial deja abierto lo que fallo y refresca la tabla; error total conserva todo", () => {

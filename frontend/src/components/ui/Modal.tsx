@@ -19,22 +19,24 @@ interface ModalProps {
   // Con datos capturados un clic fuera o un Escape accidental no deben cerrar. «Cerrar» y las acciones del contenido siguen igual.
   closeOnOverlay?: boolean;
   closeOnEscape?: boolean;
+  // Operacion en curso: no se cierra por ninguna via hasta conocer su resultado.
+  busy?: boolean;
 }
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Dialogo de formulario (a diferencia de ConfirmDialog, que solo confirma): foco atrapado, Escape y clic fuera cierran.
-export default function Modal({ open, title, description, onClose, children, size = "md", headerAction, closeOnOverlay = true, closeOnEscape = true }: ModalProps) {
+export default function Modal({ open, title, description, onClose, children, size = "md", headerAction, closeOnOverlay = true, closeOnEscape = true, busy = false }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
-  const closeOnEscapeRef = useRef(closeOnEscape);
+  const closeOnEscapeRef = useRef(closeOnEscape && !busy);
   const titleId = useId();
 
   useEffect(() => {
     onCloseRef.current = onClose;
-    closeOnEscapeRef.current = closeOnEscape;
-  }, [onClose, closeOnEscape]);
+    closeOnEscapeRef.current = closeOnEscape && !busy;
+  }, [onClose, closeOnEscape, busy]);
 
   useEffect(() => {
     if (!open) {
@@ -104,7 +106,7 @@ export default function Modal({ open, title, description, onClose, children, siz
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-overlay" onClick={closeOnOverlay ? onClose : undefined} aria-hidden="true" />
+      <div className="absolute inset-0 bg-overlay" onClick={closeOnOverlay && !busy ? onClose : undefined} aria-hidden="true" />
 
       <div
         ref={dialogRef}
@@ -130,8 +132,9 @@ export default function Modal({ open, title, description, onClose, children, siz
             <button
               type="button"
               onClick={onClose}
+              disabled={busy}
               aria-label="Cerrar"
-              className="rounded-md p-1.5 text-muted transition-colors duration-100 hover:bg-hover hover:text-ink"
+              className="rounded-md p-1.5 text-muted transition-colors duration-100 hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>

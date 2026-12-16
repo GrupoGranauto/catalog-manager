@@ -5,8 +5,11 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import CatalogPicker from "@/components/access/CatalogPicker";
 import Alert from "@/components/ui/Alert";
-import ButtonGroup from "@/components/ui/ButtonGroup";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { requestLeave } from "@/lib/unsavedChanges";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import MultiSelect from "@/components/ui/MultiSelect";
@@ -74,6 +77,11 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
       active = false;
     };
   }, []);
+
+  const unsaved = useUnsavedChanges({
+    dirty: [email, nombre, username, puestoId, password, telefono].some((value) => value.trim() !== "") || foto !== null || rol !== "VIEWER" || selection.organizationIds.length > 0,
+    busy: saving,
+  });
 
   const puesto = titles.find((title) => title.puesto_id === puestoId)?.nombre ?? "";
 
@@ -157,7 +165,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
 
   return (
     <form onSubmit={handleSubmit}>
-      <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1">
+      <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1" inert={saving}>
         {/* Los datos siguen montados durante el resumen: «Volver» no los pierde. */}
         <div className={reviewing ? "hidden" : "space-y-4"}>
           <FormField label="Correo" htmlFor="new_user_email" required>
@@ -309,7 +317,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
       </div>
 
       <ButtonGroup className="pt-4">
-        <button type="button" onClick={reviewing ? () => setReviewing(false) : onClose} disabled={saving} className={btnSecondary}>
+        <button type="button" onClick={reviewing ? () => setReviewing(false) : () => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
           <X className="h-4 w-4" aria-hidden="true" />
           {reviewing ? "Volver" : "Cancelar"}
         </button>
@@ -318,10 +326,13 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
           {reviewing ? "Confirmar alta" : "Revisar alta"}
         </LoadingButton>
       </ButtonGroup>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }
 
+// Cierre por la X, el fondo o Escape: lo decide el formulario abierto (pregunta si hay datos capturados).
 export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialogProps) {
   const [busy, setBusy] = useState(false);
 
@@ -332,7 +343,8 @@ export default function AddUserDialog({ open, onClose, onCreated }: AddUserDialo
       title="Agregar usuario"
       description="Registra a una persona que aún no ha entrado, con sus datos y accesos."
       // No se cierra mientras hay una peticion en curso.
-      onClose={busy ? () => undefined : onClose}
+      busy={busy}
+      onClose={() => requestLeave(onClose)}
     >
       <AddUserForm onClose={onClose} onCreated={onCreated} onBusy={setBusy} />
     </Modal>

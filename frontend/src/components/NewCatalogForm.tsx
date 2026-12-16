@@ -11,6 +11,7 @@ import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import UploadZone from "@/components/ui/UploadZone";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
@@ -46,7 +47,9 @@ import { clampInput } from "@/lib/fieldLimits";
 import { canImport, columnSample, columnsPayload, columnsProblem, initColumns, type ImportColumn, type ImportValidation, type Sample } from "@/lib/importPreview";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
+import { useFieldProblems } from "@/lib/useFieldProblems";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 
 interface NewCatalogFormProps {
@@ -109,6 +112,7 @@ export default function NewCatalogForm({
   const datasets = useCatalogDatasets(organizationId);
   const [datasetError, setDatasetError] = useState<string | null>(null);
   const datasetReady = canSubmitDataset(datasets.state);
+  const catalogsPath = `/organizations/${organizationId}`;
 
   // Tipo EFECTIVO: con un archivo el catalogo siempre es normal (el backend tambien lo exige). Un catalogo de objetivos no admite imagenes.
   const effectiveType = effectiveCreationType(catalogType, hasFile);
@@ -119,6 +123,16 @@ export default function NewCatalogForm({
   const historicBlockedReason = historicUnavailableReason({ type: effectiveType, hasFile });
   const objectivesBlockedReason = objectivesUnavailableReason(effectiveMode);
   const imagesBlockedReason = imagesUnavailableReason(effectiveMode);
+
+  const fieldProblems = useFieldProblems(formRef);
+  const formDirty = useFormDirty(formRef);
+  // Ya importado no queda nada que perder: la pantalla muestra el resultado.
+  const unsaved = useUnsavedChanges({
+    dirty:
+      importResult === null &&
+      (formDirty.dirty || hasFile || catalogType !== "normal" || vigenciaMode !== "actual" || conservaBajas || startField.trim() !== "" || triggerField.trim() !== ""),
+    busy: saving,
+  });
 
   function handleDatasetChange(dataset: string) {
     setDatasetError(null);
@@ -241,7 +255,7 @@ export default function NewCatalogForm({
   ) {
     event.preventDefault();
 
-    if (!datasetReady) {
+    if (!datasetReady || !fieldProblems.validate()) {
       return;
     }
 
@@ -256,6 +270,7 @@ export default function NewCatalogForm({
 
     // El aviso de contencion anterior sigue visible (con el reintento deshabilitado) hasta que llega la respuesta de ESTE intento; al terminar se decide de nuevo.
     let busyOutcome = false;
+    let completed = false;
 
     try {
       const form = event.currentTarget;
@@ -344,10 +359,22 @@ export default function NewCatalogForm({
           );
         }
 
-        const result = await response.json();
+        const result = (await response.json().catch(() => null)) as ImportResult | null;
+
+        if (!result) {
+          // Creado, pero con una respuesta ilegible: no se ofrece crear otra vez; la lista muestra el catalogo nuevo.
+          completed = true;
+          unsaved.leave(() => {
+            router.push(catalogsPath);
+            router.refresh();
+          });
+
+          return;
+        }
 
         setImportResult(result);
-        router.refresh();
+        // Primero se retira la guarda de «Atrás»: su retroceso descartaria esta recarga.
+        unsaved.leave(() => router.refresh());
 
         return;
       }
@@ -403,12 +430,13 @@ export default function NewCatalogForm({
         );
       }
 
-      const created = await response.json();
+      const created = (await response.json().catch(() => null)) as { catalogo_id?: string } | null;
 
-      router.push(
-        `/organizations/${organizationId}/catalogs/${created.catalogo_id}/fields`
-      );
-      router.refresh();
+      completed = true;
+      unsaved.leave(() => {
+        router.push(created?.catalogo_id ? `/organizations/${organizationId}/catalogs/${created.catalogo_id}/fields` : catalogsPath);
+        router.refresh();
+      });
 
     } catch (err) {
       setError(
@@ -417,8 +445,12 @@ export default function NewCatalogForm({
           : "Ocurrió un error inesperado"
       );
     } finally {
-      submitGuard.finish();
-      setSaving(false);
+      // Ya creado, el formulario sigue bloqueado hasta salir (sin un segundo envio).
+      if (!completed) {
+        submitGuard.finish();
+        setSaving(false);
+      }
+
       setBusyAttempt((attempt) => nextBusyAttempt(attempt, busyOutcome));
     }
   }
@@ -490,7 +522,17 @@ export default function NewCatalogForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      onChange={(event) => {
+        formDirty.check();
+        fieldProblems.clear(event);
+      }}
+      noValidate
+      className="space-y-4"
+    >
+      <div className="space-y-4" inert={saving}>
       <SectionCard layout="stack" className={SECTION_RULE} title="Configuración" description="El tipo y la vigencia se eligen al crear el catálogo y no se pueden cambiar después; son independientes entre sí.">
         <div className={TWO_COLUMNS}>
           <div>
@@ -575,7 +617,7 @@ export default function NewCatalogForm({
 
         {historic && (
           <div data-history-auto className="grid gap-x-6 gap-y-4 md:grid-cols-2">
-            <FormField label="Nombre del campo de fecha inicial" htmlFor="campo_fecha_inicio" required={triggerField.trim() !== ""} hint="Opcional, p. ej. fecha_alta. Junto con el siguiente, crea ambos campos y versiona automáticamente.">
+            <FormField label="Nombre del campo de fecha inicial" htmlFor="campo_fecha_inicio" error={fieldProblems.problems.campo_fecha_inicio} required={triggerField.trim() !== ""} hint="Opcional, p. ej. fecha_alta. Junto con el siguiente, crea ambos campos y versiona automáticamente.">
               <input
                 id="campo_fecha_inicio"
                 type="text"
@@ -586,7 +628,7 @@ export default function NewCatalogForm({
                 className={inputClass}
               />
             </FormField>
-            <FormField label="Nombre del campo que genera versiones" htmlFor="campo_disparador" required={startField.trim() !== ""} hint="Opcional, p. ej. puesto. Al cambiar su valor se crea una nueva vigencia.">
+            <FormField label="Nombre del campo que genera versiones" htmlFor="campo_disparador" error={fieldProblems.problems.campo_disparador} required={startField.trim() !== ""} hint="Opcional, p. ej. puesto. Al cambiar su valor se crea una nueva vigencia.">
               <input
                 id="campo_disparador"
                 type="text"
@@ -613,7 +655,7 @@ export default function NewCatalogForm({
           />
 
           <div className={TWO_COLUMNS}>
-            <FormField label="Nombre" htmlFor="nombre" required>
+            <FormField label="Nombre" htmlFor="nombre" required error={fieldProblems.problems.nombre}>
               <input
                 id="nombre"
                 name="nombre"
@@ -627,6 +669,7 @@ export default function NewCatalogForm({
               label="Nombre de tabla física"
               htmlFor="tabla_bigquery"
               required
+              error={fieldProblems.problems.tabla_bigquery}
               hint="Se crea en el proyecto y dataset de la organización, ej: catalogo_asesores."
             >
               <input
@@ -678,7 +721,7 @@ export default function NewCatalogForm({
           )}
 
           {previewError && (
-            <p className="mt-2 text-sm text-danger">{previewError}</p>
+            <p role="alert" className="mt-2 text-sm text-danger">{previewError}</p>
           )}
 
         </SectionCard>
@@ -780,6 +823,7 @@ export default function NewCatalogForm({
           {review && <ValidationSummary validation={review} />}
         </div>
       )}
+      </div>
 
       {busyAttempt > 0 && <CatalogCreationBusyNotice key={busyAttempt} organizationId={organizationId} retrying={saving} onRetry={handleRetry} />}
 
@@ -793,7 +837,7 @@ export default function NewCatalogForm({
 
         <button
           type="button"
-          onClick={() => router.back()}
+          onClick={() => unsaved.request(() => router.push(catalogsPath))}
           disabled={saving}
           className={btnSecondary}
         >
@@ -812,6 +856,8 @@ export default function NewCatalogForm({
         </LoadingButton>
 
       </FormActions>
+
+      <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );
 }
