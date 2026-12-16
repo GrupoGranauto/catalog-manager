@@ -70,7 +70,7 @@ test("sin imagenes no se exige ni se envia la carpeta; con imagenes se envia sol
 test("los errores del backend (detail con code/message) se muestran como texto funcional", () => {
   const form = source("components/NewCatalogForm.tsx");
 
-  assert.equal((form.match(/parseApiError\(response\.status, errorData,/g) ?? []).length, 2);
+  assert.equal((form.match(/parseApiError\(response\.status, errorData,/g) ?? []).length, 3);        // revisar, importar y crear
   assert.match(form, /parseStructureFailure\(response\.status, errorData\)/);                          // codigos estables del tipo de catalogo
   assert.doesNotMatch(form, /errorData\.detail \|\| "No se pudo (importar|crear)/);
 });

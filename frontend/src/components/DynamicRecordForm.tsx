@@ -71,9 +71,21 @@ interface DynamicRecordFormProps {
 
   // Catalogo con historial por vigencia: el alta lleva una fecha efectiva EXPLICITA y la edicion es una correccion en sitio (los campos que generan nueva vigencia y la clave no se editan aqui).
   historic?: boolean;
+  // Historico automatico: campo de fecha inicial (la fecha de alta del registro). El resto de campos versionados crea vigencia al cambiar.
+  autoStartField?: string | null;
 
   // El backend anuncia la idempotencia del alta normal (`capabilities.idempotent_create`). Sin ella el alta es la de siempre.
   idempotentCreate?: boolean;
+
+  // Captura (solo alta). `onSaved`: quedo guardado por completo; `another` = se pidio «Guardar y agregar otro». Sin `onSaved` el formulario vuelve a la lista, como siempre.
+  onSaved?: (another: boolean) => void;
+  // Dentro de un dialogo: «Cancelar» lo cierra en lugar de navegar.
+  onDismiss?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  // Poco ancho (dialogo sin ampliar): las imagenes van debajo de los datos.
+  stacked?: boolean;
+  // Enfoca el primer control al montar (captura seguida).
+  focusOnMount?: boolean;
 }
 
 const API_URL =
@@ -90,11 +102,21 @@ export default function DynamicRecordForm({
   registroId,
   initialData = {},
   historic = false,
+  autoStartField = null,
   idempotentCreate = false,
+  onSaved,
+  onDismiss,
+  onBusyChange,
+  stacked = false,
+  focusOnMount = false,
 }: DynamicRecordFormProps) {
   const router = useRouter();
 
   const [saving, setSaving] = useState(false);
+  // Que boton guardo: el envio normal (tambien con Enter) cierra; «Guardar y agregar otro» lo marca solo mientras dura su `requestSubmit`.
+  const anotherRef = useRef(false);
+  const [savingAnother, setSavingAnother] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
   // Alta normal sin confirmacion (red caida, 5xx o respuesta ilegible): el registro pudo crearse y el servidor no admite una clave de idempotencia, asi que no se reenvia.
@@ -118,6 +140,14 @@ export default function DynamicRecordForm({
       return null;
     }
 
+    if (autoStartField) {
+      if (field.nombre_campo === autoStartField) {
+        return "La fecha inicial del registro no se modifica.";
+      }
+
+      return field.clave_negocio === true ? "La clave de negocio no se puede modificar." : null;
+    }
+
     if (field.clave_negocio === true) {
       return "La clave de negocio no se puede modificar.";
     }
@@ -138,6 +168,16 @@ export default function DynamicRecordForm({
         ])
     )
   );
+
+  useEffect(() => {
+    if (focusOnMount) {
+      formRef.current?.querySelector<HTMLElement>("input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])")?.focus();
+    }
+  }, [focusOnMount]);
+
+  useEffect(() => {
+    onBusyChange?.(saving);
+  }, [saving, onBusyChange]);
 
   // Alta normal con Idempotency-Key (PHASE-4A / E2). La logica y sus reglas viven en lib/recordOperation.ts.
   const { appUser } = useAuth();
@@ -226,7 +266,10 @@ export default function DynamicRecordForm({
   ) {
     event.preventDefault();
 
-    if (historic && mode === "create") {
+    const another = anotherRef.current;
+
+    // En el historico automatico no hay fecha efectiva que pedir: la vigencia sale del campo de fecha inicial.
+    if (historic && !autoStartField && mode === "create") {
       setDateTouched(true);
 
       if (effectiveDateError(effectiveDate)) {
@@ -244,6 +287,7 @@ export default function DynamicRecordForm({
     }
 
     setSaving(true);
+    setSavingAnother(another);
     setError(null);
 
     // Con el registro ya creado en un intento anterior, el reintento actualiza ESE registro.
@@ -439,7 +483,7 @@ export default function DynamicRecordForm({
               headers: {
                 "Content-Type": "application/json",
               },
-              body: JSON.stringify(historic ? buildCreateEntityPayload(payload, effectiveDate) : payload),
+              body: JSON.stringify(historic && !autoStartField ? buildCreateEntityPayload(payload, effectiveDate) : payload),
             }
           );
         } catch (networkError) {
@@ -562,6 +606,11 @@ export default function DynamicRecordForm({
       progress.current.completed = true;
       operationRef.current?.complete();
 
+      if (onSaved) {
+        onSaved(another);
+        return;
+      }
+
       router.push(
         `/organizations/${organizationId}/catalogs/${catalogId}`
       );
@@ -586,6 +635,12 @@ export default function DynamicRecordForm({
     // Solo olvida una operacion que ya termino con exito (la persona ya lo sabe).
     if (savedBefore || progress.current.createdId !== undefined) {
       operationRef.current?.complete();
+    }
+
+    // En un dialogo basta con cerrarlo (quien lo abrio recarga la lista).
+    if (onDismiss) {
+      onDismiss();
+      return;
     }
 
     if (progress.current.createdId === undefined && !progress.current.unconfirmed && !savedBefore && !unresolved) {
@@ -627,7 +682,7 @@ export default function DynamicRecordForm({
   );
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
       {savedBefore && operationAlert}
 
       <div
@@ -636,7 +691,9 @@ export default function DynamicRecordForm({
         data-record-fields
         className={
           imageFields.length > 0
-            ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]"
+            ? stacked
+              ? "space-y-6"
+              : "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]"
             : ""
         }
       >
@@ -650,7 +707,15 @@ export default function DynamicRecordForm({
             </div>
           )}
 
-          {historic && mode === "create" && (
+          {autoStartField && (
+            <p role="note" data-history-auto-note className="mb-5 text-sm text-muted">
+              {mode === "create"
+                ? `La vigencia empieza en la fecha de «${autoStartField}»; si la dejas vacía, hoy.`
+                : "Cambiar el campo que genera versiones crea una nueva vigencia desde hoy; los demás datos se actualizan sin crear versión."}
+            </p>
+          )}
+
+          {historic && !autoStartField && mode === "create" && (
             <div className="mb-5 max-w-sm">
               <FormField
                 label="Fecha efectiva"
@@ -930,8 +995,24 @@ export default function DynamicRecordForm({
           Cancelar
         </button>
 
-        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Guardando..." disabled={hasFieldErrors || unconfirmed || operationBlocked}>
-          {mode === "edit" && historic ? "Guardar corrección" : "Guardar"}
+        {mode === "create" && (
+          <LoadingButton
+            variant="secondary"
+            loading={saving && savingAnother}
+            loadingLabel="Guardando..."
+            disabled={saving || hasFieldErrors || unconfirmed || operationBlocked}
+            onClick={() => {
+              anotherRef.current = true;
+              formRef.current?.requestSubmit();
+              anotherRef.current = false;
+            }}
+          >
+            Guardar y agregar otro
+          </LoadingButton>
+        )}
+
+        <LoadingButton type="submit" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={saving && !savingAnother} loadingLabel="Guardando..." disabled={saving || hasFieldErrors || unconfirmed || operationBlocked}>
+          {mode === "edit" ? (historic ? "Guardar corrección" : "Guardar cambios") : "Guardar y cerrar"}
         </LoadingButton>
 
       </FormActions>

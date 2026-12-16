@@ -224,6 +224,8 @@ export interface EntityHistory {
   entidad_id: string;
   versiones: HistoryVersion[];
   consistente: boolean;
+  // false: sin permiso de historial el backend solo entrega la situacion actual.
+  completo?: boolean;
 }
 
 export type VersionStatus = "vigente" | "programada" | "cerrada";
@@ -346,11 +348,12 @@ export function changedValues(current: Record<string, unknown>, next: Record<str
 
 // --- exportacion -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-export type ExportScope = "actual" | "historico";
+export type ExportScope = "actual" | "bajas" | "historico";
 
-export const EXPORT_SCOPE_LABELS: Record<ExportScope, string> = { actual: "Estado actual", historico: "Historial completo" };
+export const EXPORT_SCOPE_LABELS: Record<ExportScope, string> = { actual: "Estado actual", bajas: "Bajas actuales", historico: "Historial completo" };
 export const EXPORT_SCOPE_HELP: Record<ExportScope, string> = {
   actual: "Una fila por registro vigente hoy.",
+  bajas: "Una fila por registro dado de baja, con su periodo (_vigencia_desde, _vigencia_hasta).",
   historico: "Incluye las versiones anteriores, la vigente y las programadas a futuro, con las columnas de vigencia (_entidad_id, _version, _vigencia_desde, _vigencia_hasta). _vigencia_hasta es el primer día en que la versión ya no está vigente (vacío = sigue vigente).",
 };
 export const DEFAULT_EXPORT_SCOPE: ExportScope = "actual";
@@ -360,15 +363,47 @@ export function exportVigenciaParam(isHistoric: boolean, scope: ExportScope): st
   return isHistoric ? scope : null;
 }
 
+// --- registros dados de baja (catalogo Normal con «conservar bajas») -------------------------------------------------------------------------------------------------
+
+export const RECORD_STATES = ["activos", "inactivos", "todos"] as const;
+
+export type RecordState = (typeof RECORD_STATES)[number];
+
+export const RECORD_STATE_LABELS: Record<RecordState, string> = { activos: "Activos", inactivos: "Inactivos", todos: "Todos" };
+
+export const MSG_RETENTION_HELP = "Al dar de baja un registro se conserva y puede reactivarse; no se elimina. No se puede cambiar después.";
+
+// `estado` viaja solo con conservacion de bajas y cuando no es el valor por omision (el default del backend ya es `activos`).
+export function recordStateParam(retains: boolean, state: RecordState): string | null {
+  return retains && state !== "activos" ? state : null;
+}
+
+// NULL (filas anteriores a la columna) cuenta como activo, igual que en el backend.
+export const isInactiveRecord = (record: Record<string, unknown>): boolean => record["_activo"] === false;
+
 // --- lista de registros ------------------------------------------------------------------------------------------------------------------------------------------------
 
-export type ListScope = "actual" | "todos";
+export type ListScope = "actual" | "bajas" | "todos";
 
-export const LIST_SCOPE_LABELS: Record<ListScope, string> = { actual: "Estado actual", todos: "Todas las versiones" };
+export const LIST_SCOPE_LABELS: Record<ListScope, string> = { actual: "Estado actual", bajas: "Bajas", todos: "Todas las versiones" };
+
+// Quien puede ver el historial elige entre el estado actual y todas las versiones; los demas, entre el estado actual y las bajas vigentes.
+export function listScopeOptions(canViewHistory: boolean): readonly ListScope[] {
+  return canViewHistory ? ["actual", "todos"] : ["actual", "bajas"];
+}
+
+// Alcance de exportacion que corresponde a lo que se ve: las bajas se exportan como bajas; el historial completo solo si se elige a proposito.
+export function exportScopeFor(listScope: ListScope, chosen: ExportScope): ExportScope {
+  if (chosen === "historico") {
+    return chosen;
+  }
+
+  return listScope === "bajas" ? "bajas" : "actual";
+}
 
 // `vigencia` solo en historicos y solo cuando no es el valor por omision (el default del backend ya es `actual`).
 export function listVigenciaParam(isHistoric: boolean, scope: ListScope): string | null {
-  return isHistoric && scope === "todos" ? "todos" : null;
+  return isHistoric && scope !== "actual" ? scope : null;
 }
 
 export interface EntityRow {

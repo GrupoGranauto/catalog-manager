@@ -1,5 +1,5 @@
 import CatalogUnavailable from "@/components/CatalogUnavailable";
-import DynamicRecordForm from "@/components/DynamicRecordForm";
+import RecordCapture from "@/components/RecordCapture";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
@@ -46,11 +46,12 @@ export default async function NewRecordPage({
         description={schema.catalog.nombre}
       />
 
-      <DynamicRecordForm
+      <RecordCapture
         organizationId={organizationId}
         catalogId={catalogId}
         fields={schema.fields}
         historic={isHistoricCatalog(schema.catalog)}
+        autoStartField={schema.catalog.campo_fecha_inicio}
         idempotentCreate={schema.capabilities?.idempotent_create === true}
       />
     </PageContainer>

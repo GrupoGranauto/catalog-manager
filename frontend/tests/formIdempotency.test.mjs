@@ -106,7 +106,7 @@ test("envio sin confirmar: datos bloqueados, Guardar reintenta el MISMO envio y 
   assert.match(view.notice().text, /Pulsa Guardar/);
   assert.equal(view.locked(), true);
   assert.equal(view.submitButton().disabled, false);
-  assert.equal(view.submitButton().children, "Guardar");
+  assert.equal(view.submitButton().children, "Guardar y cerrar");
   assert.deepEqual(view.navigations, []);
 
   await view.submit();
@@ -304,7 +304,7 @@ test("el alta idempotente no agrega ningun control: en cada estado solo estan Ca
   const baseline = await form(fakeBackend(), memoryStorage(), { idempotentCreate: false });
   const expected = baseline.controls();
 
-  assert.deepEqual(expected, ["button:Cancelar", "LoadingButton:Guardar"]);
+  assert.deepEqual(expected, ["button:Cancelar", "LoadingButton:Guardar y agregar otro", "LoadingButton:Guardar y cerrar"]);
 
   const scenarios = [
     (backend) => backend.outcomes.push("fail"),
@@ -345,7 +345,7 @@ test("mientras se envia tampoco hay controles nuevos", async () => {
   const sending = view.submit();
 
   await until(() => view.posts().length === 1 && view.notice() !== null);
-  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar"]);
+  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar y agregar otro", "LoadingButton:Guardar y cerrar"]);
   assert.equal(view.submitButton().disabled, true);
   leave();
   await sending;
@@ -400,7 +400,7 @@ test("el cierre no descarta lo capturado: los valores siguen y el siguiente Guar
   assert.equal(view.shown("NOMBRE"), "Valor Escrito");
   assert.equal(view.locked(), false);
   assert.equal(view.submitButton().disabled, false);
-  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar"]);
+  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar y agregar otro", "LoadingButton:Guardar y cerrar"]);
   assert.deepEqual(view.navigations, []);
 
   await view.submit();
@@ -494,7 +494,7 @@ test("428: no se guardo nada, lo capturado sigue y el siguiente Guardar usa la c
   assert.ok(view.alerts().includes(MSG_KEY_NOW_REQUIRED));
   assert.equal(view.shown("NOMBRE"), "Ana");
   assert.equal(view.submitButton().disabled, false);
-  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar"]);
+  assert.deepEqual(view.controls(), ["button:Cancelar", "LoadingButton:Guardar y agregar otro", "LoadingButton:Guardar y cerrar"]);
   assert.deepEqual(view.navigations, []);
   assert.equal(storage.names().length, 0);
 

@@ -59,6 +59,9 @@ export function buildCreateCatalogPayload(input: {
   datasetBigquery?: string | null;
   // Modo de vigencia (dimension independiente del tipo): solo viaja cuando es historico; un catalogo actual se crea exactamente como antes.
   modoVigencia?: "actual" | "historico";
+  // «Conservar registros dados de baja» (solo normal con vigencia actual) e historico automatico (ambos nombres de campo). Solo viajan cuando aplican.
+  conservaBajas?: boolean;
+  historicoAuto?: { campoFechaInicio: string; campoDisparador: string };
 }): Record<string, unknown> {
   const images = imagesAllowed(input.type) && input.permiteImagenes;
 
@@ -73,5 +76,9 @@ export function buildCreateCatalogPayload(input: {
     ...(images ? { carpeta_imagenes: input.carpetaImagenes } : {}),
     ...(input.datasetBigquery ? { dataset_bigquery: input.datasetBigquery } : {}),
     ...(input.modoVigencia === "historico" ? { modo_vigencia: "historico" } : {}),
+    ...(input.conservaBajas && input.type === "normal" && input.modoVigencia !== "historico" ? { conserva_bajas: true } : {}),
+    ...(input.modoVigencia === "historico" && input.historicoAuto?.campoFechaInicio && input.historicoAuto.campoDisparador
+      ? { historico_auto: { campo_fecha_inicio: input.historicoAuto.campoFechaInicio, campo_disparador: input.historicoAuto.campoDisparador } }
+      : {}),
   };
 }

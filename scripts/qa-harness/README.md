@@ -18,3 +18,7 @@ npx next dev --webpack -p 3100
 - `GET /__qa/log` lista las escrituras recibidas (para comprobar contratos).
 - Datos: Clientes (origen, llave CLAVE), Ventas (campo REFERENCIA CLIENTE → Clientes), Plazas (normal), Precios (histórico).
 - Es una simulación: no sustituye la validación real en DEV.
+
+## Importador
+
+`import_server.py` ejecuta las rutas reales de importación (vista previa incluida) sin BigQuery. Arranca `python scripts/qa-harness/import_server.py 8766 http://127.0.0.1:8765` y el backend simulado con `QA_IMPORT_BACKEND=http://127.0.0.1:8766`.

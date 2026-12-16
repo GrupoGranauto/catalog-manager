@@ -93,6 +93,8 @@ class AuditAction(str, Enum):
     RECORD_OPERATION_CLOSED = "RECORD_OPERATION_CLOSED"    # E2: un alta pendiente se cerro sin guardar
     UPDATE_RECORD = "UPDATE_RECORD"
     DELETE_RECORD = "DELETE_RECORD"
+    DEACTIVATE_RECORD = "DEACTIVATE_RECORD"          # baja logica (Normal con «conservar bajas»)
+    REACTIVATE_RECORD = "REACTIVATE_RECORD"
     # Historial por vigencia (H-B): una constancia por operacion, sin valores (las versiones ya conservan el valor anterior).
     ENTITY_CREATED = "ENTITY_CREATED"
     VERSION_CREATED = "VERSION_CREATED"
@@ -112,6 +114,8 @@ class AuditAction(str, Enum):
     IMPORT_RECORDS = "IMPORT_RECORDS"
     IMPORT_CATALOG_FROM_FILE = "IMPORT_CATALOG_FROM_FILE"
     EXPORT_RECORDS = "EXPORT_RECORDS"
+    SAVE_CATALOG_FILTER = "SAVE_CATALOG_FILTER"          # predeterminado de filtros de un catalogo (los personales son preferencias y no se auditan)
+    DELETE_CATALOG_FILTER = "DELETE_CATALOG_FILTER"      # quita ese predeterminado
     UPLOAD_IMAGE = "UPLOAD_IMAGE"
     # Rechazos de seguridad
     ACCESS_REJECTED = "ACCESS_REJECTED"      # A-17: usuario autenticado sin permiso sobre una organizacion/catalogo

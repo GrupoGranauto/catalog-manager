@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 
+import type { ListScope, RecordState } from "@/lib/catalogVigencia";
 import type { ColumnFilter } from "@/lib/columnFilters";
 
 interface RecordsViewValue {
@@ -14,6 +15,12 @@ interface RecordsViewValue {
   setSearch: (value: string) => void;
   filters: ColumnFilter[];
   setFilters: (filters: ColumnFilter[]) => void;
+  // Activos / Inactivos / Todos (solo catalogos que conservan bajas).
+  recordState: RecordState;
+  setRecordState: (state: RecordState) => void;
+  // Estado actual / Bajas / Todas las versiones (solo historicos).
+  listScope: ListScope;
+  setListScope: (scope: ListScope) => void;
 }
 
 const RecordsViewContext = createContext<RecordsViewValue | null>(null);
@@ -23,10 +30,12 @@ const RecordsViewContext = createContext<RecordsViewValue | null>(null);
 export function RecordsViewProvider({ children }: { children: ReactNode }) {
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
+  const [recordState, setRecordState] = useState<RecordState>("activos");
+  const [listScope, setListScope] = useState<ListScope>("actual");
 
   return (
     <RecordsViewContext.Provider
-      value={{ search, setSearch, filters, setFilters }}
+      value={{ search, setSearch, filters, setFilters, recordState, setRecordState, listScope, setListScope }}
     >
       {children}
     </RecordsViewContext.Provider>

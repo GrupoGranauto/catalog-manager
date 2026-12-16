@@ -6,6 +6,7 @@ import { FormEvent, useRef, useState } from "react";
 
 import CatalogCreationBusyNotice from "@/components/CatalogCreationBusyNotice";
 import CatalogDatasetSelector from "@/components/CatalogDatasetSelector";
+import { ColumnsEditor, SampleTable, ValidationSummary } from "@/components/ImportPreview";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
@@ -38,9 +39,11 @@ import {
   historicUnavailableReason,
   imagesUnavailableReason,
   objectivesUnavailableReason,
+  MSG_RETENTION_HELP,
   type VigenciaMode,
 } from "@/lib/catalogVigencia";
 import { clampInput } from "@/lib/fieldLimits";
+import { canImport, columnSample, columnsPayload, columnsProblem, initColumns, type ImportColumn, type ImportValidation, type Sample } from "@/lib/importPreview";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -57,25 +60,8 @@ interface ImportResult {
   errores: string[];
 }
 
-interface PreviewField {
-  nombre_campo: string;
-  etiqueta_original: string;
-  tipo: string;
-}
-
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-
-const FIELD_TYPES = [
-  "STRING",
-  "INT64",
-  "NUMERIC",
-  "BOOL",
-  "DATE",
-  "DATETIME",
-  "TIMESTAMP",
-  "IMAGEN",
-];
 
 // Diseno compacto (4B): secciones apiladas separadas por un filete, pares de campos en una fila desde md (una columna en movil) y ayudas junto a su control.
 const SECTION_RULE = "border-t border-line pt-4 first:border-t-0 first:pt-0";
@@ -105,9 +91,17 @@ export default function NewCatalogForm({
   const [vigenciaMode, setVigenciaMode] = useState<VigenciaMode>("actual");
   // Nombre (no ruta) de la carpeta de imagenes de ESTE catalogo; el backend arma la ruta dentro de la carpeta FTP de la organizacion.
   const [carpetaImagenes, setCarpetaImagenes] = useState("");
+  const [conservaBajas, setConservaBajas] = useState(false);
+  // Historico automatico: nombres de los dos campos predefinidos. Ambos vacios = historico con vigencia manual.
+  const [startField, setStartField] = useState("");
+  const [triggerField, setTriggerField] = useState("");
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [hasFile, setHasFile] = useState(false);
-  const [previewFields, setPreviewFields] = useState<PreviewField[] | null>(null);
+  // Importador avanzado: columnas elegidas (orden, nombre y tipo), muestra y resultado de la revision. Cualquier cambio obliga a revisar de nuevo antes de crear.
+  const [columns, setColumns] = useState<ImportColumn[] | null>(null);
+  const [sample, setSample] = useState<Sample>([]);
+  const [review, setReview] = useState<ImportValidation | null>(null);
+  const previewRequest = useRef(0);
   const [previewTotalFilas, setPreviewTotalFilas] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -121,6 +115,7 @@ export default function NewCatalogForm({
   const effectiveMode = effectiveVigenciaMode(vigenciaMode, { type: effectiveType, hasFile });
   const historic = effectiveMode === "historico";
   const allowImages = imagesAllowed(effectiveType) && !historic;
+  const allowRetention = effectiveType === "normal" && !historic && !hasFile;
   const historicBlockedReason = historicUnavailableReason({ type: effectiveType, hasFile });
   const objectivesBlockedReason = objectivesUnavailableReason(effectiveMode);
   const imagesBlockedReason = imagesUnavailableReason(effectiveMode);
@@ -169,10 +164,42 @@ export default function NewCatalogForm({
     }
   }
 
+  // Analisis y revision usan la misma ruta (no escribe nada). Con `columns` devuelve ademas los errores por fila y campo.
+  async function previewFile(file: File, chosen?: ImportColumn[]) {
+    const uploadData = new FormData();
+    // El backend valida el permiso del usuario sobre esta organización (A-08).
+    uploadData.append("organization_id", organizationId);
+    uploadData.append("file", file);
+
+    if (chosen) {
+      uploadData.append("columns", JSON.stringify(columnsPayload(chosen)));
+    }
+
+    const response = await authFetch(`${API_URL}/catalogs/preview-file`, {
+      method: "POST",
+      body: uploadData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      throw new Error(parseApiError(response.status, errorData, "No se pudo leer el archivo").message);
+    }
+
+    return response.json();
+  }
+
+  function handleColumnsChange(next: ImportColumn[]) {
+    setColumns(next);
+    setReview(null);
+    setError(null);
+  }
+
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] || null;
+    const request = ++previewRequest.current;
 
-    setPreviewFields(null);
+    setColumns(null);
+    setReview(null);
     setPreviewError(null);
 
     if (!file) {
@@ -187,41 +214,26 @@ export default function NewCatalogForm({
     setPreviewLoading(true);
 
     try {
-      const uploadData = new FormData();
-      // El backend valida el permiso del usuario sobre esta organización (A-08).
-      uploadData.append("organization_id", organizationId);
-      uploadData.append("file", file);
+      const result = await previewFile(file);
 
-      const response = await authFetch(`${API_URL}/catalogs/preview-file`, {
-        method: "POST",
-        body: uploadData,
-      });
+      // Si mientras tanto se eligio otro archivo, esta respuesta ya no aplica.
+      if (request !== previewRequest.current) return;
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "No se pudo leer el archivo");
-      }
-
-      const result = await response.json();
-
-      setPreviewFields(result.fields);
+      setColumns(initColumns(result.fields));
+      setSample(result.muestra ?? []);
       setPreviewTotalFilas(result.total_filas);
 
     } catch (err) {
-      setPreviewError(
-        err instanceof Error ? err.message : "Ocurrió un error inesperado"
-      );
+      if (request === previewRequest.current) {
+        setPreviewError(
+          err instanceof Error ? err.message : "Ocurrió un error inesperado"
+        );
+      }
     } finally {
-      setPreviewLoading(false);
+      if (request === previewRequest.current) {
+        setPreviewLoading(false);
+      }
     }
-  }
-
-  function updatePreviewFieldType(index: number, tipo: string) {
-    setPreviewFields((current) =>
-      current
-        ? current.map((f, i) => (i === index ? { ...f, tipo } : f))
-        : current
-    );
   }
 
   async function handleSubmit(
@@ -265,6 +277,25 @@ export default function NewCatalogForm({
       }
 
       if (file && file.size > 0) {
+        if (!columns) {
+          return;
+        }
+
+        const problem = columnsProblem(columns);
+
+        if (problem) {
+          setError(problem);
+
+          return;
+        }
+
+        // Primer paso: revisar con esta configuracion. La creacion se confirma con un segundo envio.
+        if (!review) {
+          setReview((await previewFile(file, columns)).validacion);
+
+          return;
+        }
+
         const uploadData = new FormData();
 
         uploadData.append("organization_id", organizationId);
@@ -281,12 +312,7 @@ export default function NewCatalogForm({
           uploadData.append("carpeta_imagenes", carpetaImagenes);
         }
         // Crear desde archivo es siempre un catalogo normal: no se envia ningun tipo (el backend rechaza `objetivos` en este flujo).
-        if (previewFields) {
-          const fieldTypes = Object.fromEntries(
-            previewFields.map((f) => [f.nombre_campo, f.tipo])
-          );
-          uploadData.append("field_types", JSON.stringify(fieldTypes));
-        }
+        uploadData.append("columns", JSON.stringify(columnsPayload(columns)));
         uploadData.append("file", file);
 
         const response = await authFetch(`${API_URL}/catalogs/import-file`, {
@@ -336,6 +362,8 @@ export default function NewCatalogForm({
         modoVigencia: effectiveMode,
         permiteImagenes: imagesOn,
         campoNombreImagen,
+        conservaBajas: allowRetention && conservaBajas,
+        historicoAuto: { campoFechaInicio: startField.trim(), campoDisparador: triggerField.trim() },
         carpetaImagenes,
         datasetBigquery: datasets.state.selected,
       });
@@ -525,6 +553,52 @@ export default function NewCatalogForm({
             </div>
           </div>
         </div>
+
+        {allowRetention && (
+          <div data-retention-option className="mt-3">
+            <div className="flex items-center gap-2">
+              <input
+                id="conserva_bajas"
+                type="checkbox"
+                checked={conservaBajas}
+                disabled={saving}
+                onChange={(event) => setConservaBajas(event.target.checked)}
+                className="h-4 w-4 rounded border-line accent-primary"
+              />
+              <label htmlFor="conserva_bajas" className="text-sm font-medium text-ink">
+                Conservar registros dados de baja
+              </label>
+            </div>
+            <p className={`mt-1 ${HELP}`}>{MSG_RETENTION_HELP}</p>
+          </div>
+        )}
+
+        {historic && (
+          <div data-history-auto className="grid gap-x-6 gap-y-4 md:grid-cols-2">
+            <FormField label="Nombre del campo de fecha inicial" htmlFor="campo_fecha_inicio" required={triggerField.trim() !== ""} hint="Opcional, p. ej. fecha_alta. Junto con el siguiente, crea ambos campos y versiona automáticamente.">
+              <input
+                id="campo_fecha_inicio"
+                type="text"
+                value={startField}
+                required={triggerField.trim() !== ""}
+                maxLength={64}
+                onChange={(event) => setStartField(event.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+            <FormField label="Nombre del campo que genera versiones" htmlFor="campo_disparador" required={startField.trim() !== ""} hint="Opcional, p. ej. puesto. Al cambiar su valor se crea una nueva vigencia.">
+              <input
+                id="campo_disparador"
+                type="text"
+                value={triggerField}
+                required={startField.trim() !== ""}
+                maxLength={64}
+                onChange={(event) => setTriggerField(event.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+          </div>
+        )}
       </SectionCard>
 
       <SectionCard layout="stack" className={SECTION_RULE} title="Destino y datos" description="El proyecto lo define la organización. El dataset se elige al crear el catálogo y no se puede cambiar después.">
@@ -607,53 +681,6 @@ export default function NewCatalogForm({
             <p className="mt-2 text-sm text-danger">{previewError}</p>
           )}
 
-          {previewFields && (
-            <div className="mt-3 overflow-hidden rounded-lg border border-line">
-              <div className="border-b border-line bg-primary-soft/50 px-3 py-2 text-xs text-muted">
-                {previewFields.length} campos detectados, {previewTotalFilas} filas de datos. Revisa el tipo de cada campo antes de crear el catálogo.
-              </div>
-
-              <div className="max-h-80 overflow-auto">
-                <table className="min-w-full divide-y divide-line text-sm">
-                  <thead className="sticky top-0 bg-primary-soft">
-                    <tr>
-                      <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
-                        Campo
-                      </th>
-                      <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
-                        Tipo
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {previewFields.map((field, index) => (
-                      <tr key={field.nombre_campo}>
-                        <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
-                          {field.nombre_campo}
-                        </td>
-                        <td className="px-3 py-2">
-                          <select
-                            value={field.tipo}
-                            onChange={(event) =>
-                              updatePreviewFieldType(index, event.target.value)
-                            }
-                            aria-label={`Tipo de ${field.nombre_campo}`}
-                            className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                          >
-                            {FIELD_TYPES.map((type) => (
-                              <option key={type} value={type}>
-                                {type}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </SectionCard>
 
         <SectionCard layout="stack" title="Imágenes">
@@ -742,6 +769,18 @@ export default function NewCatalogForm({
         </SectionCard>
       </div>
 
+      {columns && (
+        <div data-import-preview className={`${SECTION_RULE} space-y-3`}>
+          <p className="text-sm text-secondary">
+            {columns.length} columnas y {previewTotalFilas} filas de datos. Elige qué importar, ajusta nombres, tipos y orden, y revisa antes de crear.
+          </p>
+          {previewTotalFilas === 0 && <p className={HELP}>El archivo no tiene filas de datos: se creará el catálogo sin registros.</p>}
+          <ColumnsEditor columns={columns} disabled={saving} onChange={handleColumnsChange} />
+          <SampleTable {...columnSample(columns, sample)} />
+          {review && <ValidationSummary validation={review} />}
+        </div>
+      )}
+
       {busyAttempt > 0 && <CatalogCreationBusyNotice key={busyAttempt} organizationId={organizationId} retrying={saving} onRetry={handleRetry} />}
 
       {error && (
@@ -766,10 +805,10 @@ export default function NewCatalogForm({
           type="submit"
           icon={<Plus className="h-4 w-4" aria-hidden="true" />}
           loading={saving}
-          loadingLabel="Creando catálogo..."
-          disabled={!datasetReady || previewLoading || (hasFile && !previewFields) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
+          loadingLabel={hasFile && !review ? "Revisando archivo..." : "Creando catálogo..."}
+          disabled={!datasetReady || previewLoading || (hasFile && !columns) || (hasFile && review !== null && !canImport(review)) || (allowImages && permiteImagenes && folderNameError(carpetaImagenes) !== null)}
         >
-          Crear
+          {hasFile && !review ? "Revisar archivo" : "Crear"}
         </LoadingButton>
 
       </FormActions>

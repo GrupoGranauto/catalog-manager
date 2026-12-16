@@ -83,6 +83,11 @@ ROUTE_SECURITY = {
     ("GET", "/catalogs/{catalog_id}/schema"): ("READ", "", None),
     ("GET", "/catalogs/{catalog_id}/table-status"): ("MANAGE_FIELDS", "", None),   # administracion de campos: solo ADMIN y SUPER_ADMIN
     ("GET", "/catalogs/{catalog_id}/records"): ("READ", "", None),
+    ("GET", "/catalogs/{catalog_id}/filter-sets"): ("READ", "", None),
+    ("PUT", "/catalogs/{catalog_id}/filter-sets"): ("READ", "", "json"),                                 # preferencia personal: no cambia el catalogo
+    ("PUT", "/catalogs/{catalog_id}/filter-default"): ("MANAGE_CATALOG", "", "json"),                    # predeterminado del catalogo
+    ("DELETE", "/catalogs/{catalog_id}/filter-sets/{filter_id}"): ("READ", "", None),                     # solo el propio (el servicio filtra por usuario)
+    ("DELETE", "/catalogs/{catalog_id}/filter-default"): ("MANAGE_CATALOG", "", None),
     ("GET", "/catalogs/{catalog_id}/entities/{entidad_id}/history"): ("READ", "", None),                 # H-B: historial por vigencia
     ("POST", "/catalogs/{catalog_id}/entities/{entidad_id}/versions"): ("WRITE_RECORDS", "", "json"),   # nueva vigencia
     ("POST", "/catalogs/{catalog_id}/entities/{entidad_id}/close"): ("WRITE_RECORDS", "", "json"),      # baja
@@ -102,8 +107,10 @@ ROUTE_SECURITY = {
     ("POST", "/catalogs/{catalog_id}/records"): ("WRITE_RECORDS", "", "json"),
     ("PUT", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", None),
+    ("POST", "/catalogs/{catalog_id}/records/{registro_id}/reactivate"): ("MANAGE_CATALOG", "", None),   # baja logica: reactivar es solo de administradores
     ("GET", "/catalogs/{catalog_id}/import-template"): ("IMPORT_RECORDS", "", None),
     ("POST", "/catalogs/{catalog_id}/import-records"): ("IMPORT_RECORDS", "", "file"),
+    ("POST", "/catalogs/{catalog_id}/import-preview"): ("IMPORT_RECORDS", "", "file"),
     ("POST", "/catalogs/preview-file"): ("IMPORT_RECORDS", "", "preview"),
     ("POST", "/images/catalogs/{catalog_id}/records/{registro_id}"): ("UPLOAD_IMAGE", "", "image"),
     ("POST", "/catalogs/import-file"): ("IMPORT_FILE", "", "import_file"),
@@ -190,7 +197,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 70)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 77)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -446,7 +453,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 12, "EDITOR": 25, "ADMIN": 46, "SUPER_ADMIN": 60})
+        self.assertEqual(allowed_by_role, {"VIEWER": 15, "EDITOR": 29, "ADMIN": 53, "SUPER_ADMIN": 67})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
@@ -454,10 +461,11 @@ class RoleMatrixAllRoutes(AuthzBase):
         self.assertEqual(sorted(t for _, t, _ in deletes), sorted([
             "/users/roles/{usuario_organizacion_id}", "/catalogs/{catalog_id}", "/catalogs/{catalog_id}/fields/{campo_id}",
             "/catalogs/{catalog_id}/records/{registro_id}", "/catalogs/{catalog_id}/deletion-request",
-            "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo", "/catalogs/{catalog_id}/reference-protection"]))
+            "/organizations/{organization_id}/domains/{domain_id}", "/organizations/{organization_id}/logo", "/catalogs/{catalog_id}/reference-protection",
+            "/catalogs/{catalog_id}/filter-sets/{filter_id}", "/catalogs/{catalog_id}/filter-default"]))
 
         for _, template, klass in deletes:
-            minimum = {"WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN"}[klass]
+            minimum = {"READ": "VIEWER", "WRITE_RECORDS": "EDITOR", "MANAGE_FIELDS": "ADMIN", "MANAGE_CATALOG": "ADMIN", SUPER_ADMIN: "SUPER_ADMIN"}[klass]
             order = ["VIEWER", "EDITOR", "ADMIN", "SUPER_ADMIN"]
 
             for role in order:

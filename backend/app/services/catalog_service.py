@@ -43,6 +43,8 @@ from app.services.record_filters import column as column_sql
 from app.utils import parallel, perf
 from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
 from app.utils.sql_identifiers import (
+    RETENTION_COLUMNS,
+    RETENTION_DDL,
     MSG_RESERVED_FIELD,
     canonical,
     is_reserved,
@@ -408,6 +410,8 @@ class CatalogService:
             c.permite_imagenes,
             COALESCE(c.tipo_catalogo, 'normal') AS tipo_catalogo,
             COALESCE(c.modo_vigencia, 'actual') AS modo_vigencia,
+            COALESCE(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(c), '$.conserva_bajas') AS BOOL), FALSE) AS conserva_bajas,
+            JSON_VALUE(TO_JSON_STRING(c), '$.campo_fecha_inicio') AS campo_fecha_inicio,
             c.storage_id,
             c.ruta_imagenes,
             c.url_publica_imagenes,
@@ -461,6 +465,8 @@ class CatalogService:
             c.permite_imagenes,
             COALESCE(c.tipo_catalogo, 'normal') AS tipo_catalogo,
             COALESCE(c.modo_vigencia, 'actual') AS modo_vigencia,
+            COALESCE(SAFE_CAST(JSON_VALUE(TO_JSON_STRING(c), '$.conserva_bajas') AS BOOL), FALSE) AS conserva_bajas,
+            JSON_VALUE(TO_JSON_STRING(c), '$.campo_fecha_inicio') AS campo_fecha_inicio,
             c.storage_id,
             c.ruta_imagenes,
             c.url_publica_imagenes,
@@ -845,7 +851,7 @@ class CatalogService:
             raise UnmanagedTableError()
 
         physical = self._physical_types(bq_table)
-        technical = temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else ()
+        technical = temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else (RETENTION_COLUMNS if catalog.get("conserva_bajas") else ())
         expected = ["registro_id", *technical, *[field["nombre_campo"] for field in fields], *INTERNAL_COLUMNS]
         missing = self._missing_columns(physical, expected)
 
@@ -1003,6 +1009,10 @@ class CatalogService:
         # Historico: columnas tecnicas de vigencia (H11), antes de las internas. `_entidad_id`/`_version`/`_vigencia_desde` NOT NULL; `_vigencia_hasta` NULL = version abierta.
         if historic:
             columns = [columns[0], *[(name, ddl) for name, ddl in temporal_sql.TECHNICAL_DDL], *columns[1:]]
+
+        # Normal con «conservar bajas»: estado y fecha de baja. NULL = activo (solo filas heredadas).
+        if not historic and catalog.get("conserva_bajas"):
+            columns.extend(RETENTION_DDL)
 
         columns.extend([
             ("fecha_creacion", "TIMESTAMP"),
@@ -1317,6 +1327,7 @@ class CatalogService:
         search: str | None = None,
         filters: list | None = None,
         vigencia: str | None = None,
+        estado: str | None = None,
     ):
         """UNA pagina de registros (mas recientes primero). No existe una variante sin limite. Catalogo historico: por omision solo las versiones en vigor hoy (`vigencia`: `actual` | `todos`)."""
 
@@ -1325,9 +1336,9 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))          # tabla fisica, o la vista `__calc` si el catalogo tiene campos calculados
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
-        return self._page_rows(catalog, table_ref, condition, referenced, limit, offset)
+        return self._page_rows(catalog, table_ref, condition, referenced, limit, offset, state=self._state_scope(catalog, self._vigencia_scope(catalog, vigencia), estado))
 
-    def _page_rows(self, catalog: dict, table_ref: str, condition, referenced, limit: int, offset: int, fetches=None) -> list[dict]:
+    def _page_rows(self, catalog: dict, table_ref: str, condition, referenced, limit: int, offset: int, fetches=None, state: str | None = None) -> list[dict]:
         """UNA pagina (comprobacion previa + consulta). Es la mitad de `get_records` que no depende de nada mas que de lo ya resuelto, para poder lanzarla junto al conteo."""
 
         self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"), **({"fetches": fetches} if fetches is not None else {}))      # el ORDER BY usa las dos
@@ -1335,7 +1346,7 @@ class CatalogService:
         query = f"""
         SELECT *
         FROM `{table_ref}`
-        {where_clause(condition)}
+        {self._scoped_where(condition, state)}
         ORDER BY fecha_creacion DESC, registro_id DESC
         LIMIT @page_limit OFFSET @page_offset
         """
@@ -1355,6 +1366,7 @@ class CatalogService:
         search: str | None = None,
         filters: list | None = None,
         vigencia: str | None = None,
+        estado: str | None = None,
     ) -> dict:
         """{"total": registros de la tabla, "matching": los que cumplen busqueda y filtros}
         con una consulta de agregacion (nunca descargando filas)."""
@@ -1364,6 +1376,7 @@ class CatalogService:
         condition, referenced = self._record_filter(catalog_id, search, filters)
 
         count_ref, where = self._count_source(catalog, catalog_id, self._vigencia_scope(catalog, vigencia), table_ref, condition)
+        where = self._combine(where, self._state_scope(catalog, self._vigencia_scope(catalog, vigencia), estado))
 
         return self._count_rows(catalog, count_ref, condition, referenced, where=where)
 
@@ -1399,6 +1412,7 @@ class CatalogService:
         search: str | None = None,
         filters: list | None = None,
         vigencia: str | None = None,
+        estado: str | None = None,
     ) -> dict:
         """Pagina + conteos. Si el offset ya queda fuera del resultado la pagina no forma parte de la respuesta.
 
@@ -1420,6 +1434,8 @@ class CatalogService:
         table_ref = self._read_ref(catalog, catalog_id, self._vigencia_scope(catalog, vigencia))
         condition, referenced = self._record_filter(catalog_id, search, filters)
         count_ref, where = self._count_source(catalog, catalog_id, self._vigencia_scope(catalog, vigencia), table_ref, condition)
+        state = self._state_scope(catalog, self._vigencia_scope(catalog, vigencia), estado)
+        where = self._combine(where, state)
         fetches = TableFetches(self._fetch_table)
         speculative = {}
 
@@ -1428,7 +1444,7 @@ class CatalogService:
             if self._probably_empty(catalog, fetches):
                 return
 
-            speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches)
+            speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches, state)
 
         try:
             counts = self._count_rows(catalog, count_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None, where=where)
@@ -1437,7 +1453,7 @@ class CatalogService:
             data = []
 
             if offset < counts["matching"]:
-                data = speculative["page"].get() if "page" in speculative else self._page_rows(catalog, table_ref, condition, referenced, limit, offset, fetches)
+                data = speculative["page"].get() if "page" in speculative else self._page_rows(catalog, table_ref, condition, referenced, limit, offset, fetches, state)
         finally:
             if "page" in speculative:
                 speculative["page"].wait()          # ninguna lectura lanzada sobrevive a la peticion (sus escrituras en la cache de metadatos podrian llegar despues de una invalidacion)
@@ -1476,7 +1492,7 @@ class CatalogService:
 
         metadata_cache.set(self._empty_hint_key(catalog), total == 0)
 
-    def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None, by: str | None = None) -> dict:
+    def get_distinct_values(self, catalog_id: str, field_name: str, vigencia: str | None = None, by: str | None = None, estado: str | None = None) -> dict:
         """Valores distintos de UNA columna con su conteo (para el filtro de cabecera), hasta
         MAX_DISTINCT_VALUES. Lee solo esa columna."""
 
@@ -1506,9 +1522,14 @@ class CatalogService:
 
         self._assert_readable(catalog, [field])
 
+        # «Conservar bajas»: los valores y sus conteos salen del mismo estado que la lista (por omision, activos).
+        state = self._state_scope(catalog, self._vigencia_scope(catalog, vigencia), estado)
+        where = f"WHERE {state}" if state else ""
+
         query = f"""
         SELECT {key} AS k, COUNT(*) AS n
         FROM `{table_ref}`
+        {where}
         GROUP BY k
         ORDER BY k
         LIMIT @max_values
@@ -1539,6 +1560,7 @@ class CatalogService:
         column_count: int = 1,
         field_names: list[str] | None = None,
         vigencia: str | None = None,
+        estado: str | None = None,
     ) -> list[dict]:
         """Registros a exportar (mas antiguos primero), con busqueda y filtros en SQL. La
         consulta pide max+1 filas y se corta al pasar el maximo: nunca se descarga una tabla
@@ -1579,10 +1601,16 @@ class CatalogService:
         if derived:
             select_list += ", " + ", ".join(quote_column(source) for source, _ in derived)
 
+        state = self._state_scope(catalog, scope, estado)
+
+        # Exportando inactivos o todos, el archivo lleva las columnas de estado (sin ellas las filas serian indistinguibles). NULL = activo.
+        if field_names and catalog.get("conserva_bajas") and estado in ("inactivos", "todos"):
+            select_list += ", COALESCE(`_activo`, TRUE) AS `_activo`, `_fecha_baja`"
+
         query = f"""
         SELECT {select_list}
         FROM `{table_ref}`
-        {where_clause(condition)}
+        {self._scoped_where(condition, state)}
         {order_by}
         LIMIT @export_limit
         """
@@ -2089,6 +2117,43 @@ class CatalogService:
             "registro_id": registro_id,
         }
 
+    def deactivate_record(self, catalog_id: str, registro_id: str, user: str) -> dict:
+        """Baja logica de un registro de un Normal con «conservar bajas»: la fila, su llave y sus imagenes permanecen."""
+
+        return self._set_record_status(self._retention_catalog(catalog_id), registro_id, active=False, user=user)
+
+    def reactivate_record(self, catalog_id: str, registro_id: str, user: str) -> dict:
+        """Reactiva un registro dado de baja. El rol (ADMIN o SUPER_ADMIN) lo comprueba la ruta antes."""
+
+        return self._set_record_status(self._retention_catalog(catalog_id), registro_id, active=True, user=user)
+
+    def _retention_catalog(self, catalog_id: str) -> dict:
+        catalog = self.get_catalog(catalog_id)
+
+        if catalog_vigencia.is_historic(catalog) or not catalog.get("conserva_bajas"):
+            raise HTTPException(status_code=409, detail="Este catálogo no conserva registros dados de baja.")
+
+        return catalog
+
+    def _set_record_status(self, catalog: dict, registro_id: str, *, active: bool, user: str | None = None) -> dict:
+        """Baja o reactivacion bajo los controles de CAT-LOOKUP (UNA transaccion; 0 filas = no encontrado en ese estado)."""
+
+        require_actor(user)
+        self.assert_managed_table(catalog, fresh=True)
+        script = (reference_guard.record_reactivation_script if active else reference_guard.record_deactivation_script)(catalog, registro_id)
+
+        with reference_guard.record_not_found_as_404():
+            reference_guard.execute(script, lambda: self._data_job_config(
+                OP_RECORD_DELETE, catalog, [bigquery.ScalarQueryParameter("actualizado_por", "STRING", user)], kind="dml",
+            ))
+
+        return {
+            "status": "ok",
+            "message": "Registro reactivado correctamente" if active else "Registro dado de baja correctamente",
+            "registro_id": registro_id,
+            "activo": active,
+        }
+
     def delete_record(
         self,
         catalog_id: str,
@@ -2295,6 +2360,69 @@ class CatalogService:
             user=user,
         )
 
+    @staticmethod
+    def _validate_retention(value, tipo_catalogo: str, modo_vigencia: str) -> bool:
+        """`conserva_bajas` al crear. Se valida antes de cualquier efecto: booleano JSON, catalogo normal sin historico y metadata migrada."""
+
+        if value in (None, False):
+            return False
+
+        if value is not True:
+            raise HTTPException(status_code=400, detail="«conserva_bajas» debe ser verdadero o falso.")
+
+        if tipo_catalogo != "normal" or catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia}):
+            raise HTTPException(status_code=400, detail="Conservar registros dados de baja solo aplica a catálogos normales (un histórico ya conserva su historial).")
+
+        from app.services.reference_key_service import schema_present
+
+        if not schema_present():
+            raise HTTPException(status_code=409, detail="Conservar registros dados de baja aún no está disponible en este entorno.")
+
+        return True
+
+    @staticmethod
+    def _validate_history_auto(value, modo_vigencia: str) -> tuple[str, str] | None:
+        """(campo_fecha_inicio, campo_disparador) del historico automatico, o None. Se valida antes de cualquier efecto."""
+
+        if value is None:
+            return None
+
+        if not isinstance(value, dict) or set(value) != {"campo_fecha_inicio", "campo_disparador"}:
+            raise HTTPException(status_code=400, detail="«historico_auto» requiere exactamente campo_fecha_inicio y campo_disparador.")
+
+        if not catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia}):
+            raise HTTPException(status_code=400, detail="El histórico automático solo aplica a catálogos con historial por vigencia.")
+
+        start = validate_new_field_name(value["campo_fecha_inicio"])
+        trigger = validate_new_field_name(value["campo_disparador"])
+
+        if start.upper() == trigger.upper():
+            raise HTTPException(status_code=400, detail="La fecha inicial y el campo que genera versiones deben ser distintos.")
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+
+        if not any(column.name == "campo_fecha_inicio" for column in bigquery_service.client.get_table(f"{base}.catalogos").schema):
+            raise HTTPException(status_code=409, detail="El histórico automático aún no está disponible en este entorno.")
+
+        return start, trigger
+
+    def _create_history_auto_fields(self, catalog_id: str, names: tuple[str, str], first_order: int, user: str) -> None:
+        """Los dos campos predefinidos de un historico automatico recien creado: la fecha inicial (DATE) y el que genera versiones (STRING, obligatorio y versionado)."""
+
+        for offset, (name, tipo, required) in enumerate(((names[0], "DATE", False), (names[1], "STRING", True))):
+            self.create_catalog_field(
+                catalog_id=catalog_id, nombre_campo=name, etiqueta=name.replace("_", " ").capitalize(), tipo=tipo, obligatorio=required,
+                orden=first_order + offset, user=user, check_physical=False, fresh_catalog=True,
+            )
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        bigquery_service.client.query(
+            f"UPDATE `{base}.catalogos_campos` SET versionado = TRUE WHERE catalogo_id = @catalogo_id AND nombre_campo = @nombre_campo",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id), bigquery.ScalarQueryParameter("nombre_campo", "STRING", names[1]),
+            ]),
+        ).result()
+
     @invalidates_metadata
     def create_catalog(
         self,
@@ -2319,12 +2447,19 @@ class CatalogService:
         # Dataset destino elegido (opcional). Ausente = default de la organizacion. El PROYECTO nunca se elige: es el de la organizacion. Se valida en `catalog_dataset_service` (allowlist + barrera +
         # existencia) ANTES de cualquier insercion, carpeta o campo; inmutable despues de crear el catalogo (D8).
         dataset_bigquery: str | None = None,
+        # «Conservar registros dados de baja» (solo catalogos NORMALES sin historico, solo al crear e irreversible).
+        conserva_bajas: bool = False,
+        # Historico AUTOMATICO: {"campo_fecha_inicio": nombre, "campo_disparador": nombre}. Crea ambos campos; solo con modo «historico».
+        historico_auto: dict | None = None,
     ):
         require_actor(user)
 
         # Se valida ANTES de cualquier consulta, carpeta FTPS o insercion: un tipo invalido, u objetivos con imagenes, no deja estado parcial.
         tipo_catalogo = catalog_type.validate_creation(tipo_catalogo, permite_imagenes)
         modo_vigencia = catalog_vigencia.validate_creation(modo_vigencia, tipo_catalogo, permite_imagenes)
+
+        conserva_bajas = self._validate_retention(conserva_bajas, tipo_catalogo, modo_vigencia)
+        history_names = self._validate_history_auto(historico_auto, modo_vigencia)
 
         organization = self.get_organization(
             organization_id
@@ -2502,7 +2637,16 @@ class CatalogService:
         )
 
         # CAT-LOOKUP (ADR-LK-002): con la metadata migrada, un Historico NACE protegido (controles antes de su fila). Sin migrar, el alta es la de siempre.
-        born_protected = catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia}) and reference_guard.guards_active()
+        born_protected = (conserva_bajas or catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia})) and reference_guard.guards_active()
+
+        if conserva_bajas:
+            catalog_columns = f"{catalog_columns.rstrip()},\n            conserva_bajas\n        "
+            catalog_values = f"{catalog_values.rstrip()},\n            TRUE\n        "
+
+        if history_names:
+            catalog_columns = f"{catalog_columns.rstrip()},\n            campo_fecha_inicio\n        "
+            catalog_values = f"{catalog_values.rstrip()},\n            @campo_fecha_inicio\n        "
+            job_config.query_parameters = [*job_config.query_parameters, bigquery.ScalarQueryParameter("campo_fecha_inicio", "STRING", history_names[0])]
 
         if born_protected:
             reference_guard.born_protected_controls(organization_id, catalog_id)
@@ -2572,6 +2716,9 @@ class CatalogService:
                 )
 
                 campo_imagen_creado = True
+
+            if history_names:
+                self._create_history_auto_fields(catalog_id, history_names, next_orden, user)
         except Exception:
             # La fila principal ya esta confirmada pero los campos por defecto fallaron: se retira lo que ESTA operacion creo (su id nadie mas lo conoce) para no dejar un catalogo con imagenes
             # sin su campo de imagen, y despues la carpeta. Un fallo de la compensacion se registra y no oculta el error original.
@@ -2588,6 +2735,8 @@ class CatalogService:
             "catalogo_id": catalog_id,
             "tipo_catalogo": tipo_catalogo,
             "modo_vigencia": modo_vigencia,
+            **({"conserva_bajas": True} if conserva_bajas else {}),
+            **({"campo_fecha_inicio": history_names[0]} if history_names else {}),
             "proyecto_bigquery": project,
             "dataset_bigquery": dataset,
             "campo_nombre_imagen_creado": campo_nombre_imagen_creado,
@@ -3440,7 +3589,7 @@ class CatalogService:
                 fields,
                 [column.name for column in physical_table.schema],
                 ownership_labels(catalog["catalogo_id"]),
-                technical_columns=temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else (),
+                technical_columns=temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else RETENTION_COLUMNS,
             )
         except calculated_view.CalculatedViewError as error:
             raise CalculatedFieldRejection(409, str(error), error.code) from error
@@ -3582,6 +3731,31 @@ class CatalogService:
         metadata_cache.set(key, True)
 
     @staticmethod
+    def _status_predicate(catalog: dict, estado) -> str | None:
+        """Predicado de estado de un Normal con «conservar bajas»: `activos` (por omision), `inactivos` o `todos`. Otro catalogo: None (el parametro se valida igual). Texto fijo del servidor."""
+
+        if estado not in (None, "activos", "inactivos", "todos"):
+            raise HTTPException(status_code=400, detail="estado debe ser «activos», «inactivos» o «todos».")
+
+        if not catalog.get("conserva_bajas") or catalog_vigencia.is_historic(catalog) or estado == "todos":
+            return None
+
+        return "`_activo` = FALSE" if estado == "inactivos" else "COALESCE(`_activo`, TRUE)"
+
+    @staticmethod
+    def _combine(where: str | None, extra: str | None) -> str | None:
+        if where and extra:
+            return f"({where}) AND ({extra})"
+
+        return where or extra
+
+    def _scoped_where(self, condition, state: str | None) -> str:
+        if not state:
+            return where_clause(condition)
+
+        return f"WHERE ({state}) AND ({condition.sql})" if condition else f"WHERE {state}"
+
+    @staticmethod
     def _vigencia_scope(catalog: dict, vigencia) -> str | None:
         """Alcance de una LECTURA de registros de un catalogo historico: `actual` (por omision; versiones en vigor hoy) o `todos` (todas las versiones). Catalogo normal: siempre None
         (comportamiento de siempre). Un valor distinto es 400."""
@@ -3589,10 +3763,20 @@ class CatalogService:
         if not catalog_vigencia.is_historic(catalog):
             return None
 
-        if vigencia not in (None, "actual", "todos"):
-            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_INPUT_INVALID, "vigencia debe ser «actual» o «todos».")
+        if vigencia not in (None, "actual", "todos", "bajas"):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_INPUT_INVALID, "vigencia debe ser «actual», «bajas» o «todos».")
 
-        return "todos" if vigencia == "todos" else "actual"
+        return vigencia or "actual"
+
+    def _state_scope(self, catalog: dict, scope: str | None, estado) -> str | None:
+        """Predicado de estado de una lectura: el de «conservar bajas» y, en un historico con `vigencia = bajas`, el de las bajas vigentes."""
+
+        state = self._status_predicate(catalog, estado)
+
+        if scope == "bajas":
+            return self._combine(state, temporal_sql.current_baja_predicate(f"`{self._table_ref(catalog)}`"))
+
+        return state
 
     def _read_ref(self, catalog: dict, catalog_id: str, vigencia: str | None = None) -> str:
         """FUENTE DE LECTURA unica del catalogo: la tabla fisica, o la vista `__calc` si tiene campos calculados activos y la funcion esta encendida (entonces la vista debe
@@ -4317,7 +4501,9 @@ class CatalogService:
     def _assert_not_temporal_configuration(self, catalog: dict, field: dict | None) -> None:
         """Catalogo historico CON tabla fisica: un campo de clave de negocio o versionado no se elimina, desactiva ni cambia de tipo (H13; la configuracion es inmutable)."""
 
-        if not catalog_vigencia.is_historic(catalog) or not catalog_vigencia.field_is_configuration(field):
+        start = field is not None and field.get("nombre_campo") == catalog.get("campo_fecha_inicio")          # historico automatico
+
+        if not catalog_vigencia.is_historic(catalog) or not (start or catalog_vigencia.field_is_configuration(field)):
             return
 
         if self._fetch_table(self._table_ref(catalog)) is not None:
@@ -4383,6 +4569,14 @@ class CatalogService:
 
         candidate = [dict(field, clave_negocio=field["nombre_campo"].upper() in keys, versionado=field["nombre_campo"].upper() in versioned) for field in fields]
         catalog_vigencia.validate_configuration(candidate)
+        start = str(catalog.get("campo_fecha_inicio") or "").upper()
+
+        # Historico automatico: UN campo genera versiones y la fecha inicial no es clave ni lo genera.
+        if start and (len(versioned) != 1 or start in keys or start in versioned):
+            raise catalog_vigencia.TemporalRejection(
+                catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID,
+                "El histórico automático usa exactamente un campo que genera versiones, distinto de la fecha inicial; la fecha inicial tampoco puede ser clave.", reason="history_auto",
+            )
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
         key_ids = [field["campo_id"] for field in candidate if field["clave_negocio"]]

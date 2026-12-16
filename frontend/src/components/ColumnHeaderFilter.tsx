@@ -23,6 +23,10 @@ interface ColumnHeaderFilterProps {
   catalogId: string;
   filter: ColumnFilter | undefined;
   onApply: (filter: ColumnFilter | null) => void;
+  // «Conservar bajas»: estado de la lista, para que los valores y conteos del filtro salgan de las mismas filas (null = por omision).
+  estado?: string | null;
+  // Historico: alcance de la lista (bajas o todas las versiones) para que los valores salgan de las mismas filas.
+  vigencia?: string | null;
 }
 
 const API_URL =
@@ -39,6 +43,8 @@ export default function ColumnHeaderFilter({
   catalogId,
   filter,
   onApply,
+  estado = null,
+  vigencia = null,
 }: ColumnHeaderFilterProps) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
@@ -91,6 +97,8 @@ export default function ColumnHeaderFilter({
       {open &&
         createPortal(
           <FilterPopover
+            estado={estado}
+            vigencia={vigencia}
             column={column}
             catalogId={catalogId}
             filter={filter}
@@ -114,6 +122,8 @@ interface FilterPopoverProps {
   position: { top: number; left: number };
   onClose: () => void;
   onApply: (filter: ColumnFilter | null) => void;
+  estado: string | null;
+  vigencia: string | null;
 }
 
 function FilterPopover({
@@ -123,6 +133,8 @@ function FilterPopover({
   position,
   onClose,
   onApply,
+  estado,
+  vigencia,
 }: FilterPopoverProps) {
   // Un campo REFERENCIA se filtra por su presentacion, que es texto aunque la llave sea un entero.
   const reference = column.es_referencia === true;
@@ -144,7 +156,7 @@ function FilterPopover({
     let cancelled = false;
 
     authFetch(
-      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records/distinct?field=${encodeURIComponent(column.nombre_campo)}${reference ? "&by=presentacion" : ""}`
+      `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records/distinct?field=${encodeURIComponent(column.nombre_campo)}${reference ? "&by=presentacion" : ""}${estado ? `&estado=${estado}` : ""}${vigencia ? `&vigencia=${vigencia}` : ""}`
     )
       .then(async (response) => {
         if (!response.ok) {
@@ -172,7 +184,7 @@ function FilterPopover({
     return () => {
       cancelled = true;
     };
-  }, [catalogId, column.nombre_campo, tipo, reference]);
+  }, [catalogId, column.nombre_campo, tipo, reference, estado, vigencia]);
 
   const optionList = useMemo(() => options ?? [], [options]);
 

@@ -52,7 +52,8 @@ test("Modal (AI DS 24): radio 10 px, sombra solo flotante, margen lateral de 16 
     assert.match(code, /fixed inset-0 z-\[?\d+\]? flex items-center justify-center p-4/);           // 16 px a los lados (375 px)
   }
 
-  assert.match(modal, /max-h-\[calc\(100vh-4rem\)\] w-full overflow-y-auto/);
+  assert.match(modal, /w-full overflow-y-auto/);
+  assert.match(modal, /max-h-\[calc\(100vh-4rem\)\]/);
 });
 
 test("Menu movil: el drawer es el menu expandido de 280 px sobre un overlay completo, con boton Cerrar y cierre con Escape", () => {

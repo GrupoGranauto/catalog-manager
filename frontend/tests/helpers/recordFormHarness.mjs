@@ -272,6 +272,18 @@ export async function mountRecordForm(props, respond, environment = {}) {
         globalThis.FormData = RealFormData;
       }
     },
+    // «Guardar y agregar otro»: su clic llama a `requestSubmit` del formulario real; aqui ese metodo ejecuta el mismo envio.
+    async submitAnother() {
+      const [form] = elements((item) => item.type === "form");
+      let pending;
+
+      form.props.ref.current = { requestSubmit: () => (pending = this.submit()), querySelector: () => null };
+
+      const [button] = elements((item) => item.type?.name === "LoadingButton" && item.props.children === "Guardar y agregar otro");
+
+      button.props.onClick();
+      await pending;
+    },
     // Texto de las alertas visibles.
     alerts: () => elements((element) => element.type?.name === "Alert").map((element) => textOf(element.props.children)).join(" | "),
     submitButton: () => elements((element) => element.props.type === "submit")[0]?.props,

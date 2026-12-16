@@ -84,14 +84,14 @@ def create_script(table: str, biz_columns: list[str], biz_params: list[str], key
     ])
 
 
-def import_script(table: str, biz_columns: list[str], row_values: list[str], key_pairs: list[tuple[str, str]], lock_table: str) -> str:
+def import_script(table: str, biz_columns: list[str], row_values: list[str], key_pairs: list[tuple[str, str]], lock_table: str, from_expr: str = "@effective_date") -> str:
     """Importacion inicial (H-C): TODAS las entidades nuevas en UNA transaccion (todo o nada). `@rows` es un `ARRAY<STRUCT>` con `entidad_id`, `registro_id` y `f0..fn` (un campo por columna de negocio);
     `row_values`: expresiones `r.fN` en el orden de `biz_columns`; `key_pairs`: (columna citada, `r.fN`) de la clave de negocio. Misma garantia de unicidad que el alta (UPDATE de la fila del catalogo
     = las cargas y altas del catalogo se serializan) y un solo INSERT ... SELECT; despues ASSERT de que cada clave del archivo quedo en UNA sola entidad y de que cada entidad tiene su unica version."""
 
     join = " AND ".join(f"t.{column} IS NOT DISTINCT FROM {value}" for column, value in key_pairs)
     columns = ["`registro_id`", ENTITY, VERSION, FROM, TO, *biz_columns, "`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
-    values = ["r.registro_id", "r.entidad_id", "1", "@effective_date", "NULL", *row_values, "CURRENT_TIMESTAMP()", "CURRENT_TIMESTAMP()", "@usuario", "@usuario"]
+    values = ["r.registro_id", "r.entidad_id", "1", from_expr, "NULL", *row_values, "CURRENT_TIMESTAMP()", "CURRENT_TIMESTAMP()", "@usuario", "@usuario"]
 
     return _script([
         f"UPDATE {lock_table} SET `fecha_actualizacion` = CURRENT_TIMESTAMP() WHERE `catalogo_id` = @catalogo_id;",
@@ -146,6 +146,16 @@ def close_statement(table: str) -> str:
     return (
         f"UPDATE {table} SET {TO} = @hasta_date, `fecha_actualizacion` = CURRENT_TIMESTAMP(), `actualizado_por` = @usuario\n"
         f"WHERE {ENTITY} = @entidad_id AND {VERSION} = @expected_version AND {TO} IS NULL AND {FROM} < @hasta_date"
+    )
+
+
+def current_baja_predicate(table: str) -> str:
+    """Filas que son la BAJA VIGENTE de su entidad: la ultima version, ya cerrada. Una entidad con una version en vigor o programada no entra. Texto fijo del servidor."""
+
+    return (
+        "`_vigencia_hasta` IS NOT NULL AND `_vigencia_hasta` <= CURRENT_DATE('America/Hermosillo') "
+        "AND CONCAT(`_entidad_id`, '#', CAST(`_version` AS STRING)) IN "
+        f"(SELECT CONCAT(`_entidad_id`, '#', CAST(MAX(`_version`) AS STRING)) FROM {table} GROUP BY `_entidad_id`)"
     )
 
 

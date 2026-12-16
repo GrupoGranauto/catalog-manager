@@ -114,9 +114,10 @@ test("NewCatalogForm: ningun control funcional nuevo", () => {
 
   assert.equal(count(/<SegmentedControl</g), 2);
   assert.equal(count(/<UploadZone\b/g), 1);
-  assert.equal(count(/<input\b/g), 5, "las mismas entradas que antes: nombre, tabla, permite_imagenes, campo_nombre_imagen y carpeta");
+  // Gestion de registros (autorizado por el Owner): casilla «Conservar registros dados de baja» y los dos nombres de campo del historico automatico.
+  assert.equal(count(/<input\b/g), 8, "nombre, tabla, permite_imagenes, campo_nombre_imagen, carpeta, conserva_bajas, campo_fecha_inicio y campo_disparador");
   assert.equal(count(/<textarea\b/g), 1);
-  assert.equal(count(/<select\b/g), 1, "solo el tipo por columna de la vista previa");
+  assert.equal(count(/<select\b/g), 0, "las columnas del archivo se configuran en ImportPreview (importador avanzado)");
   assert.equal(count(/<button\b/g), 2, "continuar (vista de exito) y cancelar");
   assert.equal(count(/<LoadingButton\b/g), 1);
 });

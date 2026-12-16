@@ -37,6 +37,9 @@ BIGQUERY_PSEUDOCOLUMNS = (
     "_PARTITIONTIME", "_PARTITIONDATE", "_TABLE_SUFFIX", "_FILE_NAME", "_ROW_TIMESTAMP",
     "_CHANGE_TYPE", "_CHANGE_SEQUENCE_NUMBER", "_CHANGE_TIMESTAMP",
 )
+# Normal con «conservar bajas» (CAT-LOOKUP/Gestion): estado y fecha de baja. Empiezan con `_`, que un nombre de campo nunca puede usar.
+RETENTION_DDL = (("_activo", "BOOL"), ("_fecha_baja", "DATE"))
+RETENTION_COLUMNS = tuple(name for name, _ in RETENTION_DDL)
 RESERVED_FIELD_NAMES = frozenset(name.upper() for name in INTERNAL_COLUMNS + BIGQUERY_PSEUDOCOLUMNS)
 
 # Tipos permitidos de campo -> tipo SQL (allowlist unica; IMAGEN se guarda como nombre de archivo).

@@ -77,6 +77,7 @@ export default async function EditRecordPage({
         registroId={registroId}
         initialData={record}
         historic={isHistoricCatalog(schema.catalog)}
+        autoStartField={schema.catalog.campo_fecha_inicio}
       />
     </PageContainer>
   );

@@ -10,11 +10,11 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services import catalog_type, catalog_vigencia, record_idempotency, reference_read
+from app.services import catalog_type, catalog_vigencia, record_idempotency, reference_guard, reference_read, saved_filters
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
-from app.services.audit_service import AuditAction, Outcome, audit_service
+from app.services.audit_service import MAX_TEXT, AuditAction, Outcome, audit_service
 from app.services.catalog_export_service import catalog_export_service
 from app.services.catalog_dataset_service import CatalogDatasetRejection
 from app.services.catalog_import_service import catalog_import_service
@@ -32,7 +32,7 @@ from app.services.catalog_folders import images_folder
 from app.services.visibility import serialize_catalog, serialize_catalogs, serialize_fields
 from app.utils.audit_archive import emit_archive
 from app.utils.auth import get_current_user, require_super_admin
-from app.utils.authorization import Permission, authorize_catalog, authorize_organization, catalog_scope
+from app.utils.authorization import Permission, authorize_catalog, authorize_organization, can, catalog_scope
 from app.utils.ops_events import emit_error
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,30 @@ def audit_temporal_success(current_user, action, result, organization_id, catalo
         metadata["changed_fields"] = result["changed_fields"]
 
     audit_service.event(current_user, action, organization_id=organization_id, catalog_id=catalog_id, record_id=result.get("registro_id"), metadata=metadata)
+
+
+def record_overwritten_values(current_user, action, organization_id, catalog_id, record_id, changes, metadata=None):
+    """Constancia PREVIA de los valores que una escritura va a sobrescribir: un evento por campo (`valor_anterior` → `valor_nuevo`), en partes si no caben. A diferencia del resto de la auditoria
+    (fail-open), si no se puede registrar se rechaza la operacion con 503 y no se escribe nada."""
+
+    def parts(value):
+        text = None if value is None else str(value)
+
+        return [text] if not text else [text[i:i + MAX_TEXT] for i in range(0, len(text), MAX_TEXT)]
+
+    for name, before, after in changes:
+        old, new = parts(before), parts(after)
+        total = max(len(old), len(new))
+
+        for index in range(total):
+            written = audit_service.event(
+                current_user, action, organization_id=organization_id, catalog_id=catalog_id, record_id=record_id, field=name,
+                before=old[index] if index < len(old) else None, after=new[index] if index < len(new) else None,
+                metadata={**(metadata or {}), "momento": "previo", "parte": index + 1, "partes": total},
+            )
+
+            if not written:
+                raise HTTPException(status_code=503, detail="No se pudo registrar la auditoría, así que no se modificó el registro. Inténtalo de nuevo.")
 
 
 def calculated_field_metadata(result: dict) -> dict | None:
@@ -687,11 +711,17 @@ def get_catalog_records(
     offset: int = 0,
     search: str | None = None,
     filters: str | None = None,
-    # Catalogo con historial por vigencia: `actual` (por omision, versiones en vigor hoy) o `todos`. Un catalogo normal lo ignora.
+    # Catalogo con historial por vigencia: `actual` (por omision, versiones en vigor hoy), `bajas` (la baja vigente de cada entidad) o `todos` (todas las versiones; solo ADMIN y
+    # SUPER_ADMIN). Un catalogo normal lo ignora.
     vigencia: str | None = None,
+    # Normal con «conservar bajas»: `activos` (por omision), `inactivos` o `todos`.
+    estado: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+
+    if vigencia == "todos":
+        authorize_catalog(current_user, catalog_id, Permission.VIEW_HISTORY)
 
     parsed_filters = parse_filters_param(filters)
 
@@ -703,6 +733,7 @@ def get_catalog_records(
             search=search,
             filters=parsed_filters,
             vigencia=vigencia,
+            **({"estado": estado} if isinstance(estado, str) else {}),
         )
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "list-records")
@@ -715,6 +746,9 @@ def get_catalog_distinct_values(
     field: str,
     # Solo campos REFERENCIA: `llave` (por omision) o `presentacion`.
     by: str | None = None,
+    estado: str | None = None,
+    # Historico: `bajas` para filtrar sobre las bajas vigentes (por omision, el estado actual).
+    vigencia: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     """Valores distintos (con conteo) de una columna, para el filtro de cabecera. Debe ir
@@ -722,11 +756,65 @@ def get_catalog_distinct_values(
 
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
 
+    if vigencia == "todos":
+        authorize_catalog(current_user, catalog_id, Permission.VIEW_HISTORY)
+
     try:
-        return catalog_service.get_distinct_values(catalog_id, field, **({"by": by} if by is not None else {}))
+        options = {name: value for name, value in (("by", by), ("estado", estado), ("vigencia", vigencia)) if isinstance(value, str)}
+
+        return catalog_service.get_distinct_values(catalog_id, field, **options)
     except QueryBudgetExceeded:
         audit_query_rejection(current_user, organization_id, catalog_id, "distinct-values")
         raise
+
+
+@router.get("/{catalog_id}/filter-sets")
+def get_filter_sets(catalog_id: str, current_user: dict = Depends(get_current_user)):
+    """Predeterminado del catalogo y conjuntos de filtros PROPIOS de quien pregunta. Debe poder usarlos cualquiera que pueda ver los registros."""
+
+    authorize_catalog(current_user, catalog_id, Permission.READ)
+
+    return saved_filters.list_sets(catalog_id, current_user["usuario_id"])
+
+
+@router.put("/{catalog_id}/filter-sets")
+def save_filter_set(catalog_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    # Preferencia personal: basta con poder ver los registros; no cambia el catalogo ni lo que ven otros.
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+
+    return saved_filters.save_personal(
+        organization_id, catalog_id, current_user["usuario_id"], data.get("name"), data.get("definition"), data.get("default", False),
+    )
+
+
+@router.put("/{catalog_id}/filter-default")
+def save_catalog_filter_default(catalog_id: str, data: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
+
+    result = saved_filters.save_catalog_default(organization_id, catalog_id, current_user["usuario_id"], data.get("definition"))
+
+    audit_service.event(current_user, AuditAction.SAVE_CATALOG_FILTER, organization_id=organization_id, catalog_id=catalog_id)
+
+    return result
+
+
+@router.delete("/{catalog_id}/filter-sets/{filter_id}")
+def delete_filter_set(catalog_id: str, filter_id: str, current_user: dict = Depends(get_current_user)):
+    # Solo el dueno puede eliminar su conjunto (el servicio filtra por usuario): basta con poder ver los registros.
+    authorize_catalog(current_user, catalog_id, Permission.READ)
+
+    return saved_filters.delete_personal(catalog_id, current_user["usuario_id"], filter_id)
+
+
+@router.delete("/{catalog_id}/filter-default")
+def delete_catalog_filter_default(catalog_id: str, current_user: dict = Depends(get_current_user)):
+    organization_id = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG).organization_id
+
+    result = saved_filters.delete_catalog_default(catalog_id, current_user["usuario_id"])
+
+    audit_service.event(current_user, AuditAction.DELETE_CATALOG_FILTER, organization_id=organization_id, catalog_id=catalog_id)
+
+    return result
 
 
 @router.get("/{catalog_id}/export")
@@ -737,6 +825,7 @@ def export_catalog_records(
     filters: str | None = None,
     search: str | None = None,
     vigencia: str | None = None,
+    estado: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     if format not in ("xlsx", "csv"):
@@ -747,16 +836,20 @@ def export_catalog_records(
 
     catalog = authorize_catalog(current_user, catalog_id, Permission.EXPORT, load_catalog=True).catalog
 
-    # Catalogo con historial por vigencia (H-C): `vigencia` = `actual` (por omision; una fila por entidad vigente hoy) o `historico` (todas las versiones, con las columnas de vigencia).
+    # Catalogo con historial por vigencia (H-C): `vigencia` = `actual` (por omision; una fila por entidad vigente hoy), `bajas` (la baja vigente de cada entidad) o `historico`
+    # (todas las versiones, con las columnas de vigencia; solo ADMIN y SUPER_ADMIN).
     # Un catalogo normal ignora el parametro, como siempre.
     historic = catalog_vigencia.is_historic(catalog)
     export_mode = None
 
     if historic:
-        if vigencia not in (None, "", "actual", "historico"):
+        if vigencia not in (None, "", "actual", "bajas", "historico"):
             raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_EXPORT_MODE_INVALID)
 
-        export_mode = "historico" if vigencia == "historico" else "actual"
+        export_mode = vigencia or "actual"
+
+        if export_mode == "historico":
+            authorize_catalog(current_user, catalog_id, Permission.VIEW_HISTORY)
 
     fields = catalog_service.get_catalog_fields(catalog_id)
 
@@ -783,13 +876,23 @@ def export_catalog_records(
             )
 
     # Exportacion historica: sin las columnas de vigencia las filas de una misma entidad serian indistinguibles. `_vigencia_hasta` es EXCLUSIVA (NULL = sigue vigente): la fecha de baja es hasta - 1 dia.
-    if export_mode == "historico":
-        fields = [*fields, *({"nombre_campo": name, "tipo": "DATE" if name.startswith("_vigencia") else "STRING"} for name in temporal_versions.TECHNICAL_COLUMNS)]
+    # En las bajas basta con su periodo: sin el no se sabria cuando se dio de baja.
+    technical = temporal_versions.TECHNICAL_COLUMNS if export_mode == "historico" else ()
+
+    if export_mode == "bajas":
+        technical = tuple(name for name in temporal_versions.TECHNICAL_COLUMNS if name.startswith("_vigencia"))
+
+    if technical:
+        fields = [*fields, *({"nombre_campo": name, "tipo": "DATE" if name.startswith("_vigencia") else "STRING"} for name in technical)]
 
     search_term = (search or "").strip()
 
     # CAT-LOOKUP: el archivo suma presentacion y estado tras cada campo REFERENCIA (tambien cuentan para el maximo de celdas).
     file_fields = reference_read.export_fields(catalog, fields)
+
+    # Normal con «conservar bajas» y estado inactivos o todos: sin las columnas de estado las filas serian indistinguibles.
+    if catalog.get("conserva_bajas") and not historic and estado in ("inactivos", "todos"):
+        file_fields = [*file_fields, {"nombre_campo": "_activo", "tipo": "BOOL"}, {"nombre_campo": "_fecha_baja", "tipo": "DATE"}]
 
     # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
     # pantalla) y la consulta pide como maximo MAX_EXPORT_ROWS + 1 filas: si no caben, se
@@ -801,7 +904,8 @@ def export_catalog_records(
             filters=parsed_filters,
             column_count=len(file_fields),
             field_names=[f["nombre_campo"] for f in fields],
-            **({"vigencia": "todos" if export_mode == "historico" else "actual"} if historic else {}),
+            **({"vigencia": "todos" if export_mode == "historico" else export_mode} if historic else {}),
+            **({"estado": estado} if isinstance(estado, str) else {}),
         )
     except (QueryBudgetExceeded, ExportTooLarge) as rejection:
         audit_query_rejection(
@@ -859,12 +963,18 @@ def get_catalog_record(
     registro_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
+    context = authorize_catalog(current_user, catalog_id, Permission.READ)
 
-    return catalog_service.get_record(
+    record = catalog_service.get_record(
         catalog_id=catalog_id,
         registro_id=registro_id,
     )
+
+    # Historico: sin permiso de historial, una version ya sustituida se responde como si no existiera.
+    if not can(context.role, Permission.VIEW_HISTORY) and temporal_service.is_superseded(catalog_id, record):
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
+
+    return record
 
 
 def create_record_with_key(catalog_id: str, data: dict, current_user: dict, organization_id: str, raw_key: str):
@@ -1117,13 +1227,19 @@ def update_catalog_record(
             if classified["closed"]:
                 authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG)
 
-            result = temporal_service.correct(catalog_id, registro_id, data, current_user["usuario_id"], classified)
+            result = temporal_service.correct(
+                catalog_id, registro_id, data, current_user["usuario_id"], classified,
+                before_overwrite=lambda changes, metadata: record_overwritten_values(
+                    current_user, AuditAction.VERSION_CORRECTED, catalog["organizacion_id"], catalog_id, registro_id, changes, metadata,
+                ),
+            )
         except catalog_vigencia.TemporalRejection as error:
             audit_temporal_rejection(current_user, AuditAction.VERSION_CORRECTED, error, catalog["organizacion_id"], catalog_id)
             raise
 
         if result.get("changed_fields"):
-            audit_temporal_success(current_user, AuditAction.VERSION_CORRECTED, result, catalog["organizacion_id"], catalog_id)
+            action = AuditAction.VERSION_CREATED if result.get("new_version") else AuditAction.VERSION_CORRECTED
+            audit_temporal_success(current_user, action, result, catalog["organizacion_id"], catalog_id)
 
         return result
 
@@ -1302,6 +1418,9 @@ def create_catalog(
             tipo_catalogo=data.get("tipo_catalogo"),
             # Modo de vigencia (`actual` | `historico`): ausente = actual. Ortogonal al tipo; inmutable tras crear el catalogo.
             modo_vigencia=data.get("modo_vigencia"),
+            # Conservar registros dados de baja (solo normales; irreversible).
+            **({"conserva_bajas": data["conserva_bajas"]} if data.get("conserva_bajas") is not None else {}),
+            **({"historico_auto": data["historico_auto"]} if data.get("historico_auto") is not None else {}),
             # Dataset destino (opcional; ausente = default de la organizacion). Nunca se envia el proyecto. Inmutable despues de crear (D8).
             dataset_bigquery=data.get("dataset_bigquery"),
             user=current_user["usuario_id"],
@@ -1361,6 +1480,8 @@ async def import_records_into_catalog(
     on_duplicate: str = Form("skip"),
     current_user: dict = Depends(get_current_user),
     fecha_efectiva: str | None = Form(None),
+    # Importador avanzado: {nombre_campo: indice de columna | null}. Sin este campo, las cabeceras deben coincidir con el catalogo.
+    mapping: str | None = Form(None),
 ):
     organization_id = None
     parsed_key_fields: list = []
@@ -1373,6 +1494,8 @@ async def import_records_into_catalog(
 
         if not all(isinstance(key, str) for key in parsed_key_fields):
             raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
+
+        parsed_mapping = parse_json_form("mapping", mapping if isinstance(mapping, str) else None, dict) or None
 
         # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
         # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
@@ -1388,6 +1511,7 @@ async def import_records_into_catalog(
                 key_fields=parsed_key_fields,
                 on_duplicate=on_duplicate,
                 **({"effective_date": fecha_efectiva} if fecha_efectiva not in (None, "") else {}),
+                **({"mapping": parsed_mapping} if parsed_mapping is not None else {}),
             )
     except Exception as error:
         # A-16: constancia del rechazo/fallo de la importacion (un solo evento; sin contenido del archivo).
@@ -1418,17 +1542,56 @@ async def import_records_into_catalog(
     return result
 
 
+@router.post("/{catalog_id}/import-preview")
+async def preview_records_import(
+    catalog_id: str,
+    file: UploadFile = File(...),
+    key_fields: str | None = Form(None),
+    on_duplicate: str = Form("skip"),
+    fecha_efectiva: str | None = Form(None),
+    mapping: str | None = Form(None),
+    current_user: dict = Depends(get_current_user),
+):
+    """Vista previa de la importacion a un catalogo existente. Mismos permisos y validaciones que importar; no escribe nada (ni auditoria)."""
+
+    authorize_catalog(current_user, catalog_id, Permission.IMPORT_RECORDS)
+
+    parsed_key_fields = parse_json_form("key_fields", key_fields if isinstance(key_fields, str) else None, list) or []
+
+    if not all(isinstance(key, str) for key in parsed_key_fields):
+        raise HTTPException(status_code=400, detail="Parámetro key_fields no válido")
+
+    # Sin `mapping` es el primer paso (solo analisis): no debe confundirse con un mapeo vacio.
+    parsed_mapping = parse_json_form("mapping", mapping, dict) if isinstance(mapping, str) and mapping else None
+    content = await read_import_upload(file)
+
+    async with _import_slots:
+        return await run_in_threadpool(
+            catalog_import_service.preview_records,
+            catalog_id=catalog_id,
+            filename=file.filename or "",
+            content=content,
+            user=current_user["usuario_id"],
+            mapping=parsed_mapping,
+            key_fields=parsed_key_fields,
+            on_duplicate=on_duplicate if isinstance(on_duplicate, str) else "skip",
+            effective_date=fecha_efectiva if isinstance(fecha_efectiva, str) else None,
+        )
+
+
 @router.post("/preview-file")
 async def preview_catalog_file(
     organization_id: str = Form(...),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
+    columns: str | None = Form(None),
 ):
     # A-08: parsear un archivo es costoso; no basta con estar autenticado. La organizacion
     # viene en el request pero el permiso se comprueba aqui, en el backend (VIEWER, otra
     # organizacion o sin rol -> 403; SUPER_ADMIN pasa).
     authorize_organization(current_user, organization_id, Permission.IMPORT_RECORDS)
 
+    parsed_columns = parse_json_form("columns", columns if isinstance(columns, str) else None, list) or None
     content = await read_import_upload(file)
 
     async with _import_slots:
@@ -1436,6 +1599,7 @@ async def preview_catalog_file(
             catalog_import_service.preview_file,
             filename=file.filename or "",
             content=content,
+            columns=parsed_columns,
         )
 
 
@@ -1455,6 +1619,8 @@ async def import_catalog_from_file(
     dataset_bigquery: str | None = Form(None),
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
+    # Importador avanzado: columnas elegidas, en orden, con nombre y tipo. Sin este campo, todas las columnas del archivo.
+    columns: str | None = Form(None),
 ):
     try:
         authorize_organization(current_user, organization_id, Permission.IMPORT_FILE)
@@ -1462,6 +1628,8 @@ async def import_catalog_from_file(
         catalog_type.validate_import_type(tipo_catalogo or None)
 
         parsed_field_types = parse_json_form("field_types", field_types, dict)
+
+        parsed_columns = parse_json_form("columns", columns if isinstance(columns, str) else None, list) or None
 
         content = await read_import_upload(file)
 
@@ -1480,6 +1648,7 @@ async def import_catalog_from_file(
                 field_types=parsed_field_types,
                 carpeta_imagenes=carpeta_imagenes,
                 dataset_bigquery=dataset_bigquery or None,
+                **({"columns": parsed_columns} if parsed_columns is not None else {}),
             )
     except Exception as error:
         dataset_context = {"metadata": {"code": error.code}} if isinstance(error, CatalogDatasetRejection) else {}
@@ -1560,6 +1729,13 @@ def delete_catalog_record(
 
     catalog = authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog
 
+    # Con «conservar bajas» es una baja logica: el registro y sus imagenes se conservan.
+    if catalog.get("conserva_bajas") and not catalog_vigencia.is_historic(catalog):
+        result = catalog_service.deactivate_record(catalog_id, registro_id, current_user["usuario_id"])
+        audit_service.event(current_user, AuditAction.DEACTIVATE_RECORD, organization_id=catalog["organizacion_id"], catalog_id=catalog_id, record_id=registro_id)
+
+        return result
+
     organization = catalog_service.get_organization(
         catalog["organizacion_id"]
     )
@@ -1635,6 +1811,29 @@ def delete_catalog_record(
     }
 
 
+@router.post("/{catalog_id}/records/{registro_id}/reactivate")
+def reactivate_catalog_record(
+    catalog_id: str,
+    registro_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Reactiva un registro dado de baja. Exclusivo de ADMIN y SUPER_ADMIN (rol efectivo): WRITE_RECORDS no basta."""
+
+    catalog = authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG, load_catalog=True).catalog
+    reference_guard.assert_reactivation_allowed(current_user, catalog["organizacion_id"])
+
+    # Reactivar borra la fecha de baja de la fila: se registra antes (sin constancia no se reactiva).
+    current = catalog_service.get_record(catalog_id=catalog_id, registro_id=registro_id) if catalog.get("conserva_bajas") else {}
+
+    if current.get("_activo") is False:
+        record_overwritten_values(current_user, AuditAction.REACTIVATE_RECORD, catalog["organizacion_id"], catalog_id, registro_id, [("_fecha_baja", current.get("_fecha_baja"), None)])
+
+    result = catalog_service.reactivate_record(catalog_id, registro_id, current_user["usuario_id"])
+    audit_service.event(current_user, AuditAction.REACTIVATE_RECORD, organization_id=catalog["organizacion_id"], catalog_id=catalog_id, record_id=registro_id)
+
+    return result
+
+
 # --- Historial por vigencia (H-B; ver docs/catalog-vigencia.md) ------------------------------------------------------------------------------------------------------
 # Las operaciones de historial usan WRITE_RECORDS (alta, nueva vigencia, baja, reingreso); la configuracion de vigencia, MANAGE_FIELDS; la correccion de una version CERRADA, MANAGE_CATALOG.
 # Toda operacion que modifica una entidad lleva `expected_version` (concurrencia optimista): una version obsoleta es un 409 funcional (TEMPORAL_VERSION_CONFLICT) que no se reintenta.
@@ -1646,9 +1845,10 @@ def get_entity_history(
     entidad_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    authorize_catalog(current_user, catalog_id, Permission.READ)
+    context = authorize_catalog(current_user, catalog_id, Permission.READ)
 
-    return temporal_service.history(catalog_id, entidad_id)
+    # Sin permiso de historial solo se entrega la situacion actual (en vigor, programada o la baja vigente), que es lo que necesitan las operaciones del registro.
+    return temporal_service.history(catalog_id, entidad_id, full=can(context.role, Permission.VIEW_HISTORY))
 
 
 @router.post("/{catalog_id}/entities/{entidad_id}/versions")

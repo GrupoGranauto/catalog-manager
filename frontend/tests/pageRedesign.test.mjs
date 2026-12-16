@@ -212,9 +212,9 @@ test("records: la barra de filtros agrupa busqueda/filtros y chips; exportar + n
 
   assert.match(table, /<FilterBar\s+ariaLabel="Búsqueda y filtros de los registros"/);
   assert.doesNotMatch(table, /toolbarActions|<Toolbar/);
-  assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?capability="WRITE_RECORDS">\s*<Link[\s\S]*?Nuevo registro/);
+  assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?capability="WRITE_RECORDS">[\s\S]*?<NewRecordButton /);
   // Una sola accion principal por zona: PageHeader (con la tabla visible) o CTA del estado vacio (sin tabla), nunca las dos a la vez.
-  assert.equal((page.match(/Nuevo registro/g) ?? []).length, 2);                                     // PageHeader + estado vacio
+  assert.equal((page.match(/<NewRecordButton /g) ?? []).length, 2);                                  // PageHeader + estado vacio
 });
 
 test("la lista de campos no se anida en otra tarjeta (la tabla ya es su propio recuadro)", () => {

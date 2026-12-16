@@ -105,7 +105,7 @@ class Targets(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def test_esquema_sin_migrar_planifica_cuatro_ddl_aditivos(self):
+    def test_esquema_sin_migrar_planifica_solo_ddl_aditivos(self):
         statements = mig.plan("catalog_manager_dev", {"catalogos_campos": {}, "catalogos": {}}, reservations_exists=False)
 
         self.assertEqual(statements, [
@@ -113,13 +113,15 @@ class Plan(unittest.TestCase):
             "ALTER TABLE `base-maestra-gn.catalog_manager_dev.catalogos_campos` ADD COLUMN IF NOT EXISTS clave_referencia BOOL",
             "ALTER TABLE `base-maestra-gn.catalog_manager_dev.catalogos_campos` ADD COLUMN IF NOT EXISTS referencia JSON",
             "ALTER TABLE `base-maestra-gn.catalog_manager_dev.catalogos` ADD COLUMN IF NOT EXISTS conserva_bajas BOOL",
+            "ALTER TABLE `base-maestra-gn.catalog_manager_dev.catalogos` ADD COLUMN IF NOT EXISTS campo_fecha_inicio STRING",
             "CREATE TABLE IF NOT EXISTS `base-maestra-gn.catalog_manager_dev.catalog_reference_reservations` (" + mig.RESERVATIONS_COLUMNS + ") " + mig.RESERVATIONS_OPTIONS,
         ])
 
     def test_solo_lo_que_falta(self):
         statements = mig.plan("d", {"catalogos_campos": {"clave_referencia": "BOOLEAN", "referencia": "JSON"}, "catalogos": {"proteccion_estado": "STRING"}}, reservations_exists=True)
 
-        self.assertEqual(statements, ["ALTER TABLE `base-maestra-gn.d.catalogos` ADD COLUMN IF NOT EXISTS conserva_bajas BOOL"])
+        self.assertEqual(statements, ["ALTER TABLE `base-maestra-gn.d.catalogos` ADD COLUMN IF NOT EXISTS conserva_bajas BOOL",
+                                      "ALTER TABLE `base-maestra-gn.d.catalogos` ADD COLUMN IF NOT EXISTS campo_fecha_inicio STRING"])
 
     def test_tipo_distinto_detiene_todo(self):
         with self.assertRaises(SystemExit):
@@ -151,7 +153,7 @@ class Simulated(unittest.TestCase):
         client = FakeClient()
         statements, out = run(client, "--environment", "development")
 
-        self.assertEqual(len(statements), 5)
+        self.assertEqual(len(statements), 6)
         self.assertEqual(client.executed, [])
         self.assertIn("Dry-run: no se ejecuto nada", out)
 
@@ -160,16 +162,16 @@ class Simulated(unittest.TestCase):
         first, _ = run(client, "--apply", "--environment", "development")
         second, out = run(client, "--apply", "--environment", "development")
 
-        self.assertEqual(len(first), 5)
+        self.assertEqual(len(first), 6)
         self.assertEqual(second, [])
-        self.assertEqual(len(client.executed), 5)
+        self.assertEqual(len(client.executed), 6)
         self.assertIn("Nada que hacer", out)
 
     def test_migracion_parcial_se_completa(self):
         client = FakeClient(catalogos_campos__clave_referencia="BOOLEAN")
         statements, _ = run(client, "--apply", "--environment", "development")
 
-        self.assertEqual(len(statements), 4)
+        self.assertEqual(len(statements), 5)
         self.assertNotIn("clave_referencia", " ".join(statements))
 
     def test_produccion_sin_bandera_se_niega_antes_de_conectar(self):

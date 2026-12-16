@@ -78,6 +78,7 @@ export default async function ImportRecordsPage({
             etiqueta: field.etiqueta,
           }))}
         historic={historic}
+        autoStartField={schema.catalog.campo_fecha_inicio}
         calculatedFields={calculated.map((field) => ({
           nombre_campo: field.nombre_campo,
           etiqueta: field.etiqueta,
@@ -85,7 +86,7 @@ export default async function ImportRecordsPage({
       >
         <SectionCard
           title="1. Revisa las columnas esperadas"
-          description={`El archivo debe traer estas ${requiredCount} columnas, con estos nombres y en este orden:`}
+          description={`Campos capturables de este catálogo (${requiredCount}). Las columnas pueden venir en cualquier orden y con otros nombres: las asignas después de subir el archivo.`}
         >
           <ol className="flex flex-wrap gap-2">
             {fields

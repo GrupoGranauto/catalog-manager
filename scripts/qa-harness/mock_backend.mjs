@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 const PORT = Number(process.argv[2] ?? 8765);
 const ORG = "00000000-0000-4000-8000-0000000000a1";
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const C = { clientes: id(101), ventas: id(102), plazas: id(103), precios: id(104) };
+const C = { clientes: id(101), ventas: id(102), plazas: id(103), precios: id(104), empleados: id(105), puestos: id(106) };
 const F = { cKey: id(201), cName: id(202), vFolio: id(203), vClient: id(204), vMonto: id(205), pName: id(206), prCode: id(207), prPrice: id(208) };
 
 let state;
@@ -17,23 +17,37 @@ function reset(feature = true) {
   state = {
     feature,
     referencesBroken: false,
+    // Filtros guardados: predeterminado por catalogo y conjuntos por usuario (rol).
+    filterDefaults: {},
+    filterSets: {},
     catalogs: {
       [C.clientes]: cat(C.clientes, "Clientes", "actual"),
       [C.ventas]: cat(C.ventas, "Ventas", "actual"),
       [C.plazas]: cat(C.plazas, "Plazas", "actual"),
       [C.precios]: cat(C.precios, "Precios", "historico"),
+      // Gestion de registros: Normal que conserva bajas e historico automatico (fecha inicial + campo que genera versiones).
+      [C.empleados]: { ...cat(C.empleados, "Empleados", "actual"), conserva_bajas: true },
+      [C.puestos]: { ...cat(C.puestos, "Puestos", "historico"), campo_fecha_inicio: "FECHA_ALTA" },
     },
     fields: {
       [C.clientes]: [fld(C.clientes, F.cKey, "CLAVE", "STRING", 1, { key: true }), fld(C.clientes, F.cName, "NOMBRE", "STRING", 2)],
       [C.ventas]: [fld(C.ventas, F.vFolio, "FOLIO", "STRING", 1), fld(C.ventas, F.vClient, "CLIENTE", "STRING", 2, { ref: { v: 1, catalogo_id: C.clientes, campo_llave_id: F.cKey, campo_presentacion_id: F.cName } }), fld(C.ventas, F.vMonto, "MONTO", "NUMERIC", 3)],
       [C.plazas]: [fld(C.plazas, F.pName, "NOMBRE", "STRING", 1)],
       [C.precios]: [fld(C.precios, F.prCode, "CODIGO", "STRING", 1, { clave_negocio: true }), fld(C.precios, F.prPrice, "PRECIO", "NUMERIC", 2)],
+      [C.empleados]: [fld(C.empleados, id(209), "NOMBRE", "STRING", 1)],
+      [C.puestos]: [fld(C.puestos, id(210), "CODIGO", "STRING", 1, { clave_negocio: true }), fld(C.puestos, id(211), "FECHA_ALTA", "DATE", 2), fld(C.puestos, id(212), "PUESTO", "STRING", 3, { versionado: true }), fld(C.puestos, id(213), "NOTA", "STRING", 4)],
     },
     rows: {
       [C.clientes]: [row("c1", { CLAVE: "A1", NOMBRE: "Acme" }), row("c2", { CLAVE: "B2", NOMBRE: "Beta" }), row("c3", { CLAVE: "Z9", NOMBRE: "Zeta" }, false)],
       [C.ventas]: [row("v1", { FOLIO: "F-1", CLIENTE: "A1", MONTO: 100 }), row("v2", { FOLIO: "F-2", CLIENTE: "B2", MONTO: 250 }), row("v3", { FOLIO: "F-3", CLIENTE: "ZZ", MONTO: 5 }), row("v4", { FOLIO: "F-4", CLIENTE: "Z9", MONTO: 7 }), row("v5", { FOLIO: "F-5", CLIENTE: null, MONTO: 9 })],
       [C.plazas]: [row("p1", { NOMBRE: "Centro" }), row("p2", { NOMBRE: "Norte" })],
       [C.precios]: [row("h1", { CODIGO: "X", PRECIO: 10 })],
+      [C.empleados]: [row("e1", { NOMBRE: "Ana" }), row("e2", { NOMBRE: "Beto" }, false)],
+      [C.puestos]: [
+        row("h1a", { CODIGO: "E1", FECHA_ALTA: "2024-03-01", PUESTO: "Aprendiz", NOTA: "", _entidad_id: "ent-1", _version: 1, _vigencia_desde: "2024-03-01", _vigencia_hasta: "2025-01-01" }),
+        row("h2", { CODIGO: "E1", FECHA_ALTA: "2024-03-01", PUESTO: "Asesor", NOTA: "", _entidad_id: "ent-1", _version: 2, _vigencia_desde: "2025-01-01", _vigencia_hasta: null }),
+        row("h3", { CODIGO: "E2", FECHA_ALTA: "2023-01-01", PUESTO: "Gerente", NOTA: "", _entidad_id: "ent-2", _version: 1, _vigencia_desde: "2023-01-01", _vigencia_hasta: "2025-06-01" }),
+      ],
     },
   };
 }
@@ -219,6 +233,8 @@ function validateReferences(catalogId, values, isUpdate) {
 
 reset();
 
+const IMPORTS = process.env.QA_IMPORT_BACKEND ?? "";
+
 createServer(async (request, response) => {
   const url = new URL(request.url, `http://127.0.0.1:${PORT}`);
   const path = url.pathname;
@@ -248,6 +264,19 @@ createServer(async (request, response) => {
       return json(response, 200, { status: "ok" });
     }
 
+    // Importador: con QA_IMPORT_BACKEND las rutas de importacion las atiende el codigo real (import_server.py).
+    if (IMPORTS && method === "POST" && /^\/catalogs\/(preview-file|import-file|[^/]+\/import-(preview|records))$/.test(path)) {
+      const chunks = [];
+
+      for await (const chunk of request) chunks.push(chunk);
+
+      const answer = await fetch(`${IMPORTS}${path}`, { method, headers: { "content-type": request.headers["content-type"] }, body: Buffer.concat(chunks) });
+
+      log.push({ method, path, status: answer.status });
+
+      return json(response, answer.status, await answer.json());
+    }
+
     const role = roleOf(request);
 
     if (!role) {
@@ -266,8 +295,22 @@ createServer(async (request, response) => {
       return json(response, 200, { total: 1, data: [{ organizacion_id: ORG, nombre: "Organización QA", codigo: "QA", activo: true }] });
     }
 
+    if (path === `/organizations/${ORG}/catalog-datasets`) {
+      return json(response, 200, { project: "qa-project", datasets: [{ dataset: "qa_dataset", is_default: true }] });
+    }
+
+    if (path === "/catalogs" && method === "POST") {
+      if (!isAdmin(role)) {
+        return json(response, 403, { detail: "Sin permiso" });
+      }
+
+      log[log.length - 1].body = await bodyOf(request);
+
+      return json(response, 201, { status: "ok", catalogo_id: Object.keys(state.catalogs)[0] });
+    }
+
     if (path === "/catalogs" && method === "GET") {
-      return json(response, 200, { total: 4, data: Object.values(state.catalogs) });
+      return json(response, 200, { total: Object.keys(state.catalogs).length, data: Object.values(state.catalogs) });
     }
 
     const match = /^\/catalogs\/([^/]+)(?:\/(.*))?$/.exec(path);
@@ -296,10 +339,83 @@ createServer(async (request, response) => {
       const offset = Number(url.searchParams.get("offset") ?? 0);
       const search = url.searchParams.get("search");
       const filters = url.searchParams.get("filters") ? JSON.parse(url.searchParams.get("filters")) : [];
-      const all = state.rows[catalogId].map((record) => annotate(catalogId, record));
+      const retains = state.catalogs[catalogId].conserva_bajas === true;
+      const estado = url.searchParams.get("estado") ?? "activos";
+      const historic = state.catalogs[catalogId].modo_vigencia === "historico";
+      const vigencia = url.searchParams.get("vigencia") ?? "actual";
+
+      if (vigencia === "todos" && !isAdmin(role)) {
+        return json(response, 403, { detail: "No autorizado" });
+      }
+
+      const all = state.rows[catalogId]
+        .filter((record) => !historic || vigencia === "todos" || (vigencia === "bajas") === Boolean(record._vigencia_hasta && record.registro_id === "h3") && (vigencia === "bajas" || !record._vigencia_hasta))
+        .filter((record) => !retains || estado === "todos" || (estado === "inactivos") === (record._activo === false))
+        .map((record) => (retains ? { ...annotate(catalogId, record), _activo: record._activo } : annotate(catalogId, record)));
       const shown = applyFilters(catalogId, search ? all.filter((record) => matchesSearch(catalogId, record, search)) : all, filters);
 
       return json(response, 200, { total: shown.length, total_unfiltered: all.length, limit, offset, data: shown.slice(offset, offset + limit) });
+    }
+
+    const history = /^entities\/([^/]+)\/history$/.exec(rest);
+
+    if (history) {
+      const versions = state.rows[catalogId]
+        .filter((record) => record._entidad_id === history[1])
+        .map((record) => ({ registro_id: record.registro_id, version: record._version, vigencia_desde: record._vigencia_desde, vigencia_hasta: record._vigencia_hasta, fecha_baja: record._vigencia_hasta, vigente: !record._vigencia_hasta, futura: false, valores: clean(record) }));
+      const full = isAdmin(role);
+      const current = versions.filter((item) => item.vigente);
+
+      return json(response, 200, { entidad_id: history[1], versiones: full ? versions : current.length ? current : versions.slice(-1), consistente: true, completo: full });
+    }
+
+    const dropped = /^filter-sets\/(.+)$/.exec(rest);
+
+    if (method === "DELETE" && (dropped || rest === "filter-default")) {
+      const owner = `${catalogId}:${role}`;
+
+      if (rest === "filter-default") {
+        if (!isAdmin(role)) {
+          return json(response, 403, { detail: "Sin permiso" });
+        }
+
+        delete state.filterDefaults[catalogId];
+      } else {
+        const own = state.filterSets[owner] ?? [];
+        const id_ = decodeURIComponent(dropped[1]);
+
+        if (!own.some((item) => item.id === id_)) {
+          return json(response, 404, { detail: "El conjunto de filtros ya no existe." });
+        }
+
+        state.filterSets[owner] = own.filter((item) => item.id !== id_);
+      }
+
+      return json(response, 200, { available: true, catalog_default: state.filterDefaults[catalogId] ?? null, sets: state.filterSets[owner] ?? [] });
+    }
+
+    if (rest === "filter-sets" || rest === "filter-default") {
+      const owner = `${catalogId}:${role}`;
+
+      if (method === "PUT") {
+        if (rest === "filter-default" && !isAdmin(role)) {
+          return json(response, 403, { detail: "Sin permiso" });
+        }
+
+        const body = await bodyOf(request);
+
+        log[log.length - 1].body = body;
+
+        if (rest === "filter-default") {
+          state.filterDefaults[catalogId] = { id: `def-${catalogId}`, name: "Predeterminado del catálogo", default: true, definition: body.definition };
+        } else {
+          const others = (state.filterSets[owner] ?? []).filter((item) => item.name.toLowerCase() !== body.name.trim().toLowerCase()).map((item) => (body.default ? { ...item, default: false } : item));
+
+          state.filterSets[owner] = [...others, { id: `${owner}:${body.name}`, name: body.name.trim(), default: body.default, definition: body.definition }];
+        }
+      }
+
+      return json(response, 200, { available: true, catalog_default: state.filterDefaults[catalogId] ?? null, sets: state.filterSets[owner] ?? [] });
     }
 
     if (rest === "records/distinct") {
@@ -307,7 +423,11 @@ createServer(async (request, response) => {
       const by = url.searchParams.get("by");
       const counts = new Map();
 
-      for (const record of state.rows[catalogId].map((item) => annotate(catalogId, item))) {
+      const estado = url.searchParams.get("estado") ?? "activos";
+      const retains = state.catalogs[catalogId].conserva_bajas === true;
+      const scoped = state.rows[catalogId].filter((record) => !retains || estado === "todos" || (estado === "inactivos") === (record._activo === false));
+
+      for (const record of scoped.map((item) => annotate(catalogId, item))) {
         const value = by === "presentacion" ? (record._referencias?.[field]?.presentacion ?? "") : String(record[field] ?? "");
 
         counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -317,6 +437,23 @@ createServer(async (request, response) => {
     }
 
     const one = /^records\/([^/]+)$/.exec(rest);
+    const reactivate = /^records\/([^/]+)\/reactivate$/.exec(rest);
+
+    if ((one && method === "DELETE") || (reactivate && method === "POST")) {
+      const target = (one ?? reactivate)[1];
+
+      if (!canWrite(role) || (reactivate && !isAdmin(role))) {
+        return json(response, 403, { detail: "Sin permiso" });
+      }
+
+      if (!state.catalogs[catalogId].conserva_bajas) {
+        state.rows[catalogId] = state.rows[catalogId].filter((item) => item.registro_id !== target);
+      } else {
+        state.rows[catalogId].find((item) => item.registro_id === target)._activo = Boolean(reactivate);
+      }
+
+      return json(response, 200, { status: "ok" });
+    }
 
     if (one && method === "GET") {
       const record = state.rows[catalogId].find((item) => item.registro_id === one[1]);
@@ -474,11 +611,17 @@ createServer(async (request, response) => {
         return problem(response, 409, "REFERENCE_IMPORT_REJECTED", "El archivo se rechazó: hay referencias inválidas. No se importó nada.", { errors: ["Fila 3: CLIENTE «NOEXISTE» no existe en el catálogo de origen."], filas_rechazadas: 1 });
       }
 
-      return json(response, 200, { status: "ok", registros_importados: 1, errores: [] });
+      return json(response, 200, { status: "ok", registros_insertados: 1, registros_actualizados: 0, duplicados_omitidos: 0, filas_omitidas: 0, errores: [] });
     }
 
     if (path.endsWith("/export")) {
-      return json(response, 200, {});
+      log.push({ method, path, role, query: Object.fromEntries(url.searchParams) });
+
+      if (url.searchParams.get("vigencia") === "historico" && !isAdmin(role)) {
+        return json(response, 403, { detail: "No autorizado" });
+      }
+
+      return json(response, 200, { simulado: true });
     }
 
     if (rest === "" && method === "DELETE") {

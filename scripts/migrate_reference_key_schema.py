@@ -4,6 +4,7 @@
   * `catalogos_campos.referencia`       JSON NULLABLE   (contrato `referencia` v1 de un campo REFERENCIA; etapas 2+)
   * `catalogos.proteccion_estado`       STRING NULLABLE (ADR-LK-002: NULL | ACTIVANDO | PROTEGIDO; ver scripts/activate_reference_protection.py)
   * `catalogos.conserva_bajas`          BOOL NULLABLE   (opcion «Conservar registros dados de baja»; NULL = no. NO se activa en ningun catalogo existente)
+  * `catalogos.campo_fecha_inicio`      STRING NULLABLE (historico automatico: nombre del campo de fecha inicial; NULL = historico de siempre)
   * tabla `catalog_reference_reservations` (reservas permanentes de valores de llave: una llave nunca se reutiliza)
 
 Seguro e idempotente: solo `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` y `CREATE TABLE IF NOT EXISTS`. No actualiza, no borra, no recrea ni toca filas, ni las tablas fisicas de los catalogos
@@ -35,6 +36,7 @@ COLUMNS = (
     ("catalogos_campos", "clave_referencia", "BOOL"),
     ("catalogos_campos", "referencia", "JSON"),
     ("catalogos", "conserva_bajas", "BOOL"),
+    ("catalogos", "campo_fecha_inicio", "STRING"),
 )
 # BigQuery informa BOOL como BOOLEAN en el esquema de la API.
 TYPE_ALIASES = {"BOOLEAN": "BOOL"}
@@ -63,6 +65,7 @@ PRODUCTION_STATEMENTS = (
     "ALTER TABLE `base-maestra-gn.catalog_manager.catalogos_campos` ADD COLUMN IF NOT EXISTS clave_referencia BOOL",
     "ALTER TABLE `base-maestra-gn.catalog_manager.catalogos_campos` ADD COLUMN IF NOT EXISTS referencia JSON",
     "ALTER TABLE `base-maestra-gn.catalog_manager.catalogos` ADD COLUMN IF NOT EXISTS conserva_bajas BOOL",
+    "ALTER TABLE `base-maestra-gn.catalog_manager.catalogos` ADD COLUMN IF NOT EXISTS campo_fecha_inicio STRING",
     "CREATE TABLE IF NOT EXISTS `base-maestra-gn.catalog_manager.catalog_reference_reservations` (" + RESERVATIONS_COLUMNS + ") " + RESERVATIONS_OPTIONS,
 )
 

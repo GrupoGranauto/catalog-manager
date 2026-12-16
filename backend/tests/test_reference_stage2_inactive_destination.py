@@ -2,8 +2,9 @@
 
 import unittest
 from datetime import date
-from types import SimpleNamespace
 from unittest import mock
+
+from google.cloud import bigquery
 
 from reference_stage2_world import StageTwoBase, cid
 
@@ -161,7 +162,7 @@ class RecordDeactivation(StageTwoBase):
 
     def deactivate_record(self, registro_id):
         script = rg.record_deactivation_script(catalog_service.get_catalog(O), registro_id)
-        rg.execute(script, lambda: SimpleNamespace(query_parameters=[rg._p("actualizado_por", USER)], labels={}))
+        rg.execute(script, lambda: bigquery.QueryJobConfig(query_parameters=[rg._p("actualizado_por", USER)]))
 
     def test_baja_de_referenciado_es_en_uso_y_de_libre_se_permite(self):
         self.assertRejected(rk.REFERENCE_IN_USE, lambda: self.deactivate_record("r-a"))

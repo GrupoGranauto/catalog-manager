@@ -24,6 +24,7 @@ ENT = "ent-1"
 
 class Base(unittest.TestCase):
     historic = True
+    role = "ADMIN"          # rol efectivo que devuelve la autorizacion (el permiso de historial se decide con el)
 
     def setUp(self):
         self.events, self.authorized, self.calls = [], [], []
@@ -36,7 +37,7 @@ class Base(unittest.TestCase):
             if permission.value in self.denied:
                 raise HTTPException(status_code=403, detail="No autorizado")
 
-            return SimpleNamespace(organization_id=ORG, catalog={"catalogo_id": CAT, "organizacion_id": ORG, "modo_vigencia": "historico" if self.historic else "actual"})
+            return SimpleNamespace(organization_id=ORG, role=self.role, catalog={"catalogo_id": CAT, "organizacion_id": ORG, "modo_vigencia": "historico" if self.historic else "actual"})
 
         self.catalog_service = mock.Mock()
         self.catalog_service.get_catalog.return_value = {"catalogo_id": CAT, "organizacion_id": ORG, "modo_vigencia": "historico" if self.historic else "actual"}

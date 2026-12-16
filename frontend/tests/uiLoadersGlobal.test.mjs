@@ -227,7 +227,7 @@ test("LoadingButton cargando: deshabilitado, aria-busy, texto del proceso y load
 
 test("las acciones con espera de los formularios usan LoadingButton (loader institucional), no un texto que cambia", () => {
   const files = [
-    ["components/NewCatalogForm.tsx", 'loadingLabel="Creando catálogo..."'],
+    ["components/NewCatalogForm.tsx", 'loadingLabel={hasFile && !review ? "Revisando archivo..." : "Creando catálogo..."}'],
     ["components/DynamicRecordForm.tsx", 'loadingLabel="Guardando..."'],
     ["components/OrganizationForm.tsx", "Creando organización..."],
     ["components/AssignRoleForm.tsx", 'loadingLabel="Asignando..."'],

@@ -2,8 +2,9 @@
 
 import { ArrowLeft, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState, type ReactNode } from "react";
+import { FormEvent, useRef, useState, type ReactNode } from "react";
 
+import { SampleTable, ValidationSummary } from "@/components/ImportPreview";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
@@ -13,6 +14,7 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
+import { canImport, mappingProblem, mappingSample, type ColumnMapping, type ImportValidation, type Sample } from "@/lib/importPreview";
 import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import FormActions from "@/components/ui/FormActions";
@@ -34,6 +36,8 @@ interface ImportRecordsFormProps {
   calculatedFields?: KeyOption[];
   // Catalogo con historial por vigencia: importacion INICIAL (solo entidades nuevas, una fecha efectiva comun, maximo 5,000 filas); sin actualizar ni detectar duplicados.
   historic?: boolean;
+  // Historico automatico: la fecha puede venir por fila en esta columna; la fecha comun es opcional.
+  autoStartField?: string | null;
   // Panel informativo (columnas esperadas) que se muestra en el paso 1.
   children?: ReactNode;
 }
@@ -49,6 +53,14 @@ interface ImportResult {
   fecha_efectiva?: string;
 }
 
+interface Analysis {
+  encabezados: string[];
+  muestra: Sample;
+  total_filas: number;
+  campos: { nombre_campo: string; etiqueta: string; tipo: string; obligatorio: boolean }[];
+  mapeo_sugerido: ColumnMapping;
+}
+
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -58,6 +70,7 @@ export default function ImportRecordsForm({
   keyOptions,
   calculatedFields = [],
   historic = false,
+  autoStartField = null,
   children,
 }: ImportRecordsFormProps) {
   const router = useRouter();
@@ -74,6 +87,12 @@ export default function ImportRecordsForm({
   // Importacion historica: fecha efectiva COMUN y explicita (sin valor por omision) y detalle del rechazo (filas / errores por fila).
   const [effectiveDate, setEffectiveDate] = useState("");
   const [errorDetails, setErrorDetails] = useState<string[]>([]);
+  // Importador avanzado: columnas del archivo, su asignacion a los campos y el resultado de la revision. Cualquier cambio obliga a revisar de nuevo antes de importar.
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [mapping, setMapping] = useState<ColumnMapping>({});
+  const [review, setReview] = useState<ImportValidation | null>(null);
+  const analysisRequest = useRef(0);
 
   const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
   const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
@@ -83,11 +102,106 @@ export default function ImportRecordsForm({
       return;
     }
 
+    setReview(null);
     setKeyFields((current) =>
       current.includes(name)
         ? current.filter((n) => n !== name)
         : [...current, name]
     );
+  }
+
+  // El archivo con la configuracion de pantalla: lo mismo para revisar (no escribe) y para importar.
+  function uploadDataFor(file: File, chosen: ColumnMapping | null): FormData {
+    const uploadData = new FormData();
+    uploadData.append("file", file);
+
+    if (historic) {
+      uploadData.append("fecha_efectiva", effectiveDate);          // vacia = sin fecha comun (solo historico automatico)
+    } else if (keyFields.length > 0) {
+      uploadData.append("key_fields", JSON.stringify(keyFields.filter((name) => !calculatedNames.has(name))));
+      uploadData.append("on_duplicate", onDuplicate);
+    }
+
+    if (chosen) {
+      uploadData.append("mapping", JSON.stringify(chosen));
+    }
+
+    return uploadData;
+  }
+
+  async function failureFrom(response: Response, fallback: string): Promise<Error> {
+    const failure = await readTemporalFailure(response, fallback);
+    const where = failure.rows.length > 0 ? ` (${rowsText(failure.rows)})` : "";
+
+    setErrorDetails(failure.errors);
+
+    return new Error(`${failure.message}${where}`);
+  }
+
+  async function previewRecords(file: File, chosen: ColumnMapping | null) {
+    const response = await authFetch(`${API_URL}/catalogs/${catalogId}/import-preview`, { method: "POST", body: uploadDataFor(file, chosen) });
+
+    if (!response.ok) {
+      throw await failureFrom(response, "No se pudo revisar el archivo");
+    }
+
+    return response.json();
+  }
+
+  function resetPreview() {
+    analysisRequest.current += 1;
+    setAnalysis(null);
+    setAnalyzing(false);
+    setMapping({});
+    setReview(null);
+  }
+
+  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] || null;
+
+    resetPreview();
+    setError(null);
+    setErrorDetails([]);
+
+    if (!file) return;
+
+    const request = analysisRequest.current;
+    setAnalyzing(true);
+
+    try {
+      const result: Analysis = await previewRecords(file, null);
+
+      // Si mientras tanto se eligio otro archivo, esta respuesta ya no aplica.
+      if (request !== analysisRequest.current) return;
+
+      setAnalysis(result);
+      setMapping(result.mapeo_sugerido);
+    } catch (err) {
+      if (request === analysisRequest.current) {
+        setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
+      }
+    } finally {
+      if (request === analysisRequest.current) {
+        setAnalyzing(false);
+      }
+    }
+  }
+
+  async function runReview(file: File) {
+    if (!submitGuard.tryStart()) {
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      setReview((await previewRecords(file, mapping)).validacion);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
+    } finally {
+      submitGuard.finish();
+      setSaving(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -105,13 +219,31 @@ export default function ImportRecordsForm({
       return;
     }
 
-    if (historic) {
+    if (historic && !(autoStartField && effectiveDate === "")) {
       const dateProblem = importDateError(effectiveDate);
 
       if (dateProblem) {
         setError(dateProblem);
         return;
       }
+    }
+
+    if (!analysis) {
+      setError("No se pudo leer el archivo. Selecciónalo de nuevo.");
+      return;
+    }
+
+    const problem = mappingProblem(analysis.campos.filter((field) => field.obligatorio).map((field) => field.nombre_campo), mapping);
+
+    if (problem) {
+      setError(problem);
+      return;
+    }
+
+    // Primer paso: revisar. La importacion se confirma con un segundo envio.
+    if (!review) {
+      await runReview(file);
+      return;
     }
 
     if (!historic && keyFields.length > 0 && onDuplicate === "update") {
@@ -133,19 +265,9 @@ export default function ImportRecordsForm({
     setSaving(true);
 
     try {
-      const uploadData = new FormData();
-      uploadData.append("file", file);
-
-      if (historic) {
-        uploadData.append("fecha_efectiva", effectiveDate);
-      } else if (keyFields.length > 0) {
-        uploadData.append("key_fields", JSON.stringify(keyFields.filter((name) => !calculatedNames.has(name))));
-        uploadData.append("on_duplicate", onDuplicate);
-      }
-
       const response = await authFetch(
         `${API_URL}/catalogs/${catalogId}/import-records`,
-        { method: "POST", body: uploadData }
+        { method: "POST", body: uploadDataFor(file, mapping) }
       );
 
       if (!response.ok) {
@@ -255,7 +377,7 @@ export default function ImportRecordsForm({
             </Alert>
           )}
 
-          <LoadingOverlay active={saving} label={historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
+          <LoadingOverlay active={saving} label={!review ? "Revisando archivo…" : historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
           <form onSubmit={handleSubmit} className="space-y-6">
             <SectionCard title="2. Sube el archivo" description="Acepta CSV y XLSX. Se valida al enviarlo.">
               <label htmlFor="archivo" className="sr-only">
@@ -268,22 +390,58 @@ export default function ImportRecordsForm({
                 accept=".csv,.xlsx"
                 title="Arrastra tu archivo aquí o haz clic para seleccionar"
                 hint="Formatos aceptados: CSV, XLSX"
+                onChange={handleFileChange}
               />
+
+              {analyzing && <p className="mt-2 text-sm text-muted">Leyendo archivo...</p>}
+
+              {analysis && (
+                <div data-import-mapping className="mt-4 space-y-3">
+                  <p className="text-sm text-secondary">{analysis.total_filas} filas de datos. Indica qué columna del archivo va en cada campo; las que no asignes se descartan.</p>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {analysis.campos.map((field) => (
+                      <FormField key={field.nombre_campo} label={`${field.nombre_campo} (${field.tipo})`} htmlFor={`map-${field.nombre_campo}`} required={field.obligatorio}>
+                        <select
+                          id={`map-${field.nombre_campo}`}
+                          value={mapping[field.nombre_campo] ?? ""}
+                          disabled={saving}
+                          onChange={(event) => {
+                            setReview(null);
+                            setMapping((current) => ({ ...current, [field.nombre_campo]: event.target.value === "" ? null : Number(event.target.value) }));
+                          }}
+                          className={inputClass}
+                        >
+                          <option value="">No importar</option>
+                          {analysis.encabezados.map((header, index) => (
+                            <option key={index} value={index}>{header || `Columna ${index + 1}`}</option>
+                          ))}
+                        </select>
+                      </FormField>
+                    ))}
+                  </div>
+
+                  <SampleTable {...mappingSample(analysis.campos.map((field) => field.nombre_campo), mapping, analysis.muestra)} />
+                </div>
+              )}
             </SectionCard>
 
             {historic ? (
-              <SectionCard title="3. Fecha efectiva" description="Primer día de vigencia de todas las entidades que se creen con este archivo.">
+              <SectionCard title="3. Fecha efectiva" description={autoStartField ? `Cada fila empieza en su columna «${autoStartField}». La fecha de abajo solo se usa en las filas que no la traen.` : "Primer día de vigencia de todas las entidades que se creen con este archivo."}>
                 <div className="space-y-3" data-historic-import>
-                  <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. Es una sola fecha para todo el archivo.`}>
+                  <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required={!autoStartField} hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. ${autoStartField ? "Opcional; vacía = hoy." : "Es una sola fecha para todo el archivo."}`}>
                     <input
                       id="fecha_efectiva"
                       name="fecha_efectiva"
                       type="date"
-                      required
+                      required={!autoStartField}
                       min={EFFECTIVE_DATE_MIN}
                       max={EFFECTIVE_DATE_MAX}
                       value={effectiveDate}
-                      onChange={(event) => setEffectiveDate(event.target.value)}
+                      onChange={(event) => {
+                        setReview(null);
+                        setEffectiveDate(event.target.value);
+                      }}
                       disabled={saving}
                       className={inputClass}
                     />
@@ -328,7 +486,10 @@ export default function ImportRecordsForm({
                       type="radio"
                       name="on_duplicate"
                       checked={onDuplicate === "skip"}
-                      onChange={() => setOnDuplicate("skip")}
+                      onChange={() => {
+                        setReview(null);
+                        setOnDuplicate("skip");
+                      }}
                       className="mt-1 accent-primary"
                     />
                     <span>
@@ -344,7 +505,10 @@ export default function ImportRecordsForm({
                       type="radio"
                       name="on_duplicate"
                       checked={onDuplicate === "update"}
-                      onChange={() => setOnDuplicate("update")}
+                      onChange={() => {
+                        setReview(null);
+                        setOnDuplicate("update");
+                      }}
                       className="mt-1 accent-primary"
                     />
                     <span>
@@ -358,6 +522,8 @@ export default function ImportRecordsForm({
               )}
             </SectionCard>
             )}
+
+            {review && <ValidationSummary validation={review} />}
 
             <div role="alert">
             {error && (
@@ -385,8 +551,8 @@ export default function ImportRecordsForm({
                 Volver al catálogo
               </button>
 
-              <LoadingButton type="submit" icon={<UploadCloud className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Importando...">
-                {historic ? "Importar entidades iniciales" : "Importar registros"}
+              <LoadingButton type="submit" icon={<UploadCloud className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel={review ? "Importando..." : "Revisando..."} disabled={analyzing || (review !== null && !canImport(review))}>
+                {!review ? "Revisar archivo" : historic ? "Importar entidades iniciales" : "Importar registros"}
               </LoadingButton>
             </FormActions>
           </form>
@@ -473,6 +639,7 @@ export default function ImportRecordsForm({
               onClick={() => {
                 setResult(null);
                 setError(null);
+                resetPreview();
               }}
               className={btnSecondary}
             >

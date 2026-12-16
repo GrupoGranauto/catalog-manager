@@ -66,11 +66,12 @@ class Permission(str, Enum):
     IMPORT_FILE = "IMPORT_FILE"          # crear un catalogo desde un archivo
     MANAGE_FIELDS = "MANAGE_FIELDS"      # crear, editar y desactivar campos
     MANAGE_CATALOG = "MANAGE_CATALOG"    # crear catalogo/tabla, desactivar, reactivar, solicitar borrado
+    VIEW_HISTORY = "VIEW_HISTORY"        # versiones anteriores de un historico: consultarlas y exportarlas (el estado actual y las bajas vigentes son READ)
 
 
 _VIEWER = frozenset({Permission.READ, Permission.EXPORT})
 _EDITOR = _VIEWER | {Permission.WRITE_RECORDS, Permission.IMPORT_RECORDS, Permission.UPLOAD_IMAGE}
-_ADMIN = _EDITOR | {Permission.IMPORT_FILE, Permission.MANAGE_FIELDS, Permission.MANAGE_CATALOG}
+_ADMIN = _EDITOR | {Permission.IMPORT_FILE, Permission.MANAGE_FIELDS, Permission.MANAGE_CATALOG, Permission.VIEW_HISTORY}
 
 # La unica matriz de permisos del backend. SUPER_ADMIN: todos, en cualquier organizacion.
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {

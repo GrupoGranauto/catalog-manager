@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from google.cloud import bigquery
+
 from reference_stage2_world import ORG, Job, Row, StageTwoBase, cid, fid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -250,7 +252,7 @@ class StatusGuards(ProtectedBase):
 
     def run_script(self, script):
         parameters = [rg._p("actualizado_por", USER)]
-        rg.execute(script, lambda: SimpleNamespace(query_parameters=list(parameters), labels={}))
+        rg.execute(script, lambda: bigquery.QueryJobConfig(query_parameters=list(parameters)))
 
     def catalog(self, catalog_id=P):
         return catalog_service.get_catalog(catalog_id)

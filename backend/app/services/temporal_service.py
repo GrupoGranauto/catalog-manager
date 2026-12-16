@@ -277,7 +277,28 @@ class TemporalService:
         """Alta de una entidad nueva: `_entidad_id` UUID, `_version = 1`, `_vigencia_desde = fecha efectiva` (por omision hoy), `_vigencia_hasta = NULL`."""
 
         ctx = self.context(catalog_id)
-        desde = parse_date(effective_date, "fecha_efectiva") if effective_date is not None else today()
+        values = dict(values or {})
+        desde = parse_date(effective_date, "fecha_efectiva") if effective_date is not None else None
+        start = ctx["catalog"].get("campo_fecha_inicio")
+
+        # Historico automatico: la fecha inicial del registro ES el inicio de su primera version.
+        if start:
+            if values.get(start) not in (None, ""):
+                own = parse_date(values[start], start)
+
+                if desde is not None and desde != own:
+                    raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, f"fecha_efectiva y {start} no coinciden.")
+
+                desde = own
+
+            desde = desde or today()
+
+            if not vig.EFFECTIVE_DATE_MIN <= desde <= vig.EFFECTIVE_DATE_MAX:
+                raise vig.TemporalRejection(vig.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha inicial está fuera del rango permitido.")
+
+            values[start] = desde.isoformat()
+
+        desde = desde or today()
         required_observation.observe_create("historic_create", catalog_id, ctx["normal"], values or {})        # E1: solo registra
         values = dict(self._validate_values(ctx, values or {}, require_all=True))
         guard_plan = reference_guard.involved_plan(ctx["catalog"])
@@ -459,7 +480,7 @@ class TemporalService:
 
         return {"status": "ok", "message": "Reingreso registrado correctamente", "entidad_id": entidad_id, "version": plan.insert.version, "vigencia_desde": desde.isoformat()}
 
-    def import_entities(self, ctx: dict, rows: list[dict], effective_date: date, user: str, row_numbers: list[int] | None = None) -> dict:
+    def import_entities(self, ctx: dict, rows: list[dict], effective_date: date, user: str, row_numbers: list[int] | None = None, dates: list[date] | None = None, dry_run: bool = False) -> dict:
         """Importacion inicial atomica (H-C): `rows` = valores de negocio por fila (`{nombre_campo: valor}`, ya validados y SIN duplicados de clave en el archivo). Crea una entidad nueva por fila, todas con
         `_version = 1`, `_vigencia_desde = effective_date`, `_vigencia_hasta = NULL`, en UNA transaccion; si una clave ya existe en la tabla -> TEMPORAL_ENTITY_EXISTS y no se escribe nada."""
 
@@ -512,13 +533,21 @@ class TemporalService:
 
             rows = cleaned
 
-        for values in rows:
+        if dry_run:          # vista previa: las comprobaciones de arriba son de solo lectura; no se escribe nada
+            return {"entities": len(rows), "effective_date": effective_date.isoformat()}
+
+        for index, values in enumerate(rows):
             fields = [self._param("entidad_id", "STRING", str(uuid.uuid4())), self._param("registro_id", "STRING", str(uuid.uuid4()))]
             fields += [self._param(f"f{i}", kinds[i], values.get(name)) for i, name in enumerate(names)]
+
+            if dates is not None:          # historico automatico: cada fila empieza en SU fecha
+                fields.append(self._param("fd", "DATE", dates[index]))
+
             structs.append(bigquery.StructQueryParameter(None, *fields))
 
         sql = temporal_sql.import_script(
             ctx["table"], biz_columns, [f"r.f{i}" for i in range(len(names))], [(biz_columns[i], f"r.f{i}") for i in key_indexes], self._lock_table(),
+            **({"from_expr": "r.fd"} if dates is not None else {}),
         )
         params = [
             bigquery.ArrayQueryParameter("rows", "STRUCT", structs), self._param("effective_date", "DATE", effective_date),
@@ -559,20 +588,31 @@ class TemporalService:
 
         row = dict(rows[0].items())
         data = self._validate_values(ctx, dict(data or {}), require_all=False)
-        changed = tv.changed_fields(row, data)
+        start = ctx["catalog"].get("campo_fecha_inicio")
+        current = row if not start else {name: value.isoformat() if isinstance(value, date) else value for name, value in row.items()}
+        changed = tv.changed_fields(current, data)
         key_names = {f["nombre_campo"] for f in ctx["keys"]}
+
+        if start and start in changed:
+            raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, f"{start} es la fecha inicial del registro y no se modifica.")
 
         if any(name in key_names for name in changed):
             raise vig.TemporalRejection(vig.TEMPORAL_KEY_CHANGE_NOT_ALLOWED)
 
+        new_version = False
+
         if tv.classify_edit(changed, [f["nombre_campo"] for f in ctx["versioned"]]) == tv.EDIT_VERSIONED_CHANGE:
-            raise vig.TemporalRejection(vig.TEMPORAL_VERSION_REQUIRED)
+            # Historico automatico: sobre la version ABIERTA, cambiar el disparador crea la version de hoy; si la abierta ya empieza hoy (o despues) se corrige en sitio.
+            if not start or row[tv.COL_TO] is not None:
+                raise vig.TemporalRejection(vig.TEMPORAL_VERSION_REQUIRED)
+
+            new_version = row[tv.COL_FROM] < today()
 
         closed = row[tv.COL_TO] is not None and row[tv.COL_TO] <= today()
 
-        return {"ctx": ctx, "row": row, "closed": closed, "changed": changed, "data": data}
+        return {"ctx": ctx, "row": row, "closed": closed, "changed": changed, "data": data, "new_version": new_version}
 
-    def correct(self, catalog_id: str, registro_id: str, data: dict, user: str, classified: dict | None = None) -> dict:
+    def correct(self, catalog_id: str, registro_id: str, data: dict, user: str, classified: dict | None = None, before_overwrite=None) -> dict:
         """Correccion en sitio de campos NO versionados de UNA version (no crea version). Reutiliza `update_record` (mismas validaciones y limites)."""
 
         classified = classified or self.classify_correction(catalog_id, registro_id, data)
@@ -580,7 +620,20 @@ class TemporalService:
         if not classified["changed"]:
             return {"status": "ok", "message": "Sin cambios", "registro_id": registro_id, "changed_fields": []}
 
-        result = catalog_service.update_record(catalog_id=catalog_id, registro_id=registro_id, data=classified["data"], user=user, current_record=classified["row"], _temporal=True)
+        row = classified["row"]
+
+        if classified.get("new_version"):
+            changes = {name: classified["data"][name] for name in classified["changed"]}
+            result = self.change(catalog_id, row[tv.COL_ENTITY], changes, today().isoformat(), int(row[tv.COL_VERSION]), user)
+
+            return {**result, "new_version": True}
+
+        # Historico automatico: la correccion en sitio sobrescribe la version, asi que los valores anteriores se registran ANTES (si no se pueden registrar, `before_overwrite` aborta la escritura).
+        if classified["ctx"]["catalog"].get("campo_fecha_inicio") and before_overwrite:
+            before_overwrite([(name, row.get(name), classified["data"][name]) for name in classified["changed"]], {"entity_id": row[tv.COL_ENTITY], "version": int(row[tv.COL_VERSION])})
+
+        result = catalog_service.update_record(catalog_id=catalog_id, registro_id=registro_id, data=classified["data"], user=user, current_record=row, _temporal=True)
+
         result["changed_fields"] = classified["changed"]
         result["version"] = int(classified["row"][tv.COL_VERSION])
         result["entidad_id"] = classified["row"][tv.COL_ENTITY]
@@ -589,8 +642,22 @@ class TemporalService:
 
     # --- historial ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-    def history(self, catalog_id: str, entidad_id: str) -> dict:
-        """Versiones de la entidad en orden, con fechas (la baja visible es el ULTIMO dia en vigor) y los campos de negocio. `vigente` = en vigor hoy; `futura` = empieza despues de hoy."""
+    def is_superseded(self, catalog_id: str, record) -> bool:
+        """True si `record` es una version ANTERIOR (cerrada y con otra posterior de la misma entidad). La vigente, las programadas y la baja vigente no lo son."""
+
+        until = record.get(tv.COL_TO) if isinstance(record, dict) else None
+
+        if until is None or until > today():
+            return False
+
+        rows = self._require_entity(self.context(catalog_id), record[tv.COL_ENTITY])
+
+        return int(record[tv.COL_VERSION]) < max(int(row[tv.COL_VERSION]) for row in rows)
+
+    def history(self, catalog_id: str, entidad_id: str, full: bool = True) -> dict:
+        """Versiones de la entidad en orden, con fechas (la baja visible es el ULTIMO dia en vigor) y los campos de negocio. `vigente` = en vigor hoy; `futura` = empieza despues de hoy.
+
+        Sin `full` (quien no puede ver el historial) solo va la situacion actual: la version en vigor y las programadas o, si no hay ninguna, la baja vigente."""
 
         ctx = self.context(catalog_id)
         rows = self._require_entity(ctx, entidad_id)
@@ -613,7 +680,10 @@ class TemporalService:
 
         problems = tv.validate_versions(self.to_versions(rows))
 
-        return {"entidad_id": entidad_id, "versiones": versions, "consistente": not problems}
+        if not full:
+            versions = [item for item in versions if item["vigente"] or item["futura"]] or [max(versions, key=lambda item: item["version"])]
+
+        return {"entidad_id": entidad_id, "versiones": versions, "consistente": not problems, "completo": full}
 
 
 temporal_service = TemporalService()

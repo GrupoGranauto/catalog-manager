@@ -8,6 +8,10 @@ export interface Catalog {
   tipo_catalogo?: "normal" | "objetivos" | null;
   // Modo de vigencia: `actual` | `historico` (inmutable despues de crear el catalogo). Metadata anterior sin valor = actual (ver lib/catalogVigencia.ts).
   modo_vigencia?: "actual" | "historico" | null;
+  // Normal que conserva registros dados de baja (se elige al crear): baja y reactivacion en lugar de eliminar, con filtro de estado.
+  conserva_bajas?: boolean | null;
+  // Historico automatico: campo de fecha inicial. Su presencia indica que el campo versionado crea vigencias al cambiar.
+  campo_fecha_inicio?: string | null;
   // Metadata de infraestructura: solo SUPER_ADMIN y el ADMIN de la organización (ausente para VIEWER y EDITOR).
   permite_imagenes?: boolean;
   proyecto_bigquery?: string;

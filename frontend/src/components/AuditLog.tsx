@@ -62,6 +62,8 @@ const ACTION_LABELS: Record<string, string> = {
   IMPORT_RECORDS: "Importar registros",
   EXPORT_RECORDS: "Exportar registros",
   UPLOAD_IMAGE: "Subir imagen",
+  SAVE_CATALOG_FILTER: "Fijar filtro predeterminado",
+  DELETE_CATALOG_FILTER: "Quitar filtro predeterminado",
   CREATE_CATALOG: "Crear catálogo",
   IMPORT_CATALOG_FROM_FILE: "Importar catálogo desde archivo",
   DEACTIVATE_CATALOG: "Desactivar catálogo",

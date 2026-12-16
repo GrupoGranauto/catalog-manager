@@ -829,6 +829,17 @@ def rejection_from_error(error) -> HTTPException | None:
     return rk.ReferenceKeyRejection(code)
 
 
+def _with_params(config: bigquery.QueryJobConfig, extra) -> bigquery.QueryJobConfig:
+    """Anade parametros SIN releer los que ya estan: la libreria no vuelve a entender un DATETIME escrito con espacio (ni un TIMESTAMP con desfase) y la lectura fallaba antes de enviar nada."""
+
+    resource = config.to_api_repr()
+    query = resource.setdefault("query", {})
+    query["queryParameters"] = [*query.get("queryParameters", []), *(parameter.to_api_repr() for parameter in extra)]
+    query["parameterMode"] = "NAMED"
+
+    return bigquery.QueryJobConfig.from_api_repr(resource)
+
+
 def execute(script: Script, config_factory, *, sleep=None, retries: int = rc.MAX_RETRIES):
     """Ejecuta un script protegido SIN clave E2: nuestros RAISE -> rechazo (sin reintento); aborto por concurrencia -> hasta 3 reintentos con espera aleatoria, despues 409 CATALOG_BUSY.
     Devuelve el job confirmado."""
@@ -836,8 +847,7 @@ def execute(script: Script, config_factory, *, sleep=None, retries: int = rc.MAX
     text, attempts = script.text(), 1 + retries
 
     for attempt in range(1, attempts + 1):
-        config = config_factory()
-        config.query_parameters = list(config.query_parameters or []) + list(script.params)
+        config = _with_params(config_factory(), script.params)
         labels_for(config)
 
         try:

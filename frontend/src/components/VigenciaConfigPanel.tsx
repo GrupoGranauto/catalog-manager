@@ -28,15 +28,17 @@ interface VigenciaConfigPanelProps {
   tableExists: boolean;
   // Solo quien administra campos (MANAGE_FIELDS) puede cambiarla; los demas la ven en lectura.
   canEdit: boolean;
+  // Historico automatico: la fecha inicial no entra en la configuracion y exactamente UN campo genera versiones.
+  autoStartField?: string | null;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 // Configuracion de un catalogo HISTORICO: clave de negocio (uno o varios campos) y campos que generan una nueva vigencia (cero o mas). Editable solo antes de crear la tabla fisica;
 // despues es de solo lectura (el backend la rechaza con TEMPORAL_CONFIGURATION_IMMUTABLE). PUT /catalogs/{id}/vigencia-config.
-export default function VigenciaConfigPanel({ catalogId, fields, tableExists, canEdit }: VigenciaConfigPanelProps) {
+export default function VigenciaConfigPanel({ catalogId, fields, tableExists, canEdit, autoStartField = null }: VigenciaConfigPanelProps) {
   const router = useRouter();
-  const options = configurableFields(fields);
+  const options = configurableFields(fields).filter((field) => field.nombre_campo !== autoStartField);
   const saved = savedConfig(fields);
 
   const [keys, setKeys] = useState<string[]>(saved.clave_negocio);
@@ -61,7 +63,8 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       return;
     }
 
-    setList([...list, name]);
+    // Historico automatico: un solo campo genera versiones (marcar otro sustituye al anterior).
+    setList(autoStartField && list === versioned ? [name] : [...list, name]);
     // Un campo no puede ser clave y generar nueva vigencia a la vez: marcar uno desmarca el otro.
     setOther(other.filter((item) => item !== name));
   }

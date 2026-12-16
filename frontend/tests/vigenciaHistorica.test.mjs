@@ -217,11 +217,16 @@ test("la lista de un historico pide el estado actual por omision y todas las ver
 
   const table = source("components/RecordsTable.tsx");
 
-  assert.match(table, /useState<ListScope>\("actual"\)/);
+  assert.match(source("components/RecordsViewProvider.tsx"), /useState<ListScope>\("actual"\)/);
+  assert.match(table, /listScopeOptions\(seesHistory\)/);
+  // Sin permiso de historial se ofrecen las bajas vigentes en lugar de todas las versiones.
+  assert.deepEqual(V.listScopeOptions(true), ["actual", "todos"]);
+  assert.deepEqual(V.listScopeOptions(false), ["actual", "bajas"]);
+  assert.equal(V.listVigenciaParam(true, "bajas"), "bajas");
   assert.match(table, /listVigenciaParam\(historic, listScope\)/);
   assert.doesNotMatch(table.match(/function HistoricRowActions[\s\S]*$/)[0], /DeleteRecordButton/);                  // sin eliminar en historico
   assert.match(table, /\{historic \? \(\s*<HistoricRowActions/);                                                        // el flujo normal conserva eliminar/estatus en la rama else
-  assert.match(table, /\{showDelete && \(\s*<DeleteRecordButton/);
+  assert.match(table, /\{showDelete && !retains && \(\s*<DeleteRecordButton/);
 });
 
 test("estado de una fila frente a hoy: vigente / programada / cerrada (hasta exclusiva)", () => {
@@ -582,7 +587,10 @@ test("crear un catalogo desde archivo nunca crea un historico", () => {
 // ------------------------------------------------------------------ 14) exportacion
 test("exportacion: Estado actual por omision y Historial completo explicito", () => {
   assert.equal(V.DEFAULT_EXPORT_SCOPE, "actual");
-  assert.deepEqual(V.EXPORT_SCOPE_LABELS, { actual: "Estado actual", historico: "Historial completo" });
+  assert.deepEqual(V.EXPORT_SCOPE_LABELS, { actual: "Estado actual", bajas: "Bajas actuales", historico: "Historial completo" });
+  // Exportar sigue a la tabla; el historial completo solo si se elige a propósito.
+  assert.deepEqual(["actual", "todos", "bajas"].map((scope) => V.exportScopeFor(scope, "actual")), ["actual", "actual", "bajas"]);
+  assert.equal(V.exportScopeFor("bajas", "historico"), "historico");
   assert.equal(V.exportVigenciaParam(true, "actual"), "actual");
   assert.equal(V.exportVigenciaParam(true, "historico"), "historico");
   assert.equal(V.exportVigenciaParam(false, "historico"), null);          // un catalogo actual exporta exactamente como antes
@@ -594,7 +602,8 @@ test("exportacion: Estado actual por omision y Historial completo explicito", ()
 
   assert.match(button, /useState<ExportScope>\(DEFAULT_EXPORT_SCOPE\)/);
   assert.match(button, /params\.set\("vigencia", vigencia\)/);
-  assert.match(button, /\{historic && \(\s*<fieldset/);
+  assert.match(button, /\{historic && scopeOptions\.length > 1 && \(\s*<fieldset/);
+  assert.match(button, /seesHistory \? \(\["historico"\] as const\) : \[\]/);
   assert.match(button, /readTemporalFailure\(response, "No se pudo exportar"\)/);
 });
 

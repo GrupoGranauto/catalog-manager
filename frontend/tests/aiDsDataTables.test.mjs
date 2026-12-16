@@ -503,10 +503,12 @@ test("Campos conserva sus affordances funcionales (asa, flechas, Editar) y solo 
 test("D-P3-1: «Nuevo registro» y Exportar viven en el PageHeader; en el estado vacío el CTA contextual sustituye a la acción de la cabecera (sin duplicar)", () => {
   const page = source(CATALOG_PAGE);
 
-  assert.match(page, /const emptyCatalog = recordsResponse !== null && recordsResponse\.total_unfiltered === 0 && !historic;/);
+  assert.match(page, /const emptyCatalog = recordsResponse !== null && recordsResponse\.total_unfiltered === 0 && !historic && !retains;/);
   assert.match(page, /const showTable = recordsResponse !== null && !viewStale && !emptyCatalog;/);
-  assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?<Can organizationId=\{organizationId\} capability="WRITE_RECORDS">\s*<Link[\s\S]*?className=\{btnPrimary\}[\s\S]*?Nuevo registro/);
-  assert.match(page, /title="Este catálogo todavía no tiene registros\."[\s\S]*?capability="WRITE_RECORDS"[\s\S]*?Nuevo registro/);
+  assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?<Can organizationId=\{organizationId\} capability="WRITE_RECORDS">[\s\S]*?<NewRecordButton /);
+  assert.match(page, /title="Este catálogo todavía no tiene registros\."[\s\S]*?capability="WRITE_RECORDS"[\s\S]*?<NewRecordButton /);
+  // «Nuevo registro» sigue siendo el enlace primario a /new (abre la captura rápida).
+  assert.match(source("components/QuickCapture.tsx"), /<Link href=\{`[^`]*\/new`\} className=\{btnPrimary\}[\s\S]*?Nuevo registro\s*<\/Link>/);
   assert.doesNotMatch(source("components/RecordsTable.tsx"), /<ExportButton|toolbarActions|>\s*Nuevo registro\s*</);
 });
 

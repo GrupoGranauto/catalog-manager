@@ -142,7 +142,13 @@ export default function EntityHistoryDrawer({
 
   return (
     <>
-      <Modal open={open} title={`Historial · ${entityLabel}`} description="Versiones del registro, de la más reciente a la más antigua." onClose={onClose} size="lg">
+      <Modal
+        open={open}
+        title={`${history?.completo === false ? "Vigencia" : "Historial"} · ${entityLabel}`}
+        description={history?.completo === false ? "Situación actual del registro y cambios programados." : "Versiones del registro, de la más reciente a la más antigua."}
+        onClose={onClose}
+        size="lg"
+      >
         <LoadingOverlay active={loading} label="Cargando historial…">
           <div className="min-h-[8rem] space-y-4" data-entity-history>
             {notice && (

@@ -130,6 +130,7 @@ app.add_middleware(
         ("POST", r"/catalogs/preview-file", MAX_IMPORT_REQUEST_SIZE),
         ("POST", r"/catalogs/import-file", MAX_IMPORT_REQUEST_SIZE),
         ("POST", r"/catalogs/[^/]+/import-records", MAX_IMPORT_REQUEST_SIZE),
+        ("POST", r"/catalogs/[^/]+/import-preview", MAX_IMPORT_REQUEST_SIZE),
     ],
     detail=IMPORT_TOO_LARGE_DETAIL,
 )

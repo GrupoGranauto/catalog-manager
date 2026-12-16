@@ -158,10 +158,12 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
   assert.match(code, /const showActions = hasRecordActions\(role\)/);
   assert.match(code, /\{showActions && <th scope="col" className=\{thStickyClass\}>Acciones<\/th>\}/);
   assert.match(code, /\{showActions && \(\s*<td className=\{tdClass\}>/);
-  assert.match(code, /\{showEdit && \(\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/records\/\$\{registroId\}\/edit`\}/);
-  assert.match(code, /\{showDelete && \(\s*<DeleteRecordButton/);
+  assert.match(code, /\{showEdit && !inactive && \(\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/records\/\$\{registroId\}\/edit`\}/);
+  assert.match(code, /\{showDelete && !retains && \(\s*<DeleteRecordButton/);
+  assert.match(code, /\{showDelete && retains && <RecordStatusButton[^>]*mode=\"deactivate\"/);
+  assert.match(code, /\{hasIdentity && inactive && canManage && \(/);                        // reactivar: solo administradores
   assert.match(code, /\{showEdit && hasEstadoFields && \(/);                            // la baja/alta tambien modifica el registro
-  assert.match(code, /colSpan=\{fields\.length \+ \(showActions \? 1 : 0\)\}/);
+  assert.match(code, /colSpan=\{fields\.length \+ \(showState \? 1 : 0\) \+ \(showActions \? 1 : 0\)\}/);
   assert.doesNotMatch(code, /role\s*[!=]==?\s*"(VIEWER|EDITOR|ADMIN)"/);                // sin comparaciones de rol sueltas
 });
 
@@ -192,7 +194,7 @@ test("pagina del catalogo: Importar y Nuevo registro solo para quien puede modif
   // Importar vive en la navegacion contextual del catalogo, con la misma regla de visibilidad que el menu lateral.
   assert.match(page, /<CatalogSubNav organizationId=\{organizationId\} catalogId=\{catalogId\} current="records" \/>/);
   assert.match(source("components/CatalogSubNav.tsx"), /if \(canImportRecords\(role\)\) \{\s*items\.push\(\{ label: "Importar"/);
-  assert.equal((page.match(/capability="WRITE_RECORDS">\s*<Link\s+href=\{`[^`]*\/new`\}/g) ?? []).length, 2);
+  assert.equal((page.match(/capability="WRITE_RECORDS">(\s*\{\/\*[^*]*\*\/\})?\s*<NewRecordButton /g) ?? []).length, 2);
   assert.match(page, /capability="MANAGE_CATALOG">\s*<CreateTableButton/);
 });
 

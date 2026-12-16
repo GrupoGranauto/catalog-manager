@@ -18,6 +18,7 @@ from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
 from app.services import required_observation
 from app.services import reference_guard
+from app.services import import_config
 from app.services import reference_import
 from app.services import reference_read, reference_view
 from app.services.catalog_service import ALLOWED_FIELD_TYPES, INTERNAL_COLUMNS, CalculatedFieldNotImportable, catalog_service
@@ -136,6 +137,21 @@ def parse_exact_int(text: str) -> int | None:
     return int(number)
 
 
+def temporal_part(value) -> str | None:
+    """Una fecha y hora como texto unico, venga del archivo ("...T10:00") o de BigQuery (con zona UTC en TIMESTAMP). None si no se puede leer."""
+
+    if not isinstance(value, datetime.datetime):
+        try:
+            value = datetime.datetime.fromisoformat(str(value).strip())
+        except ValueError:
+            return None
+
+    if value.tzinfo is not None:
+        value = value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+    return value.isoformat(sep=" ")
+
+
 def key_part(value, field_type: str) -> str:
     """Texto comparable de un valor de clave: los numeros se comparan por valor
     (1.50 == 1.5), el resto sin importar mayusculas ni espacios."""
@@ -145,6 +161,12 @@ def key_part(value, field_type: str) -> str:
             return format(decimal.Decimal(str(value).strip()).normalize(), "f")
         except decimal.InvalidOperation:
             pass
+
+    if field_type.upper() in ("DATETIME", "TIMESTAMP"):
+        moment = temporal_part(value)
+
+        if moment is not None:
+            return moment
 
     return str(value).strip().lower()
 
@@ -157,6 +179,7 @@ def lookup_existing_keys(
     field_names: list[str],
     key_indexes: list[int],
     valid_rows: list,
+    inactive: set | None = None,
 ) -> dict[tuple, str]:
     """registro_id existente por clave, SOLO para las claves presentes en el archivo.
 
@@ -221,7 +244,7 @@ def lookup_existing_keys(
             params.append(bigquery.ArrayQueryParameter(name, bq_type, values))
 
         sql = (
-            f"SELECT registro_id, {', '.join(key_columns)} "
+            f"SELECT registro_id, {', '.join(key_columns)}{', `_activo`' if inactive is not None else ''} "
             f"FROM `{table_ref}` "
             f"WHERE {' AND '.join(conditions)}"
         )
@@ -243,6 +266,9 @@ def lookup_existing_keys(
 
             if key in wanted:
                 existing.setdefault(key, row["registro_id"])
+
+                if inactive is not None and row["_activo"] is False:
+                    inactive.add(row["registro_id"])
 
     return existing
 
@@ -377,21 +403,31 @@ def parse_value_strict(text: str, field_type: str):
         day = text[:10] if text[10:11] in (" ", "T") else text
 
         try:
-            datetime.date.fromisoformat(day)
+            # Se envia en la forma canonica: Python admite variantes ("20240101") que BigQuery rechaza.
+            return datetime.date.fromisoformat(day).isoformat(), "DATE"
         except ValueError:
             raise ValueError(f"'{text}' no es una fecha valida (usa AAAA-MM-DD)")
 
-        return day, "DATE"
-
     if field_type in ("DATETIME", "TIMESTAMP"):
         try:
-            datetime.datetime.fromisoformat(text)
+            moment = datetime.datetime.fromisoformat(text)
         except ValueError:
+            moment = None
+
+        # DATETIME no tiene zona horaria: con ella BigQuery rechazaria la fila al guardar.
+        if moment is None or (field_type == "DATETIME" and moment.tzinfo is not None):
             raise ValueError(
                 f"'{text}' no es una fecha y hora valida (usa AAAA-MM-DD HH:MM:SS)"
             )
 
-        return text, field_type
+        # Con segundos siempre (BigQuery no admite "2024-01-01 10:00"); DATETIME con "T" y TIMESTAMP con desfase pasado a UTC, que son las formas que la libreria tambien sabe releer.
+        if field_type == "DATETIME":
+            return moment.isoformat(), field_type
+
+        if moment.tzinfo is not None:
+            moment = moment.astimezone(datetime.timezone.utc)
+
+        return moment.isoformat(sep=" "), field_type
 
     raise ValueError(f"Tipo no soportado: {field_type}")
 
@@ -408,7 +444,7 @@ TEMPLATE_HINTS = {
 }
 
 
-def match_columns(fields: list[dict], headers: list, naming_field: str, reference_names: frozenset = frozenset()) -> list[int | None]:
+def match_columns(fields: list[dict], headers: list, naming_field: str, reference_names: frozenset = frozenset(), omittable: frozenset = frozenset()) -> list[int | None]:
     """Cada campo del catalogo, en orden, debe aparecer en el archivo con el mismo nombre (o etiqueta); solo los campos de imagen y el que nombra la imagen pueden omitirse. Devuelve, por campo, el indice
     de su columna (o None). Cabeceras que no coinciden -> 400 (mismo mensaje que la importacion de siempre). Compartida con la importacion historica."""
 
@@ -416,6 +452,7 @@ def match_columns(fields: list[dict], headers: list, naming_field: str, referenc
     def is_optional(field: dict) -> bool:
         return (
             field["tipo"].upper() == "IMAGEN"
+            or field["nombre_campo"] in omittable          # historico automatico: la columna de fecha inicial es opcional
             or (
                 naming_field != ""
                 and normalize_header(field["nombre_campo"]) == naming_field
@@ -494,7 +531,8 @@ def parse_rows(fields: list[dict], column_of_field: list, data_rows) -> tuple[li
     for row_index, row in enumerate(data_rows, start=2):
         file_texts = [cell_to_text(v) for v in row]
 
-        if all(t is None for t in file_texts):
+        # Vacia = sin valor en las columnas que SI se importan (una columna descartada no convierte la fila en un registro vacio).
+        if all(column is None or column >= len(file_texts) or file_texts[column] is None for column in column_of_field):
             continue
 
         parsed = []
@@ -529,6 +567,37 @@ def parse_rows(fields: list[dict], column_of_field: list, data_rows) -> tuple[li
         valid_rows.append((row_index, parsed))
 
     return valid_rows, errors, skipped
+
+
+def import_summary(*, insert: int, update: int = 0, duplicates: list | None = None, skipped: int = 0, errors: list | None = None, blocked: bool = False) -> dict:
+    """Resultado de una vista previa: lo que haria la importacion con ese mismo archivo y configuracion. `bloqueado`: no se escribiria ninguna fila."""
+
+    duplicates, errors = duplicates or [], errors or []
+
+    return {
+        "bloqueado": blocked,
+        "registros_a_insertar": 0 if blocked else insert,
+        "registros_a_actualizar": 0 if blocked else update,
+        "duplicados_omitidos": len(duplicates),
+        "filas_omitidas": skipped,
+        "duplicados": duplicates[:100],
+        "errores": errors[:100],
+    }
+
+
+def exact_part(value, field_type: str) -> str:
+    """Comparacion EXACTA de un valor de clave (la que hace la transaccion historica): solo los numeros se comparan por valor."""
+
+    if field_type.upper() in ("INT64", "NUMERIC"):
+        return format(decimal.Decimal(str(value)).normalize(), "f")
+
+    if field_type.upper() in ("DATETIME", "TIMESTAMP"):
+        moment = temporal_part(value)
+
+        if moment is not None:
+            return moment
+
+    return str(value)
 
 
 class CatalogImportService:
@@ -659,6 +728,7 @@ class CatalogImportService:
 
     def import_historic_entities(
         self, catalog: dict, filename: str, content: bytes, user: str, key_fields: list[str] | None, on_duplicate: str, effective_date: str | None,
+        mapping: dict | None = None, dry_run: bool = False,
     ) -> dict:
         """Importacion inicial de un catalogo HISTORICO (H-C): solo crea entidades nuevas (`_version = 1`, `_vigencia_desde = fecha efectiva comun`, `_vigencia_hasta = NULL`), TODO O NADA y en una sola
         transaccion. Sin actualizacion, upsert ni reconstruccion de historia. Reutiliza la lectura, la coincidencia de cabeceras y la validacion de filas de la importacion normal."""
@@ -669,6 +739,13 @@ class CatalogImportService:
 
         if on_duplicate != "skip" or key_fields:
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_NOT_SUPPORTED)
+
+        start = catalog.get("campo_fecha_inicio")          # historico automatico: la fecha puede venir por fila; la comun es opcional (por omision, hoy)
+
+        if effective_date in (None, "") and start:
+            from app.services.temporal_service import today
+
+            effective_date = today().isoformat()
 
         if effective_date in (None, ""):
             raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva es obligatoria para importar a un catálogo con historial por vigencia.")
@@ -704,18 +781,22 @@ class CatalogImportService:
 
         reserved = sorted({str(h) for h in headers if normalize_header(h) in RESERVED_HEADERS and normalize_header(h) not in known})
 
-        if reserved:
+        if reserved and mapping is None:
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_RESERVED_COLUMN, f"{catalog_vigencia.MESSAGES[catalog_vigencia.TEMPORAL_IMPORT_RESERVED_COLUMN]} ({', '.join(reserved)})")
 
         included = list(dict.fromkeys(calculated[normalize_header(h)] for h in headers if normalize_header(h) in calculated))
 
-        if included:
+        if included and mapping is None:
             raise CalculatedFieldNotImportable(
                 f"El archivo incluye columnas de campos calculados ({', '.join(included)}). Los campos calculados se generan automaticamente y no deben incluirse en el archivo: "
                 "descarga la plantilla de importacion actualizada y usala."
             )
 
-        column_of_field = match_columns(fields, headers, "", reference_read.reference_names(catalog["catalogo_id"]))
+        if mapping is None:
+            column_of_field = match_columns(fields, headers, "", reference_read.reference_names(catalog["catalogo_id"]), frozenset({start} if start else ()))
+        else:
+            column_of_field = import_config.resolve_mapping(fields, headers, mapping, self.mandatory_fields(catalog, fields))
+
         key_names = [f["nombre_campo"] for f in ctx["keys"]]
         names = [f["nombre_campo"] for f in fields]
 
@@ -723,7 +804,8 @@ class CatalogImportService:
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY, "El archivo debe incluir las columnas de la clave de negocio.")
 
         valid_rows, errors, _ = parse_rows(fields, column_of_field, data_rows)
-        required_observation.observe_rows("historic_import", catalog["catalogo_id"], fields, column_of_field, data_rows)        # E1: solo registra
+        if not dry_run:
+            required_observation.observe_rows("historic_import", catalog["catalogo_id"], fields, column_of_field, data_rows)        # E1: solo registra
 
         if errors or not valid_rows:
             failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_INVALID_ROWS)
@@ -759,7 +841,38 @@ class CatalogImportService:
             failure.detail["rows"] = repeated[:50]
             raise failure
 
-        result = temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers)
+        dates = None
+
+        if start:
+            dates, invalid = [], []
+
+            for row_index, values in zip(row_numbers, rows):
+                own = values.get(start)
+
+                try:
+                    value = parse_date(own, start) if own not in (None, "") else desde
+                except HTTPException:
+                    value = None
+
+                if value is None or not catalog_vigencia.EFFECTIVE_DATE_MIN <= value <= catalog_vigencia.EFFECTIVE_DATE_MAX:
+                    invalid.append(row_index)
+                    continue
+
+                values[start] = value.isoformat()
+                dates.append(value)
+
+            if invalid:
+                failure = rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, f"Hay filas con {start} no válida o fuera de rango.")
+                failure.detail["rows"] = invalid[:50]
+                raise failure
+
+        if dry_run:
+            temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers, dry_run=True)
+            self._assert_new_entities(catalog, ctx, rows, row_numbers)
+
+            return import_summary(insert=len(rows))
+
+        result = temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers, **({"dates": dates} if dates is not None else {}))
 
         return {
             "status": "ok",
@@ -782,6 +895,8 @@ class CatalogImportService:
         key_fields: list[str] | None = None,
         on_duplicate: str = "skip",
         effective_date: str | None = None,
+        mapping: dict | None = None,
+        dry_run: bool = False,
     ) -> dict:
         if on_duplicate not in ("skip", "update"):
             raise HTTPException(
@@ -793,7 +908,7 @@ class CatalogImportService:
 
         # Catalogo con historial por vigencia (H-C): importacion inicial atomica de entidades NUEVAS con una fecha efectiva comun; no hay actualizacion ni upsert.
         if catalog_vigencia.is_historic(catalog):
-            return self.import_historic_entities(catalog, filename, content, user, key_fields, on_duplicate, effective_date)
+            return self.import_historic_entities(catalog, filename, content, user, key_fields, on_duplicate, effective_date, mapping=mapping, dry_run=dry_run)
 
         if effective_date not in (None, ""):
             raise HTTPException(status_code=400, detail="La fecha efectiva solo aplica a catalogos con historial por vigencia")
@@ -825,13 +940,17 @@ class CatalogImportService:
 
         included = list(dict.fromkeys(calculated_headers[normalize_header(h)] for h in headers if normalize_header(h) in calculated_headers))
 
-        if included:
+        # Con mapeo explicito, una columna sin asignar se descarta a la vista de la persona; sin mapeo, el archivo debe venir limpio.
+        if included and mapping is None:
             raise CalculatedFieldNotImportable(
                 f"El archivo incluye columnas de campos calculados ({", ".join(included)}). Los campos calculados se generan automaticamente y no deben incluirse en el archivo: "
                 "descarga la plantilla de importacion actualizada y usala."
             )
 
-        column_of_field = match_columns(fields, headers, normalize_header(catalog.get("campo_nombre_imagen") or ""), reference_read.reference_names(catalog_id))
+        if mapping is None:
+            column_of_field = match_columns(fields, headers, normalize_header(catalog.get("campo_nombre_imagen") or ""), reference_read.reference_names(catalog_id))
+        else:
+            column_of_field = import_config.resolve_mapping(fields, headers, mapping, self.mandatory_fields(catalog, fields))
 
         project = catalog_service.validate_identifier(catalog["proyecto_bigquery"])
         dataset = catalog_service.validate_identifier(catalog["dataset_bigquery"])
@@ -882,6 +1001,9 @@ class CatalogImportService:
             key_indexes.append(index)
 
         existing_keys: dict[tuple, str] = {}
+        # Vista previa de un catalogo que conserva bajas: se informa que filas apuntan a un registro inactivo (la transaccion real las rechaza).
+        guard_plan = reference_guard.involved_plan(catalog)
+        inactive: set | None = set() if dry_run and guard_plan is not None and guard_plan.guards_inactive else None
 
         if key_indexes:
             # A-09: ya no se lee la tabla completa. Solo se consultan las claves que trae el
@@ -893,6 +1015,7 @@ class CatalogImportService:
                 field_names=field_names,
                 key_indexes=key_indexes,
                 valid_rows=valid_rows,
+                **({"inactive": inactive} if inactive is not None else {}),
             )
 
         insert_rows = []
@@ -936,13 +1059,19 @@ class CatalogImportService:
 
             insert_rows.append((row_index, parsed))
 
+        if dry_run:
+            blocking = [] if guard_plan is None else self._guard_preview(guard_plan, fields, insert_rows, update_rows, inactive or set())
+
+            return import_summary(
+                insert=len(insert_rows), update=len(update_rows), duplicates=duplicates, skipped=skipped,
+                errors=blocking + errors, blocked=bool(blocking),
+            )
+
         # E1: solo registra. Las filas validas que actualizan o se omiten por duplicadas no crean registro.
         not_inserted = {row_index for row_index, _ in valid_rows} - {row_index for row_index, _ in insert_rows}
         required_observation.observe_rows("import_insert", catalog_id, fields, column_of_field, data_rows, skip_rows=not_inserted)
 
         # CAT-LOOKUP etapa 2: un catalogo con llave o referencias importa en UNA transaccion protegida (todo o nada respecto de las referencias).
-        guard_plan = reference_guard.involved_plan(catalog)
-
         if guard_plan is not None:
             return self._guarded_import(
                 guard_plan, catalog, fields, field_names, column_of_field, insert_rows, update_rows, duplicates, errors, skipped, user,
@@ -1085,6 +1214,108 @@ class CatalogImportService:
         """Importacion de un catalogo involucrado en referencias: normaliza la llave y las referencias, informa CADA fila con problema y no escribe nada si alguna falla;
         si todas cumplen, se cargan en un staging temporal y UPDATE e INSERT van en una sola transaccion bajo las tablas de control (CL-04, CL-13)."""
 
+        plan_rows, rows, problems = self._guard_rows(plan, fields, insert_rows, update_rows)
+
+        if problems:
+            raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+
+        # ADR-LK-002: staging temporal + UNA transaccion (sin un parametro por celda).
+        for item, (_, _, parsed, updating) in zip(rows, plan_rows):
+            item["op"] = reference_import.UPDATE_OP if updating else reference_import.INSERT_OP
+            item["values"] = [value for value, _ in parsed]
+
+        if plan_rows:
+            reference_import.protected_import(
+                plan, rows, field_names=field_names, types=[bq_type for _, bq_type in plan_rows[0][2]],
+                present=[i for i, column in enumerate(column_of_field) if column is not None], user=user,
+                config_factory=lambda: build_job_config(bq_policy.OP_IMPORT_INSERT, kind="dml", organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id")),
+            )
+
+        return {
+            "status": "ok",
+            "message": "Importacion terminada",
+            "registros_insertados": len(insert_rows),
+            "registros_actualizados": len(update_rows),
+            "duplicados_omitidos": len(duplicates),
+            "filas_omitidas": skipped,
+            "duplicados": duplicates[:100],
+            "errores": errors[:100],
+        }
+
+    def _assert_new_entities(self, catalog: dict, ctx: dict, rows: list[dict], row_numbers: list[int]) -> None:
+        """Vista previa historica: una clave que ya existe haria fallar todo el archivo. Una sola consulta por lote de claves."""
+
+        keys = [(field["nombre_campo"], str(field["tipo"]).upper()) for field in ctx["keys"]]
+        wanted = {tuple(exact_part(values[name], kind) for name, kind in keys): number for values, number in zip(rows, row_numbers)}
+        found: set = set()
+        entries = list(rows)
+
+        for start in range(0, len(entries), bq_policy.DUPLICATE_BATCH_SIZE):
+            batch = entries[start:start + bq_policy.DUPLICATE_BATCH_SIZE]
+            conditions, params = [], []
+
+            for position, (name, kind) in enumerate(keys):
+                values = [value for value in dict.fromkeys(row[name] for row in batch)]
+                bq_type = "STRING" if kind == "STRING" else kind
+                conditions.append(f"{quote_column(name)} IN UNNEST(@k{position})")
+                params.append(bigquery.ArrayQueryParameter(f"k{position}", bq_type, values))
+
+            sql = f"SELECT {', '.join(quote_column(name) for name, _ in keys)} FROM {ctx['table']} WHERE {' AND '.join(conditions)}"
+            config = build_job_config(
+                bq_policy.OP_DUPLICATES, query_parameters=params,
+                organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id"),
+            )
+
+            for row in bigquery_service.client.query(sql, job_config=config).result():
+                key = tuple(exact_part(row[name], kind) for name, kind in keys)
+
+                if key in wanted:
+                    found.add(wanted[key])
+
+        if found:
+            failure = catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_ENTITY_EXISTS)
+            failure.detail["rows"] = sorted(found)[:50]
+            raise failure
+
+    def preview_records(
+        self, catalog_id: str, filename: str, content: bytes, user: str, mapping: dict | None = None,
+        key_fields: list[str] | None = None, on_duplicate: str = "skip", effective_date: str | None = None,
+    ) -> dict:
+        """Vista previa para un catalogo existente: columnas del archivo, campos destino y, con `mapping`, lo que haria la importacion (misma ruta de codigo, sin escribir)."""
+
+        catalog = catalog_service.get_catalog(catalog_id)
+
+        if not catalog_service.table_exists(catalog_id):
+            raise HTTPException(status_code=400, detail="La tabla fisica de este catalogo aun no existe. Creala primero.")
+
+        fields = [field for field in catalog_service.get_catalog_fields(catalog_id) if not field.get("calculado")]
+        headers, data_rows = parse_file(filename, content)
+        texts = [[cell_to_text(value) for value in row] for row in data_rows]
+        filled = [row for row in texts if any(value is not None for value in row)]
+        mandatory = self.mandatory_fields(catalog, fields)
+
+        result = {
+            "encabezados": [str(header or "").strip() for header in headers],
+            "muestra": import_config.sample_rows(filled, len(headers)),
+            "total_filas": len(filled),
+            "campos": [
+                {"nombre_campo": f["nombre_campo"], "etiqueta": f["etiqueta"], "tipo": str(f["tipo"]).upper(), "obligatorio": f["nombre_campo"] in mandatory}
+                for f in fields
+            ],
+            "mapeo_sugerido": import_config.suggest_mapping(fields, headers, normalize_header),
+        }
+
+        if mapping is not None:
+            result["validacion"] = self.import_records_into_catalog(
+                catalog_id, filename, content, user, key_fields=key_fields, on_duplicate=on_duplicate,
+                effective_date=effective_date, mapping=mapping, dry_run=True,
+            )
+
+        return result
+
+    def _guard_rows(self, plan, fields, insert_rows, update_rows) -> tuple[list, list, list]:
+        """Normaliza la llave y las referencias de cada fila (en memoria). La usan la vista previa y la importacion protegida."""
+
         index_of = {field["nombre_campo"]: index for index, field in enumerate(fields)}
         key_index = index_of.get(plan.key.nombre_campo) if plan.key is not None else None
         ref_indexes = [(ref, index_of[ref.nombre_campo]) for ref in plan.refs if ref.nombre_campo in index_of]
@@ -1116,49 +1347,91 @@ class CatalogImportService:
 
             rows.append(item)
 
+        return plan_rows, rows, problems
+
+    def _guard_preview(self, plan, fields, insert_rows, update_rows, inactive: set) -> list[str]:
+        """Comprobaciones de SOLO LECTURA que haria la importacion protegida (que es todo o nada): cualquier problema bloquea el archivo completo."""
+
+        _, rows, problems = self._guard_rows(plan, fields, insert_rows, update_rows)
+
         if problems:
-            raise reference_guard.rk.ReferenceKeyRejection(reference_guard.rk.REFERENCE_IMPORT_REJECTED, errors=problems[:100], filas_rechazadas=len(problems))
+            return problems
 
-        # ADR-LK-002: staging temporal + UNA transaccion (sin un parametro por celda).
-        for item, (_, _, parsed, updating) in zip(rows, plan_rows):
-            item["op"] = reference_import.UPDATE_OP if updating else reference_import.INSERT_OP
-            item["values"] = [value for value, _ in parsed]
+        problems = [f"Fila {row['row']}: el registro está inactivo; la importación no lo modifica ni lo reactiva" for row in rows if row["registro_id"] in inactive]
+        seen: dict = {}
 
-        if plan_rows:
-            reference_import.protected_import(
-                plan, rows, field_names=field_names, types=[bq_type for _, bq_type in plan_rows[0][2]],
-                present=[i for i, column in enumerate(column_of_field) if column is not None], user=user,
-                config_factory=lambda: build_job_config(bq_policy.OP_IMPORT_INSERT, kind="dml", organization_id=catalog.get("organizacion_id"), catalog_id=catalog.get("catalogo_id")),
-            )
+        for row in rows:
+            if row["key"] is None:
+                continue
 
-        return {
-            "status": "ok",
-            "message": "Importacion terminada",
-            "registros_insertados": len(insert_rows),
-            "registros_actualizados": len(update_rows),
-            "duplicados_omitidos": len(duplicates),
-            "filas_omitidas": skipped,
-            "duplicados": duplicates[:100],
-            "errores": errors[:100],
+            first = seen.setdefault(row["key"], row["row"])
+
+            if first != row["row"]:
+                problems.append(f"Fila {row['row']}: la llave se repite en el archivo (fila {first})")
+
+        return problems or reference_guard.import_problems(plan, rows)
+
+    def mandatory_fields(self, catalog: dict, fields: list[dict]) -> set[str]:
+        """Campos que un mapeo explicito no puede dejar sin columna: obligatorios (salvo imagen y fecha inicial automatica), clave de negocio, llave y referencias."""
+
+        optional = {catalog.get("campo_fecha_inicio")}
+        mandatory = {
+            f["nombre_campo"] for f in fields
+            if (f.get("obligatorio") and str(f["tipo"]).upper() != "IMAGEN" and f["nombre_campo"] not in optional) or f.get("clave_negocio") is True
         }
+        plan = reference_guard.involved_plan(catalog)
 
-    def preview_file(self, filename: str, content: bytes) -> dict:
+        if plan is not None:
+            if plan.key is not None and plan.key.declared:
+                mandatory.add(plan.key.nombre_campo)
+
+            mandatory.update(ref.nombre_campo for ref in plan.refs)
+
+        return mandatory & {f["nombre_campo"] for f in fields}
+
+    def preview_file(self, filename: str, content: bytes, columns: list | None = None) -> dict:
+        """Analiza un archivo SIN escribir nada: columnas con nombre y tipo propuestos y las primeras filas. Con `columns` valida ademas esa configuracion fila por fila."""
+
         headers, data_rows = parse_file(filename, content)
+        texts = [[cell_to_text(value) for value in row] for row in data_rows]
+        filled = [(number, row) for number, row in enumerate(texts, start=2) if any(value is not None for value in row)]
+        labels = [str(header or "").strip() for header in headers]
+        seen_headers = [normalize_header(label) for label in labels]
 
         used_names: set[str] = set()
-        fields = [
-            {
+        fields = []
+
+        for index, header in enumerate(headers):
+            values = [row[index] if index < len(row) else None for _, row in filled]
+            fields.append({
+                "indice": index,
                 "nombre_campo": sanitize_field_name(header, used_names),
                 "etiqueta_original": header,
-                "tipo": "STRING",
-            }
-            for header in headers
-        ]
+                "tipo": import_config.detect_type(values),
+                "duplicado": bool(seen_headers[index]) and seen_headers.count(seen_headers[index]) > 1,
+                "vacios": sum(1 for value in values if value is None),
+            })
 
-        return {
+        result = {
             "fields": fields,
-            "total_filas": len(data_rows),
+            "total_filas": len(filled),
+            "encabezados": labels,
+            "muestra": import_config.sample_rows([row for _, row in filled], len(headers)),
         }
+
+        if columns is not None:
+            chosen = import_config.resolve_columns(headers, columns, ALLOWED_FIELD_TYPES)
+            valid, errors, skipped = self._configured_rows(chosen, data_rows)
+            result["validacion"] = import_summary(insert=len(valid), skipped=skipped, errors=errors)
+
+        return result
+
+    def _configured_rows(self, chosen: list[dict], data_rows) -> tuple[list, list[str], int]:
+        """Filas de un catalogo nuevo con las columnas ELEGIDAS y validacion estricta por tipo: una fila con algun valor incompatible se omite entera (nunca se trunca ni se vacia)."""
+
+        fields = [{"nombre_campo": item["nombre_campo"], "tipo": item["tipo"], "obligatorio": False} for item in chosen]
+
+        return parse_rows(fields, [item["indice"] for item in chosen], data_rows)
 
     def import_from_file(
         self,
@@ -1174,26 +1447,39 @@ class CatalogImportService:
         field_types: dict[str, str] | None = None,
         carpeta_imagenes: str | None = None,
         dataset_bigquery: str | None = None,
+        columns: list | None = None,
     ) -> dict:
         headers, data_rows = parse_file(filename, content)
 
         used_names: set[str] = set()
-        field_names = [
-            sanitize_field_name(header, used_names)
-            for header in headers
-        ]
+        chosen = None
 
-        field_types = field_types or {}
+        if columns is None:
+            field_names = [
+                sanitize_field_name(header, used_names)
+                for header in headers
+            ]
 
-        resolved_types = {}
+            field_types = field_types or {}
 
-        for name in field_names:
-            tipo = str(field_types.get(name, "STRING")).upper()
+            resolved_types = {}
 
-            if tipo not in ALLOWED_FIELD_TYPES:
-                tipo = "STRING"
+            for name in field_names:
+                tipo = str(field_types.get(name, "STRING")).upper()
 
-            resolved_types[name] = tipo
+                if tipo not in ALLOWED_FIELD_TYPES:
+                    tipo = "STRING"
+
+                resolved_types[name] = tipo
+        else:
+            # Importador avanzado: TODA la configuracion se valida antes de crear nada.
+            chosen = import_config.resolve_columns(headers, columns, ALLOWED_FIELD_TYPES)
+            field_names = [item["nombre_campo"] for item in chosen]
+            resolved_types = {item["nombre_campo"]: item["tipo"] for item in chosen}
+            used_names.update(field_names)
+
+            if permite_imagenes and campo_nombre_imagen and campo_nombre_imagen.strip().upper() not in used_names:
+                raise HTTPException(status_code=400, detail="El campo que nombra la imagen debe ser una de las columnas que se importan.")
 
         catalog_result = catalog_service.create_catalog(
             organization_id=organization_id,
@@ -1296,6 +1582,10 @@ class CatalogImportService:
         errors = []
         skipped = 0
 
+        if chosen is not None:
+            valid_rows, errors, skipped = self._configured_rows(chosen, data_rows)
+            data_rows = []          # ya convertidas: el recorrido de abajo es el de la importacion sin configuracion
+
         for row_index, row in enumerate(data_rows, start=2):
             values = [cell_to_text(v) for v in row]
 
@@ -1321,7 +1611,7 @@ class CatalogImportService:
                 errors.append(f"Fila {row_index}: " + "; ".join(row_errors))
                 continue
 
-            valid_rows.append((row_index, values))
+            valid_rows.append((row_index, [cast_value(value, kind) for value, kind in zip(values, column_types)]))
 
         inserted = 0
 
@@ -1346,10 +1636,8 @@ class CatalogImportService:
 
                 col_params = [f"@{rid_param}"]
 
-                for i, raw_value in enumerate(values):
+                for i, (cast, bq_type) in enumerate(values):
                     p_name = f"r{r}_f{i}"
-
-                    cast, bq_type = cast_value(raw_value, column_types[i])
 
                     params.append(
                         bigquery.ScalarQueryParameter(p_name, bq_type, cast)

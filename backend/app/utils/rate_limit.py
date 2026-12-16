@@ -143,6 +143,7 @@ POLICY_TABLE: dict[tuple[str, str], Category] = {
     ("POST", "/catalogs/preview-file"): Category.IMPORT,
     ("POST", "/catalogs/import-file"): Category.IMPORT,
     ("POST", "/catalogs/{catalog_id}/import-records"): Category.IMPORT,
+    ("POST", "/catalogs/{catalog_id}/import-preview"): Category.IMPORT,
     # Plantilla de importacion: genera un XLSX.
     ("GET", "/catalogs/{catalog_id}/import-template"): Category.EXPORT,
     # DDL.

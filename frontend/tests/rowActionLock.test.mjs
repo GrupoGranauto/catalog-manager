@@ -304,6 +304,6 @@ test("RecordsTable: una fila sin registro_id real no ofrece acciones mutantes de
 
   assert.match(table, /const hasIdentity = typeof record\["registro_id"\] === "string" && record\["registro_id"\]\.trim\(\) !== "";/);
   assert.match(table, /<tr key=\{hasIdentity \? registroId : index\}/);
-  assert.match(table, /\{hasIdentity && \(\(showEdit && hasEstadoFields\) \|\| showDelete\) && \(\n\s*<RowActionsMenu/);
+  assert.match(table, /\{hasIdentity && !inactive && \(\(showEdit && hasEstadoFields\) \|\| showDelete\) && \(\n\s*<RowActionsMenu/);
   assert.doesNotMatch(table, /randomUUID|Math\.random/);
 });

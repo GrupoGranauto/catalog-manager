@@ -7,8 +7,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import ReferenceStatusBadge from "@/components/ReferenceStatusBadge";
+import SavedFilters from "@/components/SavedFilters";
 import { referenceCellOf } from "@/lib/referenceFields";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
+import RecordStatusButton from "@/components/RecordStatusButton";
 import EntityHistoryDrawer from "@/components/EntityHistoryDrawer";
 import { type EntityActionKind } from "@/components/EntityActionDialog";
 import ImageStatus from "@/components/ImageStatus";
@@ -35,16 +37,22 @@ import {
   VERSION_STATUS_TONES,
   entityLabel,
   entityRowOf,
+  listScopeOptions,
   listVigenciaParam,
   rowStatus,
   rowVigenciaText,
   todayHermosillo,
+  isInactiveRecord,
+  recordStateParam,
+  RECORD_STATES,
+  RECORD_STATE_LABELS,
   type ListScope,
+  type RecordState,
 } from "@/lib/catalogVigencia";
 import { authFetch } from "@/lib/authFetch";
 import { filterChipLabel, isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
 import { cellAlignClass, headerAlignClass } from "@/lib/tableAlign";
-import { canDeleteRecords, canEditRecords, canManageCatalog, hasRecordActions } from "@/lib/uiPermissions";
+import { canDeleteRecords, canEditRecords, canManageCatalog, canViewHistory, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
 import { btnRowPrimary } from "@/components/ui/buttons";
@@ -60,6 +68,8 @@ interface RecordsTableProps {
   hasEstadoFields: boolean;
   // Catalogo con historial por vigencia (`modo_vigencia = historico`, nunca inferido): la lista muestra el estado actual por omision, con acciones de historial en lugar de eliminar.
   historic?: boolean;
+  // Normal con «conservar bajas»: filtro Activos / Inactivos / Todos, «Dar de baja» y «Reactivar» en lugar de eliminar.
+  retains?: boolean;
 }
 
 const API_URL =
@@ -150,8 +160,11 @@ export default function RecordsTable({
   pageSize,
   hasEstadoFields,
   historic = false,
+  retains = false,
 }: RecordsTableProps) {
-  const { search, setSearch, filters, setFilters } = useRecordsView();
+  const { search, setSearch, filters, setFilters, recordState, setRecordState, listScope, setListScope } = useRecordsView();
+  const estadoParam = recordStateParam(retains, recordState);
+  const showState = estadoParam !== null;
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Rol efectivo (sesion del backend): VIEWER es solo lectura, asi que no recibe controles que modifiquen registros ni la columna ACCIONES vacia.
@@ -161,9 +174,9 @@ export default function RecordsTable({
   const showDelete = canDeleteRecords(role);
   const showActions = hasRecordActions(role);
   const canManage = canManageCatalog(role);
+  const seesHistory = canViewHistory(role);
 
-  // Historico: alcance de la lista (estado actual por omision / todas las versiones) y panel de historial de una entidad.
-  const [listScope, setListScope] = useState<ListScope>("actual");
+  // Historico: panel de historial de una entidad (el alcance de la lista se comparte con Exportar).
   const [drawer, setDrawer] = useState<{ entityId: string; label: string; action: EntityActionKind | null } | null>(null);
   const router = useRouter();
   const today = todayHermosillo();
@@ -192,7 +205,7 @@ export default function RecordsTable({
 
   // La página pedida solo vale para la búsqueda y los filtros con los que se
   // eligió: si cambian, se vuelve a la página 1.
-  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}${listScope === "todos" ? "\u0000todos" : ""}`;
+  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}${listScope === "actual" ? "" : `\u0000${listScope}`}${estadoParam ? `\u0000${estadoParam}` : ""}`;
   const defaultViewKey = `\u0000${JSON.stringify([])}`;
   const [pageState, setPageState] = useState({ page: 1, key: viewKey });
   const currentPage = pageState.key === viewKey ? pageState.page : 1;
@@ -261,6 +274,10 @@ export default function RecordsTable({
       params.set("vigencia", vigenciaParam);
     }
 
+    if (estadoParam) {
+      params.set("estado", estadoParam);
+    }
+
     setLoading(true);
     setError(null);
 
@@ -311,7 +328,7 @@ export default function RecordsTable({
     return () => controller.abort();
     // activeFilters y debouncedSearch ya están representados por viewKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope]);
+  }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope, estadoParam]);
 
   const start = (currentPage - 1) * pageSize;
   const pageRecords = view.records;
@@ -338,7 +355,14 @@ export default function RecordsTable({
                 ariaLabel="Qué mostrar"
                 value={listScope}
                 onChange={setListScope}
-                options={(["actual", "todos"] as const).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
+                options={listScopeOptions(seesHistory).map((scope) => ({ value: scope, label: LIST_SCOPE_LABELS[scope] }))}
+              />
+            ) : retains ? (
+              <SegmentedControl<RecordState>
+                ariaLabel="Estado de los registros"
+                value={recordState}
+                onChange={setRecordState}
+                options={RECORD_STATES.map((state) => ({ value: state, label: RECORD_STATE_LABELS[state] }))}
               />
             ) : undefined
           }
@@ -352,6 +376,7 @@ export default function RecordsTable({
             };
           })}
           onClearAll={() => setFilters([])}
+          actions={<SavedFilters organizationId={organizationId} catalogId={catalogId} fields={fields} retains={retains} />}
         />
       </div>
 
@@ -385,6 +410,8 @@ export default function RecordsTable({
 
                   {field.tipo.toUpperCase() !== "IMAGEN" && (
                     <ColumnHeaderFilter
+                      estado={estadoParam}
+                      vigencia={listVigenciaParam(historic, listScope)}
                       column={field}
                       catalogId={catalogId}
                       filter={filters.find(
@@ -405,6 +432,8 @@ export default function RecordsTable({
                 </>
               )}
 
+              {showState && <th scope="col" className={thStickyClass}>Estado</th>}
+
               {showActions && <th scope="col" className={thStickyClass}>Acciones</th>}
             </tr>
           </thead>
@@ -412,7 +441,7 @@ export default function RecordsTable({
           <tbody className={tbodyClass}>
             {pageRecords.length === 0 && !loading && (
               <tr>
-                <td colSpan={fields.length + (showActions ? 1 : 0)} className="px-4 py-12">
+                <td colSpan={fields.length + (showState ? 1 : 0) + (showActions ? 1 : 0)} className="px-4 py-12">
                   <div className="flex flex-col items-center text-center">
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary">
                       <SearchX className="h-6 w-6" aria-hidden="true" />
@@ -451,6 +480,8 @@ export default function RecordsTable({
               // Sin un `registro_id` real la fila no tiene identidad: no se ofrecen acciones que la muten (no se inventa un identificador).
               const hasIdentity = typeof record["registro_id"] === "string" && record["registro_id"].trim() !== "";
 
+              const inactive = retains && isInactiveRecord(record);
+
               return (
                 <tr key={hasIdentity ? registroId : index} className={trClass}>
                   {fields.map((field, fieldIndex) => {
@@ -480,8 +511,15 @@ export default function RecordsTable({
                       record={record}
                       today={today}
                       label={entityLabel(record, keyFieldNames)}
+                      openLabel={seesHistory ? "Ver historial" : "Ver vigencia"}
                       onOpen={(entityId, label) => setDrawer({ entityId, label, action: null })}
                     />
+                  )}
+
+                  {showState && (
+                    <td className={tdClass}>
+                      <Badge tone={inactive ? "neutral" : "success"}>{inactive ? "Inactivo" : "Activo"}</Badge>
+                    </td>
                   )}
 
                   {showActions && (
@@ -501,7 +539,7 @@ export default function RecordsTable({
                     ) : (
                     <div className="flex items-center justify-end gap-2">
                       {/* Acción directa: Editar. El resto (cambio de estatus y eliminar, destructiva y al final) va en el menú ⋮ de la fila. */}
-                      {showEdit && (
+                      {showEdit && !inactive && (
                         <Link
                           href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
                           title={`Editar ${entityLabel(record, keyFieldNames)}`}
@@ -513,7 +551,14 @@ export default function RecordsTable({
                         </Link>
                       )}
 
-                      {hasIdentity && ((showEdit && hasEstadoFields) || showDelete) && (
+                      {/* Un registro dado de baja solo se reactiva (administradores). */}
+                      {hasIdentity && inactive && canManage && (
+                        <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
+                          <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="reactivate" />
+                        </RowActionsMenu>
+                      )}
+
+                      {hasIdentity && !inactive && ((showEdit && hasEstadoFields) || showDelete) && (
                         <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
                           {showEdit && hasEstadoFields && (
                             <VendorStatusToggle
@@ -531,7 +576,10 @@ export default function RecordsTable({
 
                           {showEdit && hasEstadoFields && showDelete && <RowMenuSeparator />}
 
-                          {showDelete && (
+                          {/* Con «conservar bajas» no se elimina: se da de baja. */}
+                          {showDelete && retains && <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="deactivate" />}
+
+                          {showDelete && !retains && (
                             <DeleteRecordButton
                               catalogId={catalogId}
                               registroId={registroId}
@@ -599,7 +647,7 @@ export default function RecordsTable({
 }
 
 // Columnas de vigencia de una fila (Version / Vigencia / Estado). El estado va en TEXTO, no solo en color. `_vigencia_hasta` es exclusiva: se muestra como fecha de baja (hasta - 1 dia).
-function HistoricCells({ record, today, label, onOpen }: { record: Record<string, unknown>; today: string; label: string; onOpen: (entityId: string, label: string) => void }) {
+function HistoricCells({ record, today, label, openLabel, onOpen }: { record: Record<string, unknown>; today: string; label: string; openLabel: string; onOpen: (entityId: string, label: string) => void }) {
   const status = rowStatus(record, today);
   const dates = rowVigenciaText(record);
   const { version, entidadId } = entityRowOf(record);
@@ -617,11 +665,11 @@ function HistoricCells({ record, today, label, onOpen }: { record: Record<string
           <button
             type="button"
             onClick={() => onOpen(entidadId, label)}
-            aria-label={`Ver historial de ${label}`}
+            aria-label={`${openLabel} de ${label}`}
             className={btnRowPrimary}
           >
             <History className="h-4 w-4" aria-hidden="true" />
-            Ver historial
+            {openLabel}
           </button>
         )}
       </td>

@@ -175,6 +175,7 @@ export default async function CatalogFieldsPage({
             catalogId={catalogId}
             tableExists={tableStatus.exists}
             canEdit
+            autoStartField={schema.catalog.campo_fecha_inicio}
             fields={fields.map((field) => ({
               nombre_campo: field.nombre_campo,
               etiqueta: field.etiqueta,

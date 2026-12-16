@@ -78,6 +78,7 @@ EXPECTED = {
     "IMPORT_FILE": {"ADMIN", "SUPER_ADMIN"},
     "MANAGE_FIELDS": {"ADMIN", "SUPER_ADMIN"},
     "MANAGE_CATALOG": {"ADMIN", "SUPER_ADMIN"},
+    "VIEW_HISTORY": {"ADMIN", "SUPER_ADMIN"},
 }
 
 # (permiso, metodo, ruta, tipo de cuerpo) de las rutas reales de recursos organizacionales.
@@ -249,6 +250,7 @@ class AuthzBase(unittest.TestCase):
             mock.patch.object(images_routes, "read_upload_limited", side_effect=Reached),
             mock.patch.object(catalogs_routes, "catalog_import_service", self.service),
             mock.patch.object(catalogs_routes, "catalog_export_service", self.service),
+            mock.patch.object(catalogs_routes, "saved_filters", self.service),                  # filtros guardados: leer o guardar la metadata = trabajo
             mock.patch.object(catalogs_routes, "ftp_service", self.service),
             mock.patch.object(access_mod.access_service, "revoke_organization", side_effect=Reached),
             mock.patch.object(access_mod.access_service, "assign_admin_by_email", side_effect=Reached),

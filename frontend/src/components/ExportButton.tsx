@@ -1,16 +1,18 @@
 "use client";
 
-import { Download, X } from "lucide-react";
+import { Download, FileSpreadsheet, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useRole } from "@/components/Can";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
-import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportVigenciaParam, type ExportScope } from "@/lib/catalogVigencia";
+import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportScopeFor, exportVigenciaParam, recordStateParam, type ExportScope } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
+import { canViewHistory } from "@/lib/uiPermissions";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
   describeFilter,
@@ -20,30 +22,39 @@ import {
 import Alert from "@/components/ui/Alert";
 
 interface ExportButtonProps {
+  organizationId: string;
   catalogId: string;
   catalogName: string;
   columns: FilterableColumn[];
   // Catalogo con historial por vigencia: permite elegir entre el estado actual (por omision) y el historial completo.
   historic?: boolean;
+  // Conserva bajas: se exporta el mismo estado (Activos / Inactivos / Todos) que muestra la tabla.
+  retains?: boolean;
 }
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export default function ExportButton({
+  organizationId,
   catalogId,
   catalogName,
   columns,
   historic = false,
+  retains = false,
 }: ExportButtonProps) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>(
     columns.map((c) => c.nombre_campo)
   );
-  const { search, setSearch, filters, setFilters } = useRecordsView();
+  const { search, setSearch, filters, setFilters, recordState, listScope } = useRecordsView();
+  const seesHistory = canViewHistory(useRole(organizationId));
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
   const [scope, setScope] = useState<ExportScope>(DEFAULT_EXPORT_SCOPE);
-  const [downloading, setDownloading] = useState(false);
+  const panelScope = exportScopeFor(listScope, seesHistory ? scope : DEFAULT_EXPORT_SCOPE);
+  // La opcion «actual» sigue a la tabla (estado actual o bajas); el historial completo es solo para quien puede verlo.
+  const scopeOptions: ExportScope[] = [exportScopeFor(listScope, DEFAULT_EXPORT_SCOPE), ...(seesHistory ? (["historico"] as const) : [])];
+  const [downloading, setDownloading] = useState<"quick" | "panel" | null>(null);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
 
@@ -97,18 +108,23 @@ export default function ExportButton({
     );
   }
 
-  async function handleDownload() {
+  // `quick`: exportacion rapida (Excel, todas las columnas, registros actuales) de lo que se ve; sin ella, lo elegido en el panel.
+  async function handleDownload(quick = false) {
     if (!submitGuard.tryStart()) {
       return;
     }
 
-    setDownloading(true);
+    const fileFormat = quick ? "xlsx" : format;
+    // La rapida nunca incluye el historial completo: ese se elige a proposito en el panel.
+    const fileScope: ExportScope = quick ? exportScopeFor(listScope, DEFAULT_EXPORT_SCOPE) : panelScope;
+
+    setDownloading(quick ? "quick" : "panel");
     setError(null);
 
     try {
-      const params = new URLSearchParams({ format });
+      const params = new URLSearchParams({ format: fileFormat });
 
-      if (!allSelected) {
+      if (!quick && !allSelected) {
         params.set("columns", selected.join(","));
       }
 
@@ -120,10 +136,16 @@ export default function ExportButton({
         params.set("search", search.trim());
       }
 
-      const vigencia = exportVigenciaParam(historic, scope);
+      const vigencia = exportVigenciaParam(historic, fileScope);
 
       if (vigencia) {
         params.set("vigencia", vigencia);
+      }
+
+      const estado = recordStateParam(retains, recordState);
+
+      if (estado) {
+        params.set("estado", estado);
       }
 
       const response = await authFetch(
@@ -149,7 +171,7 @@ export default function ExportButton({
       const link = document.createElement("a");
 
       link.href = url;
-      link.download = `${safeName}${historic && scope === "historico" ? "_historial" : ""}_${date}.${format}`;
+      link.download = `${safeName}${historic && fileScope === "historico" ? "_historial" : ""}_${date}.${fileFormat}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -163,13 +185,24 @@ export default function ExportButton({
       );
     } finally {
       submitGuard.finish();
-      setDownloading(false);
+      setDownloading(null);
     }
   }
 
 
   return (
-    <div className="relative">
+    <div className="relative flex flex-wrap gap-2">
+      <LoadingButton variant="secondary" loading={downloading === "quick"} loadingLabel="Exportando..." disabled={downloading !== null} onClick={() => void handleDownload(true)}>
+        <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+        Exportar a Excel
+      </LoadingButton>
+
+      {error && !open && (
+        <Alert tone="danger" className="absolute left-0 top-full z-40 mt-2 w-72 text-left shadow-ai-2">
+          {error}
+        </Alert>
+      )}
+
       <button
         ref={buttonRef}
         type="button"
@@ -268,17 +301,17 @@ export default function ExportButton({
             )}
           </div>
 
-          {historic && (
+          {historic && scopeOptions.length > 1 && (
             <fieldset className="mt-4 border-t border-line pt-3" data-export-scope>
               <legend className="text-sm font-semibold text-ink">Exportar:</legend>
 
               <div className="mt-2 space-y-2 text-sm text-ink">
-                {(["actual", "historico"] as const).map((option) => (
+                {scopeOptions.map((option) => (
                   <label key={option} className="flex items-start gap-2">
                     <input
                       type="radio"
                       name="export_scope"
-                      checked={scope === option}
+                      checked={panelScope === option}
                       onChange={() => setScope(option)}
                       className="mt-1 accent-primary"
                     />
@@ -321,7 +354,7 @@ export default function ExportButton({
             </div>
           </div>
 
-          {historic && scope === "historico" && (
+          {historic && panelScope === "historico" && (
             <p className="mt-3 text-xs text-muted">El historial completo es de consulta: no es un archivo de importación.</p>
           )}
 
@@ -346,7 +379,7 @@ export default function ExportButton({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              disabled={downloading}
+              disabled={downloading !== null}
               className={`${btnSecondary} ${btnSmall}`}
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -356,11 +389,10 @@ export default function ExportButton({
             <LoadingButton
               className={btnSmall}
               icon={<Download className="h-4 w-4" aria-hidden="true" />}
-              onClick={handleDownload}
-              loading={downloading}
-              loadingLabel="Preparando..."
-              loadingName="Preparando exportación..."
-              disabled={selected.length === 0}
+              onClick={() => void handleDownload()}
+              loading={downloading === "panel"}
+              loadingLabel="Preparando exportación..."
+              disabled={selected.length === 0 || downloading !== null}
             >
               Descargar
             </LoadingButton>

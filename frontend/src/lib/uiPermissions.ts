@@ -15,11 +15,12 @@ export type Capability =
   | "UPLOAD_IMAGE"
   | "IMPORT_FILE"
   | "MANAGE_FIELDS"
-  | "MANAGE_CATALOG"; // crear/desactivar/reactivar catalogos, crear la tabla, solicitar borrado, metadata de la organizacion
+  | "MANAGE_CATALOG" // crear/desactivar/reactivar catalogos, crear la tabla, solicitar borrado, metadata de la organizacion
+  | "VIEW_HISTORY"; // versiones anteriores de un historico (consultar y exportar); el estado actual y las bajas vigentes son READ
 
 const VIEWER_CAPABILITIES: readonly Capability[] = ["READ", "EXPORT"];
 const EDITOR_CAPABILITIES: readonly Capability[] = [...VIEWER_CAPABILITIES, "WRITE_RECORDS", "IMPORT_RECORDS", "UPLOAD_IMAGE"];
-const ADMIN_CAPABILITIES: readonly Capability[] = [...EDITOR_CAPABILITIES, "IMPORT_FILE", "MANAGE_FIELDS", "MANAGE_CATALOG"];
+const ADMIN_CAPABILITIES: readonly Capability[] = [...EDITOR_CAPABILITIES, "IMPORT_FILE", "MANAGE_FIELDS", "MANAGE_CATALOG", "VIEW_HISTORY"];
 
 export const ROLE_CAPABILITIES: Record<Exclude<Role, "SUPER_ADMIN">, readonly Capability[]> = {
   VIEWER: VIEWER_CAPABILITIES,
@@ -89,6 +90,7 @@ export const canCreateRecords = (role: Role | null) => can(role, "WRITE_RECORDS"
 export const canImportRecords = (role: Role | null) => can(role, "IMPORT_RECORDS");
 export const canManageFields = (role: Role | null) => can(role, "MANAGE_FIELDS");
 export const canManageCatalog = (role: Role | null) => can(role, "MANAGE_CATALOG");        // crear, desactivar y reactivar catalogos; crear la tabla
+export const canViewHistory = (role: Role | null) => can(role, "VIEW_HISTORY");            // versiones anteriores de un historico
 export const canViewOrganizationAdminMetadata = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");  // codigo, estado y datos administrativos de la organizacion
 export const canViewCatalogAdminMetadata = (role: Role | null) => can(role, "VIEW_ADMIN_METADATA");        // "Permite imagenes", carpeta de imagenes, tabla...
 export const canViewFieldConfiguration = (role: Role | null) => can(role, "VIEW_FIELD_CONFIGURATION");     // pantalla Campos

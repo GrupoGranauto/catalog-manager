@@ -1,11 +1,11 @@
-import { Database, Plus, TableProperties } from "lucide-react";
-import Link from "next/link";
+import { Database, TableProperties } from "lucide-react";
 
 import Can from "@/components/Can";
 import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import ExportButton from "@/components/ExportButton";
+import { NewRecordButton, QuickCaptureProvider } from "@/components/QuickCapture";
 import RecordsTable from "@/components/RecordsTable";
 import { RecordsViewProvider } from "@/components/RecordsViewProvider";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
@@ -17,7 +17,6 @@ import VigenciaBadge from "@/components/ui/VigenciaBadge";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import PageMeta from "@/components/ui/PageMeta";
-import { btnPrimary } from "@/components/ui/buttons";
 
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
@@ -105,149 +104,152 @@ export default async function CatalogPage({
 
   // La tabla de registros se dibuja cuando hay respuesta, la vista está al día y el catálogo (no histórico) ya tiene registros. Solo entonces el PageHeader lleva Exportar y la creación de registros: en el
   // estado vacío la acción principal vive en su CTA contextual (no se duplica).
-  const emptyCatalog = recordsResponse !== null && recordsResponse.total_unfiltered === 0 && !historic;
+  // Conservar bajas: con todos los registros de baja la tabla (y su filtro de estado) debe seguir visible.
+  const retains = !historic && schemaResponse.catalog.conserva_bajas === true;
+  const emptyCatalog = recordsResponse !== null && recordsResponse.total_unfiltered === 0 && !historic && !retains;
   const showTable = recordsResponse !== null && !viewStale && !emptyCatalog;
 
   return (
     <RecordsViewProvider>
-      <BreadcrumbLabel
-        labelKey={`catalog:${catalogId}`}
-        label={schemaResponse.catalog.nombre}
-      />
-
-      <PageContainer>
-        <PageHeader
-          title={schemaResponse.catalog.nombre}
-          status={
-            <>
-              <Badge tone="success">Activo</Badge>
-
-              <CatalogTypeBadge catalog={schemaResponse.catalog} />
-
-              {historic && <VigenciaBadge catalog={schemaResponse.catalog} />}
-            </>
-          }
-          description={
-            <>
-              {schemaResponse.catalog.descripcion ||
-                "Administración de registros del catálogo."}
-
-              {historic && (
-                <span className="mt-1 block text-xs text-muted">
-                  Se muestra el estado actual: una fila por registro vigente hoy.
-                </span>
-              )}
-            </>
-          }
-          meta={
-            <PageMeta
-              items={[
-                { icon: Database, label: "Tabla", value: tablaBigquery },
-                {
-                  icon: TableProperties,
-                  label: "Registros",
-                  value: recordsResponse ? `${recordsResponse.total_unfiltered.toLocaleString("es-MX")} registros` : null,
-                },
-              ]}
-            />
-          }
-          actions={
-            showTable ? (
-              <>
-                <ExportButton
-                  catalogId={catalogId}
-                  catalogName={schemaResponse.catalog.nombre}
-                  historic={historic}
-                  columns={fields.map((field) => ({
-                    nombre_campo: field.nombre_campo,
-                    etiqueta: field.etiqueta,
-                    tipo: field.tipo,
-                    calculado: field.calculado,
-                  }))}
-                />
-
-                {/* VIEWER es solo lectura: crear registros se dibuja solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
-                <Can organizationId={organizationId} capability="WRITE_RECORDS">
-                  <Link
-                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                    className={btnPrimary}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Nuevo registro
-                  </Link>
-                </Can>
-              </>
-            ) : undefined
-          }
-          nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="records" />}
+      <QuickCaptureProvider
+        organizationId={organizationId}
+        catalogId={catalogId}
+        catalogName={schemaResponse.catalog.nombre}
+        fields={schemaResponse.fields}
+        historic={historic}
+        autoStartField={schemaResponse.catalog.campo_fecha_inicio}
+        idempotentCreate={schemaResponse.capabilities?.idempotent_create === true}
+      >
+        <BreadcrumbLabel
+          labelKey={`catalog:${catalogId}`}
+          label={schemaResponse.catalog.nombre}
         />
 
-        <Card padded={false} className="overflow-hidden">
-          {viewStale ? (
-            <EmptyState
-              icon={Database}
-              title={historic ? "La vista del estado vigente no está al día." : "Los campos calculados no están al día."}
-              description={
+        <PageContainer>
+          <PageHeader
+            title={schemaResponse.catalog.nombre}
+            status={
+              <>
+                <Badge tone="success">Activo</Badge>
+
+                <CatalogTypeBadge catalog={schemaResponse.catalog} />
+
+                {historic && <VigenciaBadge catalog={schemaResponse.catalog} />}
+              </>
+            }
+            description={
+              <>
+                {schemaResponse.catalog.descripcion ||
+                  "Administración de registros del catálogo."}
+
+                {historic && (
+                  <span className="mt-1 block text-xs text-muted">
+                    Se muestra el estado actual: una fila por registro vigente hoy.
+                  </span>
+                )}
+              </>
+            }
+            meta={
+              <PageMeta
+                items={[
+                  { icon: Database, label: "Tabla", value: tablaBigquery },
+                  {
+                    icon: TableProperties,
+                    label: "Registros",
+                    value: recordsResponse ? `${recordsResponse.total_unfiltered.toLocaleString("es-MX")} registros` : null,
+                  },
+                ]}
+              />
+            }
+            actions={
+              showTable ? (
                 <>
-                  {historic
-                    ? "La vista del estado vigente debe actualizarse antes de mostrar los registros. "
-                    : "La definición de los campos cambió y la tabla debe actualizarse antes de mostrar los registros. "}
-                  Un administrador puede usar «Actualizar tabla».
+                  <ExportButton
+                    organizationId={organizationId}
+                    catalogId={catalogId}
+                    catalogName={schemaResponse.catalog.nombre}
+                    historic={historic}
+                    retains={retains}
+                    columns={fields.map((field) => ({
+                      nombre_campo: field.nombre_campo,
+                      etiqueta: field.etiqueta,
+                      tipo: field.tipo,
+                      calculado: field.calculado,
+                    }))}
+                  />
+
+                  {/* VIEWER es solo lectura: crear registros se dibuja solo para quien el backend autoriza (EDITOR, ADMIN, SUPER_ADMIN). */}
+                  <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                    <NewRecordButton organizationId={organizationId} catalogId={catalogId} />
+                  </Can>
                 </>
-              }
-              action={
-                <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                  <CreateTableButton catalogId={catalogId} tableExists />
-                </Can>
-              }
-            />
-          ) : tableMissing ? (
-            <EmptyState
-              icon={Database}
-              title="El catálogo todavía no está inicializado."
-              description={
-                <>
-                  Este catálogo aún no está listo para guardar registros. Un
-                  administrador puede inicializarlo.
-                </>
-              }
-              action={
-                <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                  <CreateTableButton catalogId={catalogId} tableExists={false} />
-                </Can>
-              }
-            />
-          ) : recordsResponse && recordsResponse.total_unfiltered === 0 && !historic ? (
-            <EmptyState
-              icon={TableProperties}
-              title="Este catálogo todavía no tiene registros."
-              description="Agrega el primero o importa varios desde un archivo."
-              action={
-                <Can organizationId={organizationId} capability="WRITE_RECORDS">
-                  <Link
-                    href={`/organizations/${organizationId}/catalogs/${catalogId}/new`}
-                    className={btnPrimary}
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Nuevo registro
-                  </Link>
-                </Can>
-              }
-            />
-          ) : recordsResponse ? (
-            <RecordsTable
-              organizationId={organizationId}
-              catalogId={catalogId}
-              fields={fields}
-              initialRecords={recordsResponse.data}
-              initialTotal={recordsResponse.total}
-              pageSize={RECORDS_PAGE_SIZE}
-              hasEstadoFields={hasEstadoFields && !historic}
-              historic={historic}
-            />
-          ) : null}
-        </Card>
-      </PageContainer>
+              ) : undefined
+            }
+            nav={<CatalogSubNav organizationId={organizationId} catalogId={catalogId} current="records" />}
+          />
+
+          <Card padded={false} className="overflow-hidden">
+            {viewStale ? (
+              <EmptyState
+                icon={Database}
+                title={historic ? "La vista del estado vigente no está al día." : "Los campos calculados no están al día."}
+                description={
+                  <>
+                    {historic
+                      ? "La vista del estado vigente debe actualizarse antes de mostrar los registros. "
+                      : "La definición de los campos cambió y la tabla debe actualizarse antes de mostrar los registros. "}
+                    Un administrador puede usar «Actualizar tabla».
+                  </>
+                }
+                action={
+                  <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                    <CreateTableButton catalogId={catalogId} tableExists />
+                  </Can>
+                }
+              />
+            ) : tableMissing ? (
+              <EmptyState
+                icon={Database}
+                title="El catálogo todavía no está inicializado."
+                description={
+                  <>
+                    Este catálogo aún no está listo para guardar registros. Un
+                    administrador puede inicializarlo.
+                  </>
+                }
+                action={
+                  <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                    <CreateTableButton catalogId={catalogId} tableExists={false} />
+                  </Can>
+                }
+              />
+            ) : recordsResponse && emptyCatalog ? (
+              <EmptyState
+                icon={TableProperties}
+                title="Este catálogo todavía no tiene registros."
+                description="Agrega el primero o importa varios desde un archivo."
+                action={
+                  <Can organizationId={organizationId} capability="WRITE_RECORDS">
+                    <NewRecordButton organizationId={organizationId} catalogId={catalogId} />
+                  </Can>
+                }
+              />
+            ) : recordsResponse ? (
+              <RecordsTable
+                organizationId={organizationId}
+                catalogId={catalogId}
+                fields={fields}
+                initialRecords={recordsResponse.data}
+                initialTotal={recordsResponse.total}
+                pageSize={RECORDS_PAGE_SIZE}
+                hasEstadoFields={hasEstadoFields && !historic}
+                historic={historic}
+                retains={retains}
+              />
+            ) : null}
+          </Card>
+        </PageContainer>
+      </QuickCaptureProvider>
     </RecordsViewProvider>
   );
 }

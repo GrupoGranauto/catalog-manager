@@ -28,6 +28,8 @@ CATALOG_FUNCTIONAL = (
     "nombre",
     "descripcion",
     "campo_nombre_imagen",
+    "conserva_bajas",             # normal que conserva bajas: la interfaz muestra baja, reactivacion y filtro de estado.
+    "campo_fecha_inicio",         # historico automatico: nombre de la columna de fecha inicial.
     "modo_vigencia",              # actual | historico: configuracion funcional que la interfaz necesita para todos los roles. Inmutable tras crear el catalogo.
     "tipo_catalogo",              # normal | objetivos: no es infraestructura; la interfaz lo necesita para todos los roles (se muestra como etiqueta). Inmutable tras crear el catalogo.
     "activo",
