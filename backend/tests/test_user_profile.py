@@ -22,6 +22,7 @@ from app.services.auth_service import auth_service
 from app.utils.cache import user_cache
 from app.services.email_login import UsernameLogin
 from app.services.identity_gateway import IdentityGateway, validate_password
+from app.services.email_domains import email_domain_service
 from app.services.job_titles import JobTitleService
 from app.services.private_photo_storage import PrivatePhotoStorage, UnsafePhotoReference, new_reference, organization_segment, parts_of
 from app.services.user_profile import UserProfileService, process_photo, utc_now, validate_name, validate_phone, validate_username
@@ -151,6 +152,12 @@ class Audited(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.object(audit_mod.audit_service, "event")
         self.events = patcher.start()
+        self.addCleanup(patcher.stop)
+
+        # Dominios de organizaciones: ninguno activo. Sin esto, los dominios que no estan en la lista global consultaban BigQuery y las pruebas que lo
+        # necesitan solo pasaban si otro modulo habia dejado un doble instalado (dependencia del orden de ejecucion).
+        patcher = mock.patch.object(email_domain_service.repo, "is_active_domain", return_value=False)
+        patcher.start()
         self.addCleanup(patcher.stop)
 
     def patch_settings(self, **values):
@@ -610,16 +617,23 @@ class Registration(Audited):
         return {"nombre": "Nueva", "nombre_usuario": "nueva", "puesto_id": "p1", "foto": data_url(), "password": CLAVE,
                 "accesos": [{"organizacion_id": ORG_A, "rol": "ADMIN"}], **extra}
 
-    def test_todo_es_obligatorio_salvo_el_telefono(self):
+    def test_son_obligatorios_nombre_usuario_puesto_contrasena_y_acceso_pero_no_telefono_ni_foto(self):
         self.patch_settings(auth_sign_in_providers="google.com,password", firebase_web_api_key="clave-publica")
 
-        for field in ("nombre", "nombre_usuario", "puesto_id", "foto", "password", "accesos"):
+        for field in ("nombre", "nombre_usuario", "puesto_id", "password", "accesos"):
             with self.subTest(field), self.assertRaises(HTTPException) as caught:
                 self.service.create_full_user(SUPER, "nueva@grupogranauto.mx", **self.full(**{field: None}))
 
             self.assertEqual(caught.exception.detail["code"], "FIELDS_REQUIRED")
 
         self.assertNotIn("u-nueva", self.repo.users)
+
+    def test_la_fotografia_es_opcional_en_el_alta(self):
+        result = self.service.create_full_user(SUPER, "nueva@grupogranauto.mx", **self.full(foto=None))
+
+        self.assertEqual((result["created"], result["avisos"]), (True, []))
+        self.assertIsNone(self.profiles.repo.rows["u-nueva"].get("foto"))
+        self.assertEqual(self.profiles.storage.files, {})
 
     def test_alta_completa(self):
         result = self.service.create_full_user(

@@ -7,7 +7,7 @@ Estado: implementado y probado en entornos de desarrollo con datos sintéticos. 
 | Tema | Decisión |
 |---|---|
 | Identidad | Un usuario por correo en `usuarios` (único global). Nombre de usuario único (3 a 32 caracteres: `a-z 0-9 . _ -`); un puesto; al menos una organización (SUPER_ADMIN accede a todas). |
-| Alta | Todo obligatorio salvo el teléfono: nombre, nombre de usuario, puesto, fotografía, organización y, si el método está encendido, contraseña inicial. Se exige cuando la tabla del perfil ya existe; sin ella, el alta funciona como antes. |
+| Alta | Obligatorios: nombre, nombre de usuario, puesto, organización y, si el método está encendido, contraseña inicial. Opcionales: teléfono y fotografía (se puede agregar después desde la ficha de la persona). Se exige cuando la tabla del perfil ya existe; sin ella, el alta funciona como antes. |
 | Rol | VIEWER, EDITOR, ADMIN o SUPER_ADMIN; **uno por persona**. Cambiarlo aplica a todas sus organizaciones y deja un evento por organización. |
 | Jerarquía | ADMIN modifica datos globales y el rol de usuarios compartidos con alguna de sus organizaciones, con aviso de alcance global. **Solo SUPER_ADMIN cambia el rol de un ADMIN** y solo SUPER_ADMIN le quita organizaciones; la renuncia propia a una organización sigue permitida y protegida por la regla del último ADMIN. ADMIN edita los datos de otro ADMIN. Nunca actúa sobre SUPER_ADMIN. Se aplica en la API (`ADMIN_ROLE_PROTECTED`) y se refleja en las pantallas. |
 | Reactivación | Global. ADMIN: EDITOR y VIEWER de cualquiera de sus organizaciones. SUPER_ADMIN: cualquiera menos a sí mismo. Solo vuelve a activar la cuenta: conserva organizaciones, catálogos y permisos. Con eliminación pendiente se rechaza (`DELETION_PENDING`). Audita `USER_REACTIVATED`. |
