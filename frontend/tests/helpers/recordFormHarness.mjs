@@ -40,6 +40,8 @@ const SHIMS = {
   `,
   authContext: `export function useAuth() { return { appUser: globalThis.__formHarness.appUser }; }`,
   navigation: `export function useRouter() { return globalThis.__formHarness.router; }`,
+  imageOperations: `export const sendImageCreate = (catalogId, key, replaces, data, file) => globalThis.__formHarness.fetch("/catalogs/" + catalogId + "/records/with-image", { method: "POST", headers: { "Idempotency-Key": key, ...(replaces ? { "Replaces-Key": replaces } : {}) }, body: JSON.stringify({ data, file: file && file.name }) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+export const getImageOperation = async (catalogId, key) => { const r = await globalThis.__formHarness.fetch("/catalogs/" + catalogId + "/image-operations/" + key, {}); const b = await r.json().catch(() => null); const o = (b && b.operation) || {}; return o.state === "succeeded" ? { state: "succeeded", registroId: b.registro_id } : { state: o.state || "received" }; };`,
   authFetch: `export function authFetch(url, init) { return globalThis.__formHarness.fetch(url, init ?? {}); }`,
   guard: `
     import { useState } from "./react.mjs";
@@ -53,7 +55,7 @@ const SHIMS = {
   `,
 };
 
-const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/lib/useGuardedAction": "./guard.mjs", "@/lib/useUnsavedChanges": "./unsaved.mjs", "@/context/AuthContext": "./authContext.mjs" };
+const REPLACED = { react: "./react.mjs", "next/navigation": "./navigation.mjs", "@/lib/authFetch": "./authFetch.mjs", "@/services/imageOperations": "./imageOperations.mjs", "@/lib/useGuardedAction": "./guard.mjs", "@/lib/useUnsavedChanges": "./unsaved.mjs", "@/context/AuthContext": "./authContext.mjs" };
 
 async function compileComponent() {
   mkdirSync(OUT, { recursive: true });

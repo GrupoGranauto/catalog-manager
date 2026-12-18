@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.services import catalog_type, catalog_vigencia, field_names, image_operations, import_config, record_idempotency, reference_guard, reference_read, saved_filters
+from app.services import catalog_type, catalog_vigencia, field_names, image_deferred, image_operations, import_config, record_idempotency, reference_guard, reference_read, saved_filters
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
 from app.services.temporal_service import temporal_service
@@ -313,6 +313,9 @@ def get_catalog_schema(
     # E3: se anuncia SOLO encendida y en un catalogo compatible; sin el anuncio la interfaz conserva el alta y la subida por separado.
     if image_operations.available(catalog, fields):
         response.setdefault("capabilities", {})["image_create"] = True
+
+        if image_deferred.accepts_new():
+            response["capabilities"]["image_create_deferred"] = True
 
     # CAT-LOOKUP etapa 4: se anuncia SOLO con la funcion encendida y la metadata migrada; apagada, la respuesta es la de siempre y la interfaz no muestra nada de referencias.
     if reference_read.enabled():
@@ -1276,7 +1279,62 @@ def get_image_operation(
     if not image_operations.honors():
         return {"operation": {"state": "not_found"}}
 
+    if image_deferred.finishes():
+        deferred = image_deferred.status(catalog_id, current_user, operation_key)
+
+        if deferred["operation"]["state"] in ("received", "retryable", "failed"):
+            return deferred
+
     return image_operations.status(catalog_id, current_user, operation_key)
+
+
+@router.get("/{catalog_id}/image-operations")
+def list_image_operations(catalog_id: str, current_user: dict = Depends(get_current_user)):
+    """E3.2: envios recibidos y pendientes de la PROPIA persona en este catalogo (recuperacion entre dispositivos)."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    return image_deferred.list_pending(current_user, catalog_id)
+
+
+@router.post("/{catalog_id}/image-operations/{operation_key}/resume")
+def resume_image_operation(catalog_id: str, operation_key: str, current_user: dict = Depends(get_current_user)):
+    """E3.2: reanudacion explicita. Revalida permisos; solo el autor; una sola reanudacion a la vez."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+    authorize_catalog(current_user, catalog_id, Permission.UPLOAD_IMAGE)
+
+    if not image_deferred.finishes():
+        return {"operation": {"state": "not_found"}}                    # igual que el estado: con E3 apagado no hay nada que reanudar
+
+    return JSONResponse(status_code=202, content=image_deferred.resume(current_user, catalog_id, operation_key))
+
+
+@router.get("/{catalog_id}/image-operations/{operation_key}/recover")
+def recover_image_operation(catalog_id: str, operation_key: str, current_user: dict = Depends(get_current_user)):
+    """E3.2: datos de un envio que espera correccion, para volver a mostrarlos. Solo el autor."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    if not image_deferred.finishes():
+        return {"operation": {"state": "not_found"}}
+
+    return image_deferred.recoverable_data(current_user, catalog_id, operation_key)
+
+
+@router.get("/{catalog_id}/image-operations/{operation_key}/photo")
+def recover_image_operation_photo(catalog_id: str, operation_key: str, current_user: dict = Depends(get_current_user)):
+    """E3.2: la foto recibida de un envio recuperable. Solo el autor, con permisos actuales y sin cache."""
+
+    authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS)
+
+    if not image_deferred.finishes():
+        return {"operation": {"state": "not_found"}}
+
+    content, extension = image_deferred.recoverable_photo(current_user, catalog_id, operation_key)
+
+    return Response(content=content, media_type="image/webp" if extension == ".webp" else ("image/png" if extension == ".png" else "image/jpeg"),
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{catalog_id}/records/with-image")
@@ -1287,6 +1345,7 @@ async def create_catalog_record_with_image(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias=record_idempotency.HEADER),
+    replaces_key: str | None = Header(default=None, alias="Replaces-Key"),
 ):
     """E3: crea el registro y guarda su foto en UNA operacion. O quedan los dos, o no queda ninguno; repetir con la misma clave nunca crea otro registro."""
 
@@ -1313,6 +1372,8 @@ async def create_catalog_record_with_image(
     async with processing_slots:
         processed = await run_in_threadpool(process_uploaded_image, raw, extension, getattr(file, "content_type", None))
 
+    deferred = image_deferred.accepts_new()
+
     def run():
         names = field_view(current_user, organization_id, catalog_id)
 
@@ -1320,12 +1381,18 @@ async def create_catalog_record_with_image(
             real = names.values_in(values)
             validate_image_name_value(catalog, real)
 
+            if deferred:
+                return image_deferred.receive(catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key, replaces_key)
+
             return image_operations.create(
                 catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key,
             )
 
     result = await run_in_threadpool(run)
     background.add_task(image_operations.sweep_if_due)
+
+    if result["state"] == "received":
+        return JSONResponse(status_code=202, content={"status": "received", "message": image_deferred.MSG_RECEIVED, "operation": {"state": "received"}}, headers={"Retry-After": "3"}, background=background)
 
     if result["state"] == "in_progress":
         return JSONResponse(status_code=202, content={"operation": {"state": "in_progress"}}, headers={"Retry-After": "3"}, background=background)

@@ -69,6 +69,7 @@ export default async function NewRecordPage({
         autoStartField={schema.catalog.campo_fecha_inicio}
         idempotentCreate={schema.capabilities?.idempotent_create === true}
         returnTo={returnTo}
+        imageDeferred={schema.capabilities?.image_create_deferred === true}
       />
     </PageContainer>
   );

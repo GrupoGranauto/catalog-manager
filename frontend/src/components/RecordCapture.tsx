@@ -9,7 +9,7 @@ import { announceSaved } from "@/lib/savedNotice";
 
 export type RecordCaptureFields = Pick<
   ComponentProps<typeof DynamicRecordForm>,
-  "organizationId" | "catalogId" | "fields" | "historic" | "autoStartField" | "idempotentCreate" | "returnTo"
+  "organizationId" | "catalogId" | "fields" | "historic" | "autoStartField" | "idempotentCreate" | "returnTo" | "imageDeferred"
 >;
 
 // Alta de registros en serie, en «Nuevo registro» (pagina completa, la unica via de alta). «Guardar y agregar otro» monta un formulario NUEVO (clave `round`): nada de lo ya enviado
