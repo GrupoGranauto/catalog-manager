@@ -177,7 +177,8 @@ export default function EditCatalogFieldForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} onChange={fieldProblems.clear} noValidate className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmit} onChange={fieldProblems.clear} noValidate className="rounded-lg border border-line bg-surface" data-work-surface="fields-edit">
+      <div className="space-y-6 p-5 sm:p-6">
       <LoadingOverlay active={saving} label="Guardando cambios...">
         <div className="space-y-6">
           <SectionCard title="Información del campo">
@@ -327,7 +328,9 @@ export default function EditCatalogFieldForm({
         </Alert>
       )}
 
-      <FormActions>
+      </div>
+
+      <FormActions card>
 
         <button
           type="button"

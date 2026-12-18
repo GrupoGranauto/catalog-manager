@@ -86,3 +86,12 @@ Prioridad pedida y propuesta aprobada por el Owner. En la Fase 2 las migas pasar
 - **Distribución:** hasta 3 columnas en escritorio (contenedor ≥ 62 rem), 2 cuando el espacio lo exige, 1 en móvil.
 - **Modales:** conservan su superficie blanca; el formulario no se envuelve en otra tarjeta (sin tarjetas anidadas) y usa `stacked`.
 - **Aplicación:** `DynamicRecordForm` (alta y edición por ruta directa). Referencia: prototipo `Catalog-Manager.html` (tarjeta blanca, borde fino, radio 12 px, pie integrado). Los formularios futuros deben seguir esta regla. No es un rediseño general de otras pantallas.
+
+## Superficies de trabajo en tarjeta blanca (18/12/2026)
+
+La regla «formularios dentro de un recuadro blanco» se extiende a toda superficie principal de trabajo en tema claro (el fondo gris sigue siendo el de la aplicación):
+
+- Una sola tarjeta por superficie (`rounded-lg border border-line bg-surface`), con el encabezado de sección, el contenido y los controles dentro; relleno interior `p-5 sm:p-6` (`sm:p-8` solo en pantallas de 880 px de alto o más).
+- El pie de acciones va integrado con `FormActions card` (separador, fondo suave y esquinas inferiores redondeadas). Sin sombras, sin tarjeta por campo y sin tarjetas anidadas innecesarias (las secciones internas son planas, con filetes).
+- Aplicado a: alta de registros, Nuevo catálogo, importación (pasos, plantilla, avisos, carga, mapeo, vista previa, duplicados y pantalla de resultado), Nuevo campo, Editar campo y Nueva organización. Los demás formularios ya cumplían el estándar.
+- Alta de registros: con 4 campos o menos se usan dos columnas; con más, hasta tres según el ancho. Los campos nunca se estiran ni el pie se lleva al borde inferior.

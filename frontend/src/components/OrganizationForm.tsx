@@ -144,8 +144,10 @@ export default function OrganizationForm({
         fieldProblems.clear(event);
       }}
       noValidate
-      className="space-y-6"
+      className="rounded-lg border border-line bg-surface"
+      data-work-surface="organization"
     >
+      <div className="space-y-6 p-5 sm:p-6">
       <div className="space-y-6" inert={saving}>
       <SectionCard title="Información general">
         <div className="grid gap-5 sm:grid-cols-2">
@@ -251,7 +253,9 @@ export default function OrganizationForm({
         </Alert>
       )}
 
-      <FormActions>
+      </div>
+
+      <FormActions card>
         <button
           type="button"
           onClick={() => unsaved.request(() => router.push("/"))}

@@ -282,7 +282,8 @@ export default function NewCatalogFieldForm({
   const locked = submitting || createdNotice !== null;
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-6">
+    <form onSubmit={handleSubmit} noValidate className="rounded-lg border border-line bg-surface" data-work-surface="fields-new">
+      <div className="space-y-6 p-5 sm:p-6">
       {/* Catalogo de objetivos: el indicador se recalcula en vivo con los campos existentes + los borradores (agregar, quitar, cambiar tipo, normal/calculado). Reordenar no lo cambia. Es una guia:
           un lote incompleto se puede guardar (D3, construccion incremental); el backend solo exige la estructura completa para crear la tabla. */}
       {isObjectivesCatalog({ tipo_catalogo: catalogType }) && <ObjectiveRequirementsStatus fields={withDrafts(fields, rows)} />}
@@ -347,8 +348,10 @@ export default function NewCatalogFieldForm({
         </Alert>
       )}
 
+      </div>
+
       {!createdNotice && (
-        <FormActions>
+        <FormActions card>
 
           <button
             type="button"

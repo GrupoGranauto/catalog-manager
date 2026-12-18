@@ -359,8 +359,14 @@ export default function ImportRecordsForm({
   const backToCatalog = () =>
     router.push(`/organizations/${organizationId}/catalogs/${catalogId}`);
 
+  const stepper = (
+    <div className="max-w-full overflow-x-auto pb-1">
+      <Stepper steps={["Archivo y configuración", "Revisión", "Resultado"]} current={result ? 2 : review ? 1 : 0} />
+    </div>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="rounded-lg border border-line bg-surface" data-work-surface="import">
       <ConfirmDialog
         open={pendingFile !== null && review !== null}
         title="Confirmar importación"
@@ -415,12 +421,11 @@ export default function ImportRecordsForm({
         )}
       </ConfirmDialog>
 
-      <div className="max-w-full overflow-x-auto pb-1">
-        <Stepper steps={["Archivo y configuración", "Revisión", "Resultado"]} current={result ? 2 : review ? 1 : 0} />
-      </div>
-
       {!result ? (
         <>
+          <div className="space-y-6 p-5 pb-0 sm:p-6 sm:pb-0">
+          {stepper}
+
           <Alert
             tone="info"
             icon={FileSpreadsheet}
@@ -450,8 +455,11 @@ export default function ImportRecordsForm({
             </Alert>
           )}
 
+          </div>
+
           <LoadingOverlay active={saving && pendingFile === null} label={!review ? "Revisando archivo…" : historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit}>
+            <div className="space-y-6 p-5 sm:p-6">
             <SectionCard title="2. Sube el archivo" description="Acepta CSV y XLSX. Se valida al enviarlo.">
               <label htmlFor="archivo" className="sr-only">
                 Archivo (.csv o .xlsx)
@@ -613,8 +621,9 @@ export default function ImportRecordsForm({
               </Alert>
             )}
             </div>
+            </div>
 
-            <FormActions>
+            <FormActions card>
               <button
                 type="button"
                 onClick={backToCatalog}
@@ -632,7 +641,10 @@ export default function ImportRecordsForm({
           </LoadingOverlay>
         </>
       ) : (
-        <div className="space-y-6">
+        <>
+        <div className="space-y-6 p-5 sm:p-6">
+          {stepper}
+
           <div>
             <h2 className="text-lg font-semibold text-ink">
               Importación terminada
@@ -706,7 +718,9 @@ export default function ImportRecordsForm({
             </SectionCard>
           )}
 
-          <FormActions>
+        </div>
+
+          <FormActions card>
             <button
               type="button"
               onClick={() => {
@@ -725,7 +739,7 @@ export default function ImportRecordsForm({
               Volver al catálogo
             </button>
           </FormActions>
-        </div>
+        </>
       )}
     </div>
   );

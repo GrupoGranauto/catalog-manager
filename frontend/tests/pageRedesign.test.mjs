@@ -252,7 +252,7 @@ test("todos los formularios cierran con FormActions y ninguno conserva la fila d
     const code = source(`components/${name}.tsx`);
 
     assert.match(code, /import FormActions from "@\/components\/ui\/FormActions"/, name);
-    assert.match(code, /<FormActions( sticky)?( card=\{!stacked\})?>/, name);
+    assert.match(code, /<FormActions( sticky)?( card(=\{!stacked\})?)?>/, name);
     assert.doesNotMatch(code, /<div className="flex justify-end gap-3">/, name);
   }
 });

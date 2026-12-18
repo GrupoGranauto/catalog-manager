@@ -133,12 +133,12 @@ test("las tres entradas de «Nuevo registro» abren la pagina completa; no queda
 test("formulario: secciones con titulo arriba, hasta 3 columnas (2 en tablet, 1 en movil), pie siempre accesible y «agregar otro» con formulario nuevo", () => {
   const form = source("components/DynamicRecordForm.tsx");
 
-  assert.match(form, /grid gap-x-5 gap-y-4 @\[35rem\]:grid-cols-2 \$\{stacked \? "" : "@\[62rem\]:grid-cols-3"\}/);
+  assert.match(form, /grid gap-x-5 gap-y-4 @\[35rem\]:grid-cols-2 \$\{stacked \? "" : `\[@media\(min-height:880px\)\]:gap-y-6 \$\{dataFields\.length <= 4 \? "" : "@\[62rem\]:grid-cols-3"\}`\}/);
   assert.doesNotMatch(form, /layout=\{imageFields\.length > 0 \? "stack" : "split"\}/);
   assert.match(form, /<FormActions sticky card=\{!stacked\}>/);
   // El formulario de pagina va dentro de un recuadro blanco (tarjeta del sistema); el modal conserva su superficie sin tarjetas anidadas.
   assert.match(form, /className=\{stacked \? "space-y-6" : "rounded-lg border border-line bg-surface"\}/);
-  assert.match(form, /className=\{stacked \? "space-y-6" : "space-y-6 p-5 sm:p-6"\}/);
+  assert.match(form, /className=\{stacked \? "space-y-6" : "space-y-6 p-5 sm:p-6 \[@media\(min-height:880px\)\]:sm:p-8"\}/);
   assert.match(source("components/ui/FormActions.tsx"), /card \? `\$\{sticky \? "sticky bottom-0 z-10 " : ""\}rounded-b-lg border-t border-line bg-surface-alt/);
   assert.match(source("components/ui/FormActions.tsx"), /sticky bottom-0/);
   assert.match(source("components/RecordCapture.tsx"), /key=\{round\}/);                                              // nada del registro anterior se arrastra
@@ -208,4 +208,25 @@ test("importador: la confirmacion muestra lo que se procesara y solo con algo pr
   assert.match(form, /confirmationTotals\(review\)\.total === 0/);                                                       // nada procesable: no se confirma
   assert.match(form, /ValidationSummary validation=\{review\}/);                                                         // el detalle por fila se conserva
   assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/import/page.tsx"), /catalogName=\{schema\.catalog\.nombre\}/);
+});
+
+test("superficies de trabajo: importador y formularios de configuracion van en una sola tarjeta blanca con pie integrado", () => {
+  const importer = source("components/ImportRecordsForm.tsx");
+  assert.match(importer, /className="rounded-lg border border-line bg-surface" data-work-surface="import"/);
+  assert.equal((importer.match(/<FormActions card>/g) ?? []).length, 2, "formulario y resultado llevan el pie integrado");
+  assert.equal((importer.match(/\{stepper\}/g) ?? []).length, 2, "el indicador de pasos esta dentro de la tarjeta");
+  assert.doesNotMatch(importer, /<FormActions>/);
+  for (const [file, surface] of [["NewCatalogFieldForm", "fields-new"], ["EditCatalogFieldForm", "fields-edit"], ["OrganizationForm", "organization"]]) {
+    const src = source(`components/${file}.tsx`);
+    assert.match(src, new RegExp(`rounded-lg border border-line bg-surface"[\\s\\S]{0,40}data-work-surface="${surface}"`), file);
+    assert.match(src, /<FormActions card>/, file);
+    assert.match(src, /space-y-6 p-5 sm:p-6/, file);
+  }
+});
+
+test("alta: pocos campos usan dos columnas y el espacio vertical crece solo con pantallas altas", () => {
+  const form = source("components/DynamicRecordForm.tsx");
+  assert.match(form, /data-field-grid=\{dataFields\.length <= 4 \? "few" : "many"\}/);
+  assert.match(form, /\[@media\(min-height:880px\)\]:sm:p-8/);
+  assert.doesNotMatch(form, /min-h-\[|h-screen/);
 });

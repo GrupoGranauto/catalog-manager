@@ -783,7 +783,7 @@ export default function DynamicRecordForm({
   return (
     // Sin la validacion nativa: los errores se muestran junto a cada campo, todos a la vez, y tambien detecta los valores con solo espacios.
     <form ref={formRef} onSubmit={handleSubmit} noValidate className={stacked ? "space-y-6" : "rounded-lg border border-line bg-surface"}>
-      <div className={stacked ? "space-y-6" : "space-y-6 p-5 sm:p-6"}>
+      <div className={stacked ? "space-y-6" : "space-y-6 p-5 sm:p-6 [@media(min-height:880px)]:sm:p-8"}>
       {savedBefore && operationAlert}
 
       <div
@@ -841,7 +841,7 @@ export default function DynamicRecordForm({
           )}
 
           <div className="@container">
-          <div className={`grid gap-x-5 gap-y-4 @[35rem]:grid-cols-2 ${stacked ? "" : "@[62rem]:grid-cols-3"}`}>
+          <div data-field-grid={dataFields.length <= 4 ? "few" : "many"} className={`grid gap-x-5 gap-y-4 @[35rem]:grid-cols-2 ${stacked ? "" : `[@media(min-height:880px)]:gap-y-6 ${dataFields.length <= 4 ? "" : "@[62rem]:grid-cols-3"}`}`}>
             {dataFields.map((field) => {
               const fieldName =
                 field.nombre_campo;
