@@ -67,6 +67,8 @@ const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 // Diseno compacto (4B): secciones apiladas separadas por un filete, pares de campos en una fila desde md (una columna en movil) y ayudas junto a su control.
+// Caja blanca del formulario (regla AI DS 18/12/2026): campos y pie de acciones dentro de una sola tarjeta sobre el fondo gris de la pagina; relleno de 16 px bajo 640 px.
+const FORM_BOX = "space-y-4 rounded-lg border border-line bg-surface p-4 sm:p-6";
 const SECTION_RULE = "border-t border-line pt-4 first:border-t-0 first:pt-0";
 // Desde lg las dos secciones opcionales (archivo e imagenes) comparten fila; debajo de lg se apilan.
 const OPTIONAL_ROW = `${SECTION_RULE} grid gap-x-6 gap-y-4 lg:grid-cols-2`;
@@ -530,7 +532,7 @@ export default function NewCatalogForm({
         fieldProblems.clear(event);
       }}
       noValidate
-      className="space-y-4"
+      className={FORM_BOX}
     >
       <div className="space-y-4" inert={saving}>
       <SectionCard layout="stack" className={SECTION_RULE} title="Configuración" description="El tipo y la vigencia se eligen al crear el catálogo y no se pueden cambiar después; son independientes entre sí.">
