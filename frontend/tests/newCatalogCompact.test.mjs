@@ -97,6 +97,17 @@ test("NewCatalogForm: cuatro secciones apiladas con filete, pares por fila y des
   assert.ok(form.indexOf('htmlFor="tabla_bigquery"') < form.indexOf('htmlFor="descripcion"'));
 });
 
+test("NewCatalogForm: el formulario completo, con su pie, va en una sola caja blanca (regla AI DS 18/12/2026)", () => {
+  const form = source("components/NewCatalogForm.tsx");
+
+  assert.match(form, /const FORM_BOX = "space-y-4 rounded-lg border border-line bg-surface p-4 sm:p-6";/, "tarjeta blanca con borde, 16 px bajo 640 px y 24 px desde sm");
+  assert.equal((form.match(/<form\b/g) ?? []).length, 1, "un solo formulario");
+  assert.match(form, /<form\b[\s\S]*?\bnoValidate\s+className=\{FORM_BOX\}\s*>/, "la caja es el propio formulario: campos y pie quedan dentro");
+  assert.ok(form.indexOf("<FormActions") > form.indexOf("<form"), "el pie de acciones esta dentro de la caja");
+  assert.ok(form.indexOf("<FormActions") < form.indexOf("</form>"), "el pie de acciones esta dentro de la caja");
+  assert.equal((form.match(/FORM_BOX/g) ?? []).length, 2, "la caja se declara y se usa una sola vez: sin cajas anidadas, las secciones siguen separadas por filete");
+});
+
 test("NewCatalogForm: las ayudas quedan junto a su control y conservan sus atributos", () => {
   const form = source("components/NewCatalogForm.tsx");
 
