@@ -1,7 +1,9 @@
 """A-20: scripts/backup_catalog_manager.py (sin red: el cliente de BigQuery es un doble)."""
 
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -105,7 +107,7 @@ class DryRun(unittest.TestCase):
         manifest = bk.Backups(client, apply=False, now=NOW, log=lambda *_: None).backup("auto")
 
         self.assertEqual(client.ddl, [])
-        self.assertEqual({i["status"] for i in manifest["items"]}, {"PLANNED"})
+        self.assertEqual({i["status"] for i in manifest["items"]} - {"SKIPPED_MISSING_OPTIONAL"}, {"PLANNED"})
         self.assertTrue(manifest["dry_run"])
 
     def test_apply_crea_un_snapshot_por_tabla_y_ninguno_usa_or_replace(self):
@@ -113,7 +115,7 @@ class DryRun(unittest.TestCase):
         manifest = bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto")
 
         self.assertEqual(len(client.ddl), len(bk.CONTROL_TABLES) + 1)
-        self.assertEqual({i["status"] for i in manifest["items"]}, {"CREATED"})
+        self.assertEqual({i["status"] for i in manifest["items"]} - {"SKIPPED_MISSING_OPTIONAL"}, {"CREATED"})
 
         for sql in client.ddl:
             self.assertTrue(sql.startswith("CREATE SNAPSHOT TABLE"))
@@ -131,7 +133,7 @@ class DryRun(unittest.TestCase):
         again = backups.backup("auto")
 
         self.assertEqual(client.ddl, [])
-        self.assertEqual({i["status"] for i in again["items"]}, {"SKIPPED_EXISTS"})
+        self.assertEqual({i["status"] for i in again["items"]} - {"SKIPPED_MISSING_OPTIONAL"}, {"SKIPPED_EXISTS"})
 
 
 class Scope(unittest.TestCase):
@@ -139,7 +141,7 @@ class Scope(unittest.TestCase):
         items = bk.plan_items([{"catalogo_id": CAT_ID, "proyecto": "p", "dataset": "d", "tabla": "t"}], "daily", NOW)
         sources = {i["source"] for i in items}
 
-        self.assertEqual(sources, {f"{bk.PROJECT}.{bk.CONTROL_DATASET}.{t}" for t in bk.CONTROL_TABLES} | {"p.d.t"})
+        self.assertEqual(sources, {f"{bk.PROJECT}.{bk.CONTROL_DATASET}.{t}" for t in bk.ALL_CONTROL_TABLES} | {"p.d.t"})
 
     def test_tabla_sin_etiquetas_o_con_catalogo_distinto_se_omite(self):
         client = FakeClient()
@@ -236,7 +238,8 @@ class Restore(unittest.TestCase):
         self.assertEqual(client.ddl, [])
 
     def test_orden_de_restauracion_cubre_todas_las_tablas_de_control(self):
-        self.assertEqual(set(bk.RESTORE_ORDER), set(bk.CONTROL_TABLES))
+        self.assertEqual(set(bk.RESTORE_ORDER), set(bk.ALL_CONTROL_TABLES))
+        self.assertEqual(len(bk.RESTORE_ORDER), len(set(bk.RESTORE_ORDER)))
         self.assertLess(bk.RESTORE_ORDER.index("organizaciones"), bk.RESTORE_ORDER.index("catalogos"))
         self.assertLess(bk.RESTORE_ORDER.index("usuarios"), bk.RESTORE_ORDER.index("usuario_organizacion"))
         self.assertLess(bk.RESTORE_ORDER.index("catalogos"), bk.RESTORE_ORDER.index("catalogos_campos"))
@@ -252,6 +255,213 @@ class NoSecrets(unittest.TestCase):
     def test_el_script_solo_escribe_en_el_dataset_de_respaldos(self):
         self.assertNotEqual(bk.BACKUP_DATASET, bk.CONTROL_DATASET)
         self.assertNotIn("INSERT", SCRIPT.read_text(encoding="utf-8").replace("INSERT_", ""))
+
+
+def field(name, kind="STRING", mode="NULLABLE"):
+    return SimpleNamespace(name=name, field_type=kind, mode=mode)
+
+
+class Coverage(unittest.TestCase):
+    """D1: cobertura ampliada (11 tablas esperadas + 3 de Usuarios opcionales)."""
+
+    EXPECTED = {"usuario_catalogo", "organizacion_dominios", "filtros_guardados", "preferencias_catalogo"}
+    OPTIONAL = {"usuario_perfil", "puestos", "usuario_vista"}
+
+    def test_las_tablas_nuevas_estan_cubiertas(self):
+        self.assertTrue(self.EXPECTED <= set(bk.CONTROL_TABLES))
+        self.assertEqual(set(bk.OPTIONAL_CONTROL_TABLES), self.OPTIONAL)
+        self.assertFalse(set(bk.CONTROL_TABLES) & set(bk.OPTIONAL_CONTROL_TABLES))
+        self.assertTrue({"auditoria", "catalogos", "catalogos_campos", "organizaciones", "storage_config",
+                         "usuario_organizacion", "usuarios"} <= set(bk.CONTROL_TABLES), "compatibilidad con las 7 originales")
+
+    def test_sin_las_tablas_de_usuarios_se_omiten_sin_error_y_el_resto_se_respalda(self):
+        client = FakeClient()
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto")
+        status = {i["table"]: i["status"] for i in manifest["items"] if i["kind"] == "ctl"}
+
+        self.assertEqual({t for t, s in status.items() if s == "SKIPPED_MISSING_OPTIONAL"}, self.OPTIONAL)
+        self.assertEqual(manifest["missing_optional"], sorted(self.OPTIONAL))
+        self.assertEqual(manifest["missing_required"], [])
+        self.assertEqual(len(client.ddl), len(bk.CONTROL_TABLES) + 1)
+
+    def test_cuando_las_tablas_nuevas_existen_se_respaldan_sin_cambiar_el_script(self):
+        client = FakeClient()
+
+        for table in bk.OPTIONAL_CONTROL_TABLES:
+            client.tables[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.{table}"] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
+
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto")
+
+        self.assertEqual(len(client.ddl), len(bk.ALL_CONTROL_TABLES) + 1)
+        self.assertEqual(manifest["missing_optional"], [])
+        self.assertTrue(any("usuario_perfil" in q for q in client.ddl))
+
+    def test_tabla_esperada_ausente_no_detiene_el_resto_y_queda_registrada(self):
+        client = FakeClient()
+        del client.tables[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.usuario_catalogo"]
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto")
+
+        self.assertEqual(manifest["missing_required"], ["usuario_catalogo"])
+        self.assertEqual(len(client.ddl), len(bk.CONTROL_TABLES) - 1 + 1)
+
+    def test_main_termina_con_codigo_2_si_falta_una_tabla_esperada_y_con_0_si_solo_faltan_opcionales(self):
+        client = FakeClient()
+        bk.main(["backup"], client=client)                                    # opcionales ausentes: no sale con error
+
+        del client.tables[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.filtros_guardados"]
+
+        with self.assertRaises(SystemExit) as caught:
+            bk.main(["backup"], client=client)
+
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_dry_run_con_tablas_ausentes_no_escribe(self):
+        client = FakeClient()
+        del client.tables[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.organizacion_dominios"]
+        bk.Backups(client, apply=False, now=NOW, log=lambda *_: None).backup("auto")
+
+        self.assertEqual(client.ddl, [])
+
+    def test_nombres_de_snapshot_de_las_tablas_nuevas_son_validos_para_restore(self):
+        for table in bk.ALL_CONTROL_TABLES:
+            name = bk.snapshot_name("daily", NOW.date(), "ctl", table)
+            self.assertEqual(bk.snapshot_guard(name), f"{bk.PROJECT}.{bk.BACKUP_DATASET}.{name}")
+
+
+class RestoreOrder(unittest.TestCase):
+    def test_padres_antes_que_hijos_en_las_tablas_nuevas(self):
+        order = bk.RESTORE_ORDER.index
+        self.assertLess(order("puestos"), order("usuario_perfil"))
+        self.assertLess(order("usuarios"), order("usuario_perfil"))
+        self.assertLess(order("usuarios"), order("usuario_catalogo"))
+        self.assertLess(order("catalogos"), order("usuario_catalogo"))
+        self.assertLess(order("organizaciones"), order("organizacion_dominios"))
+        self.assertLess(order("catalogos"), order("filtros_guardados"))
+        self.assertLess(order("usuarios"), order("usuario_vista"))
+        self.assertEqual(bk.RESTORE_ORDER[-1], "auditoria")
+
+    def test_plan_de_restauracion_marca_opcionales_y_datos_personales(self):
+        steps = {s["tabla"]: s for s in bk.restore_plan("daily", NOW.date())}
+
+        self.assertEqual(len(steps), len(bk.ALL_CONTROL_TABLES))
+        self.assertTrue(steps["puestos"]["opcional"] and not steps["usuarios"]["opcional"])
+        self.assertTrue(steps["usuario_perfil"]["pii"] and not steps["puestos"]["pii"])
+        self.assertEqual(steps["usuarios"]["snapshot"], "daily_20261022_ctl_usuarios")
+
+    def test_restore_plan_por_cli_no_abre_sesion_ni_toca_gcp(self):
+        original = bk.check_identity
+        bk.check_identity = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe pedir identidad"))
+        try:
+            bk.main(["restore-plan", "--snapshot-date", "20261217"])
+            with self.assertRaises(SystemExit):
+                bk.main(["restore-plan", "--snapshot-date", "2026"])
+        finally:
+            bk.check_identity = original
+
+
+class Pii(unittest.TestCase):
+    def test_los_snapshots_de_tablas_con_datos_personales_llevan_la_etiqueta(self):
+        client = FakeClient()
+        bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto")
+        by_table = {t: next(q for q in client.ddl if f"_ctl_{t}`" in q) for t in ("usuarios", "usuario_catalogo", "organizaciones")}
+
+        self.assertIn('("backup_pii","true")', by_table["usuarios"])
+        self.assertIn('("backup_pii","true")', by_table["usuario_catalogo"])
+        self.assertIn('("backup_pii","false")', by_table["organizaciones"])
+
+    def test_manifiesto_y_log_no_contienen_datos_personales(self):
+        lines = []
+        client = FakeClient()
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lines.append).backup("auto")
+        text = json.dumps(manifest, default=str) + "\n".join(map(str, lines))
+
+        self.assertNotIn("@", text)
+        self.assertTrue(set(bk.PII_TABLES) <= set(bk.ALL_CONTROL_TABLES))
+
+
+class Integrity(unittest.TestCase):
+    def manifest_for(self, tmp):
+        class Fake(FakeClient):
+            def query(self, sql, location=None):
+                if sql.startswith("SELECT COUNT(*)"):
+                    return SimpleNamespace(result=lambda: [{"n": 3, "h": 1}])
+                return super().query(sql, location)
+
+        client = Fake()
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).backup("auto", with_hash=True)
+        path = str(Path(tmp) / "m.json")
+        bk.write_manifest(manifest, path)
+
+        return manifest, path
+
+    def test_manifiesto_con_huella_sha256_y_deteccion_de_alteracion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, path = self.manifest_for(tmp)
+
+            self.assertEqual(bk.load_manifest(path)["backup_id"], manifest["backup_id"])
+            self.assertTrue(Path(path + ".sha256").exists())
+
+            Path(path).write_text(Path(path).read_text(encoding="utf-8").replace("CREATED", "PLANNED"), encoding="utf-8")
+
+            with self.assertRaises(bk.Abort):
+                bk.load_manifest(path)
+
+    def test_manifiesto_antiguo_sin_sha256_ni_campos_nuevos_sigue_siendo_valido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "old.json")
+            Path(path).write_text(json.dumps({"backup_id": "x", "items": [{"snapshot": "p.d.daily_20261017_ctl_usuarios"}]}), encoding="utf-8")
+
+            self.assertEqual(bk.load_manifest(path)["backup_id"], "x")
+
+    def test_el_manifiesto_registra_esquema_filas_y_hash_de_cada_snapshot(self):
+        class Fake(FakeClient):
+            def get_table(self, ref):
+                table = super().get_table(ref)
+                table.schema = [field("usuario_id"), field("activo", "BOOL")]
+                return table
+
+            def query(self, sql, location=None):
+                if sql.startswith("SELECT COUNT(*)"):
+                    return SimpleNamespace(result=lambda: [{"n": 3, "h": 42}])
+                return super().query(sql, location)
+
+        manifest = bk.Backups(Fake(), apply=True, now=NOW, log=lambda *_: None).backup("auto", with_hash=True)
+        item = next(i for i in manifest["items"] if i.get("table") == "usuarios")
+
+        self.assertEqual(item["hash_logico"], 42)
+        self.assertEqual(item["snapshot_schema_sha256"], item["schema_sha256"])
+        self.assertEqual(len(item["schema_sha256"]), 64)
+
+    def test_verify_con_manifiesto_detecta_diferencias(self):
+        snap = "daily_20261022_ctl_usuarios"
+        sref, rref = f"{bk.PROJECT}.{bk.BACKUP_DATASET}.{snap}", f"{bk.PROJECT}.{bk.BACKUP_DATASET}.restore_usuarios_1"
+        schema = [field("usuario_id")]
+        table = lambda: SimpleNamespace(schema=schema, time_partitioning=None, clustering_fields=None)
+
+        class Fake(FakeClient):
+            def query(self, sql, location=None):
+                if sql.startswith("SELECT COUNT(*)"):
+                    return SimpleNamespace(result=lambda: [{"n": 3, "h": 7}])
+                return super().query(sql, location)
+
+        client = Fake(tables={sref: table(), rref: table()})
+        entry = {"snapshot": sref, "snapshot_schema_sha256": bk.schema_signature(table()), "snapshot_rows": 3, "hash_logico": 7}
+        verify = lambda e: bk.Backups(client, log=lambda *_: None).verify(snap, "restore_usuarios_1", {"items": [e]})
+
+        self.assertTrue(verify(entry))
+        self.assertFalse(verify({**entry, "hash_logico": 8}))
+        self.assertFalse(verify({**entry, "snapshot_rows": 4}))
+        self.assertFalse(verify({**entry, "snapshot_schema_sha256": "0" * 64}))
+        self.assertTrue(verify({"snapshot": sref}), "manifiesto antiguo sin campos nuevos")
+
+        with self.assertRaises(bk.Abort):
+            bk.Backups(client, log=lambda *_: None).verify(snap, "restore_usuarios_1", {"items": []})
+
+    def test_sin_las_tablas_nuevas_el_dry_run_sigue_sin_escribir_y_sin_consultar_datos(self):
+        client = FakeClient()
+        bk.Backups(client, apply=False, now=NOW, log=lambda *_: None).backup("auto")
+
+        self.assertFalse([q for q in client.queries if q.startswith("SELECT COUNT(*)")])
 
 
 if __name__ == "__main__":

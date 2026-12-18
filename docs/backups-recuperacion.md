@@ -26,6 +26,8 @@ A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni 
 | `catalog_manager.catalogos` | CONTROL | sí | poco | 5 | snapshot | sí |
 | `catalog_manager.catalogos_campos` | CONTROL | sí | poco | 26 | snapshot | sí |
 | `catalog_manager.auditoria` | AUDITORÍA | sí | cada operación | 66 | snapshot | sí |
+| `catalog_manager.usuario_catalogo`, `organizacion_dominios`, `filtros_guardados`, `preferencias_catalogo` | CONTROL (acceso, dominios, preferencias) | sí | poco / según uso | — | snapshot (D1, local; pendiente de ejecutar en producción) | por verificar |
+| `catalog_manager.usuario_perfil`, `puestos`, `usuario_vista` | CONTROL (Usuarios; **aún no existen en producción**) | sí | según uso | — | snapshot opcional: se omiten si no existen y se respaldan solas al migrarse | por verificar |
 | 4 tablas de catálogo administradas (2 proyectos) | CATÁLOGOS | sí | según uso | 0–5 | snapshot | sí (una por clase) |
 | Imágenes `Fotos/<Org>/APV/` | IMÁGENES | sí | según uso | — | **ninguno verificable** | no |
 
@@ -37,6 +39,18 @@ A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni 
 - Las organizaciones actuales usan los proyectos `base-maestra-delbravo`, `-gn`, `-huerpel`, `-mena`, `-sado`,
   `-sierra` y `gasme-bi` (dataset `raw_catalogos`). No hay otras tablas administradas hoy; el script recalcula la lista
   en cada ejecución. **No se respalda nada más** de esos proyectos (son compartidos).
+
+### Cobertura ampliada (D1) y tablas ausentes
+
+- `CONTROL_TABLES` (11) son **esperadas**: si una falta, el respaldo continúa con las demás, la tabla queda como
+  `MISSING_REQUIRED` en el manifiesto y el proceso termina con **código 2** (el respaldo se considera incompleto).
+- `OPTIONAL_CONTROL_TABLES` (`usuario_perfil`, `puestos`, `usuario_vista`) pueden no existir aún: se registran como
+  `SKIPPED_MISSING_OPTIONAL` (código 0) y se respaldan solas cuando la migración las cree. Al migrarse en producción
+  conviene moverlas a `CONTROL_TABLES` para que su ausencia deje de pasar sin aviso.
+- Los respaldos y manifiestos anteriores a D1 siguen siendo válidos: los nombres de snapshot no cambian y los campos nuevos
+  del manifiesto son aditivos.
+- **No cubiertas todavía** (propuesta, no incluida): `organization_catalog_datasets`, `catalog_identity_control`,
+  `catalog_field_structure_control`, `catalog_reference_reservations`, `operaciones_registro_imagen` y la tabla de limpieza de imágenes.
 
 ## Estrategia por capas
 
@@ -93,8 +107,13 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py backup --apply --
 backend\.venv\Scripts\python scripts\backup_catalog_manager.py list
 ```
 
-`--manifest <ruta>` con `--apply` guarda un JSON (backup_id, fecha, tier, tabla origen/destino, filas, estado; sin
-datos). **No lo guardes dentro del repositorio** (`backup-manifest-*.json` está en `.gitignore`).
+`--manifest <ruta>` con `--apply` guarda un JSON (backup_id, fecha, tier, tabla origen/destino, filas, estado, huella del
+esquema; sin datos) y su huella `<ruta>.sha256`. `--with-hash` añade el hash lógico de cada snapshot (lee las tablas; costo
+despreciable con los tamaños actuales). **No lo guardes dentro del repositorio** (`backup-manifest-*.json` está en `.gitignore`).
+
+**Datos personales:** los snapshots de las tablas con correos, nombres, teléfonos o referencias de fotografía (`PII_TABLES`) llevan la
+etiqueta `backup_pii=true`. El dataset `catalog_manager_backups` no tiene acceso de la cuenta de servicio de la app; el log y el manifiesto
+nunca contienen datos. Limitación: un usuario eliminado sigue en los snapshots hasta que vencen (30 días diario, 365 mensual).
 
 ## Procedimiento de restore
 
@@ -107,7 +126,8 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapsho
 
    `restore` crea la tabla **nueva** `catalog_manager_backups.restore_*` (falla si ya existe). `verify` compara
    esquema, particiones/clustering, número de filas y un hash lógico (`FARM_FINGERPRINT` de cada fila) contra el
-   snapshot, sin sacar datos. El destino no puede estar en `catalog_manager` ni en un dataset de catálogos.
+   snapshot, sin sacar datos; con `--manifest <ruta>` (cuya huella SHA256 se comprueba antes) compara además filas, esquema y
+   hash lógico contra lo registrado al respaldar. El destino no puede estar en `catalog_manager` ni en un dataset de catálogos.
 2. Inspeccionar la tabla restaurada (solo `bdccenter`).
 3. **Escalar a restore productivo** (decisión humana, con respaldo previo de la tabla actual):
    - Primero un snapshot `manual` de la tabla actual.
@@ -116,7 +136,10 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapsho
 4. Limpiar: `drop-restore --target restore_usuarios_1 --apply --environment production` (solo borra tablas `restore_*` del dataset de respaldos).
 
 **Orden recomendado de restauración de tablas de control** (de padres a hijos, del modelo real):
-`organizaciones` → `storage_config` → `usuarios` → `catalogos` → `catalogos_campos` → `usuario_organizacion` → `auditoria`.
+`organizaciones` → `storage_config` → `organizacion_dominios` → `puestos`* → `usuarios` → `catalogos` → `catalogos_campos` →
+`usuario_organizacion` → `usuario_catalogo` → `usuario_perfil`* → `usuario_vista`* → `filtros_guardados` →
+`preferencias_catalogo` → `auditoria` (\* solo si existe el snapshot). `restore-plan --snapshot-date YYYYMMDD` imprime los comandos en ese orden sin conectarse.
+`usuario_perfil` conserva **referencias** a fotografías: restaurar la tabla no restaura los archivos (ver "Imágenes").
 
 **Auditoría**: restaurar siempre a una tabla paralela (`restore_*`) para investigar; no mezclar filas históricas con la
 tabla viva (duplicaría eventos). La arquitectura inmutable/append-only es A-32.
@@ -151,6 +174,14 @@ Las imágenes están en `/public_html/Fotos/{Organizacion}/APV/` del hosting. **
   pedir al responsable del hosting la política de backups de cPanel y una prueba de restauración de `Fotos/`.
 
 Los registros de BigQuery conservan los nombres de imagen; la pérdida de los archivos no se recupera con estos snapshots.
+
+**Fotografías privadas de usuario (PROPUESTA, no implementada ni autorizada).** Viven en el FTPS privado, no en GCS (A-34 cancelada):
+`FotosPrivadas/<Org>/Usuarios/<usuario_id>/<aleatorio>.png`; la referencia está en `usuario_perfil.foto` y `foto_anterior`.
+Fases propuestas, cada una con autorización propia: (1) inventario de solo lectura por MLSD/NLST (nombre, tamaño, fecha; sin contenido) y
+conciliación contra las referencias del snapshot de `usuario_perfil` (huérfanas y faltantes), con huella SHA256 del inventario;
+(2) si el hosting permite una cuenta enjaulada a `FotosPrivadas/`, copia cifrada a un destino privado con retención y acceso
+restringidos (datos personales) y restauración probada con un archivo sintético; (3) hasta entonces, la restauración de la
+tabla no garantiza las imágenes. Sin cuenta enjaulada no se automatiza (A-05 cancelada).
 
 ## Permisos mínimos propuestos para producción (no otorgados)
 
