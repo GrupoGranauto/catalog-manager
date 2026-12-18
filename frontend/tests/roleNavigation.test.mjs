@@ -44,7 +44,7 @@ test("menu: acordeon con una organizacion abierta a la vez; con una sola, su men
 
 test("accesos rapidos del listado de catalogos: «Nuevo registro» solo con permiso de escritura y tabla valida, en tarjeta y en tabla", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
-  const links = page.match(/<Can organizationId=\{organizationId\} capability="WRITE_RECORDS">\s*\{catalog\.puede_capturar === true && \(\s*<Link href=\{`\$\{href\}\/new`\}/g) ?? [];
+  const links = page.match(/<Can organizationId=\{organizationId\} capability="WRITE_RECORDS">\s*\{catalog\.puede_capturar === true && \(\s*<Link href=\{newRecordHref\(organizationId, catalog\.catalogo_id, `\/organizations\/\$\{organizationId\}`\)\}/g) ?? [];
 
   assert.equal(links.length, 2);
   assert.match(page, /getCatalogs\(organizationId, true, true\)/);

@@ -5,7 +5,8 @@ import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
 import ExportButton from "@/components/ExportButton";
-import { NewRecordButton, QuickCaptureProvider } from "@/components/QuickCapture";
+import { NewRecordButton } from "@/components/NewRecordButton";
+import { RecordEditProvider } from "@/components/RecordEditDialog";
 import RecordsTable from "@/components/RecordsTable";
 import { RecordsViewProvider } from "@/components/RecordsViewProvider";
 import SavedNotice from "@/components/SavedNotice";
@@ -114,14 +115,13 @@ export default async function CatalogPage({
 
   return (
     <RecordsViewProvider>
-      <QuickCaptureProvider
+      <RecordEditProvider
         organizationId={organizationId}
         catalogId={catalogId}
         catalogName={schemaResponse.catalog.nombre}
         fields={schemaResponse.fields}
         historic={historic}
         autoStartField={schemaResponse.catalog.campo_fecha_inicio}
-        idempotentCreate={schemaResponse.capabilities?.idempotent_create === true}
       >
         <CatalogUsagePing organizationId={organizationId} catalogId={catalogId} />
 
@@ -256,7 +256,7 @@ export default async function CatalogPage({
             ) : null}
           </Card>
         </PageContainer>
-      </QuickCaptureProvider>
+      </RecordEditProvider>
     </RecordsViewProvider>
   );
 }

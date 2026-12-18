@@ -9,18 +9,12 @@ import { announceSaved } from "@/lib/savedNotice";
 
 export type RecordCaptureFields = Pick<
   ComponentProps<typeof DynamicRecordForm>,
-  "organizationId" | "catalogId" | "fields" | "historic" | "autoStartField" | "idempotentCreate"
+  "organizationId" | "catalogId" | "fields" | "historic" | "autoStartField" | "idempotentCreate" | "returnTo"
 >;
 
-interface RecordCaptureProps extends RecordCaptureFields {
-  // Solo en el dialogo de captura rapida.
-  // `onClose`: «Cancelar» (se ignora con un guardado en curso). `onSaved`: guardado y cerrar (cierra siempre).
-  dialog?: { stacked: boolean; onClose: () => void; onSaved: () => void; onBusyChange: (busy: boolean) => void };
-}
-
-// Alta de registros en serie, tanto en «Nuevo registro» (pagina) como en el dialogo de captura rapida. «Guardar y agregar otro» monta un formulario NUEVO (clave `round`): nada de lo ya enviado
+// Alta de registros en serie, en «Nuevo registro» (pagina completa, la unica via de alta). «Guardar y agregar otro» monta un formulario NUEVO (clave `round`): nada de lo ya enviado
 // (ids, imagenes subidas, clave de idempotencia) se arrastra al siguiente, asi que no puede reenviarse.
-export default function RecordCapture({ dialog, ...form }: RecordCaptureProps) {
+export default function RecordCapture(form: RecordCaptureFields) {
   const router = useRouter();
   const [round, setRound] = useState(0);
 
@@ -33,12 +27,7 @@ export default function RecordCapture({ dialog, ...form }: RecordCaptureProps) {
 
     announceSaved(form.catalogId, "Registro guardado.");
 
-    if (dialog) {
-      dialog.onSaved();
-      return;
-    }
-
-    router.push(`/organizations/${form.organizationId}/catalogs/${form.catalogId}`);
+    router.push(form.returnTo ?? `/organizations/${form.organizationId}/catalogs/${form.catalogId}`);
     router.refresh();
   }
 
@@ -54,10 +43,7 @@ export default function RecordCapture({ dialog, ...form }: RecordCaptureProps) {
         key={round}
         {...form}
         onSaved={handleSaved}
-        onDismiss={dialog?.onClose}
-        onBusyChange={dialog?.onBusyChange}
-        stacked={dialog?.stacked}
-        focusOnMount={round > 0 || dialog !== undefined}
+        focusOnMount={round > 0}
       />
     </div>
   );

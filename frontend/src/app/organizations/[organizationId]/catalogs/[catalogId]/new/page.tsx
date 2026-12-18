@@ -6,6 +6,7 @@ import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
+import { safeReturnTo } from "@/lib/returnTo";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getCatalogs } from "@/services/catalogs";
 
@@ -14,13 +15,17 @@ interface NewRecordPageProps {
     organizationId: string;
     catalogId: string;
   }>;
+  // `volver`: pantalla desde la que se pidio el alta (resumen, listado o catalogo).
+  searchParams: Promise<{ volver?: string | string[] }>;
 }
 
 export default async function NewRecordPage({
   params,
+  searchParams,
 }: NewRecordPageProps) {
   const { organizationId, catalogId } =
     await params;
+  const returnTo = safeReturnTo((await searchParams).volver, organizationId);
 
   const lookup = await lookupCatalogSchema(organizationId, catalogId);
 
@@ -45,7 +50,7 @@ export default async function NewRecordPage({
   }
 
   return (
-    <PageContainer medium>
+    <PageContainer>
       <BreadcrumbLabel
         labelKey={`catalog:${catalogId}`}
         label={schema.catalog.nombre}
@@ -63,6 +68,7 @@ export default async function NewRecordPage({
         historic={isHistoricCatalog(schema.catalog)}
         autoStartField={schema.catalog.campo_fecha_inicio}
         idempotentCreate={schema.capabilities?.idempotent_create === true}
+        returnTo={returnTo}
       />
     </PageContainer>
   );

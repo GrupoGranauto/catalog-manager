@@ -366,6 +366,8 @@ class AccessService:
         return {
             "roles": list(ROLES),
             "can_manage_all": scope is None,
+            # False mientras no exista el almacenamiento de perfiles: la pantalla no pide fotografias que no pueden existir.
+            "profiles_available": self.profiles.available(),
             "organizations": [
                 {
                     "organizacion_id": o["organizacion_id"],

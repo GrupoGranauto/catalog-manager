@@ -1,5 +1,7 @@
 "use client";
 
+import { Archive, Building2, CircleCheck, Clock, Library, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
+
 import RefreshControl from "@/components/dashboard/RefreshControl";
 import StatCard from "@/components/ui/StatCard";
 import { useAuth } from "@/context/AuthContext";
@@ -19,19 +21,19 @@ export default function GeneralSummary({ overview }: { overview: GeneralOverview
     <div className="space-y-3">
       <RefreshControl path="/dashboard/overview" updatedAt={overview.actualizado} />
 
-      <section aria-label="Indicadores generales" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Organizaciones" value={totals.organizaciones} tone="primary" href={generalIndicatorHref("activos", isSuper)} />
-        <StatCard label="Catálogos disponibles" value={totals.catalogos_disponibles} tone="primary" href={generalIndicatorHref("disponibles", isSuper)} />
-        <StatCard label="Catálogos activos" value={totals.catalogos_activos} tone="success" href={generalIndicatorHref("activos", isSuper)} />
-        <StatCard label="Registros activos y vigentes" value={totals.registros} href={generalIndicatorHref("registros", isSuper)} />
+      <section aria-label="Indicadores generales" className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+        <StatCard label="Organizaciones" icon={Building2} value={totals.organizaciones} tone="primary" href={generalIndicatorHref("activos", isSuper)} />
+        <StatCard label="Catálogos disponibles" icon={Library} value={totals.catalogos_disponibles} tone="primary" href={generalIndicatorHref("disponibles", isSuper)} />
+        <StatCard label="Catálogos activos" icon={CircleCheck} value={totals.catalogos_activos} tone="success" href={generalIndicatorHref("activos", isSuper)} />
+        <StatCard label="Registros activos y vigentes" icon={TableProperties} value={totals.registros} href={generalIndicatorHref("registros", isSuper)} />
 
         {admin && (
           <>
-            <StatCard label="Catálogos inactivos" value={admin.catalogos_inactivos} href={generalIndicatorHref("inactivos", isSuper)} />
-            <StatCard label="Usuarios activos" value={admin.usuarios.activos} tone="success" href={generalIndicatorHref("usuariosActivos", isSuper)} />
-            <StatCard label="Usuarios inactivos" value={admin.usuarios.inactivos} href={generalIndicatorHref("usuariosInactivos", isSuper)} />
-            <StatCard label="Solicitudes de eliminación" value={requests} tone={requests ? "warning" : "neutral"} href={generalIndicatorHref("solicitudes", isSuper)} />
-            <StatCard label={`Errores operativos (${admin.errores.dias} días)`} value={admin.errores.total} tone={admin.errores.total ? "danger" : "neutral"} href={generalIndicatorHref("errores", isSuper)} />
+            <StatCard label="Catálogos inactivos" icon={Archive} value={admin.catalogos_inactivos} href={generalIndicatorHref("inactivos", isSuper)} />
+            <StatCard label="Usuarios activos" icon={Users} value={admin.usuarios.activos} tone="success" href={generalIndicatorHref("usuariosActivos", isSuper)} />
+            <StatCard label="Usuarios inactivos" icon={UserX} value={admin.usuarios.inactivos} href={generalIndicatorHref("usuariosInactivos", isSuper)} />
+            <StatCard label="Solicitudes de eliminación" icon={Clock} value={requests} tone={requests ? "warning" : "neutral"} href={generalIndicatorHref("solicitudes", isSuper)} />
+            <StatCard label={`Errores operativos (${admin.errores.dias} días)`} icon={TriangleAlert} value={admin.errores.total} tone={admin.errores.total ? "danger" : "neutral"} href={generalIndicatorHref("errores", isSuper)} />
           </>
         )}
       </section>

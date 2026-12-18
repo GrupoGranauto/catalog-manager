@@ -55,6 +55,12 @@ export interface ServerView {
   age_seconds: number | null;
 }
 
+// El servidor solo recibe la vista si CONFIRMO que puede guardarla (`available`): sin su tabla de metadata (Usuarios sin migrar) no se envia nada, en vez de provocar un 503 en cada cambio.
+// Una lectura fallida (sin red, error) tampoco autoriza el envio. Los errores de una escritura real no se ocultan.
+export function serverAcceptsView(server: ServerView | null): boolean {
+  return server?.available === true;
+}
+
 // Gana la vista usada mas recientemente. La antiguedad del servidor la calcula el servidor: no depende del reloj de otro equipo.
 export function pickLastView(local: LastView, server: ServerView | null, now = Date.now()): LastView {
   const remote: LastView | null =

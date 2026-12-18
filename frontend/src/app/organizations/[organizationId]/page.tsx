@@ -39,6 +39,7 @@ import {
   trClass,
 } from "@/components/ui/table";
 import { getCatalogs } from "@/services/catalogs";
+import { newRecordHref } from "@/lib/returnTo";
 import { getFavorites } from "@/services/dashboard";
 import { getOrganizations } from "@/services/organizations";
 import { isRedirectError } from "@/services/api";
@@ -227,7 +228,7 @@ export default async function OrganizationPage({
 
                     <Can organizationId={organizationId} capability="WRITE_RECORDS">
                       {catalog.puede_capturar === true && (
-                        <Link href={`${href}/new`} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                        <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
                           <Plus className="h-4 w-4" aria-hidden="true" />
                         </Link>
                       )}
@@ -318,7 +319,7 @@ export default async function OrganizationPage({
 
                           <Can organizationId={organizationId} capability="WRITE_RECORDS">
                             {catalog.puede_capturar === true && (
-                              <Link href={`${href}/new`} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                              <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
                                 <Plus className="h-4 w-4" aria-hidden="true" />
                               </Link>
                             )}

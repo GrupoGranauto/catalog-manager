@@ -1,8 +1,9 @@
-import { Library, ServerCrash, Star } from "lucide-react";
+import { Archive, CircleCheck, Clock, Library, ServerCrash, Star, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
 import Link from "next/link";
 
-import DashboardCatalogCard from "@/components/dashboard/DashboardCatalogCard";
+import CatalogsBox from "@/components/dashboard/CatalogsBox";
 import RefreshControl from "@/components/dashboard/RefreshControl";
+import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -13,8 +14,10 @@ import StatCard from "@/components/ui/StatCard";
 import { btnSecondary } from "@/components/ui/buttons";
 import { actionLabel, dateTimeLabel, dedupeFrequent, indicatorHref, operationLabel, outcomeLabel } from "@/lib/dashboard";
 import { isRedirectError } from "@/services/api";
+import { getCatalogs } from "@/services/catalogs";
 import { getDashboard } from "@/services/dashboard";
-import type { DashboardOverview } from "@/types/dashboard";
+import type { Catalog } from "@/types/catalog";
+import type { DashboardCard, DashboardOverview } from "@/types/dashboard";
 
 interface DashboardPageProps {
   params: Promise<{ organizationId: string }>;
@@ -25,9 +28,26 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
   const { organizationId } = await params;
 
   let overview: DashboardOverview;
+  let catalogs: Catalog[] | null = null;
+  let catalogsTotal = 0;
 
   try {
-    overview = await getDashboard(organizationId);
+    // El recuadro de catalogos usa el listado de siempre (una lectura, en paralelo con el resumen): sin consultas por catalogo. Si el listado falla, el resumen sigue sin el recuadro.
+    const [loaded, list] = await Promise.all([
+      getDashboard(organizationId),
+      getCatalogs(organizationId, true, true).then(
+        (data) => ({ data, error: null as unknown }),
+        (error: unknown) => ({ data: null, error })
+      ),
+    ]);
+
+    if (list.error !== null && isRedirectError(list.error)) {
+      throw list.error;
+    }
+
+    overview = loaded;
+    catalogs = list.data?.data ?? null;
+    catalogsTotal = list.data?.total ?? catalogs?.length ?? 0;
   } catch (error) {
     if (isRedirectError(error)) {
       throw error;
@@ -53,90 +73,67 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
 
   const { indicadores: totals, administracion: admin } = overview;
   const frequent = dedupeFrequent(overview.favoritos, overview.frecuentes);
-  const catalogsHref = `/organizations/${organizationId}`;
-  const isSuper = overview.rol === "SUPER_ADMIN";
+    const isSuper = overview.rol === "SUPER_ADMIN";
   const link = (key: Parameters<typeof indicatorHref>[0]) => indicatorHref(key, organizationId, isSuper);
   const hasGap = totals.registros === null || (admin !== undefined && [admin.usuarios.activos, admin.usuarios.inactivos, admin.solicitudes.catalogos, admin.solicitudes.usuarios, admin.errores.total].includes(null));
   const requests = admin ? (admin.solicitudes.catalogos === null || admin.solicitudes.usuarios === null ? null : admin.solicitudes.catalogos + admin.solicitudes.usuarios) : null;
 
   return (
     <PageContainer>
-      <PageHeader
-        title="Inicio"
-        description="Resumen de tu organización y acceso rápido a tus catálogos."
-        actions={
-          <Link href={catalogsHref} className={btnSecondary}>
-            <Library className="h-4 w-4" aria-hidden="true" />
-            Ver todos los catálogos
-          </Link>
-        }
-      />
+      <PageHeader title="Inicio" description="Resumen de tu organización y acceso rápido a tus catálogos." />
 
       <RefreshControl path={`/organizations/${encodeURIComponent(organizationId)}/dashboard`} updatedAt={overview.actualizado} />
 
-      <section aria-label="Indicadores" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Catálogos disponibles" value={totals.catalogos_disponibles} tone="primary" href={link("disponibles")} />
-        <StatCard label="Catálogos activos" value={totals.catalogos_activos} tone="success" href={link("activos")} />
-        <StatCard label="Registros activos y vigentes" value={totals.registros} href={link("registros")} />
+      <section aria-label="Indicadores" className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+        <StatCard label="Catálogos disponibles" icon={Library} value={totals.catalogos_disponibles} tone="primary" href={link("disponibles")} />
+        <StatCard label="Catálogos activos" icon={CircleCheck} value={totals.catalogos_activos} tone="success" href={link("activos")} />
+        <StatCard label="Registros activos y vigentes" icon={TableProperties} value={totals.registros} href={link("registros")} />
 
         {admin && (
           <>
-            <StatCard label="Catálogos inactivos" value={admin.catalogos_inactivos} href={link("inactivos")} />
-            <StatCard label="Usuarios activos" value={admin.usuarios.activos} tone="success" href={link("usuariosActivos")} />
-            <StatCard label="Usuarios inactivos" value={admin.usuarios.inactivos} href={link("usuariosInactivos")} />
-            <StatCard label="Solicitudes de eliminación" value={requests} tone={requests ? "warning" : "neutral"} href={link("solicitudes")} />
-            <StatCard label={`Errores operativos (${admin.errores.dias} días)`} value={admin.errores.total} tone={admin.errores.total ? "danger" : "neutral"} href={link("errores")} />
+            <StatCard label="Catálogos inactivos" icon={Archive} value={admin.catalogos_inactivos} href={link("inactivos")} />
+            <StatCard label="Usuarios activos" icon={Users} value={admin.usuarios.activos} tone="success" href={link("usuariosActivos")} />
+            <StatCard label="Usuarios inactivos" icon={UserX} value={admin.usuarios.inactivos} href={link("usuariosInactivos")} />
+            <StatCard label="Solicitudes de eliminación" icon={Clock} value={requests} tone={requests ? "warning" : "neutral"} href={link("solicitudes")} />
+            <StatCard label={`Errores operativos (${admin.errores.dias} días)`} icon={TriangleAlert} value={admin.errores.total} tone={admin.errores.total ? "danger" : "neutral"} href={link("errores")} />
           </>
         )}
       </section>
 
-      <SectionCard
-        layout="stack"
-        title="Tus catálogos"
-        description="Favoritos y catálogos que más usas."
-      >
+      <section aria-label="Favoritos y frecuentes" className="space-y-2">
         {overview.favoritos.length === 0 && frequent.length === 0 ? (
-          <Card padded={false}>
-            <EmptyState
-              icon={Star}
-              title="Todavía no tienes catálogos fijados"
-              description={
-                overview.favoritos_disponibles
-                  ? "Marca un catálogo con la estrella en el listado y aparecerá aquí. Los que más uses también se mostrarán automáticamente."
-                  : "Los favoritos todavía no están disponibles. Mientras tanto, abre cualquier catálogo desde el listado."
-              }
-            />
-          </Card>
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <Star className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {overview.favoritos_disponibles
+              ? "Marca un catálogo con la estrella y aparecerá aquí; los que más uses también se mostrarán solos."
+              : "Los favoritos todavía no están disponibles. Mientras tanto, abre cualquier catálogo desde el listado."}
+          </p>
         ) : (
-          <div className="space-y-5">
-            {overview.favoritos.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold text-secondary">Favoritos</h3>
-
-                <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                  {overview.favoritos.map((card) => (
-                    <DashboardCatalogCard key={card.catalogo_id} organizationId={organizationId} card={card} favorite favoritesAvailable={overview.favoritos_disponibles} />
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {frequent.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold text-secondary">Frecuentes</h3>
-
-                <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                  {frequent.map((card) => (
-                    <DashboardCatalogCard key={card.catalogo_id} organizationId={organizationId} card={card} favorite={false} favoritesAvailable={overview.favoritos_disponibles} />
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
+          <>
+            {overview.favoritos.length > 0 && <QuickLinks title="Favoritos" organizationId={organizationId} cards={overview.favoritos} favorite />}
+            {frequent.length > 0 && <QuickLinks title="Frecuentes" organizationId={organizationId} cards={frequent} favorite={false} />}
+          </>
         )}
-      </SectionCard>
+      </section>
 
-      <div className={`grid gap-6 ${admin ? "xl:grid-cols-2" : ""}`}>
+      {catalogs ? (
+        <CatalogsBox
+          organizationId={organizationId}
+          catalogs={catalogs}
+          total={catalogsTotal}
+          favoriteIds={new Set(overview.favoritos.map((card) => card.catalogo_id))}
+          favoritesAvailable={overview.favoritos_disponibles}
+        />
+      ) : (
+        <Alert tone="warning">
+          No pudimos cargar el listado de catálogos por ahora.{" "}
+          <Link href={`/organizations/${organizationId}`} className="font-medium underline">
+            Ver todos los catálogos
+          </Link>
+        </Alert>
+      )}
+
+      <div className={`grid grid-cols-1 gap-4 ${admin ? "xl:grid-cols-2" : ""}`}>
         <SectionCard layout="stack" title="Últimas modificaciones" description="Las cinco más recientes en tus catálogos.">
           {overview.ultimas_modificaciones.length === 0 ? (
             <p className="text-sm text-muted">Todavía no hay modificaciones que mostrar.</p>
@@ -188,5 +185,31 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
 
       {hasGap && <p className="text-xs text-muted">Algunos indicadores no están disponibles en este momento y no se muestran como cero.</p>}
     </PageContainer>
+  );
+}
+
+// Favoritos o frecuentes en una sola fila de enlaces (hasta cinco cada uno): abren el catalogo. Fijar o quitar un favorito se hace con la estrella del recuadro de catalogos o del listado.
+function QuickLinks({ title, organizationId, cards, favorite }: { title: string; organizationId: string; cards: DashboardCard[]; favorite: boolean }) {
+  const Icon = favorite ? Star : Clock;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-sm font-semibold text-secondary">{title}</h2>
+
+      <ul className="flex flex-wrap gap-2">
+        {cards.map((card) => (
+          <li key={card.catalogo_id}>
+            <Link
+              href={`/organizations/${organizationId}/catalogs/${card.catalogo_id}`}
+              title={card.disponible ? undefined : "Catálogo no disponible por ahora"}
+              className="inline-flex max-w-64 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-sm text-ink transition-colors hover:border-primary-soft-border hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <Icon className={`h-3.5 w-3.5 shrink-0 ${favorite ? "fill-current text-warning" : "text-muted"}`} aria-hidden="true" />
+              <span className="truncate">{card.nombre}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

@@ -117,6 +117,8 @@ export interface AccessOrganization {
 export interface AccessOptions {
   roles: string[];
   can_manage_all: boolean;
+  // false sin el almacenamiento de perfiles (usuario_perfil): no se piden fotografias y se muestra el avatar predeterminado.
+  profiles_available?: boolean;
   organizations: AccessOrganization[];
 }
 

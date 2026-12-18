@@ -79,3 +79,10 @@ Prioridad pedida y propuesta aprobada por el Owner. En la Fase 2 las migas pasar
 - **Control del menú lateral (ajuste del Owner):** icono `PanelLeft` sin flechas (ya no parece «regresar»), tooltip y nombre accesible dinámicos «Colapsar menú lateral» / «Expandir menú lateral»; mismo `<button>`, `aria-expanded`, `aria-controls` y teclado.
 - **Sin controles nuevos:** solo componentes existentes del AI DS (Breadcrumb, Badge, PageMeta, SubNav, tabs, buttons).
 - **Limitaciones vigentes:** sin prueba con lector de pantalla real ni con datos reales; el build local se verificó con webpack (Turbopack no compila con `node_modules` enlazado) y la compilación por defecto queda pendiente de CI. QA simulado con Maven Pro desde un archivo local, sin red externa.
+
+## Regla visual permanente: formularios dentro de un recuadro blanco (2026-12-18)
+- **Regla:** los campos de captura de todo formulario de página se agrupan dentro de un contenedor blanco (`bg-surface`, #FFFFFF en tema claro) con borde `border-line`, esquinas `rounded-lg` y relleno uniforme (`p-5 sm:p-6`), sin sombras. Los campos no van directamente sobre el fondo gris de la página. Se reutilizan los tokens y componentes de tarjeta del sistema (`Card`, `FormActions`); no se crean estilos nuevos.
+- **Contenido del recuadro:** título («Información del registro»), secciones y subsecciones, etiquetas, campos, mensajes de validación y fotografías. El pie de acciones va dentro de la misma tarjeta, integrado con un filete horizontal (`FormActions card`: fondo `bg-surface-alt`, `border-t`, esquinas inferiores redondeadas) y accesible (`sticky` al pie de la ventana en formularios largos).
+- **Distribución:** hasta 3 columnas en escritorio (contenedor ≥ 62 rem), 2 cuando el espacio lo exige, 1 en móvil.
+- **Modales:** conservan su superficie blanca; el formulario no se envuelve en otra tarjeta (sin tarjetas anidadas) y usa `stacked`.
+- **Aplicación:** `DynamicRecordForm` (alta y edición por ruta directa). Referencia: prototipo `Catalog-Manager.html` (tarjeta blanca, borde fino, radio 12 px, pie integrado). Los formularios futuros deben seguir esta regla. No es un rediseño general de otras pantallas.

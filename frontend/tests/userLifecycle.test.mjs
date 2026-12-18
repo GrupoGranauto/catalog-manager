@@ -80,5 +80,5 @@ test("cambio de cuenta con el catalogo abierto: la vista solo se envia con la se
   const component = source("components/SavedFilters.tsx");
 
   assert.equal(component.match(/writeServerView\(base, /g).length, 2);
-  assert.equal(component.match(/if \(ownsSession\(ownerRef\.current, getUid\(\)\)\) \{\s+writeServerView\(/g).length, 2);
+  assert.equal(component.match(/if \(serverViewRef\.current && ownsSession\(ownerRef\.current, getUid\(\)\)\) \{\s+writeServerView\(/g).length, 2);
 });

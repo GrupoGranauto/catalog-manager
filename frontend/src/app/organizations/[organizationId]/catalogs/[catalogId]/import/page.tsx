@@ -71,6 +71,7 @@ export default async function ImportRecordsPage({
       <ImportRecordsForm
         organizationId={organizationId}
         catalogId={catalogId}
+        catalogName={schema.catalog.nombre}
         keyOptions={fields
           .filter((field) => !isOptional(field))
           .map((field) => ({

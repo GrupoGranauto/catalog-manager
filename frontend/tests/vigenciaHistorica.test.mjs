@@ -564,8 +564,8 @@ test("importacion historica: limite de 5,000 filas visible, fecha comun obligato
 
   assert.doesNotMatch(historicBranch, /on_duplicate|Actualizarlo|key_fields/);
   assert.match(form, /if \(historic\) \{\s*uploadData\.append\("fecha_efectiva"/);
-  assert.match(form, /!historic && keyFields\.length > 0 && onDuplicate === "update"/);
-  assert.match(form, /<LoadingOverlay active=\{saving\}/);
+  assert.match(form, /!historic && onDuplicate === "update" && review\.registros_a_actualizar > 0/);
+  assert.match(form, /<LoadingOverlay active=\{saving && pendingFile === null\}/);
   assert.match(form, /\(result\.duplicados \?\? \[\]\)/);                                                                    // la respuesta historica no trae estas listas
 });
 

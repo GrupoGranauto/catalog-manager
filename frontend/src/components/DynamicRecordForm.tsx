@@ -98,6 +98,8 @@ interface DynamicRecordFormProps {
   stacked?: boolean;
   // Enfoca el primer control al montar (captura seguida).
   focusOnMount?: boolean;
+  // Pantalla de origen del alta (resumen, listado o catalogo): «Cancelar» y «Guardar y cerrar» vuelven ahi. Sin ella, al catalogo.
+  returnTo?: string | null;
 }
 
 const API_URL =
@@ -121,6 +123,7 @@ export default function DynamicRecordForm({
   onBusyChange,
   stacked = false,
   focusOnMount = false,
+  returnTo = null,
 }: DynamicRecordFormProps) {
   const router = useRouter();
 
@@ -705,7 +708,7 @@ export default function DynamicRecordForm({
 
         announceSaved(catalogId, "Cambios guardados.");
         router.push(
-          `/organizations/${organizationId}/catalogs/${catalogId}`
+          returnTo ?? `/organizations/${organizationId}/catalogs/${catalogId}`
         );
 
         router.refresh();
@@ -739,7 +742,7 @@ export default function DynamicRecordForm({
     }
 
     // Siempre a la lista: «atras» puede ser otro sitio o ninguno (enlace directo, pestana nueva).
-    router.push(`/organizations/${organizationId}/catalogs/${catalogId}`);
+    router.push(returnTo ?? `/organizations/${organizationId}/catalogs/${catalogId}`);
 
     if (mode === "edit" || progress.current.createdId !== undefined || progress.current.unconfirmed || savedBefore || unresolved) {
       router.refresh();
@@ -779,7 +782,8 @@ export default function DynamicRecordForm({
 
   return (
     // Sin la validacion nativa: los errores se muestran junto a cada campo, todos a la vez, y tambien detecta los valores con solo espacios.
-    <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmit} noValidate className={stacked ? "space-y-6" : "rounded-lg border border-line bg-surface"}>
+      <div className={stacked ? "space-y-6" : "space-y-6 p-5 sm:p-6"}>
       {savedBefore && operationAlert}
 
       <div
@@ -791,17 +795,8 @@ export default function DynamicRecordForm({
         onChange={(event) => handleChange((event.target as HTMLInputElement).name)}
         className="@container"
       >
-        <div
-          // La foto va al lado solo si caben dos columnas de datos y un panel util; se mide el espacio real del formulario (menu lateral, dialogo), no la ventana.
-          className={
-            imageFields.length > 0
-              ? stacked
-                ? "space-y-6"
-                : "grid items-start gap-6 @[55rem]:grid-cols-[minmax(0,1fr)_18rem]"
-              : ""
-          }
-        >
-        <SectionCard layout={imageFields.length > 0 ? "stack" : "split"} title={historic && mode === "edit" ? "Corrección de la versión" : "Información del registro"}>
+        <div className="space-y-8">
+        <SectionCard layout="stack" title={historic && mode === "edit" ? "Corrección de la versión" : "Información del registro"}>
           {historic && mode === "edit" && (
             <div role="note" data-correction-note className="mb-5 rounded-lg border border-info-border bg-info-soft p-3 text-sm text-info">
               <p>
@@ -846,7 +841,7 @@ export default function DynamicRecordForm({
           )}
 
           <div className="@container">
-          <div className="grid gap-5 @[35rem]:grid-cols-2">
+          <div className={`grid gap-x-5 gap-y-4 @[35rem]:grid-cols-2 ${stacked ? "" : "@[62rem]:grid-cols-3"}`}>
             {dataFields.map((field) => {
               const fieldName =
                 field.nombre_campo;
@@ -1125,7 +1120,9 @@ export default function DynamicRecordForm({
         </Alert>
       )}
 
-      <FormActions>
+      </div>
+
+      <FormActions sticky card={!stacked}>
 
         <button
           type="button"

@@ -232,7 +232,7 @@ test("roles y usuarios conserva su ÚNICA acción (Revocar, destructiva) sin men
 test("registros históricos: una acción directa (Nueva vigencia o Corregir), Corregir y «Dar de baja» (destructiva, al final) en el menú", () => {
   const code = source("components/RecordsTable.tsx");
 
-  assert.match(code, /<RowMenuLink href=\{correctHref\} icon=\{Pencil\}>\s*Corregir[\s\S]*?<RowMenuSeparator \/>\}\s*<RowMenuItem danger onSelect=\{\(\) => onOpen\(entidadId, label, "close"\)\}>\s*Dar de baja/);
+  assert.match(code, /<RowMenuItem onSelect=\{\(\) => \(openEdit \? openEdit\(registroId, label\) : router\.push\(correctHref\)\)\}>\s*<Pencil[^>]*\/>\s*Corregir[\s\S]*?<RowMenuSeparator \/>\}\s*<RowMenuItem danger onSelect=\{\(\) => onOpen\(entidadId, label, "close"\)\}>\s*Dar de baja/);
   assert.match(code, /aria-label=\{`Nueva vigencia de \$\{label\}`\}/);
 });
 
@@ -513,8 +513,8 @@ test("D-P3-1: «Nuevo registro» y Exportar viven en el PageHeader; en el estado
   assert.match(page, /const showTable = recordsResponse !== null && !viewStale && !emptyCatalog;/);
   assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton[\s\S]*?<Can organizationId=\{organizationId\} capability="WRITE_RECORDS">[\s\S]*?<NewRecordButton /);
   assert.match(page, /title="Este catálogo todavía no tiene registros\."[\s\S]*?capability="WRITE_RECORDS"[\s\S]*?<NewRecordButton /);
-  // «Nuevo registro» sigue siendo el enlace primario a /new (abre la captura rápida).
-  assert.match(source("components/QuickCapture.tsx"), /<Link href=\{`[^`]*\/new`\} className=\{btnPrimary\}[\s\S]*?Nuevo registro\s*<\/Link>/);
+  // «Nuevo registro» es el enlace primario a la pagina completa /new (ya no hay ventana de captura rapida).
+  assert.match(source("components/NewRecordButton.tsx"), /<Link\s+href=\{newRecordHref\(organizationId, catalogId, origin\)\}\s+className=\{btnPrimary\}[\s\S]*?Nuevo registro\s*<\/Link>/);
   assert.doesNotMatch(source("components/RecordsTable.tsx"), /<ExportButton|toolbarActions|>\s*Nuevo registro\s*</);
 });
 

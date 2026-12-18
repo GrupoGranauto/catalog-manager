@@ -158,7 +158,7 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
   assert.match(code, /const showActions = hasRecordActions\(role\)/);
   assert.match(code, /\{showActions && <th scope="col" className=\{thStickyClass\}>Acciones<\/th>\}/);
   assert.match(code, /\{showActions && \(\s*<td className=\{tdClass\}>/);
-  assert.match(code, /\{showEdit && !inactive && \(\s*<Link\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/records\/\$\{registroId\}\/edit`\}/);
+  assert.match(code, /\{showEdit && !inactive && \(\s*<EditRecordLink\s+href=\{`\/organizations\/\$\{organizationId\}\/catalogs\/\$\{catalogId\}\/records\/\$\{registroId\}\/edit`\}/);
   assert.match(code, /\{showDelete && !retains && \(\s*<DeleteRecordButton/);
   assert.match(code, /\{showDelete && retains && <RecordStatusButton[^>]*mode=\"deactivate\"/);
   assert.match(code, /\{hasIdentity && inactive && canManage && \(/);                        // reactivar: solo administradores

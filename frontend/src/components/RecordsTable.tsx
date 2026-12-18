@@ -1,7 +1,6 @@
 "use client";
 
 import { History, Pencil, SearchX } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -22,7 +21,7 @@ import Badge from "@/components/ui/Badge";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import FilterBar from "@/components/ui/FilterBar";
-import RowActionsMenu, { RowMenuItem, RowMenuLink, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
+import RowActionsMenu, { RowMenuItem, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import TableFooter from "@/components/ui/TableFooter";
 import {
@@ -54,6 +53,8 @@ import {
 import { authFetch } from "@/lib/authFetch";
 import { filterChipLabel, isFilterActive, type ColumnFilter } from "@/lib/columnFilters";
 import { cellAlignClass, headerAlignClass } from "@/lib/tableAlign";
+import { EditRecordLink, useOpenRecordEdit } from "@/components/RecordEditDialog";
+import { RESTORE_PARAM, saveListContext, takeListContext, type ListContext } from "@/lib/listContext";
 import { canDeleteRecords, canEditRecords, canManageCatalog, canViewHistory, hasRecordActions } from "@/lib/uiPermissions";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { RecordsResponse } from "@/services/records";
@@ -219,6 +220,10 @@ export default function RecordsTable({
     totalUnfiltered: initialTotal,
   });
   const [loading, setLoading] = useState(false);
+  // Pagina cuyos datos se ven ahora (para recuperar la posicion al volver de «Nuevo registro»).
+  const [loadedPage, setLoadedPage] = useState(1);
+  const pendingRestore = useRef<ListContext | null>(null);
+  const pendingScroll = useRef<{ page: number; scrollY: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Los datos iniciales del servidor valen mientras no se cambie de vista. Tras
@@ -313,6 +318,7 @@ export default function RecordsTable({
           total: result.total,
           totalUnfiltered: result.total_unfiltered,
         });
+        setLoadedPage(currentPage);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -330,6 +336,46 @@ export default function RecordsTable({
     // activeFilters y debouncedSearch ya están representados por viewKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope, estadoParam]);
+
+  // Volver de «Nuevo registro» (`?restaurar=1`): se recupera la pagina y la posicion que tenia la lista. Los filtros y la busqueda los restaura el ultimo filtro usado; la pagina solo vale con la misma vista.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get(RESTORE_PARAM) !== "1") {
+      return;
+    }
+
+    pendingRestore.current = takeListContext(window.sessionStorage, catalogId);
+    params.delete(RESTORE_PARAM);
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${params.size > 0 ? `?${params.toString()}` : ""}${window.location.hash}`);
+  }, [catalogId]);
+
+  useEffect(() => {
+    const context = pendingRestore.current;
+
+    if (context && context.viewKey === viewKey) {
+      pendingRestore.current = null;
+      pendingScroll.current = { page: context.page, scrollY: context.scrollY };
+
+      if (context.page > 1) {
+        setPageState({ page: context.page, key: viewKey });
+      }
+    }
+  }, [viewKey]);
+
+  useEffect(() => {
+    const target = pendingScroll.current;
+
+    if (target && !loading && loadedPage === target.page) {
+      pendingScroll.current = null;
+      window.scrollTo({ top: target.scrollY });
+    }
+  }, [loading, loadedPage]);
+
+  // La pagina y la vista actuales quedan guardadas para el caso de salir a «Nuevo registro».
+  useEffect(() => {
+    saveListContext(window.sessionStorage, catalogId, { page: currentPage, viewKey });
+  }, [catalogId, currentPage, viewKey]);
 
   const start = (currentPage - 1) * pageSize;
   const pageRecords = view.records;
@@ -543,15 +589,17 @@ export default function RecordsTable({
                     <div className="flex items-center justify-end gap-2">
                       {/* Acción directa: Editar. El resto (cambio de estatus y eliminar, destructiva y al final) va en el menú ⋮ de la fila. */}
                       {showEdit && !inactive && (
-                        <Link
+                        <EditRecordLink
                           href={`/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`}
+                          registroId={registroId}
+                          label={entityLabel(record, keyFieldNames)}
                           title={`Editar ${entityLabel(record, keyFieldNames)}`}
                           aria-label={`Editar ${entityLabel(record, keyFieldNames)}`}
                           className={btnRowPrimary}
                         >
                           <Pencil className="h-4 w-4" aria-hidden="true" />
                           <span className="hidden lg:inline">Editar</span>
-                        </Link>
+                        </EditRecordLink>
                       )}
 
                       {/* Un registro dado de baja solo se reactiva (administradores). */}
@@ -708,6 +756,8 @@ function HistoricRowActions({
   const canCorrect = Boolean(canWrite && (status !== "cerrada" || canCorrectClosed) && registroId);
   const correctHref = `/organizations/${organizationId}/catalogs/${catalogId}/records/${registroId}/edit`;
   const small = btnRowPrimary;
+  const openEdit = useOpenRecordEdit();
+  const router = useRouter();
 
   // Una acción directa: «Nueva vigencia» (acción rápida) o, sin ella, «Corregir». El resto va en el menú ⋮: Corregir y, al final, «Dar de baja» (cierra la vigencia).
   return (
@@ -718,24 +768,27 @@ function HistoricRowActions({
         </button>
       ) : (
         canCorrect && (
-          <Link
+          <EditRecordLink
             href={correctHref}
+            registroId={registroId}
+            label={label}
             title="Corregir campos que no generan nueva vigencia"
             aria-label={`Corregir ${label}`}
             className={small}
           >
             <Pencil className="h-4 w-4" aria-hidden="true" />
             <span className="hidden lg:inline">Corregir</span>
-          </Link>
+          </EditRecordLink>
         )
       )}
 
       {entidadId && quick && (
         <RowActionsMenu label={`Acciones de ${label}`}>
           {canCorrect && (
-            <RowMenuLink href={correctHref} icon={Pencil}>
+            <RowMenuItem onSelect={() => (openEdit ? openEdit(registroId, label) : router.push(correctHref))}>
+              <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
               Corregir
-            </RowMenuLink>
+            </RowMenuItem>
           )}
 
           {canCorrect && <RowMenuSeparator />}

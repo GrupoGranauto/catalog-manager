@@ -202,6 +202,60 @@ class Validation(Audited):
                 validate_password(bad)
 
 
+class Availability(unittest.TestCase):
+    """La disponibilidad del almacenamiento de perfiles se consulta a lo mas una vez por minuto, con y sin la tabla."""
+
+    class Clock:
+        now = 1000.0
+
+        def __call__(self):
+            return self.now
+
+    def setUp(self):
+        self.clock = self.Clock()
+        patcher = mock.patch.object(profile_mod.time, "monotonic", self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def counted(self, missing):
+        svc = service(missing)
+        calls = []
+        original = svc.repo.get
+        svc.repo.get = lambda *args, **kwargs: (calls.append(1), original(*args, **kwargs))[1]
+
+        return svc, calls
+
+    def test_con_la_tabla_disponible_se_consulta_una_vez_por_minuto(self):
+        svc, calls = self.counted(missing=False)
+
+        self.assertTrue(all(svc.available() for _ in range(20)))
+        self.assertEqual(len(calls), 1)
+
+        self.clock.now += UserProfileService.AVAILABILITY_TTL_SECONDS + 1
+
+        self.assertTrue(svc.available())
+        self.assertEqual(len(calls), 2)
+
+    def test_sin_la_tabla_no_se_consulta_en_cada_interaccion_y_se_recupera_al_migrar(self):
+        svc, calls = self.counted(missing=True)
+
+        self.assertFalse(any(svc.available() for _ in range(20)))
+        self.assertEqual(len(calls), 1)
+
+        # Se migra la tabla: tras el minuto la funcion vuelve sola, sin reiniciar.
+        svc.repo.missing = False
+        self.clock.now += UserProfileService.AVAILABILITY_TTL_SECONDS + 1
+
+        self.assertTrue(svc.available())
+
+    def test_un_error_inesperado_no_se_toma_por_tabla_ausente(self):
+        svc = service()
+        svc.repo.get = mock.Mock(side_effect=RuntimeError("fallo real"))
+
+        with self.assertRaises(RuntimeError):
+            svc.available()
+
+
 class Storage(unittest.TestCase):
     class Ftp:
         def __init__(self, home="/home/cuenta"):

@@ -297,8 +297,15 @@ class Scope(AccessCase):
 
         self.assertEqual(access_mod.ROLES, ("VIEWER", "EDITOR", "ADMIN"))
 
+    def test_opciones_informan_si_hay_almacenamiento_de_perfiles(self):
+        # Sin la tabla de perfiles (Usuarios sin migrar) la pantalla no debe pedir fotografias; con ella, todo sigue igual.
+        for available in (True, False):
+            with self.subTest(available=available), mock.patch.object(self.service.profiles, "available", return_value=available):
+                self.assertIs(self.service.options(ADMIN_A)["profiles_available"], available)
+
     def test_opciones_solo_con_lo_administrable_y_sin_infraestructura(self):
-        options = self.service.options(ADMIN_A)
+        with mock.patch.object(self.service.profiles, "available", return_value=True):
+            options = self.service.options(ADMIN_A)
 
         self.assertFalse(options["can_manage_all"])
         self.assertEqual([o["organizacion_id"] for o in options["organizations"]], [A])
@@ -306,8 +313,9 @@ class Scope(AccessCase):
         text = json.dumps(options).lower()
         for word in ("dataset", "proyecto", "bigquery", "ftp", "ruta", "storage", "base-maestra"):
             self.assertNotIn(word, text)
-        self.assertEqual({o["organizacion_id"] for o in self.service.options(SUPER)["organizations"]}, {A, B, C})
-        self.assertTrue(self.service.options(SUPER)["can_manage_all"])
+        with mock.patch.object(self.service.profiles, "available", return_value=True):
+            self.assertEqual({o["organizacion_id"] for o in self.service.options(SUPER)["organizations"]}, {A, B, C})
+            self.assertTrue(self.service.options(SUPER)["can_manage_all"])
 
 
 class Grant(AccessCase):

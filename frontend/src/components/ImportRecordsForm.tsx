@@ -2,7 +2,7 @@
 
 import { ArrowLeft, FileSpreadsheet, UploadCloud } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { FormEvent, useRef, useState, type ReactNode } from "react";
+import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useRole } from "@/components/Can";
 import { SampleTable, ValidationSummary } from "@/components/ImportPreview";
@@ -16,7 +16,7 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
-import { canImport, mappingProblem, mappingSample, type ColumnMapping, type ImportValidation, type Sample } from "@/lib/importPreview";
+import { canImport, confirmationTotals, mappingProblem, mappingSample, type ColumnMapping, type ImportValidation, type Sample } from "@/lib/importPreview";
 import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import FormActions from "@/components/ui/FormActions";
@@ -33,6 +33,8 @@ interface KeyOption {
 interface ImportRecordsFormProps {
   organizationId: string;
   catalogId: string;
+  // Catalogo de destino (se muestra en la confirmacion).
+  catalogName: string;
   keyOptions: KeyOption[];
   // Campos calculados del catalogo: no van en el archivo ni pueden ser clave de duplicados (el backend tambien lo rechaza con 400).
   calculatedFields?: KeyOption[];
@@ -69,6 +71,7 @@ const API_URL =
 export default function ImportRecordsForm({
   organizationId,
   catalogId,
+  catalogName,
   keyOptions,
   calculatedFields = [],
   historic = false,
@@ -85,6 +88,7 @@ export default function ImportRecordsForm({
   const [result, setResult] = useState<ImportResult | null>(null);
   const [keyFields, setKeyFields] = useState<string[]>([]);
   const [onDuplicate, setOnDuplicate] = useState<"skip" | "update">("skip");
+  // Archivo pendiente de confirmar: mientras no es null se muestra la confirmacion (paso 3). La importacion definitiva solo empieza al confirmar ahi.
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   // Importacion historica: fecha efectiva COMUN y explicita (sin valor por omision) y detalle del rechazo (filas / errores por fila).
   const [effectiveDate, setEffectiveDate] = useState("");
@@ -199,7 +203,14 @@ export default function ImportRecordsForm({
     setSaving(true);
 
     try {
-      setReview((await previewRecords(file, mapping)).validacion);
+      const validation: ImportValidation = (await previewRecords(file, mapping)).validacion;
+
+      setReview(validation);
+
+      // Revision correcta y con algo que procesar: se pide la confirmacion. Con la revision bloqueada o sin nada procesable no se ofrece.
+      if (canImport(validation) && confirmationTotals(validation).total > 0) {
+        setPendingFile(file);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
     } finally {
@@ -250,18 +261,13 @@ export default function ImportRecordsForm({
       return;
     }
 
-    if (!historic && keyFields.length > 0 && onDuplicate === "update") {
-      // La importación continúa en runImport cuando se confirma el diálogo.
+    // Revisado: el boton principal vuelve a abrir la confirmacion; la importacion definitiva solo empieza con «Confirmar importación».
+    if (canImport(review) && confirmationTotals(review).total > 0) {
       setPendingFile(file);
-      return;
     }
-
-    await runImport(file);
   }
 
   async function runImport(file: File) {
-    setPendingFile(null);
-
     if (!submitGuard.tryStart()) {
       return;
     }
@@ -292,8 +298,24 @@ export default function ImportRecordsForm({
     } finally {
       submitGuard.finish();
       setSaving(false);
+      setPendingFile(null);
     }
   }
+
+  // Una importacion en curso no se interrumpe cerrando la pestana por accidente.
+  useEffect(() => {
+    if (!saving) {
+      return;
+    }
+
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+
+    window.addEventListener("beforeunload", warn);
+
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saving]);
 
   async function handleDownloadTemplate() {
     if (!templateGuard.tryStart()) {
@@ -340,15 +362,62 @@ export default function ImportRecordsForm({
   return (
     <div className="space-y-6">
       <ConfirmDialog
-        open={pendingFile !== null}
-        title="Actualizar registros existentes"
-        description="Los registros que ya existan se ACTUALIZARÁN con los datos del archivo y se sobrescribirá lo que hayas editado en la app. ¿Continuar?"
-        confirmLabel="Actualizar y continuar"
+        open={pendingFile !== null && review !== null}
+        title="Confirmar importación"
+        description="Revisa el resumen. Todavía puedes cancelar sin guardar cambios."
+        confirmLabel="Confirmar importación"
+        confirmIcon={<UploadCloud className="h-4 w-4" aria-hidden="true" />}
+        tone="primary"
+        loading={saving}
+        loadingLabel="Importando..."
         onConfirm={() => pendingFile && runImport(pendingFile)}
         onCancel={() => setPendingFile(null)}
-      />
+      >
+        {pendingFile && review && (
+          <div data-import-confirmation className="space-y-4">
+            <dl className="space-y-1 text-sm">
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-muted">Archivo:</dt>
+                <dd className="min-w-0 break-all font-medium text-ink">{pendingFile.name}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-2">
+                <dt className="text-muted">Catálogo de destino:</dt>
+                <dd className="font-medium text-ink">{catalogName}</dd>
+              </div>
+            </dl>
 
-      <Stepper steps={["Revisar y subir archivo", "Resultado"]} current={result ? 1 : 0} />
+            <div className="grid grid-cols-2 gap-2">
+              <StatCard label="Nuevos" value={review.registros_a_insertar} tone="success" />
+              <StatCard label="Por actualizar" value={review.registros_a_actualizar} tone="primary" />
+              <StatCard label="Duplicados" value={review.duplicados_omitidos} tone="warning" />
+              <StatCard label="Con errores" value={review.filas_omitidas} tone="danger" />
+            </div>
+
+            <Alert tone="info">
+              <p>
+                Se procesará{confirmationTotals(review).total === 1 ? "" : "n"} {confirmationTotals(review).total} registro{confirmationTotals(review).total === 1 ? "" : "s"}
+                {review.filas_omitidas > 0 ? (review.filas_omitidas === 1 ? "; la fila con errores no se importará" : `; las ${review.filas_omitidas} filas con errores no se importarán`) : ""}.
+              </p>
+            </Alert>
+
+            {!historic && onDuplicate === "update" && review.registros_a_actualizar > 0 && (
+              <Alert tone="warning">
+                <p>Los registros que ya existan se ACTUALIZARÁN con los datos del archivo y se sobrescribirá lo que hayas editado en la app.</p>
+              </Alert>
+            )}
+
+            {saving && (
+              <p role="status" className="text-sm text-muted">
+                Importando registros… No cierres esta página.
+              </p>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
+
+      <div className="max-w-full overflow-x-auto pb-1">
+        <Stepper steps={["Archivo y configuración", "Revisión", "Resultado"]} current={result ? 2 : review ? 1 : 0} />
+      </div>
 
       {!result ? (
         <>
@@ -381,7 +450,7 @@ export default function ImportRecordsForm({
             </Alert>
           )}
 
-          <LoadingOverlay active={saving} label={!review ? "Revisando archivo…" : historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
+          <LoadingOverlay active={saving && pendingFile === null} label={!review ? "Revisando archivo…" : historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
           <form onSubmit={handleSubmit} className="space-y-6">
             <SectionCard title="2. Sube el archivo" description="Acepta CSV y XLSX. Se valida al enviarlo.">
               <label htmlFor="archivo" className="sr-only">
@@ -552,11 +621,11 @@ export default function ImportRecordsForm({
                 className={btnSecondary}
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                Volver al catálogo
+                Cancelar
               </button>
 
-              <LoadingButton type="submit" icon={<UploadCloud className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel={review ? "Importando..." : "Revisando..."} disabled={analyzing || (review !== null && !canImport(review))}>
-                {!review ? "Revisar archivo" : historic ? "Importar entidades iniciales" : "Importar registros"}
+              <LoadingButton type="submit" icon={<UploadCloud className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Revisando..." disabled={analyzing || (review !== null && (!canImport(review) || confirmationTotals(review).total === 0))}>
+                {!review ? "Revisar archivo" : "Confirmar importación"}
               </LoadingButton>
             </FormActions>
           </form>

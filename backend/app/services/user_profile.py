@@ -14,6 +14,7 @@ import io
 import logging
 import re
 import threading
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
@@ -308,6 +309,8 @@ class UserProfileService:
         self.repo = repository or UserProfileRepository()
         self.storage = storage or private_photo_storage
         self._titles = titles
+        # Disponibilidad de la tabla de perfiles: se consulta a lo mas una vez por minuto (no en cada interaccion).
+        self._available: tuple[bool, float] | None = None
         # Un cambio de fotografia a la vez por usuario (la API corre con una replica).
         self._locks: dict[str, threading.Lock] = {}
 
@@ -377,15 +380,25 @@ class UserProfileService:
 
         return visible is None or organization_id in visible
 
+    AVAILABILITY_TTL_SECONDS = 60
+
     def available(self) -> bool:
-        """False mientras la tabla del perfil no se haya migrado."""
+        """False mientras la tabla del perfil no se haya migrado. El resultado se conserva un minuto: la tabla no aparece ni desaparece entre interacciones."""
+
+        cached = self._available
+
+        if cached is not None and time.monotonic() < cached[1]:
+            return cached[0]
 
         try:
             self.repo.get("", ("usuario_id",))
+            value = True
         except NotFound:
-            return False
+            value = False
 
-        return True
+        self._available = (value, time.monotonic() + self.AVAILABILITY_TTL_SECONDS)
+
+        return value
 
     def rename(self, usuario_id: str, nombre: str) -> None:
         self.repo.update_user_name(usuario_id, nombre)

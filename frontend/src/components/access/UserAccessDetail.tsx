@@ -47,7 +47,8 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
   const [tick, setTick] = useState(0);
   const [optionsTick, setOptionsTick] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const photo = useUserPhoto(userId, tick);
+  // La fotografia solo se pide cuando el backend confirma que los perfiles existen (sin ellos devolveria 503): hasta entonces, avatar predeterminado.
+  const photo = useUserPhoto(userId, tick, options?.profiles_available === true);
 
   // Organizaciones administrables y sus catalogos (las decide el backend): se piden una vez; solo «Reintentar» las vuelve a pedir.
   useEffect(() => {

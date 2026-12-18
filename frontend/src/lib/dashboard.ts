@@ -224,3 +224,10 @@ export function dedupeFrequent<T extends { catalogo_id: string }>(favorites: rea
 export function todayInZone(now: Date = new Date(), zone = "America/Hermosillo"): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
+
+// Resumen de organizacion: el recuadro de catalogos muestra los primeros cinco del listado, en SU orden (sin reordenar ni volver a consultar); el total sale del mismo listado.
+export const SUMMARY_CATALOG_LIMIT = 5;
+
+export function catalogsToShow<T>(catalogs: readonly T[]): T[] {
+  return catalogs.slice(0, SUMMARY_CATALOG_LIMIT);
+}

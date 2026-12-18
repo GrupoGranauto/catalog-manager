@@ -127,7 +127,8 @@ test("favoritos: la estrella esta en Inicio y en el listado de catalogos, y el u
   const catalogPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
   assert.equal((list.match(/<FavoriteStar /g) ?? []).length, 2);                         // tarjeta movil y tabla
-  assert.match(source("components/dashboard/DashboardCatalogCard.tsx"), /<FavoriteStar/);
+  assert.match(source("components/dashboard/CatalogsBox.tsx"), /<RefreshingFavoriteStar/);
+  assert.match(source("components/dashboard/RefreshingFavoriteStar.tsx"), /<FavoriteStar \{\.\.\.props\} onChange=\{\(\) => router\.refresh\(\)\}/);
   assert.match(star, /aria-pressed=\{favorite\}/);
   assert.match(star, /setFavorite\(!next\)/);                                          // se revierte si el servidor no lo confirma
   assert.match(catalogPage, /<CatalogUsagePing organizationId=\{organizationId\} catalogId=\{catalogId\} \/>/);

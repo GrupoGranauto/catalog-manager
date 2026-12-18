@@ -53,13 +53,14 @@ test("un rechazo no avisa como guardado y conserva lo capturado", async () => {
   assert.match(view.alerts(), /No valido/);
 });
 
-test("el dialogo se cierra tras «Guardar y cerrar» aunque el formulario siga ocupado; «Cancelar» y la X esperan al guardado", () => {
-  const capture = source("components/QuickCapture.tsx");
+test("la edicion en ventana se cierra tras guardar aunque el formulario siga ocupado; «Cancelar» y la X esperan al guardado; el alta ya no tiene ventana", () => {
+  const edit = source("components/RecordEditDialog.tsx");
 
-  assert.match(capture, /const finish = useCallback\(\(\) => \{\s*busy\.current = false;\s*setOpen\(false\);/);
-  assert.match(capture, /if \(!busy\.current\) \{\s*finish\(\);/);
-  assert.match(capture, /onClose: close, onSaved: finish,/);
-  assert.match(source("components/RecordCapture.tsx"), /if \(dialog\) \{\s*dialog\.onSaved\(\);/);
+  assert.match(edit, /const saved = useCallback\(\(\) => \{\s*busy\.current = false;\s*setSaving\(false\);\s*setTarget\(null\);/);
+  assert.match(edit, /const close = useCallback\(\(\) => \{\s*if \(!busy\.current\) \{\s*setTarget\(null\);/);
+  assert.match(edit, /onSaved=\{saved\}\s*onDismiss=\{close\}/);
+  assert.match(edit, /onClose=\{\(\) => requestLeave\(close\)\}/);
+  assert.doesNotMatch(source("components/RecordCapture.tsx"), /dialog/);
 });
 
 test("eliminar un conjunto pide confirmacion; el del catalogo solo se ofrece a administracion", () => {

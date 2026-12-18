@@ -26,6 +26,7 @@ import {
   ownsSession,
   pickLastView,
   readLastView,
+  serverAcceptsView,
   writeLastView,
   type ServerView,
 } from "@/lib/lastView";
@@ -128,6 +129,8 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
   const dataRef = useRef<SavedSetsResponse | null>(null);
   // Cuenta de Firebase con la que se abrio esta vista: solo ella puede guardarla en el servidor.
   const ownerRef = useRef<string | null>(null);
+  // El servidor confirmo que guarda la vista (su tabla existe). Sin confirmacion no se le envia nada.
+  const serverViewRef = useRef(false);
 
   // Al abrir el catalogo: se leen los conjuntos y se aplica el ultimo filtro (si no paso una hora) o el predeterminado, salvo que la persona ya haya tocado la vista.
   useEffect(() => {
@@ -144,6 +147,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
           return;
         }
 
+        serverViewRef.current = serverAcceptsView(server);
         dataRef.current = result;
         setData(result);
 
@@ -177,7 +181,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
     const publish = () => {
       sentAt = Date.now();
 
-      if (ownsSession(ownerRef.current, getUid())) {
+      if (serverViewRef.current && ownsSession(ownerRef.current, getUid())) {
         writeServerView(base, definition());
       }
     };
@@ -205,6 +209,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
       }
 
       void readServerView(base).then((server) => {
+        serverViewRef.current = serverAcceptsView(server);
         const last = pickLastView({ state: "expired" }, server);
         applyRef.current(last.state === "fresh" ? last.definition : (defaultSet(dataRef.current)?.definition ?? { search: "", filters: [] }));
       });
@@ -232,7 +237,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
     const definition = currentDefinition({ search, filters: filters.filter(isFilterActive), recordState }, retains);
     writeLastView(browserStorage(), viewKey, definition);
     const timer = window.setTimeout(() => {
-      if (ownsSession(ownerRef.current, getUid())) {
+      if (serverViewRef.current && ownsSession(ownerRef.current, getUid())) {
         writeServerView(base, definition);
       }
     }, LAST_VIEW_SYNC_MS);

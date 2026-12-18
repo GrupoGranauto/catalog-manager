@@ -100,3 +100,8 @@ export function mappingProblem(required: string[], mapping: ColumnMapping): stri
 // Con nada que escribir y algo que corregir no se ofrece importar.
 export const canImport = (validation: ImportValidation): boolean =>
   !validation.bloqueado && (validation.registros_a_insertar + validation.registros_a_actualizar > 0 || (validation.filas_omitidas === 0 && validation.duplicados_omitidos === 0));
+
+// Resumen de la confirmacion: lo que realmente se escribira (nuevos y por actualizar). Los duplicados omitidos y las filas con error no se procesan.
+export const confirmationTotals = (validation: ImportValidation): { total: number } => ({
+  total: validation.registros_a_insertar + validation.registros_a_actualizar,
+});
