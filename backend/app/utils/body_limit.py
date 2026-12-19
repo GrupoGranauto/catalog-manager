@@ -20,14 +20,25 @@ MSG_TOO_LARGE = "La imagen supera el límite de 5 MB"
 
 
 class BodySizeLimitMiddleware:
-    """rules: lista de (metodo, regex de ruta, limite en bytes)."""
+    """rules: lista de (metodo, regex de ruta, limite en bytes). exclude: (metodo, regex de ruta) que esta instancia deja pasar sin limite (los cubre otra con su propio limite)."""
 
-    def __init__(self, app, rules: list[tuple[str, str, int]], detail: str = MSG_TOO_LARGE):
+    def __init__(
+        self,
+        app,
+        rules: list[tuple[str, str, int]],
+        detail: str = MSG_TOO_LARGE,
+        exclude: list[tuple[str, str]] = (),
+    ):
         self.app = app
         self.rules = [(method.upper(), re.compile(path), limit) for method, path, limit in rules]
+        self.exclude = [(method.upper(), re.compile(path)) for method, path in exclude]
         self.detail = detail
 
     def _limit_for(self, scope) -> int | None:
+        for method, pattern in self.exclude:
+            if scope["method"] == method and pattern.fullmatch(scope["path"]):
+                return None
+
         for method, pattern, limit in self.rules:
             if scope["method"] == method and pattern.fullmatch(scope["path"]):
                 return limit
