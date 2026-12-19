@@ -4,6 +4,8 @@ import hashlib
 import json
 import logging
 import os
+import threading
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Response, UploadFile
@@ -43,6 +45,24 @@ logger = logging.getLogger(__name__)
 # Leer/procesar archivos tabulares cuesta CPU y memoria: se limita cuantos a la vez.
 MAX_CONCURRENT_IMPORTS = 3
 _import_slots = asyncio.Semaphore(MAX_CONCURRENT_IMPORTS)
+
+# PERF-5: cada exportacion descarga hasta el tope de filas y arma el archivo en memoria. Sin limite, varias grandes a la
+# vez podian presionar la memoria del servidor (compartido con otras aplicaciones). La ruta es sincrona: semaforo de hilos.
+MAX_CONCURRENT_EXPORTS = 3
+EXPORT_WAIT_SECONDS = 30
+MSG_EXPORT_BUSY = "Hay varias exportaciones en curso. Intenta de nuevo en un momento."
+_export_slots = threading.BoundedSemaphore(MAX_CONCURRENT_EXPORTS)
+
+
+@contextmanager
+def export_slot():
+    if not _export_slots.acquire(timeout=EXPORT_WAIT_SECONDS):
+        raise HTTPException(status_code=503, detail=MSG_EXPORT_BUSY, headers={"Retry-After": str(EXPORT_WAIT_SECONDS)})
+
+    try:
+        yield
+    finally:
+        _export_slots.release()
 
 
 def parse_filters_param(raw: str | None) -> list:
@@ -1001,43 +1021,44 @@ def export_catalog_records(
     if catalog.get("conserva_bajas") and not historic and estado in ("inactivos", "todos"):
         file_fields = [*file_fields, {"nombre_campo": "_activo", "tipo": "BOOL"}, {"nombre_campo": "_fecha_baja", "tipo": "DATE"}]
 
-    # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
-    # pantalla) y la consulta pide como maximo MAX_EXPORT_ROWS + 1 filas: si no caben, se
-    # rechaza (400) sin haber descargado la tabla. El archivo va en orden de creacion.
-    try:
-        records = catalog_service.export_records(
-            catalog_id,
-            search=search_term,
-            filters=parsed_filters,
-            column_count=len(file_fields),
-            field_names=[f["nombre_campo"] for f in fields],
-            **({"vigencia": "todos" if export_mode == "historico" else export_mode} if historic else {}),
-            **({"estado": estado} if isinstance(estado, str) else {}),
-        )
-    except (QueryBudgetExceeded, ExportTooLarge) as rejection:
-        audit_query_rejection(
-            current_user, catalog["organizacion_id"], catalog_id, "export-records",
-            reason=type(rejection).__name__,
-        )
-        raise
+    with export_slot():
+        # A-09: busqueda y filtros se aplican en BigQuery (los mismos que ve el usuario en
+        # pantalla) y la consulta pide como maximo MAX_EXPORT_ROWS + 1 filas: si no caben, se
+        # rechaza (400) sin haber descargado la tabla. El archivo va en orden de creacion.
+        try:
+            records = catalog_service.export_records(
+                catalog_id,
+                search=search_term,
+                filters=parsed_filters,
+                column_count=len(file_fields),
+                field_names=[f["nombre_campo"] for f in fields],
+                **({"vigencia": "todos" if export_mode == "historico" else export_mode} if historic else {}),
+                **({"estado": estado} if isinstance(estado, str) else {}),
+            )
+        except (QueryBudgetExceeded, ExportTooLarge) as rejection:
+            audit_query_rejection(
+                current_user, catalog["organizacion_id"], catalog_id, "export-records",
+                reason=type(rejection).__name__,
+            )
+            raise
 
-    if (parsed_filters or search_term) and not records:
-        raise HTTPException(
-            status_code=400,
-            detail="Ningun registro coincide con la busqueda y los filtros elegidos",
-        )
+        if (parsed_filters or search_term) and not records:
+            raise HTTPException(
+                status_code=400,
+                detail="Ningun registro coincide con la busqueda y los filtros elegidos",
+            )
 
-    # VIEWER/EDITOR: el archivo lleva las etiquetas visibles como cabeceras, no los nombres de columna.
-    file_fields = names.export_headers(file_fields)
+        # VIEWER/EDITOR: el archivo lleva las etiquetas visibles como cabeceras, no los nombres de columna.
+        file_fields = names.export_headers(file_fields)
 
-    if format == "csv":
-        content = catalog_export_service.build_csv(file_fields, records)
-        media_type = "text/csv; charset=utf-8"
-    else:
-        content = catalog_export_service.build_xlsx(file_fields, records)
-        media_type = (
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+        if format == "csv":
+            content = catalog_export_service.build_csv(file_fields, records)
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = catalog_export_service.build_xlsx(file_fields, records)
+            media_type = (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
 
     # A-16: salida de datos. Solo conteos y banderas; nunca el contenido ni los valores de filtros/busqueda
     # (pueden llevar datos de clientes).
