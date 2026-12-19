@@ -177,6 +177,13 @@ de catálogo y `init` lo crearía con vencimiento de tablas de 24 h. Cualquier o
 `catalog_manager`, `catalog_manager_backups`, `catalog_manager_dev` y `raw_catalogos*`). Escribir sigue exigiendo
 `--apply --environment production`. Su ejecución requiere una autorización propia.
 
+**Etiqueta de consumo (`--qa-activity`, K04):** con `--qa-activity <actividad>` (o la variable `CATALOG_BACKUP_QA_ACTIVITY`;
+la opción manda) cada trabajo de BigQuery que envía el script lleva la etiqueta de trabajo `qa=<actividad>`, para atribuir y
+conciliar su consumo por etiqueta. La actividad admite solo `[a-z0-9_-]`, de 1 a 63 caracteres y debe empezar con letra o
+dígito; cualquier otro valor aborta antes de abrir el cliente y el mensaje no lo repite (no usar correos, nombres, rutas ni
+credenciales). Sin actividad no se envía configuración de trabajo: el comportamiento es el anterior. La etiqueta no cambia el SQL,
+las etiquetas de las tablas, el manifiesto, el hash ni el número de trabajos o de solicitudes de metadatos.
+
 ## Procedimiento de restore
 
 1. **Restaurar a una tabla temporal, nunca encima de producción.**

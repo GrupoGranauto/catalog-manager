@@ -1188,6 +1188,153 @@ class OperacionesRegistroImagenPii(unittest.TestCase):
         self.assertNotIn("@", text)
 
 
+class QaActivityLabels(unittest.TestCase):
+    """K04: etiqueta de trabajo qa=<actividad> en todas las consultas de D1 cuando se indica una actividad. Solo dobles
+    y datos ficticios; sin actividad el envio es identico al anterior (sin configuracion de trabajo)."""
+
+    ACTIVITY = "k04-s_20261219"
+
+    class LabelClient(FakeClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.configs = []                      # un elemento por consulta: job_config enviado o None
+
+        def query(self, sql, location=None, job_config=None):
+            self.configs.append(job_config)
+
+            return super().query(sql, location=location)
+
+    @staticmethod
+    def complete(client):
+        for table in client.tables.values():
+            for name, value in (("schema", []), ("time_partitioning", None), ("clustering_fields", None)):
+                if not hasattr(table, name):
+                    setattr(table, name, value)
+
+    def full_cycle(self, qa=None):
+        """backup con hash, list, restore, verify y drop-restore sobre un doble; devuelve el cliente."""
+
+        client = self.LabelClient()
+        add(client, REF_C)
+        backups = bk.Backups(client, apply=True, now=NOW, qa_activity=qa, **QUIET)
+        manifest = backups.backup("manual", with_hash=True)
+        snapshot = next(i["snapshot"] for i in manifest["items"] if i.get("table") == "usuarios").split(".")[-1]
+        backups.list()
+        backups.restore(snapshot, "restore_usuarios")
+        self.complete(client)
+        backups.verify(snapshot, "restore_usuarios")
+        backups.drop_restore("restore_usuarios")
+
+        return client
+
+    def test_con_actividad_todos_los_trabajos_llevan_solo_la_etiqueta_qa(self):
+        client = self.full_cycle(self.ACTIVITY)
+
+        self.assertGreaterEqual(len(client.configs), 40)
+        self.assertEqual(len(client.configs), len(client.queries))
+
+        for config in client.configs:
+            self.assertEqual(config.labels, {"qa": self.ACTIVITY})
+
+    def test_sin_actividad_no_se_envia_configuracion_de_trabajo(self):
+        client = self.full_cycle(None)
+
+        self.assertGreaterEqual(len(client.configs), 40)
+        self.assertTrue(all(config is None for config in client.configs))
+
+    def test_el_sql_y_las_etiquetas_de_tabla_son_identicos_con_y_sin_actividad(self):
+        sin, con = self.full_cycle(None), self.full_cycle(self.ACTIVITY)
+
+        self.assertEqual(sin.queries, con.queries)
+        self.assertTrue(any('("backup_pii","true")' in q for q in con.queries))
+        self.assertTrue(all(self.ACTIVITY not in q for q in con.queries), "la actividad solo va en la etiqueta del trabajo")
+
+    def test_el_dry_run_tambien_etiqueta_la_consulta_de_catalogos(self):
+        client = self.LabelClient()
+        bk.Backups(client, apply=False, now=NOW, qa_activity=self.ACTIVITY, **QUIET).backup("manual")
+
+        self.assertEqual(len(client.configs), 1)
+        self.assertEqual(client.configs[0].labels, {"qa": self.ACTIVITY})
+
+    def test_el_manifiesto_y_el_resultado_no_cambian_con_la_actividad(self):
+        def run(qa):
+            client = self.LabelClient()
+            add(client, REF_C)
+
+            return bk.Backups(client, apply=True, now=NOW, qa_activity=qa, **QUIET).backup("manual", with_hash=True)
+
+        sin, con = run(None), run(self.ACTIVITY)
+        strip = lambda m: {k: v for k, v in m.items() if k not in ("backup_id", "timestamp")}
+
+        self.assertEqual(strip(sin), strip(con))
+        self.assertEqual(set(con), set(sin))
+
+    def test_valores_validos_en_los_limites(self):
+        for value in ("a", "0", "k04", "a" * 63, "k04-s_1"):
+            with self.subTest(value=value):
+                self.assertEqual(bk.qa_activity_guard(value), value)
+
+        self.assertIsNone(bk.qa_activity_guard(None))
+
+    def test_valores_invalidos_se_rechazan_sin_repetir_el_valor(self):
+        invalid = ["", "A", "-k04", "_k04", "a" * 64, "con espacio", "a.b", "persona@example.invalid", "token=abc123",
+                   "ruta/x", "nombre\u00f1", "k04\n", 5, ["k04"]]
+
+        for value in invalid:
+            with self.subTest(value=value):
+                with self.assertRaises(bk.Abort) as caught:
+                    bk.Backups(self.LabelClient(), qa_activity=value)
+
+                if isinstance(value, str) and len(value) > 3:
+                    self.assertNotIn(value, str(caught.exception))
+
+    def test_cli_etiqueta_con_la_opcion_y_rechaza_valores_invalidos_sin_tocar_el_cliente(self):
+        client = self.LabelClient()
+        code, _ = run_main(["backup", "--apply", "--environment", "production", "--qa-activity", self.ACTIVITY], client)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(client.configs and all(c.labels == {"qa": self.ACTIVITY} for c in client.configs))
+
+        bad = self.LabelClient()
+        code, output = run_main(["backup", "--apply", "--environment", "production", "--qa-activity", "Persona@Example.invalid"], bad)
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual((bad.queries, bad.configs), ([], []))
+        self.assertNotIn("Persona", output)
+
+    def test_cli_usa_la_variable_de_entorno_y_la_opcion_manda(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {bk.QA_ENV_VAR: "desde-entorno"}):
+            env_client, flag_client, empty_client = self.LabelClient(), self.LabelClient(), self.LabelClient()
+            run_main(["backup"], env_client)
+            run_main(["backup", "--qa-activity", "desde-opcion"], flag_client)
+
+            self.assertEqual({c.labels["qa"] for c in env_client.configs}, {"desde-entorno"})
+            self.assertEqual({c.labels["qa"] for c in flag_client.configs}, {"desde-opcion"})
+
+        with mock.patch.dict(os.environ, {bk.QA_ENV_VAR: ""}):
+            run_main(["backup"], empty_client)
+
+            self.assertTrue(all(c is None for c in empty_client.configs))
+
+        with mock.patch.dict(os.environ, {bk.QA_ENV_VAR: "Invalida@x"}):
+            code, _ = run_main(["backup"], self.LabelClient())
+
+            self.assertNotEqual(code, 0)
+
+    def test_la_prueba_aislada_conserva_su_alcance_con_actividad(self):
+        dataset = "catalog_manager_recovery_test_20261219"
+        client = self.LabelClient(dataset=dataset)
+        add(client, "organizaciones", dataset=dataset)
+        manifest = bk.Backups(client, apply=True, now=NOW, test_dataset=dataset, qa_activity=self.ACTIVITY, **QUIET).backup("manual")
+
+        self.assertTrue(manifest["test_mode"])
+        self.assertTrue(all(c.labels == {"qa": self.ACTIVITY} for c in client.configs))
+        self.assertTrue(all(dataset in q for q in client.ddl))
+
+
 class SafetyRegressions(unittest.TestCase):
     def test_apply_sin_environment_production_se_rechaza(self):
         for argv in (["backup", "--apply"], ["backup", "--apply", "--environment", "dev"],

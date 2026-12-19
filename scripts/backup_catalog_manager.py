@@ -36,6 +36,7 @@ sin su tabla de control o respaldo interrumpido). `verify` sale con 1 si no coin
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -110,6 +111,13 @@ SNAPSHOT_NAME = re.compile(r"(daily|weekly|monthly|manual)_\d{8}_(ctl|cat)_[a-z0
 # Prueba aislada: unico patron aceptado para --test-dataset (jamas produccion, respaldos ni datasets de catalogos).
 TEST_DATASET_NAME = re.compile(r"catalog_manager_recovery_test_[0-9a-z_]{1,64}", re.ASCII)
 TEST_DATASET_EXPIRATION_MS = 24 * 3600 * 1000
+
+# Trazabilidad de consumo (K04): con una actividad QA, cada trabajo de BigQuery de este script lleva la etiqueta de trabajo
+# qa=<actividad>. Sin actividad, no se envia configuracion de trabajo (comportamiento anterior). Solo [a-z0-9_-], 1 a 63
+# caracteres y letra o digito inicial: nunca correos, nombres, tokens ni rutas.
+QA_LABEL_KEY = "qa"
+QA_ACTIVITY = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}", re.ASCII)
+QA_ENV_VAR = "CATALOG_BACKUP_QA_ACTIVITY"
 
 SCHEMA_VERSION = 2
 
@@ -212,6 +220,18 @@ def validate_require(require):
         raise Abort(f"--require no acepta {unknown}: solo tablas opcionales conocidas {list(OPTIONAL_CONTROL_TABLES)}.")
 
     return sorted(set(require or ()))
+
+
+def qa_activity_guard(value):
+    """Actividad QA valida para la etiqueta de trabajo, o None. El mensaje NO repite el valor recibido."""
+
+    if value is None:
+        return None
+    if not isinstance(value, str) or not QA_ACTIVITY.fullmatch(value):
+        raise Abort("La actividad QA no es valida: use 1 a 63 caracteres [a-z0-9_-] que empiecen con letra o digito "
+                    "(sin correos, nombres, rutas ni credenciales).")
+
+    return value
 
 
 def test_dataset_guard(name):
@@ -365,8 +385,9 @@ def restore_plan(tier, day, existing=None, dataset=BACKUP_DATASET):
 
 
 class Backups:
-    def __init__(self, client, apply=False, now=None, log=print, test_dataset=None):
+    def __init__(self, client, apply=False, now=None, log=print, test_dataset=None, qa_activity=None):
         self.client = client
+        self.qa_activity = qa_activity_guard(qa_activity)
         self.apply = apply
         self.now = now or datetime.now(timezone.utc)
         self.log = log
@@ -377,6 +398,18 @@ class Backups:
         self.protected_catalogs = []
         self.catalog_errors = []
 
+    def _query(self, statement):
+        """Unico punto de envio de consultas: con actividad QA anade solo la etiqueta qa; sin ella, igual que antes."""
+
+        if self.qa_activity is None:
+            return self.client.query(statement, location=LOCATION)
+
+        from google.cloud import bigquery
+
+        config = bigquery.QueryJobConfig(labels={QA_LABEL_KEY: self.qa_activity})
+
+        return self.client.query(statement, location=LOCATION, job_config=config)
+
     def sql(self, statement):
         # Los datos nunca viajan al log: solo sentencias DDL y conteos.
         if re.search(r"or\s+replace", statement, re.IGNORECASE):
@@ -384,7 +417,7 @@ class Backups:
 
         self.log(f"  SQL: {statement}")
         if self.apply:
-            self.client.query(statement, location=LOCATION).result()
+            self._query(statement).result()
 
     def lookup(self, ref):
         """La tabla si existe; None si no existe. Permisos u otros errores se propagan (nunca equivalen a «no existe»)."""
@@ -452,9 +485,9 @@ class Backups:
             columns = set()          # sin esquema legible: no se pide la columna; la consulta decide
 
         protection = ", proteccion_estado" if "proteccion_estado" in columns else ""
-        rows = self.client.query(
+        rows = self._query(
             f"SELECT catalogo_id, proyecto_bigquery, dataset_bigquery, tabla_bigquery{protection} "
-            f"FROM `{ref}`", location=LOCATION).result()
+            f"FROM `{ref}`").result()
         valid = []
 
         for row in rows:
@@ -722,9 +755,8 @@ class Backups:
         return destination
 
     def fingerprint(self, ref):
-        row = list(self.client.query(
-            f"SELECT COUNT(*) AS n, BIT_XOR(FARM_FINGERPRINT(TO_JSON_STRING(t))) AS h FROM `{ref}` AS t",
-            location=LOCATION).result())[0]
+        row = list(self._query(
+            f"SELECT COUNT(*) AS n, BIT_XOR(FARM_FINGERPRINT(TO_JSON_STRING(t))) AS h FROM `{ref}` AS t").result())[0]
 
         return row["n"], row["h"]
 
@@ -762,9 +794,9 @@ class Backups:
         self.sql(f"DROP TABLE `{destination}`")
 
     def list(self):
-        rows = self.client.query(
+        rows = self._query(
             f"SELECT table_name, creation_time, ddl FROM `{PROJECT}.{self.backup_dataset}.INFORMATION_SCHEMA.TABLES` "
-            f"WHERE table_type = 'SNAPSHOT' ORDER BY table_name", location=LOCATION).result()
+            f"WHERE table_type = 'SNAPSHOT' ORDER BY table_name").result()
 
         return [r["table_name"] for r in rows]
 
@@ -797,6 +829,8 @@ def main(argv=None, client=None):
     parser.add_argument("--max-dynamic", type=int, default=DEFAULT_MAX_DYNAMIC,
                         help=f"backup: tope de tablas ref_ctl_* descubiertas (por defecto {DEFAULT_MAX_DYNAMIC}); si se supera, codigo 2 y ningun snapshot dinamico")
     parser.add_argument("--test-dataset", help="prueba aislada: dataset catalog_manager_recovery_test_<sufijo> (origen, snapshots y restauraciones)")
+    parser.add_argument("--qa-activity", help=f"etiqueta de trabajo qa=<actividad> en cada consulta (K04); tambien {QA_ENV_VAR}. "
+                                              "Solo [a-z0-9_-], hasta 63 caracteres. Sin ella no se etiqueta")
     parser.add_argument("--snapshot-date", help="restore-plan: fecha YYYYMMDD del respaldo")
     parser.add_argument("--snapshot-list", help="restore-plan: archivo local con los snapshots existentes (salida de `list`); marca los no disponibles")
     parser.add_argument("--environment", help="obligatorio con --apply: production (A-21)")
@@ -810,6 +844,7 @@ def main(argv=None, client=None):
             raise Abort("Escribir exige --environment production. No se hace nada.")
 
         test_dataset = test_dataset_guard(args.test_dataset) if args.test_dataset is not None else None
+        qa_activity = qa_activity_guard(args.qa_activity if args.qa_activity is not None else (os.environ.get(QA_ENV_VAR) or None))
         require = validate_require(args.require)
 
         if require and args.command != "backup":
@@ -839,7 +874,7 @@ def main(argv=None, client=None):
                       f"--target {step['destino']} --apply --environment production{extra}")
             return
 
-        backups = Backups(client or build_client(), apply=args.apply, test_dataset=test_dataset)
+        backups = Backups(client or build_client(), apply=args.apply, test_dataset=test_dataset, qa_activity=qa_activity)
 
         if args.command == "init":
             backups.init()
