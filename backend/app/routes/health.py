@@ -6,8 +6,10 @@ router = APIRouter(
 )
 
 
+# PERF-5: async a proposito. Una ruta sincrona espera un hilo libre del threadpool; con todos ocupados por consultas
+# lentas, el healthcheck fallaria aunque el proceso siguiera vivo.
 @router.get("")
-def health_check():
+async def health_check():
     return {
         "status": "ok",
         "message": "Catalog Manager API funcionando"
