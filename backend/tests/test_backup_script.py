@@ -24,32 +24,65 @@ class NotFound(Exception):
 
 
 class FakeClient:
-    def __init__(self, tables=None, catalogs=None):
+    def __init__(self, tables=None, catalogs=None, dataset=None):
         self.tables = dict(tables or {})
         self.catalogs = catalogs if catalogs is not None else [
             {"catalogo_id": CAT_ID, "proyecto_bigquery": "base-maestra-huerpel", "dataset_bigquery": "raw_catalogos",
              "tabla_bigquery": "catalogo_asesores"}]
         self.queries = []
+        self.listed = []              # datasets listados (descubrimiento dinamico)
+        self.errors = {}              # ref -> excepcion que lanza get_table
+        self.query_errors = []        # (fragmento de SQL, excepcion)
+        self.page_size = None         # fuerza el tamano de pagina del listado
+        self.list_fail_at_page = None
+        self.list_error = None
 
         for table in bk.CONTROL_TABLES:
-            self.tables[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.{table}"] = SimpleNamespace(num_rows=3, num_bytes=100, labels={})
+            self.tables[f"{bk.PROJECT}.{dataset or bk.CONTROL_DATASET}.{table}"] = SimpleNamespace(num_rows=3, num_bytes=100, labels={})
 
         self.tables.setdefault("base-maestra-huerpel.raw_catalogos.catalogo_asesores", SimpleNamespace(
             num_rows=0, num_bytes=0, labels={"managed_by": "catalog-manager", "catalogo_id": CAT_ID}))
 
     def get_table(self, ref):
+        if ref in self.errors:
+            raise self.errors[ref]
         if ref not in self.tables:
             raise NotFound(ref)
         return self.tables[ref]
 
+    def list_tables(self, dataset, page_size=None, **kwargs):
+        self.listed.append(dataset)
+        prefix = dataset + "."
+        names = sorted(ref[len(prefix):] for ref in self.tables if ref.startswith(prefix) and "." not in ref[len(prefix):])
+        size = self.page_size or page_size or max(len(names), 1)
+        pages = [names[i:i + size] for i in range(0, len(names), size)] or [[]]
+
+        def generate():
+            for number, page in enumerate(pages, start=1):
+                if self.list_fail_at_page == number:
+                    raise self.list_error
+                yield [SimpleNamespace(table_id=name) for name in page]
+
+        if self.list_fail_at_page == 0:
+            raise self.list_error
+
+        return SimpleNamespace(pages=generate())
+
     def query(self, sql, location=None):
         self.queries.append(sql)
 
-        if "FROM `base-maestra-gn.catalog_manager.catalogos`" in sql:
+        for fragment, error in self.query_errors:
+            if fragment in sql:
+                raise error
+
+        if sql.startswith("SELECT catalogo_id") and ".catalogos`" in sql:
             return SimpleNamespace(result=lambda: self.catalogs)
+        if sql.startswith("SELECT COUNT(*)"):
+            return SimpleNamespace(result=lambda: [{"n": 3, "h": 1}])
 
         if sql.startswith("CREATE SNAPSHOT TABLE"):
-            self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
+            self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={},
+                                                             snapshot_definition=SimpleNamespace(snapshot_time=NOW))
         if sql.startswith("CREATE TABLE"):
             self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
 
@@ -262,10 +295,10 @@ def field(name, kind="STRING", mode="NULLABLE"):
 
 
 class Coverage(unittest.TestCase):
-    """D1: cobertura ampliada (11 tablas esperadas + 3 de Usuarios opcionales)."""
+    """D1: cobertura ampliada (esperadas + opcionales de Usuarios; D1.2 suma 4 esperadas y 2 opcionales)."""
 
     EXPECTED = {"usuario_catalogo", "organizacion_dominios", "filtros_guardados", "preferencias_catalogo"}
-    OPTIONAL = {"usuario_perfil", "puestos", "usuario_vista"}
+    OPTIONAL = {"usuario_perfil", "puestos", "usuario_vista", "catalog_reference_reservations", "operaciones_registro_imagen"}
 
     def test_las_tablas_nuevas_estan_cubiertas(self):
         self.assertTrue(self.EXPECTED <= set(bk.CONTROL_TABLES))
@@ -462,6 +495,635 @@ class Integrity(unittest.TestCase):
         bk.Backups(client, apply=False, now=NOW, log=lambda *_: None).backup("auto")
 
         self.assertFalse([q for q in client.queries if q.startswith("SELECT COUNT(*)")])
+
+
+# ------------------------------------------------------------------------------------------------
+# D1.2: cobertura ampliada, descubrimiento de ref_ctl_*, --require, manifiesto v2, prueba aislada
+# ------------------------------------------------------------------------------------------------
+
+class Forbidden(Exception):
+    code = 403
+
+
+class HttpError(Exception):
+    def __init__(self, code):
+        super().__init__("error http")
+        self.code = code
+
+
+HEX_C = "0123456789abcdef0123456789abcdef"
+HEX_O = "fedcba9876543210fedcba9876543210"
+REF_C, REF_O = f"ref_ctl_c_{HEX_C}", f"ref_ctl_o_{HEX_O}"
+CAT_CONTROL = f"ref_ctl_c_{CAT_ID.replace('-', '')}"
+NEW_EXPECTED = ("organization_catalog_datasets", "imagenes_pendientes", "catalog_identity_control", "catalog_field_structure_control")
+NEW_OPTIONAL = ("catalog_reference_reservations", "operaciones_registro_imagen")
+QUIET = dict(log=lambda *_: None)
+
+
+def ctl(table, dataset=None):
+    return f"{bk.PROJECT}.{dataset or bk.CONTROL_DATASET}.{table}"
+
+
+def add(client, *tables, dataset=None):
+    for table in tables:
+        client.tables[ctl(table, dataset)] = SimpleNamespace(num_rows=1, num_bytes=10, labels={})
+
+
+def run_main(argv, client):
+    """main() con salida capturada: devuelve (codigo, stdout+stderr)."""
+
+    import contextlib
+    import io
+
+    buffer = io.StringIO()
+
+    with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+        try:
+            bk.main(argv, client=client)
+            code = 0
+        except SystemExit as caught:
+            code = caught.code
+
+    return code, buffer.getvalue()
+
+
+class D12Coverage(unittest.TestCase):
+    def test_quince_esperadas_y_cinco_opcionales_sin_solapes(self):
+        self.assertEqual(len(bk.CONTROL_TABLES), 15)
+        self.assertEqual(len(bk.OPTIONAL_CONTROL_TABLES), 5)
+        self.assertTrue(set(NEW_EXPECTED) <= set(bk.CONTROL_TABLES))
+        self.assertTrue(set(NEW_OPTIONAL) | {"puestos", "usuario_perfil", "usuario_vista"} == set(bk.OPTIONAL_CONTROL_TABLES))
+        self.assertFalse(set(bk.CONTROL_TABLES) & set(bk.OPTIONAL_CONTROL_TABLES))
+        self.assertEqual(set(bk.ACTIVATION_CONDITIONS), set(bk.OPTIONAL_CONTROL_TABLES))
+
+    def test_cada_esperada_nueva_presente_se_respalda(self):
+        client = FakeClient()
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+
+        for table in NEW_EXPECTED:
+            with self.subTest(table=table):
+                self.assertTrue(any(f"_ctl_{table}`" in q for q in client.ddl))
+        self.assertEqual(manifest["exit_code"], 0)
+        self.assertTrue(manifest["complete"])
+
+    def test_cada_esperada_nueva_ausente_da_missing_required_y_codigo_2(self):
+        for table in NEW_EXPECTED:
+            with self.subTest(table=table):
+                client = FakeClient()
+                del client.tables[ctl(table)]
+                manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+
+                self.assertEqual(manifest["missing_required"], [table])
+                self.assertEqual(manifest["exit_code"], 2)
+                self.assertFalse(manifest["complete"])
+                self.assertEqual(len(client.ddl), len(bk.CONTROL_TABLES) - 1 + 1, "el resto se respalda")
+                self.assertEqual(run_main(["backup"], client)[0], 2)
+
+    def test_opcionales_nuevas_ausentes_salen_con_0(self):
+        client = FakeClient()
+        code, _ = run_main(["backup"], client)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(code, 0)
+        self.assertTrue(set(NEW_OPTIONAL) <= set(manifest["missing_optional"]))
+        self.assertEqual(manifest["exit_code"], 0)
+
+    def test_opcional_existente_se_respalda_siempre(self):
+        client = FakeClient()
+        add(client, *NEW_OPTIONAL)
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        status = {i["table"]: i["status"] for i in manifest["items"] if i["kind"] == "ctl"}
+
+        for table in NEW_OPTIONAL:
+            self.assertEqual(status[table], "CREATED")
+        self.assertEqual(manifest["exit_code"], 0)
+
+
+class Require(unittest.TestCase):
+    def test_require_de_una_opcional_ausente_da_codigo_2_y_queda_registrado(self):
+        client = FakeClient()
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto", require=["operaciones_registro_imagen"])
+        item = next(i for i in manifest["items"] if i.get("table") == "operaciones_registro_imagen")
+
+        self.assertEqual(manifest["required_by_flag"], ["operaciones_registro_imagen"])
+        self.assertTrue(item["required"] and item["required_by_flag"])
+        self.assertEqual(item["status"], "MISSING_REQUIRED")
+        self.assertEqual(manifest["missing_required"], ["operaciones_registro_imagen"])
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertEqual(run_main(["backup", "--require", "operaciones_registro_imagen"], client)[0], 2)
+
+    def test_require_de_una_opcional_presente_la_respalda_y_sale_0(self):
+        client = FakeClient()
+        add(client, "catalog_reference_reservations")
+        code, _ = run_main(["backup", "--require", "catalog_reference_reservations", "--require", "catalog_reference_reservations"], client)
+
+        self.assertEqual(code, 0)
+
+    def test_require_con_nombre_invalido_se_rechaza_sin_tocar_bigquery(self):
+        for bad in ("usuarios", "catalog_manager", REF_C, "operaciones", ""):
+            with self.subTest(name=bad):
+                client = FakeClient()
+                code, _ = run_main(["backup", "--require", bad], client)
+
+                self.assertIsInstance(code, str, "aborta con mensaje")
+                self.assertEqual(client.queries, [])
+                self.assertEqual(client.listed, [])
+
+                with self.assertRaises(bk.Abort):
+                    bk.Backups(client, now=NOW, **QUIET).backup("auto", require=[bad])
+
+    def test_require_solo_aplica_a_backup(self):
+        code, _ = run_main(["list", "--require", "puestos"], FakeClient())
+
+        self.assertIsInstance(code, str)
+
+
+class Discovery(unittest.TestCase):
+    def test_el_patron_es_el_mismo_que_el_del_backend(self):
+        source = (SCRIPT.parents[1] / "backend" / "app" / "utils" / "sql_identifiers.py").read_text(encoding="utf-8")
+        backend = __import__("re").search(r'REFERENCE_CONTROL_NAME = re\.compile\(r"([^"]+)"', source).group(1)
+
+        self.assertEqual(bk.REFERENCE_CONTROL_NAME.pattern, backend)
+
+    def test_dinamicas_validas_se_descubren_y_respaldan_como_clase_D(self):
+        client = FakeClient()
+        add(client, REF_C, REF_O)
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        items = {i["table"]: i for i in manifest["items"] if i["kind"] == "ctl"}
+
+        self.assertEqual(manifest["dynamic_discovered"], sorted([REF_C, REF_O]))
+        self.assertTrue(manifest["discovery_complete"])
+        self.assertEqual(manifest["exit_code"], 0)
+
+        for name in (REF_C, REF_O):
+            with self.subTest(name=name):
+                self.assertEqual(items[name]["class"], "D")
+                self.assertFalse(items[name]["required"])
+                self.assertEqual(items[name]["status"], "CREATED")
+                snapshot = items[name]["snapshot"].split(".")[-1]
+                self.assertEqual(snapshot, f"daily_20261022_ctl_{name}")
+                bk.snapshot_guard(snapshot)
+                self.assertTrue(bk.restore_target_guard(f"restore_{name}_1").endswith(f"restore_{name}_1"))
+
+    def test_nombres_laxos_se_ignoran_y_se_reportan_sin_respaldarse(self):
+        lax = [f"ref_ctl_c_{HEX_C[:-1]}", f"ref_ctl_c_{HEX_C.upper()}", f"ref_ctl_x_{HEX_C}", f"ref_ctl_c_{HEX_C}_old",
+               f"ref_ctl_c_{HEX_C}0", f"ref_ctlc_{HEX_C}", f"xref_ctl_c_{HEX_C}", "tabla_nueva"]
+        client = FakeClient()
+        add(client, *lax)
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["dynamic_discovered"], [])
+        self.assertEqual(manifest["unclassified_tables"], sorted(lax))
+        self.assertFalse([q for q in client.ddl if any(f"`{bk.PROJECT}.{bk.CONTROL_DATASET}.{n}`" in q for n in lax)])
+        self.assertEqual(manifest["exit_code"], 0, "las no clasificadas son un aviso, no un fallo")
+
+    def test_descubrimiento_en_varias_paginas(self):
+        names = [f"ref_ctl_c_{i:032x}" for i in range(5)]
+        client = FakeClient()
+        client.page_size = 3
+        add(client, *names)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["dynamic_discovered"], names)
+        self.assertGreaterEqual(manifest["discovery_pages"], 3)
+        self.assertTrue(manifest["discovery_complete"])
+
+    def test_error_a_mitad_de_la_paginacion_deja_el_descubrimiento_incompleto_y_codigo_2(self):
+        client = FakeClient()
+        client.page_size = 3
+        client.list_fail_at_page = 2
+        client.list_error = RuntimeError("corte de red")
+        add(client, REF_C)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertFalse(manifest["discovery_complete"])
+        self.assertEqual(manifest["discovery_error"], {"status": "FAILED", "error": "RuntimeError"})
+        self.assertEqual(manifest["discovery_pages"], 1)
+        self.assertFalse(manifest["complete"])
+        self.assertIn("descubrimiento_incompleto", manifest["problems"])
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertEqual(run_main(["backup"], client)[0], 2)
+
+    def test_listado_sin_permisos_es_forbidden_y_codigo_2(self):
+        client = FakeClient()
+        client.list_fail_at_page = 0
+        client.list_error = Forbidden("sin permiso")
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["discovery_error"]["status"], "FORBIDDEN")
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_tope_max_dynamic(self):
+        names = [f"ref_ctl_o_{i:032x}" for i in range(3)]
+        client = FakeClient()
+        add(client, *names)
+        over = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto", max_dynamic=2)
+
+        self.assertTrue(over["dynamic_over_limit"])
+        self.assertEqual(over["dynamic_discovered"], names)
+        self.assertFalse([q for q in client.ddl if "ref_ctl_" in q], "ningun snapshot dinamico")
+        self.assertEqual(over["exit_code"], 2)
+        self.assertEqual(run_main(["backup", "--max-dynamic", "2"], client)[0], 2)
+
+        client = FakeClient()
+        add(client, *names)
+        ok = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto", max_dynamic=3)
+
+        self.assertFalse(ok["dynamic_over_limit"])
+        self.assertEqual(len([q for q in client.ddl if "ref_ctl_" in q]), 3)
+        self.assertEqual(ok["exit_code"], 0)
+        self.assertEqual(bk.DEFAULT_MAX_DYNAMIC, 200)
+
+    def test_max_dynamic_negativo_se_rechaza(self):
+        self.assertIsInstance(run_main(["backup", "--max-dynamic", "-1"], FakeClient())[0], str)
+
+        with self.assertRaises(bk.Abort):
+            bk.Backups(FakeClient(), now=NOW, **QUIET).backup("auto", max_dynamic=-1)
+
+    def test_catalogo_protegido_sin_su_control_da_codigo_2(self):
+        catalogs = [{"catalogo_id": CAT_ID, "proyecto_bigquery": "base-maestra-huerpel", "dataset_bigquery": "raw_catalogos",
+                     "tabla_bigquery": "catalogo_asesores", "proteccion_estado": "PROTEGIDO"}]
+        client = FakeClient(catalogs=catalogs)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["missing_reference_controls"], [CAT_CONTROL])
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertEqual(run_main(["backup"], client)[0], 2)
+
+        add(client, CAT_CONTROL)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["missing_reference_controls"], [])
+        self.assertEqual(manifest["exit_code"], 0)
+
+    def test_sin_campo_proteccion_estado_o_nulo_no_cuenta_como_fallo(self):
+        for extra in ({}, {"proteccion_estado": None}):
+            with self.subTest(extra=extra):
+                row = {"catalogo_id": CAT_ID, "proyecto_bigquery": "base-maestra-huerpel", "dataset_bigquery": "raw_catalogos",
+                       "tabla_bigquery": "catalogo_asesores", **extra}
+                manifest = bk.Backups(FakeClient(catalogs=[row]), now=NOW, **QUIET).backup("auto")
+
+                self.assertEqual(manifest["missing_reference_controls"], [])
+                self.assertEqual(manifest["exit_code"], 0)
+
+    def test_la_columna_proteccion_estado_solo_se_pide_si_existe_en_el_esquema(self):
+        client = FakeClient()
+        bk.Backups(client, now=NOW, **QUIET).catalog_rows()
+        self.assertNotIn("proteccion_estado", client.queries[-1])
+
+        client.tables[ctl("catalogos")].schema = [field("catalogo_id"), field("proteccion_estado")]
+        bk.Backups(client, now=NOW, **QUIET).catalog_rows()
+        self.assertIn("proteccion_estado", client.queries[-1])
+
+    def test_el_descubrimiento_solo_lista_catalog_manager(self):
+        client = FakeClient()
+        client.tables["otro-proyecto.catalog_manager." + REF_C] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
+        client.tables[f"{bk.PROJECT}.raw_catalogos.{REF_O}"] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(client.listed, [f"{bk.PROJECT}.{bk.CONTROL_DATASET}"])
+        self.assertEqual(manifest["dynamic_discovered"], [])
+
+    def test_dinamicas_idempotentes_y_dry_run_sin_escrituras(self):
+        client = FakeClient()
+        add(client, REF_C)
+        bk.Backups(client, apply=False, now=NOW, **QUIET).backup("auto")
+        self.assertEqual(client.ddl, [])
+
+        backups = bk.Backups(client, apply=True, now=NOW, **QUIET)
+        backups.backup("auto")
+        client.queries.clear()
+        again = backups.backup("auto")
+        item = next(i for i in again["items"] if i.get("table") == REF_C)
+
+        self.assertEqual(client.ddl, [])
+        self.assertEqual(item["status"], "SKIPPED_EXISTS")
+
+
+class PartialErrors(unittest.TestCase):
+    def test_forbidden_en_una_tabla_es_estado_propio_distinto_de_no_existe(self):
+        client = FakeClient()
+        client.errors[ctl("usuarios")] = Forbidden("sin permiso")
+        client.errors[ctl("puestos")] = Forbidden("sin permiso")       # opcional: tampoco se da por ausente
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        status = {i["table"]: i["status"] for i in manifest["items"] if i["kind"] == "ctl"}
+
+        self.assertEqual(status["usuarios"], "FORBIDDEN")
+        self.assertEqual(status["puestos"], "FORBIDDEN")
+        self.assertEqual(manifest["forbidden"], ["puestos", "usuarios"])
+        self.assertNotIn("usuarios", manifest["missing_required"])
+        self.assertNotIn("puestos", manifest["missing_optional"])
+        self.assertEqual(status["catalogos"], "CREATED", "el resto continua")
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertEqual(run_main(["backup"], client)[0], 2)
+
+    def test_un_403_por_codigo_tambien_es_forbidden(self):
+        client = FakeClient()
+        client.errors[ctl("auditoria")] = HttpError(403)
+        manifest = bk.Backups(client, now=NOW, **QUIET).backup("auto")
+
+        self.assertEqual(manifest["forbidden"], ["auditoria"])
+        self.assertEqual(bk.error_kind(HttpError(404)), "NOT_FOUND")
+        self.assertEqual(bk.error_kind(HttpError(500)), "FAILED")
+
+    def test_una_tabla_falla_al_crear_el_snapshot_y_el_resto_continua(self):
+        client = FakeClient()
+        client.query_errors.append(("_ctl_catalogos` CLONE", RuntimeError("fallo transitorio")))
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        status = {i["table"]: i["status"] for i in manifest["items"] if i["kind"] == "ctl"}
+
+        self.assertEqual(status["catalogos"], "FAILED")
+        self.assertEqual(manifest["failed"], ["catalogos"])
+        self.assertEqual(sum(1 for s in status.values() if s == "CREATED"), len(bk.CONTROL_TABLES) - 1)
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertFalse(manifest["interrupted"])
+        self.assertEqual(run_main(["backup", "--apply", "--environment", "production"], FakeClient())[0], 0)
+
+        failing = FakeClient()
+        failing.query_errors.append(("_ctl_catalogos` CLONE", RuntimeError("fallo transitorio")))
+        self.assertEqual(run_main(["backup", "--apply", "--environment", "production"], failing)[0], 2)
+
+    def test_error_al_leer_catalogos_no_detiene_las_tablas_de_control(self):
+        client = FakeClient()
+        client.query_errors.append(("SELECT catalogo_id", Forbidden("sin permiso")))
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+
+        self.assertFalse(manifest["catalogs_read_complete"])
+        self.assertEqual(manifest["catalog_errors"], [{"source": "catalogos", "status": "FORBIDDEN", "error": "Forbidden"}])
+        self.assertEqual(len(client.ddl), len(bk.CONTROL_TABLES))
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_los_mensajes_de_error_no_llegan_al_log_ni_al_manifiesto(self):
+        lines = []
+        client = FakeClient()
+        client.errors[ctl("usuarios")] = Forbidden("Access Denied: persona@example.com sin permiso")
+        client.query_errors.append(("_ctl_auditoria` CLONE", RuntimeError("fila con persona@example.com")))
+        client.list_fail_at_page = 1
+        client.list_error = RuntimeError("persona@example.com")
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lines.append).backup("auto")
+        code, output = run_main(["backup"], client)
+
+        self.assertNotIn("@", json.dumps(manifest, default=str) + "\n".join(map(str, lines)) + output)
+        self.assertEqual(code, 2)
+
+
+class Interruption(unittest.TestCase):
+    def test_corte_a_mitad_deja_manifiesto_con_interrupted_true_y_sha256_valido(self):
+        class Cut(FakeClient):
+            calls = 0
+
+            def get_table(self, ref):
+                if ref.startswith(f"{bk.PROJECT}.{bk.CONTROL_DATASET}.") and not ref.endswith(".catalogos"):
+                    Cut.calls += 1
+                    if Cut.calls == 3:
+                        raise KeyboardInterrupt()
+                return super().get_table(ref)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "m.json")
+
+            with self.assertRaises(KeyboardInterrupt):
+                bk.Backups(Cut(), apply=True, now=NOW, **QUIET).backup("auto", manifest_path=path)
+
+            manifest = bk.load_manifest(path)                 # la huella .sha256 coincide
+
+        self.assertTrue(manifest["interrupted"])
+        self.assertEqual(manifest["completed_items"], 2)
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertIn("interrumpido", manifest["problems"])
+        self.assertEqual(sum(1 for i in manifest["items"] if i["status"] == "PENDING"), len(manifest["items"]) - 2)
+
+    def test_corte_antes_de_planificar_tambien_deja_manifiesto(self):
+        client = FakeClient()
+        client.query_errors.append(("SELECT catalogo_id", KeyboardInterrupt()))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "m.json")
+
+            with self.assertRaises(KeyboardInterrupt):
+                bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto", manifest_path=path)
+
+            manifest = bk.load_manifest(path)
+
+        self.assertTrue(manifest["interrupted"])
+        self.assertEqual(manifest["items"], [])
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_manifiesto_v2_completo_con_campos_nuevos_y_sha256(self):
+        client = FakeClient()
+        add(client, REF_C, "tabla_nueva")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "m.json")
+            code, output = run_main(["backup", "--apply", "--environment", "production", "--manifest", path,
+                                     "--require", "puestos"], client)
+            sha = Path(path + ".sha256").read_text(encoding="utf-8")
+            manifest = bk.load_manifest(path)
+
+            self.assertEqual(sha.split()[1], "m.json")
+            Path(path).write_text(Path(path).read_text(encoding="utf-8").replace('"interrupted": false', '"interrupted": true'),
+                                  encoding="utf-8")
+
+            with self.assertRaises(bk.Abort):
+                bk.load_manifest(path)
+
+        self.assertEqual(code, 2, "puestos exigida y ausente")
+        self.assertEqual(manifest["schema_version"], 2)
+        self.assertEqual(manifest["required_by_flag"], ["puestos"])
+        self.assertEqual(manifest["dynamic_discovered"], [REF_C])
+        self.assertEqual(manifest["unclassified_tables"], ["tabla_nueva"])
+        self.assertTrue(manifest["discovery_complete"])
+        self.assertFalse(manifest["interrupted"])
+        self.assertEqual(manifest["completed_items"], len(manifest["items"]))
+        created = [i for i in manifest["items"] if i["status"] == "CREATED"]
+        self.assertTrue(created and all(i["snapshot_time"] == NOW.isoformat() for i in created))
+        self.assertNotIn("@", output)
+
+
+class HistoricalCompatibility(unittest.TestCase):
+    HISTORICAL = ["daily_20261217_ctl_" + t for t in ("organizaciones", "storage_config", "usuarios", "catalogos",
+                                                       "catalogos_campos", "usuario_organizacion", "auditoria")]
+
+    def test_snapshots_historicos_siguen_pasando_los_guardias(self):
+        for name in self.HISTORICAL + [f"daily_20261217_cat_{CAT_ID.replace('-', '_')}"]:
+            with self.subTest(name=name):
+                self.assertEqual(bk.snapshot_guard(name), f"{bk.PROJECT}.{bk.BACKUP_DATASET}.{name}")
+
+    def test_restore_plan_marca_no_disponibles_sin_fallar(self):
+        steps = {s["tabla"]: s for s in bk.restore_plan("daily", datetime(2026, 12, 17).date(), self.HISTORICAL)}
+
+        self.assertTrue(steps["usuarios"]["disponible"])
+        self.assertFalse(steps["organization_catalog_datasets"]["disponible"])
+        self.assertFalse(steps["puestos"]["disponible"])
+        self.assertEqual(len(steps), len(bk.RESTORE_ORDER))
+
+    def test_restore_plan_por_cli_con_lista_de_snapshots(self):
+        original = bk.check_identity
+        bk.check_identity = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe pedir identidad"))
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "snapshots.txt"
+                path.write_text("\n".join(self.HISTORICAL + [f"daily_20261217_ctl_{REF_C}", "basura"]), encoding="utf-8")
+                code, output = run_main(["restore-plan", "--snapshot-date", "20261217", "--snapshot-list", str(path)], None)
+        finally:
+            bk.check_identity = original
+
+        self.assertEqual(code, 0)
+        self.assertIn("NO DISPONIBLE: no existe el snapshot daily_20261217_ctl_organization_catalog_datasets", output)
+        self.assertIn(f"--target restore_{REF_C}_1", output)
+        self.assertIn("--target restore_usuarios_1", output)
+
+    def test_manifiesto_v1_sin_campos_nuevos_ni_sha256_se_acepta(self):
+        v1 = {"backup_id": "20261217T010000Z-abcd1234", "timestamp": "2026-12-17T01:00:00+00:00", "tier": "daily",
+              "dry_run": False, "missing_required": [], "missing_optional": ["puestos"],
+              "items": [{"kind": "ctl", "table": "usuarios", "required": True, "pii": True, "status": "CREATED",
+                         "snapshot": f"{bk.PROJECT}.{bk.BACKUP_DATASET}.daily_20261217_ctl_usuarios", "snapshot_rows": 3}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "v1.json")
+            Path(path).write_text(json.dumps(v1), encoding="utf-8")
+            loaded = bk.load_manifest(path)
+
+        self.assertEqual(loaded, v1)
+        self.assertNotIn("schema_version", loaded)
+
+    def test_la_clasificacion_es_por_nombre_no_por_etiqueta(self):
+        self.assertEqual(bk.table_class("usuarios"), "E")
+        self.assertEqual(bk.table_class("imagenes_pendientes"), "E")
+        self.assertEqual(bk.table_class("operaciones_registro_imagen"), "O")
+        self.assertEqual(bk.table_class(REF_O), "D")
+        self.assertIsNone(bk.table_class(f"ref_ctl_c_{HEX_C}_old"))
+
+
+class RestoreOrderD12(unittest.TestCase):
+    def test_orden_con_las_20_tablas_y_dependencias(self):
+        order = bk.RESTORE_ORDER.index
+
+        self.assertEqual(len(bk.RESTORE_ORDER), 20)
+        self.assertEqual(set(bk.RESTORE_ORDER), set(bk.ALL_CONTROL_TABLES))
+        self.assertLess(order("organizaciones"), order("organization_catalog_datasets"))
+        self.assertLess(order("organization_catalog_datasets"), order("usuarios"))
+        for child in ("catalog_identity_control", "catalog_field_structure_control", "catalog_reference_reservations", "imagenes_pendientes"):
+            self.assertLess(order("catalogos_campos"), order(child))
+        self.assertLess(order("imagenes_pendientes"), order("operaciones_registro_imagen"))
+        self.assertLess(order("preferencias_catalogo"), order("imagenes_pendientes"))
+        self.assertEqual(bk.RESTORE_ORDER[-1], "auditoria")
+
+    def test_las_dinamicas_van_tras_los_controles_de_catalogo_y_antes_de_los_accesos(self):
+        full = bk.restore_order([REF_C, REF_O, "ref_ctl_c_malo", REF_C])
+        index = full.index
+
+        self.assertEqual(len(full), 22)
+        self.assertNotIn("ref_ctl_c_malo", full)
+        self.assertLess(index("catalog_field_structure_control"), index(REF_O))
+        self.assertLess(index("catalog_reference_reservations"), index(REF_O))
+        self.assertLess(index(REF_O), index(REF_C), "primero organizacion, luego catalogo")
+        self.assertLess(index(REF_C), index("usuario_organizacion"))
+        self.assertEqual(full[-1], "auditoria")
+
+    def test_restore_plan_incluye_las_dinamicas_existentes_con_destino_valido(self):
+        existing = {f"daily_20261022_ctl_{t}" for t in bk.CONTROL_TABLES} | {f"daily_20261022_ctl_{REF_C}"}
+        steps = {s["tabla"]: s for s in bk.restore_plan("daily", NOW.date(), existing)}
+
+        self.assertEqual(steps[REF_C]["clase"], "D")
+        self.assertTrue(steps[REF_C]["opcional"] and steps[REF_C]["disponible"])
+        bk.restore_target_guard(steps[REF_C]["destino"])
+        self.assertEqual(steps["imagenes_pendientes"]["sensibilidad"], "files")
+
+
+class IsolatedTestDataset(unittest.TestCase):
+    TEST = "catalog_manager_recovery_test_20261218"
+
+    def test_dataset_de_prueba_aceptado_y_todo_queda_dentro(self):
+        client = FakeClient(dataset=self.TEST)
+        add(client, REF_C, dataset=self.TEST)
+        client.tables[f"{bk.PROJECT}.{self.TEST}.manual_20261022_ctl_usuarios"] = SimpleNamespace()   # snapshot previo
+        manifest = bk.Backups(client, apply=True, now=NOW, test_dataset=self.TEST, **QUIET).backup("manual")
+
+        self.assertEqual(bk.test_dataset_guard(self.TEST), self.TEST)
+        self.assertEqual(client.listed, [f"{bk.PROJECT}.{self.TEST}"])
+        self.assertTrue(manifest["test_mode"])
+        self.assertEqual(manifest["unclassified_tables"], [])
+        self.assertFalse([i for i in manifest["items"] if i["kind"] == "cat"], "sin tablas de catalogo reales")
+        for item in manifest["items"]:
+            self.assertTrue(item["source"].startswith(f"{bk.PROJECT}.{self.TEST}."))
+            self.assertTrue(item["snapshot"].startswith(f"{bk.PROJECT}.{self.TEST}."))
+        for sql in client.ddl:
+            self.assertNotIn(f".{bk.CONTROL_DATASET}.", sql)
+            self.assertNotIn(bk.BACKUP_DATASET, sql)
+            self.assertNotIn("raw_catalogos", sql)
+        self.assertEqual(manifest["exit_code"], 0)
+        self.assertEqual(bk.restore_target_guard("restore_x_1", self.TEST), f"{bk.PROJECT}.{self.TEST}.restore_x_1")
+
+    def test_dataset_de_prueba_rechazado(self):
+        for bad in ("catalog_manager", "catalog_manager_backups", "raw_catalogos", "raw_catalogos_mena", "catalog_manager_dev",
+                    "catalog_manager_recovery_test_", "catalog_manager_recovery_test_ABC", "catalog_manager_recovery_test_x.y",
+                    "otro", "catalog_manager_recovery_test_x`; DROP", ""):
+            with self.subTest(dataset=bad):
+                with self.assertRaises(bk.Abort):
+                    bk.test_dataset_guard(bad)
+
+                client = FakeClient()
+                code, _ = run_main(["backup", "--test-dataset", bad], client)
+
+                self.assertIsInstance(code, str)
+                self.assertEqual(client.queries, [])
+
+    def test_los_guardias_de_restore_rechazan_datasets_de_produccion(self):
+        for dataset in (bk.CONTROL_DATASET, "raw_catalogos", "catalog_manager_dev"):
+            with self.subTest(dataset=dataset):
+                with self.assertRaises(bk.Abort):
+                    bk.restore_target_guard("restore_usuarios_1", dataset)
+                with self.assertRaises(bk.Abort):
+                    bk.snapshot_guard("daily_20261022_ctl_usuarios", dataset)
+
+
+class SafetyRegressions(unittest.TestCase):
+    def test_apply_sin_environment_production_se_rechaza(self):
+        for argv in (["backup", "--apply"], ["backup", "--apply", "--environment", "dev"],
+                     ["backup", "--apply", "--test-dataset", "catalog_manager_recovery_test_x"]):
+            with self.subTest(argv=argv):
+                client = FakeClient()
+                code, _ = run_main(argv, client)
+
+                self.assertIsInstance(code, str)
+                self.assertEqual(client.queries, [])
+
+    def test_restore_hacia_catalog_manager_o_sin_prefijo_restore_bloqueado(self):
+        for target in ("catalog_manager.usuarios", "usuarios", f"{bk.PROJECT}.{bk.CONTROL_DATASET}.restore_x", "restore_x.y"):
+            with self.subTest(target=target):
+                client = FakeClient()
+                client.tables[f"{bk.PROJECT}.{bk.BACKUP_DATASET}.daily_20261022_ctl_usuarios"] = SimpleNamespace()
+                code, _ = run_main(["restore", "--snapshot", "daily_20261022_ctl_usuarios", "--target", target,
+                                    "--apply", "--environment", "production"], client)
+
+                self.assertIsInstance(code, str)
+                self.assertEqual(client.ddl, [])
+
+    def test_etiquetas_backup_pii_y_backup_sensitivity(self):
+        client = FakeClient()
+        add(client, "operaciones_registro_imagen", REF_C)
+        bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        sql = lambda t: next(q for q in client.ddl if f"_ctl_{t}`" in q)
+
+        for table in ("imagenes_pendientes", "operaciones_registro_imagen"):
+            self.assertIn('("backup_sensitivity","files")', sql(table))
+            self.assertIn('("backup_pii","false")', sql(table))
+        for table in ("usuarios", "organizaciones", "catalog_identity_control", REF_C):
+            self.assertNotIn("backup_sensitivity", sql(table))
+        self.assertIn('("backup_pii","true")', sql("usuarios"))
+        self.assertIn('("backup_pii","false")', sql(REF_C))
+
+    def test_salidas_del_cli_sin_arroba_ni_valores_de_filas(self):
+        client = FakeClient()
+        add(client, REF_C)
+        code, output = run_main(["backup", "--apply", "--environment", "production", "--with-hash"], client)
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("@", output)
+        self.assertFalse([q for q in client.queries if q.startswith("SELECT") and "TO_JSON_STRING(t))) AS h" not in q
+                          and "SELECT catalogo_id" not in q], "solo conteos/hash y la lista de catalogos")
 
 
 if __name__ == "__main__":

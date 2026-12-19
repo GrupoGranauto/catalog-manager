@@ -28,6 +28,9 @@ A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni 
 | `catalog_manager.auditoria` | AUDITORÍA | sí | cada operación | 66 | snapshot | sí |
 | `catalog_manager.usuario_catalogo`, `organizacion_dominios`, `filtros_guardados`, `preferencias_catalogo` | CONTROL (acceso, dominios, preferencias) | sí | poco / según uso | — | snapshot (D1, local; pendiente de ejecutar en producción) | por verificar |
 | `catalog_manager.usuario_perfil`, `puestos`, `usuario_vista` | CONTROL (Usuarios; **aún no existen en producción**) | sí | según uso | — | snapshot opcional: se omiten si no existen y se respaldan solas al migrarse | por verificar |
+| `catalog_manager.organization_catalog_datasets`, `catalog_identity_control`, `catalog_field_structure_control`, `imagenes_pendientes` | CONTROL (datasets por organización, controles de catálogo, imágenes pendientes) | sí | poco / según uso | — | snapshot (D1.2, local; pendiente de ejecutar en producción) | por verificar |
+| `catalog_manager.catalog_reference_reservations`, `operaciones_registro_imagen` | CONTROL (funcionalidades **aún no activadas**) | sí | según uso | — | snapshot opcional (D1.2) | por verificar |
+| `catalog_manager.ref_ctl_c_<32 hex>` / `ref_ctl_o_<32 hex>` | CONTROL de llaves de referencia (**hoy no hay ninguna**) | sí | según uso | — | snapshot dinámico (D1.2: se descubren por patrón exacto) | por verificar |
 | 4 tablas de catálogo administradas (2 proyectos) | CATÁLOGOS | sí | según uso | 0–5 | snapshot | sí (una por clase) |
 | Imágenes `Fotos/<Org>/APV/` | IMÁGENES | sí | según uso | — | **ninguno verificable** | no |
 
@@ -40,17 +43,68 @@ A-20 no copia `.env`, ADC, JSON de cuentas de servicio, contraseñas, tokens ni 
   `-sierra` y `gasme-bi` (dataset `raw_catalogos`). No hay otras tablas administradas hoy; el script recalcula la lista
   en cada ejecución. **No se respalda nada más** de esos proyectos (son compartidos).
 
-### Cobertura ampliada (D1) y tablas ausentes
+### Cobertura (D1 + D1.2) y tablas ausentes
 
-- `CONTROL_TABLES` (11) son **esperadas**: si una falta, el respaldo continúa con las demás, la tabla queda como
-  `MISSING_REQUIRED` en el manifiesto y el proceso termina con **código 2** (el respaldo se considera incompleto).
-- `OPTIONAL_CONTROL_TABLES` (`usuario_perfil`, `puestos`, `usuario_vista`) pueden no existir aún: se registran como
-  `SKIPPED_MISSING_OPTIONAL` (código 0) y se respaldan solas cuando la migración las cree. Al migrarse en producción
-  conviene moverlas a `CONTROL_TABLES` para que su ausencia deje de pasar sin aviso.
-- Los respaldos y manifiestos anteriores a D1 siguen siendo válidos: los nombres de snapshot no cambian y los campos nuevos
-  del manifiesto son aditivos.
-- **No cubiertas todavía** (propuesta, no incluida): `organization_catalog_datasets`, `catalog_identity_control`,
-  `catalog_field_structure_control`, `catalog_reference_reservations`, `operaciones_registro_imagen` y la tabla de limpieza de imágenes.
+Clases: **E** = esperada (`CONTROL_TABLES`; si falta ⇒ `MISSING_REQUIRED`, código 2), **O** = opcional
+(`OPTIONAL_CONTROL_TABLES`; si falta ⇒ `SKIPPED_MISSING_OPTIONAL`, código 0; si existe se respalda **siempre**),
+**D** = dinámica (descubierta en cada ejecución). La clase se decide **por el nombre de la tabla**, no por etiquetas.
+
+| Tabla | Clase | Datos personales / sensibilidad | Pasa a esperada cuando… |
+|---|:-:|---|---|
+| `organizaciones`, `storage_config`, `organizacion_dominios`, `organization_catalog_datasets` | E | no | — |
+| `usuarios`, `usuario_organizacion`, `usuario_catalogo`, `filtros_guardados`, `preferencias_catalogo`, `auditoria` | E | `backup_pii=true` | — |
+| `catalogos`, `catalogos_campos`, `catalog_identity_control`, `catalog_field_structure_control` | E | no | — |
+| `imagenes_pendientes` | E | `backup_sensitivity=files` (rutas de archivo) | — |
+| `puestos` | O | no | migración de Usuarios aplicada |
+| `usuario_perfil`, `usuario_vista` | O | `backup_pii=true` | migración de Usuarios aplicada |
+| `catalog_reference_reservations` | O | no | migración CAT-LOOKUP aplicada y llaves de referencia habilitadas |
+| `operaciones_registro_imagen` | O | `backup_sensitivity=files` | `IMAGE_OPERATIONS` distinto de `off` |
+| `ref_ctl_c_<32 hex>`, `ref_ctl_o_<32 hex>` | D | no | (se respalda en cuanto aparece) |
+
+Resultado: **15 E, 5 O y las D que existan**. El respaldo de una tabla que falla no detiene las demás.
+
+**Descubrimiento de `ref_ctl_*` (D):** un listado paginado de tablas (sin SQL) **solo** del dataset de control de
+origen (`catalog_manager`; en la prueba aislada, el dataset de prueba). Solo se aceptan los nombres que cumplen
+exactamente `ref_ctl_[co]_[0-9a-f]{32}` (la misma expresión que usa la aplicación); cualquier otro nombre desconocido
+se **ignora** y se informa en `unclassified_tables` (aviso, no se respalda ni cambia el código de salida). Nunca se
+respalda por prefijo. `--max-dynamic` (por defecto 200): si se supera, código 2 y **ningún** snapshot dinámico.
+Completitud: si `catalogos` tiene catálogos con `proteccion_estado` no nulo y falta su `ref_ctl_c_*`, se avisa en
+`missing_reference_controls` y el código es 2 (si la columna no existe, no cuenta como fallo).
+
+**Regla de dos capas para pasar una opcional a esperada:**
+1. *Puerta de activación (runbook):* antes de activar la funcionalidad (aplicar la migración de Usuarios; aplicar la
+   migración CAT-LOOKUP y habilitar las llaves de referencia; poner `IMAGE_OPERATIONS` distinto de `off`) deben
+   cumplirse: (a) la tabla existe y está verificada por metadatos; (b) un respaldo cuyo manifiesto la muestra `CREATED`;
+   (c) el commit que la mueve de `OPTIONAL_CONTROL_TABLES` a `CONTROL_TABLES` (con `RESTORE_ORDER` y pruebas) está
+   integrado **antes** de activar. Sin las tres, no se activa.
+2. *Parámetro explícito:* `backup --require <tabla>` (repetible) vuelve esperada una opcional **solo en esa ejecución**
+   (si falta ⇒ código 2) y el manifiesto la registra en `required_by_flag`. Solo acepta opcionales conocidas.
+   Útil para el respaldo previo a una activación sin tocar el código.
+
+**Códigos de salida de `backup`:**
+
+| Código | Significado |
+|:-:|---|
+| 0 | Respaldo completo (las opcionales ausentes y las tablas no clasificadas no cuentan). |
+| 2 | Incompleto: falta una esperada (`MISSING_REQUIRED`), permisos insuficientes (`FORBIDDEN`, nunca se trata como «no existe»), fallo de una tabla (`FAILED`), descubrimiento incompleto (`discovery_complete=false`, p. ej. error a mitad de la paginación), tope de dinámicas superado, catálogo protegido sin su control, error al leer `catalogos` o respaldo interrumpido. El motivo queda en `problems`. |
+| mensaje | Error de uso (p. ej. `--require` con un nombre no opcional, `--test-dataset` no válido, `--apply` sin `--environment production`): no se hace nada. |
+
+`verify` sale con 1 si no coincide. Los errores se registran solo por clase (`Forbidden`, `NotFound`…), nunca con el
+mensaje de la API.
+
+**Manifiesto v2 (aditivo):** además de lo anterior, `schema_version: 2`, `required_by_flag`, `dynamic_discovered`,
+`dynamic_over_limit`, `unclassified_tables`, `discovery_complete`, `discovery_error`, `missing_reference_controls`,
+`forbidden`, `failed`, `problems`, `complete`, `exit_code`, `interrupted`, `completed_items` y, por tabla, `class`,
+`required_by_flag`, `snapshot_time` (de `snapshotDefinition.snapshotTime`, cuando BigQuery lo informa) y, si falló, el
+tipo de error. Con `--manifest` se guarda tras cada tabla y siempre al final (también si una excepción corta el
+proceso: `interrupted=true`, tablas no procesadas como `PENDING`), con su `.sha256`. Repetir el mismo tier y día
+completa lo que faltó (`SKIPPED_EXISTS` para lo ya creado).
+
+**Compatibilidad histórica:** los nombres de snapshot no cambian (`<tier>_<YYYYMMDD>_<ctl|cat>_<id>`; las dinámicas,
+`<tier>_<YYYYMMDD>_ctl_ref_ctl_c_<32 hex>`), así que los snapshots ya creados (p. ej. `daily_20261217_*`) siguen pasando
+los guardias y se restauran igual; el destino `restore_ref_ctl_c_<32 hex>_1` cabe en el límite del guardia.
+`load_manifest` y `verify --manifest` aceptan manifiestos v1 (sin campos nuevos ni `.sha256`). Los snapshots históricos
+no llevan `backup_pii`/`backup_sensitivity`; por eso la clasificación es por nombre.
 
 ## Estrategia por capas
 
@@ -112,8 +166,15 @@ esquema; sin datos) y su huella `<ruta>.sha256`. `--with-hash` añade el hash l�
 despreciable con los tamaños actuales). **No lo guardes dentro del repositorio** (`backup-manifest-*.json` está en `.gitignore`).
 
 **Datos personales:** los snapshots de las tablas con correos, nombres, teléfonos o referencias de fotografía (`PII_TABLES`) llevan la
-etiqueta `backup_pii=true`. El dataset `catalog_manager_backups` no tiene acceso de la cuenta de servicio de la app; el log y el manifiesto
-nunca contienen datos. Limitación: un usuario eliminado sigue en los snapshots hasta que vencen (30 días diario, 365 mensual).
+etiqueta `backup_pii=true`; los de tablas con rutas de archivo (`imagenes_pendientes`, `operaciones_registro_imagen`) llevan
+`backup_sensitivity=files`. El dataset `catalog_manager_backups` no tiene acceso de la cuenta de servicio de la app; el log y el manifiesto
+nunca contienen datos (solo nombres, conteos, hashes y huellas). Limitación: un usuario eliminado sigue en los snapshots hasta que vencen (30 días diario, 365 mensual).
+
+**Prueba aislada (`--test-dataset`, preparada; no ejecutada):** `--test-dataset catalog_manager_recovery_test_<sufijo>` hace que
+origen, snapshots y restauraciones vivan en ese dataset (prueba de recuperación con datos sintéticos); no se respaldan tablas
+de catálogo y `init` lo crearía con vencimiento de tablas de 24 h. Cualquier otro nombre se rechaza (en particular
+`catalog_manager`, `catalog_manager_backups`, `catalog_manager_dev` y `raw_catalogos*`). Escribir sigue exigiendo
+`--apply --environment production`. Su ejecución requiere una autorización propia.
 
 ## Procedimiento de restore
 
@@ -136,9 +197,19 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapsho
 4. Limpiar: `drop-restore --target restore_usuarios_1 --apply --environment production` (solo borra tablas `restore_*` del dataset de respaldos).
 
 **Orden recomendado de restauración de tablas de control** (de padres a hijos, del modelo real):
-`organizaciones` → `storage_config` → `organizacion_dominios` → `puestos`* → `usuarios` → `catalogos` → `catalogos_campos` →
-`usuario_organizacion` → `usuario_catalogo` → `usuario_perfil`* → `usuario_vista`* → `filtros_guardados` →
-`preferencias_catalogo` → `auditoria` (\* solo si existe el snapshot). `restore-plan --snapshot-date YYYYMMDD` imprime los comandos en ese orden sin conectarse.
+`organizaciones` → `storage_config` → `organizacion_dominios` → `organization_catalog_datasets` → `puestos`* → `usuarios` →
+`catalogos` → `catalogos_campos` → `catalog_identity_control` → `catalog_field_structure_control` →
+`catalog_reference_reservations`* → `ref_ctl_o_*`* → `ref_ctl_c_*`* → `usuario_organizacion` → `usuario_catalogo` →
+`usuario_perfil`* → `usuario_vista`* → `filtros_guardados` → `preferencias_catalogo` → `imagenes_pendientes` →
+`operaciones_registro_imagen`* → `auditoria` (última, siempre a tabla paralela) (\* opcional o dinámica: solo si existe el snapshot).
+`restore-plan --snapshot-date YYYYMMDD` imprime los comandos en ese orden sin conectarse; con `--snapshot-list <archivo>`
+(salida de `list`, uno por línea) marca como **NO DISPONIBLE** los snapshots que no existen, en vez de fallar, e incorpora
+las `ref_ctl_*` de ese tier y día.
+Los snapshots de un mismo respaldo se crean uno tras otro (segundos): no hay un punto en el tiempo común entre tablas
+(`snapshot_time` por tabla en el manifiesto). Si una restauración exige coherencia entre tablas, hacer el respaldo previo
+con las escrituras en pausa. Si `catalog_identity_control` o `catalog_field_structure_control` restauradas son más
+antiguas que `catalogos`, se reparan con su script idempotente de backfill (no a mano); las `ref_ctl_*` se restauran
+desde su snapshot (no se recrean en silencio).
 `usuario_perfil` conserva **referencias** a fotografías: restaurar la tabla no restaura los archivos (ver "Imágenes").
 
 **Auditoría**: restaurar siempre a una tabla paralela (`restore_*`) para investigar; no mezclar filas históricas con la
@@ -147,7 +218,7 @@ tabla viva (duplicaría eventos). La arquitectura inmutable/append-only es A-32.
 Propiedades al restaurar con `CLONE` desde un snapshot: se recuperan **esquema, tipos (NUMERIC, JSON, TIMESTAMP, NULL),
 particiones, clustering y las etiquetas de la tabla original** (`managed_by`, `catalogo_id`). No se restauran
 permisos IAM de la tabla ni vistas/rutinas que dependan de ella (se recrean aparte). El snapshot lleva además las
-etiquetas `backup_tier`, `backup_of`, `backup_kind`.
+etiquetas `backup_tier`, `backup_of`, `backup_kind`, `backup_pii` y, en las tablas con rutas de archivo, `backup_sensitivity`.
 
 ## Prueba realizada (2026-10-22)
 
