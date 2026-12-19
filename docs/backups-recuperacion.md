@@ -58,7 +58,7 @@ Clases: **E** = esperada (`CONTROL_TABLES`; si falta ⇒ `MISSING_REQUIRED`, có
 | `puestos` | O | no | migración de Usuarios aplicada |
 | `usuario_perfil`, `usuario_vista` | O | `backup_pii=true` | migración de Usuarios aplicada |
 | `catalog_reference_reservations` | O | no | migración CAT-LOOKUP aplicada y llaves de referencia habilitadas |
-| `operaciones_registro_imagen` | O | `backup_sensitivity=files` | `IMAGE_OPERATIONS` distinto de `off` |
+| `operaciones_registro_imagen` | O | `backup_pii=true` y `backup_sensitivity=files` (E3.2 guarda en `datos` el JSON del registro recibido, hasta 24 h) | `IMAGE_OPERATIONS` distinto de `off` |
 | `ref_ctl_c_<32 hex>`, `ref_ctl_o_<32 hex>` | D | no | (se respalda en cuanto aparece) |
 
 Resultado: **15 E, 5 O y las D que existan**. El respaldo de una tabla que falla no detiene las demás.
@@ -167,7 +167,8 @@ despreciable con los tamaños actuales). **No lo guardes dentro del repositorio*
 
 **Datos personales:** los snapshots de las tablas con correos, nombres, teléfonos o referencias de fotografía (`PII_TABLES`) llevan la
 etiqueta `backup_pii=true`; los de tablas con rutas de archivo (`imagenes_pendientes`, `operaciones_registro_imagen`) llevan
-`backup_sensitivity=files`. El dataset `catalog_manager_backups` no tiene acceso de la cuenta de servicio de la app; el log y el manifiesto
+`backup_sensitivity=files`. Las dos etiquetas son independientes: `operaciones_registro_imagen` lleva ambas, porque con E3.2 su columna
+`datos` puede contener datos personales del registro recibido; sigue siendo una tabla opcional (se omite mientras no exista). El dataset `catalog_manager_backups` no tiene acceso de la cuenta de servicio de la app; el log y el manifiesto
 nunca contienen datos (solo nombres, conteos, hashes y huellas). Limitación: un usuario eliminado sigue en los snapshots hasta que vencen (30 días diario, 365 mensual).
 
 **Prueba aislada (`--test-dataset`, preparada; no ejecutada):** `--test-dataset catalog_manager_recovery_test_<sufijo>` hace que

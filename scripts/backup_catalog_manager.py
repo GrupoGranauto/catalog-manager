@@ -73,10 +73,13 @@ ACTIVATION_CONDITIONS = {
 
 # Tablas con datos personales (correos, nombres, telefonos, referencias de fotografia, filtros por persona). Sus
 # snapshots llevan la etiqueta backup_pii=true; el manifiesto y el log nunca contienen datos.
-PII_TABLES = ("auditoria", "filtros_guardados", "preferencias_catalogo", "usuario_catalogo", "usuario_organizacion",
-              "usuario_perfil", "usuario_vista", "usuarios")
+# operaciones_registro_imagen: con E3.2 la columna `datos` guarda el JSON del registro recibido (hasta 24 h), que puede
+# contener datos personales; por eso va aqui ADEMAS de FILE_SENSITIVE_TABLES (rutas de archivo). Sigue siendo opcional.
+PII_TABLES = ("auditoria", "filtros_guardados", "operaciones_registro_imagen", "preferencias_catalogo", "usuario_catalogo",
+              "usuario_organizacion", "usuario_perfil", "usuario_vista", "usuarios")
 
-# Tablas con rutas/identificadores de archivos (dato de negocio sensible, no PII directa): etiqueta backup_sensitivity=files.
+# Tablas con rutas/identificadores de archivos (dato de negocio sensible): etiqueta backup_sensitivity=files. Es independiente de
+# backup_pii: una tabla puede llevar las dos (operaciones_registro_imagen).
 FILE_SENSITIVE_TABLES = ("imagenes_pendientes", "operaciones_registro_imagen")
 
 # Tablas de control de llaves de referencia (CAT-LOOKUP). MISMO patron que REFERENCE_CONTROL_NAME de

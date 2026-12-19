@@ -1079,6 +1079,115 @@ class IsolatedTestDataset(unittest.TestCase):
                     bk.snapshot_guard("daily_20261022_ctl_usuarios", dataset)
 
 
+class OperacionesRegistroImagenPii(unittest.TestCase):
+    """P03: con E3.2, operaciones_registro_imagen.datos guarda el JSON del registro recibido (datos personales posibles).
+    Debe llevar backup_pii=true SIN perder backup_sensitivity=files ni su caracter opcional. Solo dobles y datos ficticios."""
+
+    TABLE = "operaciones_registro_imagen"
+    PII_ANTES = {"auditoria", "filtros_guardados", "preferencias_catalogo", "usuario_catalogo", "usuario_organizacion",
+                 "usuario_perfil", "usuario_vista", "usuarios"}
+
+    @staticmethod
+    def labels(client, table):
+        sql = next(q for q in client.ddl if f"_ctl_{table}`" in q)
+
+        return ('("backup_pii","true")' in sql, '("backup_pii","false")' in sql,
+                '("backup_sensitivity","files")' in sql, "backup_sensitivity" in sql)
+
+    def test_la_tabla_esta_en_ambas_clasificaciones_y_sigue_siendo_opcional(self):
+        self.assertIn(self.TABLE, bk.PII_TABLES)
+        self.assertIn(self.TABLE, bk.FILE_SENSITIVE_TABLES)
+        self.assertIn(self.TABLE, bk.OPTIONAL_CONTROL_TABLES)
+        self.assertNotIn(self.TABLE, bk.CONTROL_TABLES)
+        self.assertEqual(bk.table_class(self.TABLE), "O")
+        self.assertEqual(bk.sensitivity(self.TABLE), "files")
+
+    def test_pii_tables_solo_cambia_en_esta_tabla(self):
+        self.assertEqual(set(bk.PII_TABLES), self.PII_ANTES | {self.TABLE})
+        self.assertEqual(len(bk.PII_TABLES), len(set(bk.PII_TABLES)))
+        self.assertEqual(set(bk.FILE_SENSITIVE_TABLES), {"imagenes_pendientes", self.TABLE})
+        self.assertEqual(len(bk.CONTROL_TABLES), 15)
+        self.assertEqual(len(bk.OPTIONAL_CONTROL_TABLES), 5)
+
+    def test_con_la_tabla_presente_el_snapshot_lleva_pii_true_y_sensibilidad_de_archivos(self):
+        client = FakeClient()
+        add(client, self.TABLE)
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        item = next(i for i in manifest["items"] if i.get("table") == self.TABLE)
+
+        self.assertEqual(self.labels(client, self.TABLE), (True, False, True, True))
+        self.assertEqual(item["status"], "CREATED")
+        self.assertIs(item["pii"], True)
+        self.assertEqual(item["sensitivity"], "files")
+        self.assertFalse(item["required"])
+        self.assertEqual(manifest["exit_code"], 0)
+
+    def test_tablas_ajenas_conservan_sus_etiquetas(self):
+        client = FakeClient()
+        add(client, *bk.OPTIONAL_CONTROL_TABLES, REF_C)
+        bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        # tabla -> (backup_pii=true, backup_pii=false, backup_sensitivity=files, hay backup_sensitivity)
+        expected = {"usuarios": (True, False, False, False), "usuario_perfil": (True, False, False, False),
+                    "auditoria": (True, False, False, False), "organizaciones": (False, True, False, False),
+                    "catalogos": (False, True, False, False), "catalog_reference_reservations": (False, True, False, False),
+                    "imagenes_pendientes": (False, True, True, True), "puestos": (False, True, False, False),
+                    REF_C: (False, True, False, False)}
+
+        for table, flags in expected.items():
+            with self.subTest(table=table):
+                self.assertEqual(self.labels(client, table), flags)
+
+    def test_ausente_sigue_siendo_opcional_y_no_genera_snapshot(self):
+        client = FakeClient()
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("auto")
+        item = next(i for i in manifest["items"] if i.get("table") == self.TABLE)
+
+        self.assertIn(self.TABLE, manifest["missing_optional"])
+        self.assertNotIn(self.TABLE, manifest["missing_required"])
+        self.assertFalse(item["required"])
+        self.assertNotEqual(item["status"], "CREATED")
+        self.assertFalse([q for q in client.ddl if f"_ctl_{self.TABLE}`" in q])
+        self.assertEqual(manifest["exit_code"], 0)
+        self.assertEqual(run_main(["backup"], FakeClient())[0], 0)
+
+    def test_el_contrato_del_manifiesto_no_cambia(self):
+        ausente, presente = FakeClient(), FakeClient()
+        add(presente, self.TABLE)
+        manifests = [bk.Backups(c, apply=True, now=NOW, **QUIET).backup("auto") for c in (ausente, presente)]
+        keys = lambda m: {i["table"]: set(i) for i in m["items"] if i.get("kind") == "ctl"}
+
+        self.assertEqual(set(manifests[0]), set(manifests[1]))
+        self.assertEqual(set(keys(manifests[0])), set(keys(manifests[1])))
+        self.assertEqual(keys(manifests[0])[self.TABLE], keys(manifests[0])["puestos"])         # ausente: igual que otra opcional ausente
+        self.assertEqual(keys(manifests[1])[self.TABLE], keys(manifests[1])["usuarios"])        # presente: igual que otra tabla creada
+        self.assertEqual(len(manifests[1]["items"]), len(manifests[0]["items"]))
+
+    def test_el_plan_de_restauracion_marca_pii_y_archivos(self):
+        step = next(s for s in bk.restore_plan("daily", NOW.date()) if s["tabla"] == self.TABLE)
+
+        self.assertTrue(step["pii"] and step["opcional"])
+        self.assertEqual(step["sensibilidad"], "files")
+
+        code, text = run_main(["restore-plan", "--snapshot-date", "20261022"], FakeClient())
+        line = next(l for l in text.splitlines() if f". {self.TABLE} " in l)
+
+        self.assertEqual(code, 0)
+        self.assertIn("[datos personales]", line)
+        self.assertIn("[rutas de archivo]", line)
+        self.assertIn("opcional", line)
+
+    def test_ni_el_manifiesto_ni_el_log_ni_el_sql_contienen_datos_de_la_tabla(self):
+        ficticio = "persona.ficticia@ejemplo.invalid"
+        client = FakeClient()
+        client.tables[ctl(self.TABLE)] = SimpleNamespace(num_rows=2, num_bytes=10, labels={}, datos=ficticio)
+        lines = []
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lines.append).backup("auto")
+        text = json.dumps(manifest, default=str) + "\n".join(map(str, lines)) + "\n".join(client.queries)
+
+        self.assertNotIn(ficticio, text)
+        self.assertNotIn("@", text)
+
+
 class SafetyRegressions(unittest.TestCase):
     def test_apply_sin_environment_production_se_rechaza(self):
         for argv in (["backup", "--apply"], ["backup", "--apply", "--environment", "dev"],
@@ -1109,7 +1218,8 @@ class SafetyRegressions(unittest.TestCase):
 
         for table in ("imagenes_pendientes", "operaciones_registro_imagen"):
             self.assertIn('("backup_sensitivity","files")', sql(table))
-            self.assertIn('("backup_pii","false")', sql(table))
+        self.assertIn('("backup_pii","false")', sql("imagenes_pendientes"))
+        self.assertIn('("backup_pii","true")', sql("operaciones_registro_imagen"))      # E3.2: `datos` puede contener datos personales
         for table in ("usuarios", "organizaciones", "catalog_identity_control", REF_C):
             self.assertNotIn("backup_sensitivity", sql(table))
         self.assertIn('("backup_pii","true")', sql("usuarios"))
