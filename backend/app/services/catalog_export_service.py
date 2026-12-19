@@ -5,6 +5,7 @@ import io
 
 from fastapi import HTTPException
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
 
@@ -106,27 +107,33 @@ class CatalogExportService:
         return ("﻿" + buffer.getvalue()).encode("utf-8")
 
     def build_xlsx(self, fields: list[dict], records: list[dict]) -> bytes:
-        workbook = Workbook()
-        sheet = workbook.active
-        sheet.title = "Registros"
+        # PERF-5: modo de solo escritura. El modo normal guarda un objeto por celda (con el tope de 1 M de celdas,
+        # cientos de MB por exportacion); este escribe las filas conforme llegan.
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet("Registros")
 
         sheet.append([f.get("encabezado") or f["nombre_campo"] for f in fields])
 
         for record in records:
-            sheet.append(
-                [_cell_value(record.get(f["nombre_campo"])) for f in fields]
-            )
-
-        # Los textos como "=1+1" no deben convertirse en formulas.
-        for row in sheet.iter_rows(min_row=2):
-            for cell in row:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"
+            sheet.append([self._xlsx_cell(sheet, record.get(f["nombre_campo"])) for f in fields])
 
         buffer = io.BytesIO()
         workbook.save(buffer)
 
         return buffer.getvalue()
+
+    @staticmethod
+    def _xlsx_cell(sheet, raw):
+        value = _cell_value(raw)
+
+        if not isinstance(value, str):
+            return value
+
+        # Los textos como "=1+1" no deben convertirse en formulas.
+        cell = WriteOnlyCell(sheet, value=value)
+        cell.data_type = "s"
+
+        return cell
 
 
 catalog_export_service = CatalogExportService()

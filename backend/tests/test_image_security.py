@@ -785,6 +785,44 @@ class UploadRouteHardening(ApiBase):
         self.assertEqual(upload.reads, 0)
         self.assertNoFtp()
 
+    # ---- PERF-5: la subida no bloquea el event loop ---------------------
+    def test_la_subida_no_bloquea_a_las_demas_peticiones(self):
+        import time
+
+        self.ftp.files[:] = []
+        slow_record = self.record
+
+        def slow_get_record(catalog_id, registro_id):
+            time.sleep(0.3)                                  # consulta BigQuery lenta
+            return slow_record
+
+        async def scenario():
+            done = asyncio.Event()
+            ticks = 0
+
+            async def other_requests():
+                nonlocal ticks
+                while not done.is_set():
+                    ticks += 1
+                    await asyncio.sleep(0.01)
+
+            async def upload():
+                try:
+                    return await images_routes.upload_record_image(
+                        catalog_id="c1", registro_id="r1", field_name="FOTO",
+                        file=BytesUpload(png(), "foto.png", "image/png"), current_user=EDITOR_A)
+                finally:
+                    done.set()
+
+            result, _ = await asyncio.gather(upload(), other_requests())
+            return result, ticks
+
+        with mock.patch.object(images_routes.catalog_service, "get_record", slow_get_record):
+            result, ticks = asyncio.run(scenario())
+
+        self.assertEqual(result["status"], "ok")
+        self.assertGreaterEqual(ticks, 10, "el event loop siguio atendiendo mientras la consulta lenta corria")
+
     # ---- operaciones legitimas -----------------------------------------
     def test_subida_valida_de_jpeg_y_png_publica_una_imagen_recodificada(self):
         for filename, source, fmt in (("a.jpg", jpeg(), "JPEG"), ("a.png", png(mode="RGBA", color=(1, 2, 3, 0)), "PNG")):
