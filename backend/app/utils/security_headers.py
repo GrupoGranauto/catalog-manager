@@ -9,13 +9,13 @@ generan otros middlewares. Una cabecera que la respuesta ya traiga no se duplica
   (o descargas), nunca HTML ni recursos; si alguna respuesta se renderizara como documento, no
   podria cargar ni ejecutar nada. Se omite en /docs, /redoc y /openapi.json (solo existen fuera de
   produccion y necesitan scripts de Swagger).
-* `Strict-Transport-Security` solo en produccion, sin includeSubDomains ni preload (dominio
-  definitivo aun desconocido). Valor inicial corto: subirlo cuando el despliegue HTTPS este validado.
+* `Strict-Transport-Security` solo en produccion, 1 año, sin includeSubDomains ni preload (otros
+  servicios viven bajo apps.autoinsights.mx).
 
 La CSP de los documentos HTML (con nonce) la pone el frontend: ver docs/headers-seguridad.md.
 """
 
-HSTS_MAX_AGE_SECONDS = 604800
+HSTS_MAX_AGE_SECONDS = 31536000
 
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
 

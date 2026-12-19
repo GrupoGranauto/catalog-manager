@@ -158,6 +158,7 @@ class SecurityHeadersOnResponses(unittest.TestCase):
         self.assertEqual(value, f"max-age={sh.HSTS_MAX_AGE_SECONDS}")
         self.assertNotIn("includeSubDomains", value)
         self.assertNotIn("preload", value)
+        self.assertGreaterEqual(sh.HSTS_MAX_AGE_SECONDS, 31536000)
 
 
 class ApiCspIsStrict(unittest.TestCase):

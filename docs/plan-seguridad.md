@@ -470,7 +470,7 @@ Cloud Armor) son mejoras de capa de red, no sustitutos de la validación en back
 | `NEXT_PUBLIC_*` | Solo URL de API y config pública de Firebase | **Restringir la API key de Firebase** en Google Cloud (restricciones de HTTP referrer al dominio de la app y a las APIs necesarias) |
 | Token | SDK de Firebase lo persiste en IndexedDB; copia en cookie `session` HttpOnly/SameSite=Lax/Secure(prod), 1 h | Mantener; la cookie es solo transporte SSR. `POST /api/session` no verifica el token (inofensivo: solo lo guarda para el propio navegador) pero conviene validar formato/tamaño |
 | XSS | React escapa; sin `dangerouslySetInnerHTML`/`eval` | Añadir **CSP** (abajo); tratar datos de catálogos como no confiables |
-| CSRF | Las escrituras usan `Authorization: Bearer` (no cookies) → no CSRF clásico; `POST/DELETE /api/session` son manipulables (cierre de sesión forzado, riesgo bajo) | Validar `Origin` en `/api/session` |
+| CSRF | Las escrituras usan `Authorization: Bearer` (no cookies) → no CSRF clásico; `POST/DELETE /api/session` eran manipulables (otro sitio podía plantar su token o cerrar la sesión) | Hecho 2026-12-19: `/api/session` responde 403 si `Origin` no es el propio sitio o `Sec-Fetch-Site` no es `same-origin` (`frontend/src/lib/sameOrigin.ts`) |
 | Rutas protegidas | `RequireAuth` (cliente) + errores 401/403 del backend | Son **cortesía visual**: nunca autorización; documentado y probado |
 | Controles visuales | Botones ocultos por rol (`SuperAdminOnly`) | No confiar: el backend decide (Fase 3) |
 | Cabeceras | **Ninguna configurada** | Añadir en `next.config.ts` |

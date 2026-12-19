@@ -101,7 +101,8 @@ organización). A cambio, `script-src` no necesita `'unsafe-inline'`.
 | `Referrer-Policy` | sí | sí | frontend `strict-origin-when-cross-origin` (conserva el origen como *referrer* que exige la restricción de la API key de Firebase, A-13; **no** usar `no-referrer`) · API `no-referrer` |
 | `Permissions-Policy` | sí | no | desactiva accelerometer, bluetooth, camera, geolocation, gyroscope, magnetometer, microphone, midi, payment, serial, usb |
 | `X-Frame-Options` | sí | sí | `DENY` (complementa `frame-ancestors 'none'`; Catalog Manager nunca se embebe) |
-| `Strict-Transport-Security` | solo producción | solo producción | `max-age=604800` (1 semana), **sin** `includeSubDomains` **ni** `preload` |
+| `Strict-Transport-Security` | solo producción | solo producción | `max-age=31536000` (1 año), **sin** `includeSubDomains` **ni** `preload` (otros servicios viven bajo `apps.autoinsights.mx`) |
+| `X-Powered-By` / `Server` | no se envía (`poweredByHeader: false`) | no se envía (`--no-server-header`) | no anunciar Next.js ni uvicorn |
 
 Los navegadores ignoran HSTS sobre `http://`, así que `next start` local no se ve afectado.
 
@@ -158,9 +159,9 @@ No se inventó ninguna URL. Antes de publicar:
    `connect-src`; si es `https://`, se agrega `upgrade-insecure-requests`).
 4. Revisar la CSP con un navegador real en la URL desplegada (consola sin violaciones) y las cabeceras con
    `curl -I`.
-5. Verificar HSTS sobre HTTPS y, cuando el despliegue esté validado, subir `HSTS_MAX_AGE_SECONDS`
-   (`frontend/src/lib/csp.ts` y `backend/app/utils/security_headers.py`). Solo plantear `includeSubDomains` o
-   `preload` cuando se conozca el dominio y se confirme que ningún servicio hermano depende de HTTP.
+5. Verificar HSTS sobre HTTPS. Desde 2026-12-19 `HSTS_MAX_AGE_SECONDS` es de 1 año
+   (`frontend/src/lib/csp.ts` y `backend/app/utils/security_headers.py`), con HTTPS en producción desde
+   octubre. `includeSubDomains` y `preload` siguen fuera: afectarían a los servicios hermanos.
 
 ## Fuera de alcance
 

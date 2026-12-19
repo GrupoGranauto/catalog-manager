@@ -174,6 +174,13 @@ test("HSTS solo en produccion, sin includeSubDomains ni preload", () => {
 
   assert.equal(map["Strict-Transport-Security"], `max-age=${HSTS_MAX_AGE_SECONDS}`);
   assert.ok(!/includeSubDomains|preload/i.test(map["Strict-Transport-Security"]));
+  assert.ok(HSTS_MAX_AGE_SECONDS >= 31536000, "HSTS de al menos un año");
+});
+
+test("Next no anuncia X-Powered-By", () => {
+  const config = readFileSync(join(ROOT, "next.config.ts"), "utf8");
+
+  assert.match(config, /poweredByHeader:\s*false/);
 });
 
 test("Referrer-Policy conserva el referrer de origen que exige la API key de A-13", () => {

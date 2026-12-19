@@ -106,9 +106,8 @@ export const PERMISSIONS_POLICY = [
   "usb=()",
 ].join(", ");
 
-// HSTS: solo produccion y sin includeSubDomains/preload (dominio definitivo aun desconocido).
-// Valor inicial corto (1 semana); subirlo cuando el despliegue HTTPS este validado.
-export const HSTS_MAX_AGE_SECONDS = 604800;
+// HSTS: solo produccion, 1 año, sin includeSubDomains/preload (otros servicios viven bajo apps.autoinsights.mx).
+export const HSTS_MAX_AGE_SECONDS = 31536000;
 
 /** Cabeceras fijas (next.config.ts). La CSP va aparte (proxy.ts) porque lleva nonce. */
 export function staticSecurityHeaders({ isProd }: { isProd: boolean }): Header[] {
