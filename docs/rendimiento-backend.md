@@ -251,3 +251,15 @@ PERF-2 bajó el costo de CADA consulta (≈ 0,9 → ≈ 0,5 s). PERF-3 ataca lo 
 - `bytes_processed`/`bq_server_ms` provienen del job ya terminado; si BigQuery no los informa, aparecen vacíos.
 - El tiempo hasta el último byte no entra en `Server-Timing` (las cabeceras salen antes); sí en el log.
 - `rows_ms` mide solo las descargas de página lentas (> 1 ms); la conversión de filas queda en `app`.
+
+## PERF-4: el uso y los favoritos ya no vacían la caché; límite general del cuerpo
+
+**Evidencia (producción, logs `request_timing` del 2026-12-18).** Abrir un catálogo manda `POST /organizations/{id}/catalogs/{id}/usage`, que lanzaba una MERGE (1,7–2,3 s) en cada apertura aunque la MERGE no contara nada dentro de la espera de 30 minutos. Al ser un `POST`, además vaciaba `metadata_cache`: las siguientes `/schema` y `/records` de cualquier persona pasaban de ≈ 10 ms a 2–3 s (≈ 2 s solo de autenticación en frío).
+
+**Qué se hizo.**
+
+- `clear_metadata_cache_after_writes` ya no vacía la caché con `POST …/usage` ni con `POST`/`DELETE …/favorites/{catalogo}`: solo escriben en `preferencias_catalogo`, que no pasa por `metadata_cache`. Cualquier otra escritura la sigue vaciando.
+- `catalog_preferences.record_use` recuerda en memoria (por proceso, 30 min, máx. 5000 entradas) las aperturas que la MERGE **sí contó** (`num_dml_affected_rows > 0`) y no repite la MERGE en ese plazo. Si la MERGE no contó, no se recuerda nada. Tras un reinicio el filtro empieza vacío y decide la MERGE: nunca se cuenta de más.
+- Límite general de 1 MB para `POST`/`PUT`/`PATCH`/`DELETE` sin límite propio (`DEFAULT_MAX_REQUEST_SIZE` en `app/main.py`). Antes, un cuerpo de cualquier tamaño se recibía entero, aun sin token, antes del 401 (verificado en producción con 5 MB). `PUT /access/users/{id}` (fotografía de 1,5 MB en base64) recibe el mismo límite de 1,6 MB que `POST /access/users`. Las rutas con límite propio lo conservan.
+
+**Pruebas.** `tests/test_request_limits.py` y la clase `UseThrottle` de `tests/test_dashboard.py`. Sin medición en DEV ni en producción todavía.

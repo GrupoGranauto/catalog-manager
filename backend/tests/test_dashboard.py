@@ -129,6 +129,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         ds.dashboard_cache.clear()                     # los resultados reutilizados entre pruebas darian falsos positivos
         self.addCleanup(ds.dashboard_cache.clear)
+        prefs._counted_uses.clear()
+        self.addCleanup(prefs._counted_uses.clear)
         self.client = FakeClient()
         self.bq = SimpleNamespace(client=self.client)
         fake_catalogs = SimpleNamespace(table_snapshot=lambda row: SNAPSHOTS[row["catalogo_id"]], _table_ref=lambda row: f"proj.{row['dataset_bigquery']}.{row['tabla_bigquery']}")
@@ -408,6 +410,59 @@ class Preferences(Base):
 
         self.assertIn("INTERVAL 30 MINUTE", sql)
         self.assertEqual(params, {"usuario_id": "u", "organizacion_id": ORG, "catalogo_id": "c1"})
+
+
+class UseThrottle(Base):
+    """PERF-4: una apertura ya contada por este proceso no lanza otra MERGE durante 30 minutos."""
+
+    def counted(self, affected):
+        real = self.client.query
+
+        def query(sql, job_config=None, **kwargs):
+            result = real(sql, job_config=job_config, **kwargs)
+            result.num_dml_affected_rows = affected
+            return result
+
+        self.client.query = query
+
+    def merges(self):
+        return [sql for sql, _ in self.client.jobs if "MERGE" in sql]
+
+    def test_una_apertura_contada_no_repite_la_merge(self):
+        self.counted(1)
+        prefs.record_use("u", ORG, "c1")
+        prefs.record_use("u", ORG, "c1")
+        prefs.record_use("u", ORG, "c1")
+
+        self.assertEqual(len(self.merges()), 1)
+
+    def test_si_la_merge_no_conto_la_siguiente_apertura_vuelve_a_bigquery(self):
+        self.counted(0)
+        prefs.record_use("u", ORG, "c1")
+        prefs.record_use("u", ORG, "c1")
+
+        self.assertEqual(len(self.merges()), 2)
+
+    def test_el_filtro_es_por_persona_organizacion_y_catalogo(self):
+        self.counted(1)
+        prefs.record_use("u", ORG, "c1")
+        prefs.record_use("u", ORG, "c2")
+        prefs.record_use("otra", ORG, "c1")
+        prefs.record_use("u", "otra-org", "c1")
+
+        self.assertEqual(len(self.merges()), 4)
+
+    def test_el_filtro_vence_con_la_espera_de_30_minutos(self):
+        self.assertEqual(prefs._counted_uses.default_ttl, prefs.USE_COOLDOWN_MINUTES * 60)
+
+    def test_sin_tabla_no_se_recuerda_la_apertura(self):
+        def missing(*args, **kwargs):
+            raise NotFound("tabla")
+
+        with mock.patch.object(prefs, "bigquery_service", SimpleNamespace(client=SimpleNamespace(query=missing))):
+            prefs.record_use("u", ORG, "c1")
+
+        self.assertFalse(prefs._counted_uses.get(("u", ORG, "c1"))[0])
 
 
 class Analytics(Base):

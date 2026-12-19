@@ -655,11 +655,12 @@ class BodyLimitOnRealApp(unittest.TestCase):
 
     def test_solo_aplica_a_la_subida_de_imagenes(self):
         # El limite de 5 MB es de la subida de imagenes. Las importaciones CSV/XLSX tienen su
-        # propio limite (10 MB, A-08: ver test_import_security.py).
+        # propio limite (10 MB, A-08: ver test_import_security.py) y el resto de las escrituras
+        # el limite general de 1 MB (PERF-4: ver test_request_limits.py), con su propio mensaje.
         for path in ("/images/catalogs/c1/records/r1/exists", "/auth/me"):
-            status, _, _, _ = call_asgi(app, path, headers=[("content-length", str(60 * 1024 * 1024))])
+            _, _, body, _ = call_asgi(app, path, headers=[("content-length", str(60 * 1024 * 1024))])
 
-            self.assertNotEqual(status, 413, path)
+            self.assertNotIn(MSG_TOO_LARGE.encode("utf-8"), body, path)
 
 
 class BodyLimitMiddlewareIsolated(unittest.TestCase):

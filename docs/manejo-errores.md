@@ -35,10 +35,13 @@ SecurityHeadersMiddleware     (A-14) cabeceras de seguridad en TODA respuesta; v
 RequestIdMiddleware           X-Request-ID en TODA respuesta (200, 401, 413, 500, preflight)
   CORSMiddleware              cabeceras CORS (también en los 500)
     UnhandledErrorMiddleware  Exception no controlada -> 500 genérico + log
-      BodySizeLimitMiddleware (A-08)   413 de importaciones
-        BodySizeLimitMiddleware (A-07) 413 de imágenes
-          clear_metadata_cache_after_writes
-            Starlette: ExceptionMiddleware (HTTPException, validación, UnsafeFtpValue) -> rutas
+      BodySizeLimitMiddleware (PERF-4)       413 general: 1 MB para toda escritura sin límite propio
+        BodySizeLimitMiddleware (A-08)       413 de importaciones
+          BodySizeLimitMiddleware            413 de fotografía de perfil, usuarios y login por usuario
+            BodySizeLimitMiddleware          413 del logo de la organización
+              BodySizeLimitMiddleware (A-07) 413 de imágenes
+                clear_metadata_cache_after_writes
+                  Starlette: ExceptionMiddleware (HTTPException, validación, UnsafeFtpValue) -> rutas
 ```
 
 Por qué un middleware y no solo `@app.exception_handler(Exception)`: ese handler lo ejecuta
