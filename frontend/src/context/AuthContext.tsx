@@ -1,6 +1,7 @@
 "use client";
 
 import { onIdTokenChanged, signOut, type User } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import {
   createContext,
   useCallback,
@@ -130,7 +131,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // para volver a pedir autenticación. signOut dispara onIdTokenChanged(null), que limpia la cookie y
         // no vuelve a llamar a /auth/me, así que no hay bucle de refresco.
         setBootstrap("checking");
-        await signOut(auth);
+
+        // Si el navegador no deja cerrar la sesion, se muestra el estado de error (con «Reintentar») en vez de quedarse verificando.
+        if (!(await signOutSafely(() => signOut(auth)))) {
+          setBootstrap("error");
+        }
+
         return;
       }
 
@@ -139,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Firebase (esto también borra la cookie) y el usuario queda en /login con el mensaje.
         setAccessDenied(true);
         setBootstrap("denied");
-        await signOut(auth);
+        await signOutSafely(() => signOut(auth));
         return;
       }
 
@@ -178,7 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAppUser(null);
       setAccessDenied(true);
       setBootstrap("denied");
-      void signOut(auth);
+      void signOutSafely(() => signOut(auth));
     }
 
     window.addEventListener(ACCESS_DENIED_EVENT, handleDenied);

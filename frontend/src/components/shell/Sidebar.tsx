@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { signOut } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useState } from "react";
@@ -452,7 +453,7 @@ export default function Sidebar({
         <div className={`shrink-0 space-y-1 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
           <FooterButton icon={Settings} label="Ajustes" collapsed={collapsed} haspopup onClick={() => setSettingsOpen(true)} />
 
-          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => requestLeave(() => void signOut(auth))} />
+          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => requestLeave(() => void signOutSafely(() => signOut(auth)))} />
         </div>
 
         {/* Usuario al pie (AI DS): divisor + avatar con isotipo + nombre y rol. */}
