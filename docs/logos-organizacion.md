@@ -109,7 +109,9 @@ El cliente solo ve mensajes genéricos, por ejemplo «No fue posible guardar el 
 - Al subir, cambiar o quitar el logo se invalida la cache de esa organización y se avisa a los componentes abiertos (evento `organization-logo-changed`).
 - La organización actual **se deriva de la URL** (`parseShellPath`); no hay un segundo estado. Cualquier fallo del logo (sin logo, sin acceso, FTPS caído, imagen rota) cae al `DEFAULT_LOGO`: la navegación nunca se bloquea.
 - Sección **Logo de la organización** en la página de la organización: solo se dibuja si el backend envió la metadata administrativa (SUPER_ADMIN y ADMIN de esa organización). VIEWER y EDITOR no ven controles. Tiene vista previa del archivo elegido, **Cambiar logo** y **Quitar logo** (con confirmación). El backend vuelve a autorizar cada petición.
-- El logo de organización se dibuja sobre una pastilla blanca para que un logo oscuro sea legible sobre la barra lateral morada.
+- En el menú lateral (fondo oscuro) el logo se dibuja sin pastilla. Si es una figura sobre fondo transparente se muestra en **blanco** (filtro CSS `brightness-0 invert`); sin transparencia, o si lo visible es un bloque casi macizo (cubre más del 75 % del rectángulo que lo encierra: rectángulo, esquinas redondeadas, círculo), se muestra con sus colores para no convertirlo en una mancha blanca. La decisión la toma el navegador leyendo los píxeles (`lib/logoTransparency.ts`): el archivo no se modifica, no se genera una segunda imagen y no se quita ningún fondo; aplica también a los logos ya subidos, sin volver a cargarlos.
+- En cabecera, tarjetas e identidad (superficie `primary-soft`) el logo conserva sus colores. La sección de administración muestra, además, la vista previa sobre el menú lateral antes de subir el archivo.
+- Para la versión blanca se recomienda un PNG (o WEBP) con fondo transparente. Limitación: un detalle opaco de otro color dentro de la figura (p. ej. letras blancas sobre un emblema) queda blanco como el resto.
 
 ## Seguridad
 
