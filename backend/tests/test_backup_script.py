@@ -2,10 +2,11 @@
 
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -80,11 +81,14 @@ class FakeClient:
         if sql.startswith("SELECT COUNT(*)"):
             return SimpleNamespace(result=lambda: [{"n": 3, "h": 1}])
 
+        requested = re.search(r"expiration_timestamp=TIMESTAMP '([^']+) UTC'", sql)
+        expiry = {"expires": datetime.strptime(requested.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)} if requested else {}
+
         if sql.startswith("CREATE SNAPSHOT TABLE"):
             self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={},
-                                                             snapshot_definition=SimpleNamespace(snapshot_time=NOW))
+                                                             snapshot_definition=SimpleNamespace(snapshot_time=NOW), **expiry)
         if sql.startswith("CREATE TABLE"):
-            self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={})
+            self.tables[sql.split("`")[1]] = SimpleNamespace(num_rows=0, num_bytes=0, labels={}, **expiry)
 
         return SimpleNamespace(result=lambda: [])
 
@@ -1065,7 +1069,8 @@ class IsolatedTestDataset(unittest.TestCase):
     def test_dataset_de_prueba_aceptado_y_todo_queda_dentro(self):
         client = FakeClient(dataset=self.TEST)
         add(client, REF_C, dataset=self.TEST)
-        client.tables[f"{bk.PROJECT}.{self.TEST}.manual_20261022_ctl_usuarios"] = SimpleNamespace()   # snapshot previo
+        client.tables[f"{bk.PROJECT}.{self.TEST}.manual_20261022_ctl_usuarios"] = SimpleNamespace(
+            expires=NOW + timedelta(hours=12))                                                        # snapshot previo, dentro de 24 h
         manifest = bk.Backups(client, apply=True, now=NOW, test_dataset=self.TEST, **QUIET).backup("manual")
 
         self.assertEqual(bk.test_dataset_guard(self.TEST), self.TEST)
@@ -1104,6 +1109,253 @@ class IsolatedTestDataset(unittest.TestCase):
                     bk.restore_target_guard("restore_usuarios_1", dataset)
                 with self.assertRaises(bk.Abort):
                     bk.snapshot_guard("daily_20261022_ctl_usuarios", dataset)
+
+
+class TestDatasetRetention24h(unittest.TestCase):
+    """M15: ninguna tabla NUEVA de la prueba aislada vive mas de 24 h, sea cual sea el nivel, los dias o la repeticion."""
+
+    TEST = "catalog_manager_recovery_test_20261221"
+    LIMIT = "2026-10-23 01:00:00 UTC"                  # NOW + 24 h
+    SNAPSHOT = "daily_20261022_ctl_usuarios"
+
+    @staticmethod
+    def expiries(client):
+        return [re.search(r"expiration_timestamp=TIMESTAMP '([^']+)'", q).group(1) for q in client.ddl]
+
+    def expiries_in(self, client):
+        return [datetime.strptime(text, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc) for text in self.expiries(client)]
+
+    def backup(self, client=None, tier="daily", **options):
+        client = client or FakeClient(dataset=self.TEST)
+        lines = []
+        manifest = bk.Backups(client, apply=True, now=NOW, log=lines.append, test_dataset=self.TEST).backup(tier, **options)
+        return client, manifest, lines
+
+    # -- backup --------------------------------------------------------------------------------------
+    def test_todo_snapshot_nuevo_vence_a_las_24_horas_en_cualquier_nivel(self):
+        for tier in ("daily", "weekly", "monthly", "manual", "auto"):
+            with self.subTest(tier=tier):
+                client, manifest, lines = self.backup(tier=tier)
+
+                self.assertTrue(client.ddl)
+                self.assertEqual(set(self.expiries(client)), {self.LIMIT})
+                self.assertEqual({i["expires"] for i in manifest["items"]}, {self.LIMIT})
+                self.assertEqual(manifest["test_retention_limit"], self.LIMIT)
+                self.assertEqual(manifest["exit_code"], 0)
+                self.assertFalse([i for i in manifest["items"] if i.get("retention_exceeds_limit")])
+                self.assertIn("limitada a 24 h", next(l for l in lines if l.startswith("Respaldo ")))
+
+                for ref, table in client.tables.items():                          # lo que BigQuery informaria
+                    if ".daily_" in ref or ".weekly_" in ref or ".monthly_" in ref or ".manual_" in ref:
+                        self.assertLessEqual(table.expires, NOW + timedelta(hours=24), ref)
+
+    def test_dias_de_datos_personales_solo_acortan_nunca_alargan_el_limite(self):
+        for days, expected in ((1, self.LIMIT), (365, self.LIMIT)):
+            with self.subTest(days=days):
+                client, manifest, _ = self.backup(tier="monthly", pii_retention_days=days)
+
+                self.assertEqual(set(self.expiries(client)), {expected})
+                self.assertEqual(manifest["pii_retention_days"], days)
+
+    def test_la_cli_con_nivel_largo_y_datos_personales_tampoco_supera_24_horas(self):
+        client = FakeClient(dataset=self.TEST)
+        code, _ = run_main(["backup", "--tier", "monthly", "--pii-retention-days", "90", "--test-dataset", self.TEST,
+                            "--apply", "--environment", "production"], client)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(client.ddl)
+        self.assertEqual(len(self.expiries_in(client)), len(client.ddl))
+        # La CLI usa el reloj real: todo vence como mucho 24 h despues del momento de la ejecucion.
+        self.assertTrue(all(moment <= datetime.now(timezone.utc) + timedelta(hours=24) for moment in self.expiries_in(client)))
+        self.assertTrue(all(moment > datetime.now(timezone.utc) + timedelta(hours=23) for moment in self.expiries_in(client)))
+
+    def test_dry_run_planifica_24_horas_y_el_manifiesto_lo_dice(self):
+        client = FakeClient(dataset=self.TEST)
+        manifest = bk.Backups(client, apply=False, now=NOW, test_dataset=self.TEST, **QUIET).backup("weekly")
+
+        self.assertEqual({i["expires"] for i in manifest["items"]}, {self.LIMIT})
+        self.assertEqual(client.ddl, [], "dry-run: no se envia nada")
+        self.assertEqual(manifest["test_retention_limit"], self.LIMIT)
+
+    def test_sin_prueba_aislada_la_retencion_del_nivel_no_cambia(self):
+        client = FakeClient()
+        manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("monthly")
+
+        self.assertIsNone(manifest["test_retention_limit"])
+        self.assertEqual({i["expires"] for i in manifest["items"]}, {"2027-10-22 01:00:00 UTC"})
+        self.assertNotIn("retencion_de_prueba_excedida", manifest["problems"])
+
+    def test_el_manifiesto_guardado_conserva_limite_y_vencimientos(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "manifest.json")
+            self.backup(manifest_path=path)
+            saved = bk.load_manifest(path)
+
+        self.assertEqual(saved["test_retention_limit"], self.LIMIT)
+        self.assertEqual({i["expires"] for i in saved["items"]}, {self.LIMIT})
+
+    def test_la_proteccion_final_aborta_un_vencimiento_mayor_antes_de_crear(self):
+        client = FakeClient(dataset=self.TEST)
+        backups = bk.Backups(client, apply=True, now=NOW, test_dataset=self.TEST, **QUIET)
+        item = {"kind": "ctl", "table": "usuarios", "class": "E", "required": True, "required_by_flag": False, "pii": True,
+                "sensitivity": None, "source": f"{bk.PROJECT}.{self.TEST}.usuarios",
+                "snapshot": f"{bk.PROJECT}.{self.TEST}.daily_20261022_ctl_usuarios", "expires": "2026-10-23 01:00:01 UTC"}
+
+        with self.assertRaises(bk.Abort):
+            backups.backup_item(item, "daily", False, None, bk.test_retention_limit(NOW))
+
+        self.assertEqual(client.ddl, [])
+
+    def test_si_bigquery_informa_un_vencimiento_mayor_se_marca_incumplimiento(self):
+        client = FakeClient(dataset=self.TEST)
+        original = client.query
+
+        def ignoring_options(sql, location=None):
+            result = original(sql, location=location)
+
+            if sql.startswith("CREATE SNAPSHOT TABLE"):
+                client.tables[sql.split("`")[1]].expires = NOW + timedelta(days=30)
+
+            return result
+
+        client.query = ignoring_options
+        _, manifest, lines = self.backup(client)
+
+        self.assertEqual(manifest["exit_code"], 2)
+        self.assertIn("retencion_de_prueba_excedida", manifest["problems"])
+        self.assertTrue(all(i["retention_exceeds_limit"] for i in manifest["items"] if i["status"] == "CREATED"))
+        self.assertTrue([l for l in lines if "ATENCION" in l and "24 h" in l])
+
+    # -- repeticion y snapshots existentes -----------------------------------------------------------------
+    def test_repetir_el_respaldo_reutiliza_e_informa_el_vencimiento_real(self):
+        client, _, _ = self.backup()
+        client.queries.clear()
+        _, manifest, lines = self.backup(client)
+
+        self.assertEqual(client.ddl, [])
+        reused = [i for i in manifest["items"] if i["status"] == "SKIPPED_EXISTS"]
+
+        self.assertEqual({i["status"] for i in manifest["items"]}, {"SKIPPED_EXISTS", "SKIPPED_MISSING_OPTIONAL"})
+        self.assertTrue(reused)
+        self.assertEqual({i["expires"] for i in reused}, {self.LIMIT})
+        self.assertEqual(manifest["exit_code"], 0)
+
+    def test_snapshot_existente_que_excede_24_horas_se_informa_sin_modificarlo_ni_ocultarlo(self):
+        for label, expires in (("30 dias", NOW + timedelta(days=30)), ("sin vencimiento", None), ("24 h y un segundo", NOW + timedelta(hours=24, seconds=1))):
+            with self.subTest(snapshot=label):
+                client = FakeClient(dataset=self.TEST)
+                client.tables[f"{bk.PROJECT}.{self.TEST}.{self.SNAPSHOT}"] = SimpleNamespace(expires=expires)
+                client.queries.clear()
+                _, manifest, lines = self.backup(client)
+                item = next(i for i in manifest["items"] if i.get("table") == "usuarios")
+
+                self.assertEqual(item["status"], "SKIPPED_EXISTS")
+                self.assertTrue(item["retention_exceeds_limit"])
+                self.assertEqual(item["expires"], None if expires is None else bk.timestamp_text(expires))
+                self.assertEqual(manifest["exit_code"], 2)
+                self.assertIn("retencion_de_prueba_excedida", manifest["problems"])
+                self.assertTrue([l for l in lines if "INCUMPLE" in l and self.SNAPSHOT in l])
+                self.assertFalse([q for q in client.ddl if self.SNAPSHOT in q and ("DROP" in q or "ALTER" in q)], "no se modifica")
+                self.assertFalse([i for i in manifest["items"] if i.get("table") != "usuarios" and i.get("retention_exceeds_limit")])
+
+    def test_incumplimiento_y_datos_personales_se_informan_juntos(self):
+        client = FakeClient(dataset=self.TEST)
+        client.tables[f"{bk.PROJECT}.{self.TEST}.{self.SNAPSHOT}"] = SimpleNamespace(expires=NOW + timedelta(days=30))
+        _, _, lines = self.backup(client, pii_retention_days=7)
+        line = next(l for l in lines if l.startswith("  existe") and self.SNAPSHOT in l)
+
+        self.assertIn("--pii-retention-days no modifica", line)
+        self.assertIn("INCUMPLE", line)
+        self.assertNotIn("drop-restore", line)
+
+    def test_un_snapshot_que_cumple_muestra_su_vencimiento_en_el_log_de_la_prueba(self):
+        client, _, _ = self.backup()
+        _, _, lines = self.backup(client)
+        line = next(l for l in lines if l.startswith("  existe") and self.SNAPSHOT in l)
+
+        self.assertIn(f"vence: {self.LIMIT}", line)
+
+    def test_snapshot_existente_exactamente_en_el_limite_cumple(self):
+        client = FakeClient(dataset=self.TEST)
+        client.tables[f"{bk.PROJECT}.{self.TEST}.{self.SNAPSHOT}"] = SimpleNamespace(expires=NOW + timedelta(hours=24))
+        _, manifest, _ = self.backup(client)
+
+        self.assertEqual(manifest["exit_code"], 0)
+
+    # -- restore --------------------------------------------------------------------------------------------
+    def restore_client(self, **metadata):
+        client = FakeClient(dataset=self.TEST)
+        client.tables[f"{bk.PROJECT}.{self.TEST}.{self.SNAPSHOT}"] = SimpleNamespace(**metadata)
+        return client
+
+    def restore(self, client, expire_days=None, apply=True):
+        lines = []
+        bk.Backups(client, apply=apply, now=NOW, log=lines.append, test_dataset=self.TEST).restore(
+            self.SNAPSHOT, "restore_usuarios_1", expire_days=expire_days)
+        self.sql_logged = [l for l in lines if "CREATE TABLE" in l]         # tambien en dry-run, donde no se envia nada
+        return "\n".join(lines)
+
+    def test_la_restauracion_de_prueba_siempre_lleva_vencimiento_explicito_de_24_horas(self):
+        for snapshot_expires in (None, NOW + timedelta(days=30), NOW + timedelta(hours=24)):
+            for expire_days in (None, 1):
+                for apply in (True, False):
+                    with self.subTest(snapshot=snapshot_expires, expire_days=expire_days, apply=apply):
+                        client = self.restore_client(expires=snapshot_expires)
+                        self.restore(client, expire_days, apply=apply)
+
+                        self.assertEqual(len(self.sql_logged), 1)
+                        self.assertIn(f"expiration_timestamp=TIMESTAMP '{self.LIMIT}'", self.sql_logged[0])
+                        self.assertEqual(self.expiries(client), [self.LIMIT] if apply else [])
+
+    def test_la_restauracion_de_prueba_no_vive_mas_que_su_snapshot(self):
+        client = self.restore_client(expires=NOW + timedelta(hours=6))
+        log = self.restore(client, None)
+
+        self.assertEqual(self.expiries(client), ["2026-10-22 07:00:00 UTC"])
+        self.assertIn("recortado", log)
+
+    def test_la_cli_de_restauracion_de_prueba_tampoco_evade_el_limite(self):
+        for extra in ([], ["--expire-days", "1"]):
+            with self.subTest(extra=extra):
+                client = self.restore_client(expires=datetime.now(timezone.utc) + timedelta(days=30))     # la CLI usa el reloj real
+                code, _ = run_main(["restore", "--snapshot", self.SNAPSHOT, "--target", "restore_usuarios_1", *extra,
+                                    "--test-dataset", self.TEST, "--apply", "--environment", "production"], client)
+                [moment] = self.expiries_in(client)
+
+                self.assertEqual(code, 0)
+                self.assertLessEqual(moment, datetime.now(timezone.utc) + timedelta(hours=24))
+                self.assertGreater(moment, datetime.now(timezone.utc) + timedelta(hours=23))
+
+    # -- dias invalidos ---------------------------------------------------------------------------------------
+    def test_dias_invalidos_se_rechazan_antes_de_enviar_nada(self):
+        for days in (0, -1, 31, 1000, True, "7", 1.5):
+            with self.subTest(restore=days):
+                client = self.restore_client(expires=NOW + timedelta(days=30))
+
+                with self.assertRaises(bk.Abort):
+                    self.restore(client, days)
+
+                self.assertEqual(client.ddl, [])
+
+        for days in (0, -1, 366, True, "7", 1.5):
+            with self.subTest(pii=days):
+                client = FakeClient(dataset=self.TEST)
+
+                with self.assertRaises(bk.Abort):
+                    bk.Backups(client, apply=True, now=NOW, test_dataset=self.TEST, **QUIET).backup("daily", pii_retention_days=days)
+
+                self.assertEqual(client.queries, [])
+
+    def test_la_cli_rechaza_dias_invalidos(self):
+        for argv in (["backup", "--pii-retention-days", "0"], ["backup", "--pii-retention-days", "-3"], ["backup", "--pii-retention-days", "366"],
+                     ["restore", "--snapshot", self.SNAPSHOT, "--target", "restore_usuarios_1", "--expire-days", "0"],
+                     ["restore", "--snapshot", self.SNAPSHOT, "--target", "restore_usuarios_1", "--expire-days", "31"]):
+            with self.subTest(argv=argv):
+                client = self.restore_client(expires=NOW + timedelta(days=30))
+                code, _ = run_main([*argv, "--test-dataset", self.TEST, "--apply", "--environment", "production"], client)
+
+                self.assertIsInstance(code, str)
+                self.assertEqual(client.ddl, [])
 
 
 class OperacionesRegistroImagenPii(unittest.TestCase):
@@ -1408,6 +1660,272 @@ class SafetyRegressions(unittest.TestCase):
         self.assertNotIn("@", output)
         self.assertFalse([q for q in client.queries if q.startswith("SELECT") and "TO_JSON_STRING(t))) AS h" not in q
                           and "SELECT catalogo_id" not in q], "solo conteos/hash y la lista de catalogos")
+
+
+class RetentionOptions(unittest.TestCase):
+    """PR 35: --expire-days y --pii-retention-days nunca alargan la retencion ni afirman vencimientos no comprobados."""
+
+    TEST = "catalog_manager_recovery_test_20261221"
+    SNAPSHOT = "daily_20261022_ctl_usuarios"
+
+    def restore_client(self, dataset=None, **metadata):
+        client = FakeClient()
+        client.tables[f"{bk.PROJECT}.{dataset or bk.BACKUP_DATASET}.{self.SNAPSHOT}"] = SimpleNamespace(**metadata)
+        return client
+
+    def restore(self, client, expire_days, apply=True, test_dataset=None):
+        lines = []
+        backups = bk.Backups(client, apply=apply, now=NOW, log=lines.append, test_dataset=test_dataset)
+        backups.restore(self.SNAPSHOT, "restore_usuarios_1", expire_days=expire_days)
+        return "\n".join(lines)
+
+    @staticmethod
+    def expiry(sql):
+        found = re.search(r"expiration_timestamp=TIMESTAMP '([^']+)'", sql)
+        return found.group(1) if found else None
+
+    def expiry_of(self, client, table):
+        return self.expiry(next(q for q in client.ddl if f"_ctl_{table}`" in q))
+
+    def assert_days_from_now(self, value, days, before, after):
+        moment = datetime.strptime(value, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+        self.assertGreaterEqual(moment, before.replace(microsecond=0) + timedelta(days=days))
+        self.assertLessEqual(moment, after + timedelta(days=days))
+
+    # -- --expire-days ---------------------------------------------------------------------------
+    def test_prueba_aislada_no_admite_alargar_las_24_horas(self):
+        for days in (2, 30):
+            for apply in (True, False):
+                with self.subTest(days=days, apply=apply):
+                    client = self.restore_client(self.TEST)
+                    with self.assertRaises(bk.Abort):
+                        self.restore(client, days, apply=apply, test_dataset=self.TEST)
+                    self.assertEqual(client.queries, [])
+
+        client = self.restore_client(self.TEST)
+        code, _ = run_main(["restore", "--snapshot", self.SNAPSHOT, "--target", "restore_usuarios_1", "--expire-days", "2",
+                            "--test-dataset", self.TEST, "--apply", "--environment", "production"], client)
+        self.assertIsInstance(code, str)
+        self.assertEqual(client.queries, [])
+
+    def test_prueba_aislada_admite_1_dia_y_sin_la_opcion_fija_24_horas(self):
+        client = self.restore_client(self.TEST)
+        self.restore(client, 1, test_dataset=self.TEST)
+        self.assertEqual(self.expiry(client.ddl[0]), "2026-10-23 01:00:00 UTC")
+
+        # Sin la opcion, la prueba aislada fija igualmente un vencimiento explicito de 24 h (no depende del valor por defecto del dataset).
+        client = self.restore_client(self.TEST)
+        self.restore(client, None, test_dataset=self.TEST)
+        self.assertEqual(self.expiry(client.ddl[0]), "2026-10-23 01:00:00 UTC")
+
+    def test_la_copia_nunca_vence_despues_que_su_snapshot(self):
+        client = self.restore_client(expires=NOW + timedelta(days=3))
+        log = self.restore(client, 7)
+
+        self.assertEqual(self.expiry(client.ddl[0]), "2026-10-25 01:00:00 UTC")
+        self.assertIn("recortado", log)
+        self.assertIn("2026-10-25 01:00:00 UTC", log)
+
+    def test_sin_recorte_cuando_el_snapshot_dura_lo_mismo_o_mas(self):
+        for snapshot_days in (7, 30):
+            with self.subTest(snapshot_days=snapshot_days):
+                client = self.restore_client(expires=NOW + timedelta(days=snapshot_days))
+                log = self.restore(client, 7)
+
+                self.assertEqual(self.expiry(client.ddl[0]), "2026-10-29 01:00:00 UTC")
+                self.assertNotIn("recortado", log)
+                self.assertNotIn("Dry-run", log)
+
+    def test_sin_expire_days_la_copia_no_recibe_el_vencimiento_del_snapshot(self):
+        client = self.restore_client(expires=NOW + timedelta(days=3))
+        self.restore(client, None)
+
+        self.assertNotIn("OPTIONS", client.ddl[0])
+
+    def test_dry_run_no_consulta_el_snapshot_y_avisa_que_puede_recortarse(self):
+        client = self.restore_client()
+        client.errors[f"{bk.PROJECT}.{bk.BACKUP_DATASET}.{self.SNAPSHOT}"] = RuntimeError("no debe consultarse")
+
+        self.assertIn("con --apply la copia no vencera despues", self.restore(client, 7, apply=False))
+        self.assertNotIn("con --apply", self.restore(client, None, apply=False))
+        self.assertEqual(client.ddl, [])
+
+    def test_restore_de_un_snapshot_inexistente_aborta(self):
+        for days in (None, 7):
+            with self.subTest(days=days):
+                client = FakeClient()
+                with self.assertRaises(bk.Abort):
+                    self.restore(client, days)
+                self.assertEqual(client.ddl, [])
+
+    def test_limites_de_expire_days_por_cli(self):
+        argv = ["restore", "--snapshot", self.SNAPSHOT, "--target", "restore_usuarios_1", "--apply", "--environment", "production"]
+
+        for days in (1, 30):
+            with self.subTest(days=days):
+                client = self.restore_client()
+                before = datetime.now(timezone.utc)
+                self.assertEqual(run_main(argv + ["--expire-days", str(days)], client)[0], 0)
+                self.assert_days_from_now(self.expiry(client.ddl[0]), days, before, datetime.now(timezone.utc))
+
+        for days in (-1, 0, 31):
+            with self.subTest(days=days):
+                client = self.restore_client()
+                self.assertIsInstance(run_main(argv + ["--expire-days", str(days)], client)[0], str)
+                self.assertEqual(client.queries, [])
+
+    # -- --pii-retention-days --------------------------------------------------------------------
+    def test_limites_de_pii_retention_days_por_cli(self):
+        for days in (1, 365):
+            with self.subTest(days=days):
+                self.assertEqual(run_main(["backup", "--pii-retention-days", str(days)], FakeClient())[0], 0)
+
+        for days in (-1, 0, 366):
+            with self.subTest(days=days):
+                client = FakeClient()
+                self.assertIsInstance(run_main(["backup", "--pii-retention-days", str(days)], client)[0], str)
+                self.assertEqual(client.queries, [])
+
+    def test_la_opcion_llega_del_cli_al_sql_y_al_manifiesto(self):
+        client = FakeClient()
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "manifest.json")
+            before = datetime.now(timezone.utc)
+            code, _ = run_main(["backup", "--apply", "--environment", "production", "--tier", "monthly",
+                                "--pii-retention-days", "7", "--manifest", path], client)
+            after = datetime.now(timezone.utc)
+            manifest = bk.load_manifest(path)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(manifest["pii_retention_days"], 7)
+        self.assert_days_from_now(self.expiry_of(client, "usuarios"), 7, before, after)
+        self.assert_days_from_now(self.expiry_of(client, "organizaciones"), 365, before, after)
+
+        for item in manifest["items"]:
+            if item["status"] == "CREATED":
+                self.assertIn(f"TIMESTAMP '{item['expires']}'", next(q for q in client.ddl if f"`{item['snapshot']}`" in q))
+
+    def test_la_cabecera_del_log_dice_la_retencion_realmente_usada(self):
+        def header(**options):
+            lines = []
+            bk.Backups(FakeClient(), now=NOW, log=lines.append).backup("daily", **options)
+            return next(line for line in lines if line.startswith("Respaldo ")).split(" | ", 1)[1]
+
+        plain = header()
+
+        self.assertIn("retencion=30 dias | ", plain)
+        self.assertNotIn("datos personales", plain)
+        self.assertIn("retencion=30 dias (datos personales: 29 dias, solo en snapshots nuevos) | ",
+                      header(pii_retention_days=29))
+
+        for days in (30, 90):          # no acorta: la retencion del nivel es la que se usa
+            with self.subTest(days=days):
+                self.assertEqual(header(pii_retention_days=days), plain)
+
+    # -- snapshots que ya existian y vencimientos no comprobados ---------------------------------
+    def repeated(self, metadata, **options):
+        """Respalda dos veces; antes de la segunda fija los metadatos de los snapshots ya creados."""
+
+        client = FakeClient()
+        bk.Backups(client, apply=True, now=NOW, **QUIET).backup("daily")
+
+        for ref, table in client.tables.items():
+            if f".{bk.BACKUP_DATASET}." in ref:
+                for name, value in metadata.items():
+                    setattr(table, name, value)
+
+        client.queries.clear()
+        lines = []
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "manifest.json")
+            bk.Backups(client, apply=True, now=NOW, log=lines.append).backup("daily", manifest_path=path, **options)
+            manifest = bk.load_manifest(path)
+
+        self.assertEqual(client.ddl, [])
+        skipped = {i["table"]: i for i in manifest["items"] if i["status"] == "SKIPPED_EXISTS" and i["kind"] == "ctl"}
+        return skipped, lines
+
+    def test_snapshot_existente_registra_su_vencimiento_real_y_no_el_pedido(self):
+        skipped, lines = self.repeated({"expires": NOW + timedelta(days=30)}, pii_retention_days=7)
+
+        self.assertEqual({i["expires"] for i in skipped.values()}, {"2026-11-21 01:00:00 UTC"})
+        self.assertNotIn("2026-10-29", "\n".join(lines))
+
+        for table, item in skipped.items():
+            with self.subTest(table=table):
+                line = next(l for l in lines if l.startswith("  existe") and item["snapshot"] in l)
+                if item["pii"]:
+                    self.assertIn("no modifica snapshots ya creados; vence: 2026-11-21 01:00:00 UTC", line)
+                else:
+                    self.assertTrue(line.endswith(item["snapshot"]), line)
+
+    def test_snapshot_existente_sin_vencimiento_legible_queda_como_no_comprobado(self):
+        skipped, lines = self.repeated({"expires": None}, pii_retention_days=7)      # el doble ya no omite el atributo: se anula
+
+        self.assertEqual({i["expires"] for i in skipped.values()}, {None})
+        self.assertIn("vence: no comprobado", next(l for l in lines if "_ctl_usuarios" in l and l.startswith("  existe")))
+
+    def test_snapshot_existente_sin_la_opcion_informa_su_vencimiento_real(self):
+        skipped, lines = self.repeated({"expires": NOW + timedelta(days=5)})
+
+        # M15: tambien sin --pii-retention-days se informa el vencimiento REAL del snapshot reutilizado, no el planificado.
+        self.assertEqual({i["expires"] for i in skipped.values()}, {"2026-10-27 01:00:00 UTC"})
+        self.assertFalse([l for l in lines if "sin cambios" in l])
+        self.assertFalse([i for i in skipped.values() if i.get("retention_exceeds_limit")])
+
+    def test_lo_que_no_se_creo_no_afirma_un_vencimiento(self):
+        def run(**options):
+            client = FakeClient()
+            client.query_errors.append(("_ctl_usuarios`", Forbidden("403")))                       # falla al crear
+            client.errors[f"{bk.PROJECT}.{bk.CONTROL_DATASET}.auditoria"] = Forbidden("403")        # falla al leer
+            manifest = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("daily", **options)
+            return {i["table"]: i for i in manifest["items"] if i["kind"] == "ctl"}
+
+        items = run(pii_retention_days=7)
+
+        for table in ("usuarios", "auditoria", "puestos"):          # no creado, ilegible, ausente
+            with self.subTest(table=table):
+                self.assertIsNone(items[table]["expires"])
+
+        self.assertEqual(items["usuario_catalogo"]["expires"], "2026-10-29 01:00:00 UTC")
+        self.assertEqual(run()["usuarios"]["expires"], "2026-11-21 01:00:00 UTC", "sin la opcion, como antes")
+
+    def test_dry_run_conserva_los_vencimientos_planificados(self):
+        manifest = bk.Backups(FakeClient(), now=NOW, **QUIET).backup("daily", pii_retention_days=7)
+        planned = {i["table"]: i["expires"] for i in manifest["items"] if i["status"] == "PLANNED" and i["kind"] == "ctl"}
+
+        self.assertEqual(planned["usuarios"], "2026-10-29 01:00:00 UTC")
+        self.assertEqual(planned["organizaciones"], "2026-11-21 01:00:00 UTC")
+
+    def test_creado_con_fallo_posterior_conserva_el_vencimiento_enviado(self):
+        class Unreadable(FakeClient):
+            def get_table(self, ref):
+                if ref.endswith("_ctl_usuarios") and ref in self.tables:
+                    raise RuntimeError("fallo al releer")
+                return super().get_table(ref)
+
+        manifest = bk.Backups(Unreadable(), apply=True, now=NOW, **QUIET).backup("daily", pii_retention_days=7)
+        item = next(i for i in manifest["items"] if i.get("table") == "usuarios")
+
+        self.assertEqual((item["status"], item["snapshot_created"]), ("FAILED", True))
+        self.assertEqual(item["expires"], "2026-10-29 01:00:00 UTC")
+
+    def test_respaldo_cortado_no_afirma_vencimientos_de_lo_pendiente(self):
+        client = FakeClient()
+        client.query_errors.append(("_ctl_catalogos`", KeyboardInterrupt()))
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "manifest.json")
+            with self.assertRaises(KeyboardInterrupt):
+                bk.Backups(client, apply=True, now=NOW, **QUIET).backup("daily", pii_retention_days=7, manifest_path=path)
+            manifest = bk.load_manifest(path)
+
+        pending = [i for i in manifest["items"] if i["status"] == "PENDING"]
+
+        self.assertTrue(pending)
+        self.assertEqual({i["expires"] for i in pending}, {None})
 
 
 if __name__ == "__main__":
