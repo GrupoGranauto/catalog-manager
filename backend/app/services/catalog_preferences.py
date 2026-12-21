@@ -15,6 +15,7 @@ from google.cloud import bigquery
 
 from app.config import settings
 from app.services.bigquery_service import bigquery_service
+from app.utils.cache import TTLCache
 
 TABLE = "preferencias_catalogo"
 USE_COOLDOWN_MINUTES = 30
@@ -34,6 +35,12 @@ _RECENT_ACCESSES = (
     f"WHERE SAFE_CAST(x AS TIMESTAMP) >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {FREQUENT_WINDOW_DAYS} DAY))))"
 )
 _NEW_ACCESS = "FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', CURRENT_TIMESTAMP())"
+
+
+# PERF-4: aperturas ya contadas por este proceso en los ultimos 30 minutos. La MERGE no contaria otra, asi que
+# repetirla solo gasta un trabajo DML de BigQuery (~2 s) sobre una tabla compartida. Tras un reinicio el filtro
+# empieza vacio y la MERGE vuelve a decidir: nunca se cuenta de mas.
+_counted_uses = TTLCache(default_ttl=USE_COOLDOWN_MINUTES * 60, max_entries=5000)
 
 
 def table_ref() -> str:
@@ -136,6 +143,12 @@ def set_favorite(user_id: str, organization_id: str, catalog_id: str, favorite: 
 def record_use(user_id: str, organization_id: str, catalog_id: str) -> None:
     """Cuenta una apertura (como mucho una cada 30 minutos por catalogo y persona). Una tabla ausente no es un error: no hay nada que contar."""
 
+    key = (user_id, organization_id, catalog_id)
+    already_counted, _ = _counted_uses.get(key)
+
+    if already_counted:
+        return
+
     def run(with_accesses: bool):
         history = ", accesos = origen.accesos_nuevos" if with_accesses else ""
         # El historial nuevo (los accesos de los ultimos 30 dias mas este) se calcula en el ORIGEN: BigQuery no admite subconsultas correlacionadas en el UPDATE de un MERGE (validado contra DEV).
@@ -152,7 +165,7 @@ def record_use(user_id: str, organization_id: str, catalog_id: str) -> None:
         columns = ", accesos" if with_accesses else ""
         values = ", origen.accesos_nuevos" if with_accesses else ""
 
-        return bigquery_service.client.query(
+        job = bigquery_service.client.query(
             f"""
             MERGE {table_ref()} AS destino
             USING {source} AS origen
@@ -164,15 +177,25 @@ def record_use(user_id: str, organization_id: str, catalog_id: str) -> None:
               VALUES (origen.usuario_id, origen.organizacion_id, origen.catalogo_id, FALSE, 1, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(){values})
             """,
             job_config=_params(usuario_id=user_id, organizacion_id=organization_id, catalogo_id=catalog_id),
-        ).result()
+        )
+        job.result()
+
+        return job
 
     try:
         try:
-            run(True)
+            job = run(True)
         except BadRequest as error:
             if "accesos" not in str(error).lower():
                 raise
 
-            run(False)                         # sin la columna `accesos` (migracion pendiente): solo el contador acumulado
+            job = run(False)                   # sin la columna `accesos` (migracion pendiente): solo el contador acumulado
     except NotFound:
         return
+
+    # Solo se recuerda una apertura que la MERGE conto (fila insertada o actualizada): si no la conto, la
+    # anterior pudo ser hace casi 30 minutos y la siguiente ya debe llegar a BigQuery.
+    affected = getattr(job, "num_dml_affected_rows", None)
+
+    if isinstance(affected, int) and affected > 0:
+        _counted_uses.set(key, True)

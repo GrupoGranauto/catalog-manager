@@ -1,4 +1,5 @@
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -104,6 +105,26 @@ async def unsafe_ftp_value_handler(request, error: UnsafeFtpValue):
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
+# PERF-4: las preferencias propias (contar una apertura, fijar o quitar un favorito) solo escriben en
+# preferencias_catalogo, que no pasa por el cache de metadatos. Vaciarlo en cada apertura de catalogo
+# obligaba a releer organizaciones, catalogos y campos de BigQuery en la siguiente peticion de todos.
+PREFERENCE_WRITES = [
+    (method, re.compile(path))
+    for method, path in (
+        ("POST", r"/organizations/[^/]+/catalogs/[^/]+/usage/?"),
+        ("POST", r"/organizations/[^/]+/favorites/[^/]+/?"),
+        ("DELETE", r"/organizations/[^/]+/favorites/[^/]+/?"),
+    )
+]
+
+
+def writes_metadata(method: str, path: str) -> bool:
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return False
+
+    return not any(method == allowed and pattern.fullmatch(path) for allowed, pattern in PREFERENCE_WRITES)
+
+
 @app.middleware("http")
 async def clear_metadata_cache_after_writes(request, call_next):
     # Red de seguridad: tras cualquier peticion que pueda escribir, se vacia el
@@ -111,46 +132,54 @@ async def clear_metadata_cache_after_writes(request, call_next):
     try:
         return await call_next(request)
     finally:
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if writes_metadata(request.method, request.url.path):
             metadata_cache.clear()
 
 
 # A-07: la subida de imagenes se corta durante la recepcion si pasa de 5 MB (+ multipart).
 # Se agrega ANTES que CORS para quedar por dentro: asi el 413 lleva cabeceras CORS.
-app.add_middleware(
-    BodySizeLimitMiddleware,
-    rules=[
-        ("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE),
-        # E3: la foto y los datos del registro, que tienen el mismo margen que el resto del formulario.
-        ("POST", r"/catalogs/[^/]+/records/with-image/?", MAX_UPLOAD_REQUEST_SIZE),
-    ],
-)
+IMAGE_UPLOAD_RULES = [
+    ("POST", r"/images/catalogs/[^/]+/records/[^/]+/?", MAX_UPLOAD_REQUEST_SIZE),
+    # E3: la foto y los datos del registro, que tienen el mismo margen que el resto del formulario.
+    ("POST", r"/catalogs/[^/]+/records/with-image/?", MAX_UPLOAD_REQUEST_SIZE),
+]
 
 # Logo de la organizacion: 2 MB (+ multipart), con su propio mensaje; el limite de las fotos de registros (5 MB) no cambia.
-app.add_middleware(
-    BodySizeLimitMiddleware,
-    rules=[("PUT", r"/organizations/[^/]+/logo/?", LOGO_MAX_REQUEST_SIZE)],
-    detail="La imagen supera el límite de 2 MB",
-)
+LOGO_RULES = [("PUT", r"/organizations/[^/]+/logo/?", LOGO_MAX_REQUEST_SIZE)]
 
 # Fotografia de perfil (PNG de 1 MB en base64): se corta durante la recepcion.
-app.add_middleware(
-    BodySizeLimitMiddleware,
-    rules=[("PUT", r"/me/photo/?", 1_600_000), ("POST", r"/access/users/?", 1_600_000), ("POST", r"/auth/username-login/?", 4_096)],
-    detail="La petición supera el tamaño permitido",
-)
+PROFILE_PHOTO_RULES = [
+    ("PUT", r"/me/photo/?", 1_600_000),
+    ("POST", r"/access/users/?", 1_600_000),
+    ("PUT", r"/access/users/[^/]+/?", 1_600_000),
+    ("POST", r"/auth/username-login/?", 4_096),
+]
 
 # A-08: igual para las importaciones CSV/XLSX, con su propio limite (10 MB) y mensaje; el
 # limite de imagenes (5 MB) no cambia.
+IMPORT_RULES = [
+    ("POST", r"/catalogs/preview-file", MAX_IMPORT_REQUEST_SIZE),
+    ("POST", r"/catalogs/import-file", MAX_IMPORT_REQUEST_SIZE),
+    ("POST", r"/catalogs/[^/]+/import-records", MAX_IMPORT_REQUEST_SIZE),
+    ("POST", r"/catalogs/[^/]+/import-preview", MAX_IMPORT_REQUEST_SIZE),
+]
+
+# PERF-4: cualquier otra escritura es JSON chico (registros, campos, accesos, filtros). Sin este tope, el
+# cuerpo se recibia entero, aun sin token, antes de responder 401.
+DEFAULT_MAX_REQUEST_SIZE = 1_000_000
+OWN_LIMIT_ROUTES = [
+    (method, path) for method, path, _ in IMAGE_UPLOAD_RULES + LOGO_RULES + PROFILE_PHOTO_RULES + IMPORT_RULES
+]
+
+app.add_middleware(BodySizeLimitMiddleware, rules=IMAGE_UPLOAD_RULES)
+app.add_middleware(BodySizeLimitMiddleware, rules=LOGO_RULES, detail="La imagen supera el límite de 2 MB")
+app.add_middleware(BodySizeLimitMiddleware, rules=PROFILE_PHOTO_RULES, detail="La petición supera el tamaño permitido")
+app.add_middleware(BodySizeLimitMiddleware, rules=IMPORT_RULES, detail=IMPORT_TOO_LARGE_DETAIL)
 app.add_middleware(
     BodySizeLimitMiddleware,
-    rules=[
-        ("POST", r"/catalogs/preview-file", MAX_IMPORT_REQUEST_SIZE),
-        ("POST", r"/catalogs/import-file", MAX_IMPORT_REQUEST_SIZE),
-        ("POST", r"/catalogs/[^/]+/import-records", MAX_IMPORT_REQUEST_SIZE),
-        ("POST", r"/catalogs/[^/]+/import-preview", MAX_IMPORT_REQUEST_SIZE),
-    ],
-    detail=IMPORT_TOO_LARGE_DETAIL,
+    rules=[(method, r".*", DEFAULT_MAX_REQUEST_SIZE) for method in ("POST", "PUT", "PATCH", "DELETE")],
+    detail="La petición supera el tamaño permitido",
+    exclude=OWN_LIMIT_ROUTES,
 )
 
 # A-10: un error inesperado se vuelve un 500 generico (traceback solo en el log). Va por

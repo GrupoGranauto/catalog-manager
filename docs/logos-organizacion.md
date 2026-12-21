@@ -57,6 +57,8 @@ Gestionar el logo usa el permiso `MANAGE_CATALOG` (solo ADMIN y SUPER_ADMIN lo t
 
 Cabeceras: `ETag` (hash del contenido), `Cache-Control: private, no-cache` (el navegador siempre revalida con `If-None-Match` y recibe `304` si no cambió; así un logo reemplazado se ve de inmediato), `X-Content-Type-Options: nosniff`. No lleva ninguna ruta.
 
+El servidor guarda en memoria el logo de cada organización (y el «sin logo») durante 10 minutos (PERF-5): la revalidación no vuelve a consultar BigQuery ni a descargar el archivo. Subir o quitar el logo invalida la copia en el proceso; la autorización se comprueba siempre antes de servirla.
+
 | Situación | Respuesta |
 |---|---|
 | Sin logo configurado | `404 LOGO_NOT_CONFIGURED` |

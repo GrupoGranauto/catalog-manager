@@ -260,7 +260,7 @@ class FailClosed(Base):
 
     def test_rutas_publicas_no_dependen_del_proveedor(self):
         self.session.error = requests.Timeout()
-        self.assertEqual(health_routes.health_check()["status"], "ok")
+        self.assertEqual(asyncio.run(health_routes.health_check())["status"], "ok")
         self.assertEqual(self.session.calls, [])
 
 
