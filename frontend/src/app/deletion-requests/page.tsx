@@ -20,6 +20,7 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { instantDay } from "@/lib/hermosillo";
 import { isRedirectError } from "@/services/api";
 import {
   getDeletionRequests,
@@ -107,7 +108,7 @@ export default async function DeletionRequestsPage() {
                   <p className="font-medium text-ink">{user.nombre || user.email}</p>
                   <p className="text-xs text-muted">{user.email}</p>
                   <p className="mt-1 text-xs text-muted">
-                    Solicitada por {user.solicitado_por || "—"} · {user.solicitado_en ? String(user.solicitado_en).slice(0, 10) : "—"} · usuario desactivado
+                    Solicitada por {user.solicitado_por || "—"} · {instantDay(user.solicitado_en) ?? "—"} · usuario desactivado
                   </p>
                 </div>
 
@@ -169,7 +170,7 @@ export default async function DeletionRequestsPage() {
 
                 <p className="text-xs text-muted">
                   Solicitada por {request.borrado_solicitado_por || "—"} ·{" "}
-                  {request.fecha_actualizacion ? request.fecha_actualizacion.slice(0, 10) : "—"}
+                  {instantDay(request.fecha_actualizacion) ?? "—"}
                 </p>
 
                 <Badge tone="warning">Pendiente</Badge>
@@ -229,9 +230,7 @@ export default async function DeletionRequestsPage() {
                     </td>
 
                     <td className={tdMutedClass}>
-                      {request.fecha_actualizacion
-                        ? request.fecha_actualizacion.slice(0, 10)
-                        : "—"}
+                      {instantDay(request.fecha_actualizacion) ?? "—"}
                     </td>
 
                     <td className={tdClass}>

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
+from app.services import hermosillo
 from app.services import catalog_type, catalog_vigencia, field_names, image_operations, import_config, record_idempotency, reference_guard, reference_read, saved_filters
 from app.services.bigquery_service import bigquery_service
 from app.services import temporal_versions
@@ -1082,7 +1083,7 @@ def export_catalog_records(
         media_type=media_type,
         headers={
             "Content-Disposition": (
-                f'attachment; filename="export_{datetime.date.today().isoformat()}.{format}"'
+                f'attachment; filename="export_{datetime.datetime.now(hermosillo.ZONE).date().isoformat()}.{format}"'
             )
         },
     )
@@ -1728,6 +1729,8 @@ async def import_records_into_catalog(
     fecha_efectiva: str | None = Form(None),
     # Importador avanzado: {nombre_campo: indice de columna | null}. Sin este campo, las cabeceras deben coincidir con el catalogo.
     mapping: str | None = Form(None),
+    # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
+    zona_origen: str | None = Form(None),
 ):
     organization_id = None
     parsed_key_fields: list = []
@@ -1762,6 +1765,7 @@ async def import_records_into_catalog(
                 on_duplicate=on_duplicate,
                 **({"effective_date": fecha_efectiva} if fecha_efectiva not in (None, "") else {}),
                 **({"mapping": parsed_mapping} if parsed_mapping is not None else {}),
+                **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
             )
     except Exception as error:
         # A-16: constancia del rechazo/fallo de la importacion (un solo evento; sin contenido del archivo).
@@ -1801,6 +1805,8 @@ async def preview_records_import(
     fecha_efectiva: str | None = Form(None),
     mapping: str | None = Form(None),
     current_user: dict = Depends(get_current_user),
+    # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
+    zona_origen: str | None = Form(None),
 ):
     """Vista previa de la importacion a un catalogo existente. Mismos permisos y validaciones que importar; no escribe nada (ni auditoria)."""
 
@@ -1828,6 +1834,7 @@ async def preview_records_import(
                 key_fields=names.in_list(parsed_key_fields),
                 on_duplicate=on_duplicate if isinstance(on_duplicate, str) else "skip",
                 effective_date=fecha_efectiva if isinstance(fecha_efectiva, str) else None,
+                **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
             )
 
     return names.import_preview_out(preview)
@@ -1839,6 +1846,8 @@ async def preview_catalog_file(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
     columns: str | None = Form(None),
+    # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
+    zona_origen: str | None = Form(None),
 ):
     # A-08: parsear un archivo es costoso; no basta con estar autenticado. La organizacion
     # viene en el request pero el permiso se comprueba aqui, en el backend (VIEWER, otra
@@ -1854,6 +1863,7 @@ async def preview_catalog_file(
             filename=file.filename or "",
             content=content,
             columns=parsed_columns,
+            **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
         )
 
 
@@ -1875,6 +1885,8 @@ async def import_catalog_from_file(
     current_user: dict = Depends(get_current_user),
     # Importador avanzado: columnas elegidas, en orden, con nombre y tipo. Sin este campo, todas las columnas del archivo.
     columns: str | None = Form(None),
+    # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
+    zona_origen: str | None = Form(None),
 ):
     try:
         authorize_organization(current_user, organization_id, Permission.IMPORT_FILE)
@@ -1903,6 +1915,7 @@ async def import_catalog_from_file(
                 carpeta_imagenes=carpeta_imagenes,
                 dataset_bigquery=dataset_bigquery or None,
                 **({"columns": parsed_columns} if parsed_columns is not None else {}),
+                **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
             )
     except Exception as error:
         dataset_context = {"metadata": {"code": error.code}} if isinstance(error, CatalogDatasetRejection) else {}

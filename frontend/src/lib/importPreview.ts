@@ -28,6 +28,8 @@ export interface ImportValidation {
   filas_omitidas: number;
   duplicados: string[];
   errores: string[];
+  // MOT-03: solo llega si las fechas sin zona se leyeron como UTC por ser una exportacion anterior.
+  zona_origen?: { zona: string; origen: string };
 }
 
 export type Sample = (string | null)[][];

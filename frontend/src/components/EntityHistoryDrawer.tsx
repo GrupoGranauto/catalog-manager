@@ -295,7 +295,7 @@ function VersionItem({
               {field.etiqueta || field.nombre_campo}
               {field.versionado === true && <span className="ml-1">(genera vigencia)</span>}
             </dt>
-            <dd className="break-words text-ink">{displayValue(version.valores[field.nombre_campo])}</dd>
+            <dd className="break-words text-ink">{displayValue(version.valores[field.nombre_campo], field.tipo)}</dd>
           </div>
         ))}
       </dl>

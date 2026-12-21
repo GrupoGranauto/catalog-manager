@@ -1,5 +1,7 @@
 // Presentacion de Inicio y de Analisis y estadisticas (modulo puro, sin React, para probarlo con `npm test`). No decide permisos: el backend ya entrega solo lo que el rol puede ver.
 
+import { formatInstantLocale } from "./hermosillo.ts";
+
 export const NOT_AVAILABLE = "No disponible";
 
 // Un indicador que no se pudo calcular llega como null y se dice asi; nunca se dibuja como 0.
@@ -186,9 +188,7 @@ export function dateTimeLabel(iso: string | null): string {
     return NOT_AVAILABLE;
   }
 
-  const date = new Date(iso);
-
-  return Number.isNaN(date.getTime()) ? NOT_AVAILABLE : date.toLocaleString("es-MX", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatInstantLocale(iso, "es-MX", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }, NOT_AVAILABLE);
 }
 
 // Limite superior «redondo» del eje (1, 2, 5 x 10^n): las barras comparan contra una escala legible. Sin datos, 1 (nunca division entre cero).

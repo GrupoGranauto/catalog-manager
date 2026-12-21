@@ -19,6 +19,7 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { instantDay } from "@/lib/hermosillo";
 import { getCatalogs } from "@/services/catalogs";
 import type { Catalog } from "@/types/catalog";
 
@@ -94,7 +95,7 @@ export default async function InactiveCatalogsPage({
                 </div>
 
                 <p className="text-xs text-muted">
-                  Última actualización: {catalog.fecha_actualizacion ? catalog.fecha_actualizacion.slice(0, 10) : "—"}
+                  Última actualización: {catalog.fecha_actualizacion ? instantDay(catalog.fecha_actualizacion) : "—"}
                 </p>
 
                 <Can organizationId={organizationId} capability="MANAGE_CATALOG">
@@ -144,9 +145,7 @@ export default async function InactiveCatalogsPage({
                     </Can>
 
                     <td className={tdMutedClass}>
-                      {catalog.fecha_actualizacion
-                        ? catalog.fecha_actualizacion.slice(0, 10)
-                        : "—"}
+                      {catalog.fecha_actualizacion ? instantDay(catalog.fecha_actualizacion) : "—"}
                     </td>
 
                     <Can organizationId={organizationId} capability="MANAGE_CATALOG">

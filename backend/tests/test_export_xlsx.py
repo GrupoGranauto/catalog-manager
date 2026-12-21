@@ -67,7 +67,7 @@ class XlsxContent(unittest.TestCase):
         self.assertEqual([c.value for c in header], ["Nombre", "MONTO", "ALTA", "DIA", "ACTIVO", "VACIO"])
         self.assertEqual(row[0].value, "Ana")
         self.assertEqual(row[1].value, 12.5)
-        self.assertEqual(row[2].value, datetime.datetime(2026, 12, 18, 10, 30))
+        self.assertEqual(row[2].value, datetime.datetime(2026, 12, 18, 3, 30))        # MOT-03: un instante (TIMESTAMP) se escribe en hora de Hermosillo (UTC-7); antes salia en UTC (10:30)
         self.assertEqual(row[3].value.date(), datetime.date(2026, 1, 2))
         self.assertIs(row[4].value, True)
         self.assertIsNone(row[5].value)

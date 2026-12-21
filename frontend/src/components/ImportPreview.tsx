@@ -6,6 +6,7 @@ import { tableCompactClass, tbodyClass, tdCompactClass, thCompactClass, trClass 
 import { FIELD_NAME_MAX_LENGTH } from "@/lib/fieldNames";
 import { moveItem } from "@/lib/fieldOrder";
 import { FIELD_TYPES, fieldTypeShort } from "@/lib/fieldTypes";
+import { zoneLabel } from "@/lib/importZone";
 import { columnProblem, type ImportColumn, type ImportValidation, type Sample } from "@/lib/importPreview";
 
 const CONTROL = "rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60";
@@ -131,6 +132,13 @@ export function ValidationSummary({ validation }: { validation: ImportValidation
             ? "No se importará ninguna fila: corrige el archivo o la configuración."
             : `${validation.registros_a_insertar} por insertar${updates}, ${validation.filas_omitidas} con error, ${validation.duplicados_omitidos} duplicadas.`}
         </p>
+
+        {validation.zona_origen && (
+          <p className="mt-2">
+            Las fechas y horas sin desfase se leen como {zoneLabel(validation.zona_origen.zona)}
+            {validation.zona_origen.origen === "archivo" ? ", según indica el archivo" : ""}.
+          </p>
+        )}
 
         {problems.length > 0 && (
           <ul className="mt-2 max-h-48 list-disc space-y-1 overflow-auto pl-5">
