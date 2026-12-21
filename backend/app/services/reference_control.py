@@ -191,7 +191,7 @@ def run_transaction(script: str, query_parameters: list, *, organization_id: str
                 if code == rk.REFERENCE_CONTROL_MISSING:
                     logger.error("Falta una tabla o fila de control de referencias: no se modifico nada")
 
-                raise rk.ReferenceKeyRejection(code) from error
+                raise rk.ReferenceKeyRejection(code).about(script, catalog_id=catalog_id, cause=str(error)) from error
 
             if not is_serialization_abort(error):
                 raise
