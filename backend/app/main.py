@@ -3,8 +3,10 @@ import re
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.environments import describe
@@ -36,6 +38,7 @@ from app.services.tabular_file_service import (
     MAX_IMPORT_REQUEST_SIZE,
     MSG_TOO_LARGE as IMPORT_TOO_LARGE_DETAIL,
 )
+from app.utils import validation_metrics
 from app.utils.body_limit import BodySizeLimitMiddleware
 from app.utils.cache import metadata_cache
 from app.utils.rate_limited import enforce_rate_limit
@@ -81,6 +84,7 @@ async def lifespan(_app):
         yield
     finally:
         scheduler.stop()
+        validation_metrics.flush(force=True)
 
 
 app = FastAPI(
@@ -97,8 +101,18 @@ async def unsafe_ftp_value_handler(request, error: UnsafeFtpValue):
     # Red de seguridad: un nombre o ruta FTP no permitido es siempre un 400
     # generico (sin el valor recibido ni detalles del servidor), nunca un 500.
     detail = MSG_FTP_PATH if isinstance(error, UnsafeFtpPath) else MSG_FTP_FILENAME
+    validation_metrics.record(getattr(request, "scope", None))
 
     return JSONResponse(status_code=400, content={"detail": detail})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def counted_http_exception_handler(request, error: StarletteHTTPException):
+    # DASH-02: los 400 se cuentan en agregado; la respuesta es la de FastAPI, sin cambios.
+    if error.status_code == 400:
+        validation_metrics.record(request.scope, error.detail)
+
+    return await http_exception_handler(request, error)
 
 
 # A-10: red de seguridad para lo que escape de UnhandledErrorMiddleware (ver mas abajo).
@@ -134,6 +148,8 @@ async def clear_metadata_cache_after_writes(request, call_next):
     finally:
         if writes_metadata(request.method, request.url.path):
             metadata_cache.clear()
+
+        validation_metrics.flush()
 
 
 # A-07: la subida de imagenes se corta durante la recepcion si pasa de 5 MB (+ multipart).

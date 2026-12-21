@@ -37,6 +37,7 @@ class OpsEvent(str, Enum):
     STARTUP_REJECTED = "STARTUP_REJECTED"        # A-21: la configuracion no es valida y el servicio no arranca
     BACKUP_FAILED = "BACKUP_FAILED"              # RESERVADO (A-20): aun no hay job programado que lo emita
     BACKUP_MISSING = "BACKUP_MISSING"            # RESERVADO (A-20)
+    VALIDATION_REJECTED = "VALIDATION_REJECTED"  # DASH-02: 400 agregados por ventana (no es una alerta)
 
 
 class Severity(str, Enum):
@@ -59,6 +60,7 @@ _ROUTE = re.compile(r"/[A-Za-z0-9_\-./{}]{0,119}")
 _IDENT = re.compile(r"[A-Za-z0-9_.]{1,80}")
 _UPPER = re.compile(r"[A-Z][A-Z0-9_]{0,59}")
 _LOWER = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_RESOURCE_ID = re.compile(r"[A-Za-z0-9\-]{1,64}")
 _METHOD = re.compile(r"[A-Z]{3,7}")
 
 # campo -> validador (devuelve el valor normalizado o None si no es valido)
@@ -74,6 +76,18 @@ FIELDS = {
     "permission": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,     # permiso A-17
     "action": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,         # accion de auditoria
 }
+
+# Campos que SOLO admite un evento concreto. DASH-02 (agregado de 400) lleva ids de recurso por decision del Owner (16-12);
+# los demas eventos siguen descartandolos.
+_VALIDATION_FIELDS = {
+    "error_code": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,
+    "catalog_id": lambda v: v if isinstance(v, str) and _RESOURCE_ID.fullmatch(v) else None,
+    "organization_id": lambda v: v if isinstance(v, str) and _RESOURCE_ID.fullmatch(v) else None,
+    "count": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None,
+    "window_seconds": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None,
+}
+
+EVENT_FIELDS = {OpsEvent.VALIDATION_REJECTED: _VALIDATION_FIELDS}
 
 
 def _environment() -> str:
@@ -104,7 +118,7 @@ def build_event(event: OpsEvent, severity: Severity, environment: str | None = N
             pass
 
     for name, value in fields.items():
-        validator = FIELDS.get(name)
+        validator = FIELDS.get(name) or EVENT_FIELDS.get(OpsEvent(event), {}).get(name)
 
         if validator is None or value is None:
             continue
