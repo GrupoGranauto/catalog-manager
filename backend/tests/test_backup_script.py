@@ -245,6 +245,33 @@ class Restore(unittest.TestCase):
         for sql in client.ddl:
             self.assertNotIn(f"{bk.CONTROL_DATASET}.", sql.replace(bk.BACKUP_DATASET, ""))
 
+    def test_restore_con_expire_days_pone_vencimiento_a_la_copia(self):
+        client = FakeClient()
+        snapshot = "daily_20261022_ctl_usuarios"
+        client.tables[f"{bk.PROJECT}.{bk.BACKUP_DATASET}.{snapshot}"] = SimpleNamespace()
+        bk.Backups(client, apply=True, now=NOW, log=lambda *_: None).restore(snapshot, "restore_usuarios_1", expire_days=7)
+
+        self.assertTrue(client.ddl[0].endswith(" OPTIONS(expiration_timestamp=TIMESTAMP '2026-10-29 01:00:00 UTC')"), client.ddl[0])
+
+    def test_pii_retention_days_solo_acorta_los_snapshots_con_datos_personales(self):
+        base = {i["table"]: i for i in bk.plan_items([], "monthly", NOW) if i["kind"] == "ctl"}
+        short = {i["table"]: i for i in bk.plan_items([], "monthly", NOW, pii_retention_days=90) if i["kind"] == "ctl"}
+
+        for table, item in short.items():
+            with self.subTest(table=table):
+                expected = "2027-01-20 01:00:00 UTC" if item["pii"] else base[table]["expires"]
+                self.assertEqual(item["expires"], expected)
+
+        daily = bk.plan_items([], "daily", NOW, pii_retention_days=90)
+        self.assertEqual({i["expires"] for i in daily}, {"2026-11-21 01:00:00 UTC"})
+
+    def test_dias_fuera_de_rango_o_en_otro_comando_se_rechazan(self):
+        for argv in (["restore", "--expire-days", "0"], ["restore", "--expire-days", "31"], ["backup", "--pii-retention-days", "0"],
+                     ["backup", "--expire-days", "7"], ["list", "--pii-retention-days", "90"]):
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit):
+                    bk.main(argv, client=FakeClient())
+
     def test_restore_no_sobrescribe_un_destino_existente(self):
         client = FakeClient()
         snapshot = "daily_20261022_ctl_usuarios"

@@ -162,6 +162,15 @@ def expiration(tier, now):
     return now + timedelta(days=RETENTION_DAYS[tier])
 
 
+def days_guard(option, value, maximum):
+    """Dias opcionales de retencion: None (sin cambio) o un entero entre 1 y `maximum`."""
+
+    if value is not None and not 1 <= value <= maximum:
+        raise Abort(f"{option} debe estar entre 1 y {maximum} dias.")
+
+    return value
+
+
 def part(value):
     return SAFE_PART.sub("_", value.lower())
 
@@ -251,7 +260,7 @@ def backup_dataset_guard(dataset):
     return dataset if dataset == BACKUP_DATASET else test_dataset_guard(dataset)
 
 
-def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=CONTROL_DATASET, backup_dataset=BACKUP_DATASET):
+def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=CONTROL_DATASET, backup_dataset=BACKUP_DATASET, pii_retention_days=None):
     """Fuentes a respaldar. `catalog_rows` son filas de catalogos con las etiquetas ya verificadas; `dynamic`, nombres
     `ref_ctl_*` ya validados por el descubrimiento; `required`, opcionales que `--require` vuelve esperadas."""
 
@@ -274,7 +283,13 @@ def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=
                       "snapshot": f"{PROJECT}.{backup_dataset}.{snapshot_name(tier, day, 'cat', row['catalogo_id'])}"})
 
     for item in items:
-        item["expires"] = expiration(tier, now).strftime("%Y-%m-%d %H:%M:%S UTC")
+        expires = expiration(tier, now)
+
+        # P13 (opcional): acorta, nunca alarga, la vida de los snapshots con datos personales.
+        if pii_retention_days is not None and item["pii"]:
+            expires = min(expires, now + timedelta(days=pii_retention_days))
+
+        item["expires"] = expires.strftime("%Y-%m-%d %H:%M:%S UTC")
 
     return items
 
@@ -562,7 +577,8 @@ class Backups:
 
         return found
 
-    def backup(self, tier, with_hash=False, require=(), max_dynamic=DEFAULT_MAX_DYNAMIC, manifest_path=None):
+    def backup(self, tier, with_hash=False, require=(), max_dynamic=DEFAULT_MAX_DYNAMIC, manifest_path=None,
+               pii_retention_days=None):
         """Crea (o planifica) los snapshots. Devuelve el manifiesto v2; `manifest["exit_code"]` es 0 o 2.
         Con `manifest_path`, el manifiesto se guarda tras cada tabla y, pase lo que pase, en un `finally`
         (`interrupted=true` si una excepcion corto el respaldo)."""
@@ -625,7 +641,8 @@ class Backups:
                     self.log(f"ATENCION: catalogos protegidos sin su tabla de control: {manifest['missing_reference_controls']}.")
 
             items = plan_items(catalogs, tier, self.now, required=require, dynamic=dynamic,
-                               source_dataset=self.source_dataset, backup_dataset=self.backup_dataset)
+                               source_dataset=self.source_dataset, backup_dataset=self.backup_dataset,
+                               pii_retention_days=pii_retention_days)
             manifest["items"] = items
             self.log(f"Respaldo {backup_id} | tier={tier} | retencion={RETENTION_DAYS[tier]} dias | {len(items)} tablas "
                      f"({len(dynamic)} dinamicas){' | PRUEBA AISLADA ' + self.backup_dataset if self.test_dataset else ''}")
@@ -741,7 +758,7 @@ class Backups:
             self.log(f"Respaldo INCOMPLETO (codigo de salida 2): {', '.join(manifest['problems'])}.")
 
     # -- restore / verify / drop ----------------------------------------------------------------
-    def restore(self, snapshot, target):
+    def restore(self, snapshot, target, expire_days=None):
         source = snapshot_guard(snapshot, self.backup_dataset)
         destination = restore_target_guard(target, self.backup_dataset)
 
@@ -750,7 +767,14 @@ class Backups:
         if self.apply and self.exists(destination):
             raise Abort(f"{destination} ya existe: no se sobrescribe.")
 
-        self.sql(f"CREATE TABLE `{destination}` CLONE `{source}`")
+        options = ""
+
+        # Un clon no hereda el vencimiento del snapshot: sin esta opcion la copia restaurada vive hasta `drop-restore`.
+        if expire_days is not None:
+            expires = (self.now + timedelta(days=expire_days)).strftime("%Y-%m-%d %H:%M:%S UTC")
+            options = f" OPTIONS(expiration_timestamp=TIMESTAMP '{expires}')"
+
+        self.sql(f"CREATE TABLE `{destination}` CLONE `{source}`{options}")
 
         return destination
 
@@ -833,6 +857,8 @@ def main(argv=None, client=None):
                                               "Solo [a-z0-9_-], hasta 63 caracteres. Sin ella no se etiqueta")
     parser.add_argument("--snapshot-date", help="restore-plan: fecha YYYYMMDD del respaldo")
     parser.add_argument("--snapshot-list", help="restore-plan: archivo local con los snapshots existentes (salida de `list`); marca los no disponibles")
+    parser.add_argument("--pii-retention-days", type=int, help="backup: acorta el vencimiento de los snapshots con datos personales (por defecto no cambia)")
+    parser.add_argument("--expire-days", type=int, help="restore: la copia restaurada vence sola en N dias (1-30; por defecto no vence)")
     parser.add_argument("--environment", help="obligatorio con --apply: production (A-21)")
     args = parser.parse_args(argv)
 
@@ -846,6 +872,13 @@ def main(argv=None, client=None):
         test_dataset = test_dataset_guard(args.test_dataset) if args.test_dataset is not None else None
         qa_activity = qa_activity_guard(args.qa_activity if args.qa_activity is not None else (os.environ.get(QA_ENV_VAR) or None))
         require = validate_require(args.require)
+        pii_retention_days = days_guard("--pii-retention-days", args.pii_retention_days, max(RETENTION_DAYS.values()))
+        expire_days = days_guard("--expire-days", args.expire_days, 30)
+
+        if pii_retention_days and args.command != "backup":
+            raise Abort("--pii-retention-days solo aplica a backup.")
+        if expire_days and args.command != "restore":
+            raise Abort("--expire-days solo aplica a restore.")
 
         if require and args.command != "backup":
             raise Abort("--require solo aplica a backup.")
@@ -881,7 +914,8 @@ def main(argv=None, client=None):
         elif args.command == "backup":
             try:
                 manifest = backups.backup(args.tier, with_hash=args.with_hash, require=require, max_dynamic=args.max_dynamic,
-                                          manifest_path=args.manifest if args.apply else None)
+                                          manifest_path=args.manifest if args.apply else None,
+                                          pii_retention_days=pii_retention_days)
             except Abort:
                 raise
             except Exception as error:
@@ -903,7 +937,7 @@ def main(argv=None, client=None):
             if args.command != "drop-restore" and not args.snapshot or not args.target:
                 raise Abort("Se requieren --snapshot (salvo drop-restore) y --target.")
             if args.command == "restore":
-                backups.restore(args.snapshot, args.target)
+                backups.restore(args.snapshot, args.target, expire_days=expire_days)
                 print("" if args.apply else "Dry-run: no se creo la tabla. Usa --apply.")
             elif args.command == "verify":
                 recorded = load_manifest(args.manifest) if args.manifest else None

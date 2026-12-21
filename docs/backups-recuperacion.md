@@ -144,6 +144,10 @@ errores de la app y corrupción; **no** contra la pérdida total del proyecto. P
 
 No hay limpieza que mantener: cada snapshot lleva `expiration_timestamp`.
 
+Opciones sin efecto si no se indican: `backup --pii-retention-days N` acorta (nunca alarga) el vencimiento de los snapshots con
+datos personales (propuesta P13: 90 días, **sin decidir**), y `restore --expire-days N` (1–30) hace que la copia restaurada venza
+sola; sin ella vive hasta `drop-restore`, porque un clon no hereda el vencimiento del snapshot.
+
 ## RPO y RTO (objetivos técnicos propuestos; no son un SLA corporativo)
 
 - **RPO: 24 h** con el respaldo diario (menos con Time Travel dentro de los 7 días: hasta el segundo exacto).
