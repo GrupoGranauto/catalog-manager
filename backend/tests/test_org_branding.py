@@ -486,6 +486,94 @@ def multipart(filename, data, content_type="image/png", name="file"):
     return [("content-type", "multipart/form-data; boundary=xyz")], body
 
 
+class LogoCache(BrandingCase):
+    """PERF-5: el logo se sirve de memoria; subir o quitar el logo lo invalida."""
+
+    def reads(self):
+        calls = {"get": 0}
+        real = self.repo.get
+
+        def counting(organization_id):
+            calls["get"] += 1
+            return real(organization_id)
+
+        self.repo.get = counting
+        return calls
+
+    def test_la_segunda_lectura_no_consulta_bigquery_ni_ftps(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        calls = self.reads()
+        first = self.service.read(A)
+        connections = self.ftp.connections
+        second = self.service.read(A)
+
+        self.assertEqual(calls["get"], 1)
+        self.assertEqual(self.ftp.connections, connections)
+        self.assertEqual((second.data, second.etag), (first.data, first.etag))
+
+    def test_subir_otro_logo_invalida_la_copia(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        self.assertEqual(self.service.read(A).data, PNG)
+
+        self.service.save(ADMIN_A, A, JPG, ".jpg")
+        logo = self.service.read(A)
+
+        self.assertEqual((logo.data, logo.content_type), (JPG, "image/jpeg"))
+
+    def test_reemplazar_con_la_misma_extension_invalida_la_copia(self):
+        other = image_bytes("PNG", color=(0, 128, 255))
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        before = self.service.read(A).etag
+
+        self.service.save(ADMIN_A, A, other, ".png")
+
+        self.assertNotEqual(self.service.read(A).etag, before)
+
+    def test_quitar_el_logo_invalida_la_copia(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        self.service.read(A)
+        self.service.remove(ADMIN_A, A)
+
+        self.assertEqual(self.code(404, self.service.read, A)[0], "LOGO_NOT_CONFIGURED")
+
+    def test_sin_logo_el_404_tambien_se_recuerda_hasta_que_se_sube_uno(self):
+        calls = self.reads()
+        self.code(404, self.service.read, A)
+        self.code(404, self.service.read, A)
+
+        self.assertEqual(calls["get"], 1)
+
+        self.service.save(ADMIN_A, A, PNG, ".png")
+
+        self.assertEqual(self.service.read(A).data, PNG)
+
+    def test_si_falla_guardar_la_referencia_igual_se_invalida(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        self.service.read(A)
+        self.repo.fail_set = True
+
+        with self.assertLogs("app.services.branding_service", level="ERROR"):
+            self.code(500, self.service.save, ADMIN_A, A, image_bytes("PNG", color=(0, 128, 255)), ".png")
+
+        self.assertFalse(self.service._logos.get(A)[0])
+
+    def test_un_fallo_del_ftps_no_se_recuerda(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        self.service._logos.clear()
+
+        with mock.patch.object(self.service.storage, "read_logo", side_effect=OSError("ftps caido")):
+            with self.assertLogs("app.services.branding_service", level="ERROR"):
+                self.code(503, self.service.read, A)
+
+        self.assertEqual(self.service.read(A).data, PNG)
+
+    def test_cada_organizacion_tiene_su_copia(self):
+        self.service.save(ADMIN_A, A, PNG, ".png")
+        self.service.read(A)
+
+        self.assertEqual(self.code(404, self.service.read, B)[0], "LOGO_NOT_CONFIGURED")
+
+
 class Routes(BrandingCase):
     def setUp(self):
         super().setUp()

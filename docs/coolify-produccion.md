@@ -89,13 +89,19 @@ Metadata observada para los servicios oficiales:
 - `container_present=true`
 - `server_status=true`
 - `restart_count=0`
-- health checks configurados pero deshabilitados (`health_check_enabled=false`)
+- health checks configurados pero deshabilitados (`health_check_enabled=false`); ver la actualización de 2026-12-18 abajo
 
 Esto no equivale a una comprobación funcional del servicio.
 
 Estado real de health:
 
 **NOT VERIFIED**
+
+### Actualización 2026-12-18 (PERF-5)
+
+- **Web:** healthcheck HTTP activado: `GET http://127.0.0.1:8080/login` cada 30 s (timeout 5 s, 3 reintentos, inicio 15 s). Límite de memoria 512 MB. Verificado: contenedor `healthy` y `HostConfig.Memory=536870912`. El host es `127.0.0.1` y no `localhost`: con `localhost`, el `wget` de la imagen Alpine fue a IPv6, Next.js escucha en IPv4, y Coolify revirtió el despliegue (rollback automático, sin corte).
+- **API:** límite de memoria 1 GB, verificado (`HostConfig.Memory=1073741824`). El healthcheck HTTP de Coolify no sirve aquí: la imagen `python:3.14-slim` no trae `curl` ni `wget`, y Coolify rechaza comandos con comillas. Por eso la imagen trae su propio `HEALTHCHECK` en Python en el `backend/Dockerfile`, que Coolify detecta y usa. Queda activo al publicar el PR #32.
+- El uso observado antes de los límites fue de ≈ 140 MB (API) y ≈ 116 MB (Web).
 
 ## Variables de la API
 
