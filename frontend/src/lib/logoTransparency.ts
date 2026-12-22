@@ -35,11 +35,52 @@ export function isFigureOnTransparency(rgba: ArrayLike<number>, width: number, h
   return visible > 0 && visible / ((right - left + 1) * (bottom - top + 1)) <= MAX_SOLID_COVERAGE;
 }
 
-// Analiza una imagen ya cargada (URL de objeto, mismo origen). Si no se puede leer, false: el logo se muestra tal cual.
-export function logoNeedsWhiteVersion(
+// Contraste en superficies claras (tarjeta, identidad y vista previa): un logo blanco o muy claro sobre transparente no se lee. En ese caso cambia SOLO el fondo (el del menu);
+// la imagen y sus colores no se tocan. Luminancia relativa desde la que un pixel visible se considera claro y parte de lo visible que debe serlo.
+export const LIGHT_LUMINANCE = 0.55;
+export const MIN_LIGHT_SHARE = 0.6;
+
+function channel(value: number): number {
+  const c = value / 255;
+
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+export function isLightFigure(rgba: ArrayLike<number>, width: number, height: number): boolean {
+  if (!isFigureOnTransparency(rgba, width, height)) {
+    return false;
+  }
+
+  let visible = 0;
+  let light = 0;
+
+  for (let index = 0; index < width * height * 4; index += 4) {
+    if (rgba[index + 3] >= VISIBLE_ALPHA) {
+      visible += 1;
+
+      if (0.2126 * channel(rgba[index]) + 0.7152 * channel(rgba[index + 1]) + 0.0722 * channel(rgba[index + 2]) >= LIGHT_LUMINANCE) {
+        light += 1;
+      }
+    }
+  }
+
+  return light / visible >= MIN_LIGHT_SHARE;
+}
+
+export interface LogoTraits {
+  // Figura sobre fondo transparente: admite la version blanca (menu lateral y tema oscuro).
+  white: boolean;
+  // Ademas es clara: en superficies claras necesita un fondo oscuro.
+  darkSurface: boolean;
+}
+
+// Analiza una imagen ya cargada (URL de objeto, mismo origen). Si no se puede leer, ambos false: el logo se muestra tal cual.
+export function logoTraits(
   image: HTMLImageElement,
   createCanvas: () => HTMLCanvasElement = () => document.createElement("canvas"),
-): boolean {
+): LogoTraits {
+  const none = { white: false, darkSurface: false };
+
   try {
     const scale = Math.min(1, SAMPLE_SIZE / Math.max(image.naturalWidth, image.naturalHeight));
     const width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -52,13 +93,22 @@ export function logoNeedsWhiteVersion(
     const context = canvas.getContext("2d", { willReadFrequently: true });
 
     if (!context) {
-      return false;
+      return none;
     }
 
     context.drawImage(image, 0, 0, width, height);
 
-    return isFigureOnTransparency(context.getImageData(0, 0, width, height).data, width, height);
+    const { data } = context.getImageData(0, 0, width, height);
+
+    return { white: isFigureOnTransparency(data, width, height), darkSurface: isLightFigure(data, width, height) };
   } catch {
-    return false;
+    return none;
   }
+}
+
+export function logoNeedsWhiteVersion(
+  image: HTMLImageElement,
+  createCanvas?: () => HTMLCanvasElement,
+): boolean {
+  return logoTraits(image, createCanvas).white;
 }
