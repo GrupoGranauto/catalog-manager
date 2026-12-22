@@ -1,4 +1,4 @@
-import { Archive, CircleCheck, Clock, Library, ServerCrash, Star, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
+import { Archive, CircleCheck, Clock, ServerCrash, Star, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
 import Link from "next/link";
 
 import CatalogsBox from "@/components/dashboard/CatalogsBox";
@@ -75,8 +75,7 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
   const frequent = dedupeFrequent(overview.favoritos, overview.frecuentes);
     const isSuper = overview.rol === "SUPER_ADMIN";
   const link = (key: Parameters<typeof indicatorHref>[0]) => indicatorHref(key, organizationId, isSuper);
-  const hasGap = totals.registros === null || (admin !== undefined && [admin.usuarios.activos, admin.usuarios.inactivos, admin.solicitudes.catalogos, admin.solicitudes.usuarios, admin.errores.total].includes(null));
-  const requests = admin ? (admin.solicitudes.catalogos === null || admin.solicitudes.usuarios === null ? null : admin.solicitudes.catalogos + admin.solicitudes.usuarios) : null;
+  const hasGap = totals.registros === null || (admin !== undefined && [admin.usuarios.activos, admin.usuarios.inactivos, admin.errores.total].includes(null));
 
   return (
     <PageContainer>
@@ -84,17 +83,15 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
 
       <RefreshControl path={`/organizations/${encodeURIComponent(organizationId)}/dashboard`} updatedAt={overview.actualizado} />
 
-      <section aria-label="Indicadores" className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
-        <StatCard label="Catálogos disponibles" icon={Library} value={totals.catalogos_disponibles} tone="primary" href={link("disponibles")} />
+      <section aria-label="Indicadores" className={`grid grid-cols-2 gap-2 ${admin ? "lg:grid-cols-3" : ""}`}>
         <StatCard label="Catálogos activos" icon={CircleCheck} value={totals.catalogos_activos} tone="success" href={link("activos")} />
+        {admin && <StatCard label="Catálogos inactivos" icon={Archive} value={admin.catalogos_inactivos} href={link("inactivos")} />}
         <StatCard label="Registros activos y vigentes" icon={TableProperties} value={totals.registros} href={link("registros")} />
 
         {admin && (
           <>
-            <StatCard label="Catálogos inactivos" icon={Archive} value={admin.catalogos_inactivos} href={link("inactivos")} />
             <StatCard label="Usuarios activos" icon={Users} value={admin.usuarios.activos} tone="success" href={link("usuariosActivos")} />
             <StatCard label="Usuarios inactivos" icon={UserX} value={admin.usuarios.inactivos} href={link("usuariosInactivos")} />
-            <StatCard label="Solicitudes de eliminación" icon={Clock} value={requests} tone={requests ? "warning" : "neutral"} href={link("solicitudes")} />
             <StatCard label={`Errores operativos (${admin.errores.dias} días)`} icon={TriangleAlert} value={admin.errores.total} tone={admin.errores.total ? "danger" : "neutral"} href={link("errores")} />
           </>
         )}
