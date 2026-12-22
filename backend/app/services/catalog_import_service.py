@@ -1344,22 +1344,25 @@ class CatalogImportService:
         for row_index, registro_id, parsed, updating in plan_rows:
             item = {"row": row_index, "registro_id": registro_id, "key": None, "refs": {}}
 
+            # H-ORDEN: llave y referencias se revisan en el orden configurado de los campos.
+            checked = [(plan.key, key_index)] if key_index is not None else []
+            checked += ref_indexes
+
             try:
-                if key_index is not None:
-                    stored, norm = reference_guard.key_value(parsed[key_index][0], plan.key.tipo)
-                    parsed[key_index] = (stored, parsed[key_index][1])
-                    item["key"] = norm
-
-                    if plan.key.declared and norm is None and not updating:
-                        problems.append(f"Fila {row_index}: la llave de referencia {plan.key.nombre_campo} es obligatoria")
-
-                for ref, index in ref_indexes:
-                    stored, norm = reference_guard.key_value(parsed[index][0], ref.tipo)
+                for field, index in sorted(checked, key=lambda pair: pair[0].orden):
+                    stored, norm = reference_guard.key_value(parsed[index][0], field.tipo)
                     parsed[index] = (stored, parsed[index][1])
-                    item["refs"][ref.campo_id] = norm
 
-                    if norm is not None and ref.origin.key_campo_id is None:
-                        problems.append(f"Fila {row_index}: {ref.nombre_campo} apunta a un catálogo sin llave de referencia declarada")
+                    if field is plan.key:
+                        item["key"] = norm
+
+                        if plan.key.declared and norm is None and not updating:
+                            problems.append(f"Fila {row_index}: la llave de referencia {plan.key.nombre_campo} es obligatoria")
+                    else:
+                        item["refs"][field.campo_id] = norm
+
+                        if norm is not None and field.origin.key_campo_id is None:
+                            problems.append(f"Fila {row_index}: {field.nombre_campo} apunta a un catálogo sin llave de referencia declarada")
             except reference_guard.rk.ReferenceKeyRejection:
                 problems.append(f"Fila {row_index}: valor de llave no válido")
 
