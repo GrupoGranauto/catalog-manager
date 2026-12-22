@@ -73,7 +73,7 @@ export default function FavoriteStar({
         onClick={toggle}
         aria-pressed={favorite}
         aria-label={favoriteLabel(catalogName, favorite)}
-        title={favoriteLabel(catalogName, favorite)}
+        data-tooltip={favoriteLabel(catalogName, favorite)}
         aria-disabled={busy || undefined}
         className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink ${busy ? "opacity-60" : ""}`}
       >

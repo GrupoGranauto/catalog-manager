@@ -37,7 +37,7 @@ test("exportacion rapida: en cada fila del listado, solo con el predeterminado; 
 
   assert.match(button, /export\?format=xlsx&preset=default`/);
   assert.doesNotMatch(button, /ConfirmDialog|Modal|filters=|search=|columns=/);
-  assert.match(button, /title="Exportar a Excel \(filtros predeterminados\)"/);
+  assert.match(button, /data-tooltip="Exportar a Excel \(filtros predeterminados\)"/);
   assert.equal(page.match(/<QuickExportButton catalogId=\{catalog\.catalogo_id\}/g).length, 2, "tarjeta movil y tabla");
   assert.doesNotMatch(inside, /Exportar a Excel|handleDownload\(true\)/);
 });

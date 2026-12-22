@@ -101,7 +101,7 @@ export default function DeleteCatalogFieldButton({
             setConfirmOpen(true);
           }}
           disabled={deleting}
-          title={deleting ? "Eliminando campo..." : "Eliminar campo"}
+          data-tooltip={deleting ? "Eliminando campo..." : "Eliminar campo"}
           aria-label="Eliminar campo"
           className={btnIconDanger}
         >

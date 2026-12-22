@@ -38,6 +38,10 @@ export default async function DeletionRequestsPage() {
     if (isRedirectError(error)) {
       throw error;
     }
+    // M9-N4: el 403 ya redirige en services/api; un fallo del servidor o de red no se presenta como falta de permiso.
+    if (!(error instanceof Error && error.message.startsWith("Error API: 404"))) {
+      throw error;
+    }
     forbidden = true;
   }
 

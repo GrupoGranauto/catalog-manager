@@ -152,14 +152,35 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
     >
       <div className="space-y-4">
         {preview || hasLogo ? (
-          <div>
-            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-4">
+              <div>
+                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
 
-            <OrganizationLogoSurface
-              src={preview ?? (current.kind === "organization" ? current.url : "")}
-              alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
-              variant="preview"
-            />
+                <OrganizationLogoSurface
+                  src={preview ?? (current.kind === "organization" ? current.url : "")}
+                  alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
+                  variant="preview"
+                />
+              </div>
+
+              <div>
+                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">En el menú lateral</p>
+
+                {/* Mismo fondo y mismo dibujo que el menú lateral: lo que se ve aquí es lo que se verá allí. */}
+                <span className="flex h-20 w-48 items-center justify-center rounded-lg bg-sidebar-gradient">
+                  <OrganizationLogoSurface
+                    src={preview ?? (current.kind === "organization" ? current.url : "")}
+                    alt="Vista previa del logo en el menú lateral"
+                    variant="menu-preview"
+                  />
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-muted">
+              Sobre el menú, un logo con fondo transparente se muestra en blanco; sin transparencia o si es un bloque macizo, con sus colores. El archivo no se modifica.
+            </p>
           </div>
         ) : (
           <p className="text-sm text-muted">Actualmente se utiliza el logo predeterminado de Catalog Manager.</p>

@@ -267,7 +267,7 @@ export default function CalculatedFormulaEditor({
                     type="button"
                     onClick={() => removePart(index)}
                     disabled={disabled}
-                    title="Quitar esta parte"
+                    data-tooltip="Quitar esta parte"
                     aria-label={`Quitar la parte ${index + 1}`}
                     className="rounded-lg p-1.5 text-danger transition hover:bg-danger-soft disabled:opacity-50"
                   >

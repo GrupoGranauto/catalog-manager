@@ -40,7 +40,7 @@ export default function Breadcrumb({ items }: { items: Crumb[] }) {
                   {crumb.label}
                 </Link>
               ) : (
-                <span className="max-w-72 truncate font-medium text-ink" aria-current={isLast ? "page" : undefined}>
+                <span className="max-w-72 truncate font-medium text-ink" aria-current={isLast ? "page" : undefined} data-tooltip={crumb.label}>
                   {crumb.label}
                 </span>
               )}
