@@ -13,6 +13,7 @@ import uuid
 
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.services import reference_control as rc
 from app.services import reference_keys as rk
@@ -78,11 +79,14 @@ def record(actor: dict | None, error: Exception, *, catalog_id: str | None = Non
 
 
 async def reference_rejection_handler(request, error: rk.ReferenceKeyRejection):
-    """Respuesta identica a la de cualquier HTTPException; antes, la constancia del control ausente."""
+    """Antes, la constancia del control ausente; despues, el manejador de HTTPException de la app: misma respuesta y mismo conteo de 400 (DASH-02) que cualquier otra."""
 
     if error.code == rk.REFERENCE_CONTROL_MISSING:
         await run_in_threadpool(
             record, getattr(request.state, "current_user", None), error, catalog_id=request.path_params.get("catalog_id"),
         )
 
-    return await http_exception_handler(request, error)
+    app = request.scope.get("app")
+    handler = getattr(app, "exception_handlers", {}).get(StarletteHTTPException, http_exception_handler)
+
+    return await handler(request, error)

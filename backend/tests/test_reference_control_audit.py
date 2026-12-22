@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from google.api_core.exceptions import BadRequest
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import test_reference_stage2_records as records
 from reference_stage2_world import ORG, cid, fid
@@ -325,6 +326,21 @@ class ThroughTheRealApplication(Audited):
             status, body = self.call("POST", f"/catalogs/{D}/records", {"marca": "A1"})
 
         self.assertEqual((status, body["detail"]["code"]), (409, rk.REFERENCE_CONTROL_MISSING))
+
+
+class RejectionUsesTheRegisteredHttpHandler(unittest.TestCase):
+    def test_un_rechazo_pasa_una_vez_por_el_manejador_http_de_la_app(self):
+        seen = []
+
+        async def registered(request, error):
+            seen.append(error)
+            return "respuesta"
+
+        request = SimpleNamespace(scope={"app": SimpleNamespace(exception_handlers={StarletteHTTPException: registered})})
+        error = rk.ReferenceKeyRejection(rk.REFERENCE_VALUE_INVALID)
+
+        self.assertEqual(asyncio.run(rejection_audit.reference_rejection_handler(request, error)), "respuesta")
+        self.assertEqual(seen, [error])
 
 
 if __name__ == "__main__":
