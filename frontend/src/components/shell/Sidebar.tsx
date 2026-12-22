@@ -394,7 +394,7 @@ export default function Sidebar({
 
       <nav
         aria-label="Navegación principal"
-        className={`min-h-0 flex-1 space-y-6 overflow-y-auto pb-6 ${collapsed ? "px-2" : "px-3"}`}
+        className={`min-h-0 flex-1 space-y-6 overflow-y-auto pb-6 [scrollbar-color:color-mix(in_srgb,var(--ai-sidebar-text-active)_45%,transparent)_transparent] [scrollbar-width:thin] ${collapsed ? "px-2" : "px-3"}`}
       >
         {sections.map((section, index) => (
           <div key={index}>
