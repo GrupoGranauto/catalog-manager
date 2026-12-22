@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · Plan de objetivos (datos sintéticos)</title>
+<style>
+/* Tokens copiados de frontend/src/app/globals.css (Auto Insights DS). Prototipo local aislado: sin red, sin BigQuery, datos inventados. */
+:root{--primary:#493f91;--on-primary:#fff;--ink:#1c1c19;--muted:#6f6f6a;--surface:#fff;--bg:#f5f5f2;--alt:#fafaf8;--line:#e2e2dd;--strong:#cacac4;--soft:#f4f2fa;
+--ok:#1e7044;--ok-soft:#e8f4ec;--warn:#8a5300;--warn-soft:#fdf3e1;--bad:#b42318;--bad-soft:#fdecea;--info:#1d5fa8;--info-soft:#e9f1fb}
+:root[data-theme="dark"]{--primary:#ada4d8;--on-primary:#1c1c19;--ink:#ededea;--muted:#a8a8a2;--surface:#22221f;--bg:#171715;--alt:#1c1c19;--line:#3a3a36;--strong:#52524d;--soft:#2b2840;
+--ok:#7fd0a3;--ok-soft:#173023;--warn:#e8b867;--warn-soft:#332710;--bad:#f2958c;--bad-soft:#3a1c19;--info:#8fbcf0;--info-soft:#172a42}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}p{margin:4px 0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;display:grid;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.between{justify-content:space-between}
+.muted{color:var(--muted)}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--strong);border-radius:8px;min-height:36px;padding:4px 12px;max-width:100%}
+button{cursor:pointer}button:disabled{opacity:.55;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.seg{display:inline-flex;border:1px solid var(--strong);border-radius:8px;overflow:hidden;justify-self:start}.seg button{border:0;border-radius:0}.seg [aria-checked="true"]{background:var(--soft);color:var(--primary);font-weight:600}
+.badge{border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--alt);border:1px solid var(--line)}
+.warn{background:var(--warn-soft);color:var(--warn)}.bad{background:var(--bad-soft);color:var(--bad)}.info{background:var(--info-soft);color:var(--info)}
+.alert{border-radius:8px;padding:8px 12px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:480px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}th:first-child,td:first-child{text-align:left}
+thead th{background:var(--alt);font-size:12px;color:var(--muted)}tfoot td,tr.group td{font-weight:600}tr.group td{background:var(--alt)}
+td input{width:80px;text-align:right}
+td input.changed{border-color:var(--info);background:var(--info-soft)}td input.invalid{border-color:var(--bad);background:var(--bad-soft)}td input.voided{border-style:dashed}
+label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+ul{margin:0;padding-left:18px}dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);width:min(420px,92vw)}
+dialog form{display:grid;gap:8px}
+[hidden]{display:none!important}
+@media (max-width:560px){main{padding:8px}.card{padding:12px}table{min-width:0;font-size:12px}th,td{padding:4px 3px}td input{width:52px;padding:4px}td .row{flex-direction:column;align-items:stretch;gap:4px}td button{padding:4px 6px}}
+</style>
+</head>
+<body>
+<main>
+  <header class="row between">
+    <div><h1>Plan de objetivos · Demo</h1><p class="muted">Prototipo con datos sintéticos. Controles pendientes de aprobación visual (diseño §4); no están integrados.</p></div>
+    <div class="row">
+      <label>Tema<select id="theme"><option value="light">Claro</option><option value="dark">Oscuro</option></select></label>
+      <label>Sesión<select id="who"><option value="ana">Ana (captura)</option><option value="beto">Beto (aprueba)</option></select></label>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Modalidad (se elige al crear y no cambia)</h2>
+    <div class="seg" role="radiogroup" aria-label="Modalidad"><button type="button" role="radio" aria-checked="false">Simple</button><button type="button" role="radio" aria-checked="true">Plan de objetivos</button></div>
+  </section>
+
+  <details class="card" id="config">
+    <summary><strong>Configuración del plan</strong> · versión 1</summary>
+    <div class="grid">
+      <label>Destino propuesto (por confirmar)<select><option>base-maestra-gn · int_objetivos</option></select></label>
+      <label>Dimensión 1 (catálogo)<select><option>Sucursal demo</option></select></label>
+      <label>Dimensión 2 (catálogo)<select><option>Modelo demo</option></select></label>
+      <label>Indicadores<input value="Unidades (entero)"></label>
+      <label>Bloques<input value="Por sucursal, Por canal"></label>
+      <label>Calendario<select><option>Natural, mensual</option></select></label>
+      <label>Aprobadores de la organización<input value="Beto, Carla" readonly></label>
+      <label>Aprobadores de este plan<input value="Beto" readonly></label>
+    </div>
+    <p class="muted">El periodo se cierra solo al terminar su último día. Los aprobadores del plan sustituyen a los de la organización y nunca aprueban lo que capturaron.</p>
+  </details>
+
+  <section class="card">
+    <div class="row between">
+      <div class="row">
+        <label>Periodo<select id="period"><option value="open">Enero 2030</option><option value="closed">Diciembre 2029</option></select></label>
+        <span class="badge info" id="period-state"></span>
+      </div>
+      <div class="row"><span class="badge" id="state"></span><button type="button" id="other">Simular guardado de otra sesión</button></div>
+    </div>
+    <p id="closed-note" class="alert warn" role="note" hidden>Periodo cerrado. Las correcciones y anulaciones necesitan motivo y aprobación de otra persona.</p>
+    <p id="conflict" class="alert bad" role="alert" hidden>Otra sesión guardó este borrador. Revisa los cambios antes de guardar. <button type="button" id="reload">Revisar versión actual</button></p>
+    <div class="scroll">
+      <table>
+        <caption class="muted">Bloque «Por sucursal» (unidades)</caption>
+        <thead><tr><th scope="col">Sucursal / modelo</th><th scope="col">Publicado</th><th scope="col">Nuevo</th><th scope="col">Acciones</th></tr></thead>
+        <tbody id="rows"></tbody>
+        <tfoot><tr><td>Total</td><td id="t0"></td><td id="t1"></td><td></td></tr></tfoot>
+      </table>
+    </div>
+    <label id="correction" hidden>Motivo de la corrección (periodo cerrado)<textarea id="fix-reason" rows="2"></textarea></label>
+  </section>
+
+  <section class="card">
+    <h2>Cuadre con «Por canal»</h2>
+    <p id="recon"></p>
+    <label>Motivo de la diferencia<textarea id="reason" rows="2"></textarea></label>
+  </section>
+
+  <section class="card">
+    <h2>Antes de publicar</h2>
+    <ul id="checks"></ul>
+    <div class="row">
+      <button type="button" id="save">Guardar borrador</button>
+      <button type="button" id="send">Enviar a aprobación</button>
+      <button type="button" id="approve">Aprobar</button>
+      <button type="button" id="publish" class="primary">Publicar bloque</button>
+    </div>
+    <p id="status" role="status" class="muted"></p>
+  </section>
+
+  <section class="card"><h2>Historial del bloque y de las celdas</h2><ul id="history"><li>v1 publicada por Ana, aprobada por Beto (dato inventado).</li></ul></section>
+</main>
+
+<dialog id="void" aria-labelledby="void-title">
+  <form method="dialog">
+    <h2 id="void-title">Anular celda</h2>
+    <label>Motivo<textarea id="why" rows="3" required></textarea></label>
+    <p class="muted" id="void-note"></p>
+    <div class="row"><button value="ok" class="primary" id="void-ok">Anular</button><button value="cancel" formnovalidate>Cancelar</button></div>
+  </form>
+</dialog>
+
+<dialog id="cell" aria-labelledby="cell-title">
+  <form method="dialog">
+    <h2 id="cell-title">Historial de la celda</h2>
+    <ul id="cell-list"></ul>
+    <div class="row"><button value="cancel">Cerrar</button></div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const DATA = [["Centro demo", "Modelo A", 40], ["Centro demo", "Modelo B", 25], ["Norte demo", "Modelo A", 30], ["Norte demo", "Modelo B", 15]];
+const rows = DATA.map(([branch, model, published]) => ({ branch, model, published, value: published, history: ["v1 · " + published + " · publicada por Ana, aprobada por Beto"] }));
+const CHANNEL_TOTAL = 110;
+let version = 1, seen = 1, capturers = new Set(), approved = false, voidApproval = null, target = -1;
+const $ = (id) => document.getElementById(id);
+const closed = () => $("period").value === "closed";
+const valid = (v) => v === null || (Number.isInteger(v) && v >= 0);
+const log = (text) => { const li = document.createElement("li"); li.textContent = text; $("history").prepend(li); };
+const cellName = (row) => row.branch + " · " + row.model;
+const sum = (list, key) => list.reduce((total, row) => total + (valid(row[key]) ? row[key] ?? 0 : 0), 0);
+const line = (cells, className) => {
+  const tr = document.createElement("tr");
+  tr.className = className || "";
+  tr.append(...cells.map((content) => { const td = document.createElement("td"); td.append(content instanceof Node ? content : String(content)); return td; }));
+  return tr;
+};
+const action = (text, label, disabled, run) => {
+  const button = Object.assign(document.createElement("button"), { type: "button", textContent: text, disabled });
+  button.setAttribute("aria-label", label);
+  button.onclick = run;
+  return button;
+};
+
+function draw() {
+  const body = [];
+  for (const branch of [...new Set(rows.map((row) => row.branch))]) {
+    const group = rows.filter((row) => row.branch === branch);
+    body.push(line(["Subtotal " + branch, sum(group, "published"), sum(group, "value"), ""], "group"));
+    for (const row of group) {
+      const index = rows.indexOf(row);
+      const input = Object.assign(document.createElement("input"), { inputMode: "numeric", value: row.value ?? "" });
+      input.setAttribute("aria-label", "Nuevo valor de " + cellName(row));
+      input.setAttribute("aria-invalid", String(!valid(row.value)));
+      input.className = !valid(row.value) ? "invalid" : row.published === null ? "voided" : row.value !== row.published ? "changed" : "";
+      input.onchange = () => { row.value = input.value.trim() === "" ? null : Number(input.value); approved = false; capturers.add($("who").value); draw(); };
+      const actions = document.createElement("div");
+      actions.className = "row";
+      actions.style.justifyContent = "flex-end";
+      actions.append(
+        action("Historial", "Historial de " + cellName(row), false, () => {
+          $("cell-title").textContent = "Historial · " + cellName(row);
+          $("cell-list").replaceChildren(...row.history.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+          $("cell").showModal();
+        }),
+        action("Anular", "Anular " + cellName(row), row.published === null, () => openVoid(index)),
+      );
+      body.push(line([row.model, row.published ?? "Sin valor", input, actions]));
+    }
+  }
+  $("rows").replaceChildren(...body);
+  $("t0").textContent = sum(rows, "published");
+  $("t1").textContent = sum(rows, "value");
+
+  const difference = sum(rows, "value") - CHANNEL_TOTAL;
+  $("recon").textContent = difference === 0 ? "Cuadra: ambos bloques suman " + CHANNEL_TOTAL + "." : "Diferencia de " + difference + " frente a " + CHANNEL_TOTAL + " unidades por canal.";
+  const changed = rows.filter((row) => row.value !== row.published).length;
+  const checks = [
+    ["Valores válidos", rows.every((row) => valid(row.value))],
+    ["Sin celdas vacías", rows.every((row) => row.value !== null || row.published === null)],
+    ["Cuadre o motivo", difference === 0 || $("reason").value.trim() !== ""],
+    [changed + " celda(s) cambiada(s)", changed > 0],
+    ...(closed() ? [["Motivo de la corrección", $("fix-reason").value.trim() !== ""]] : []),
+  ];
+  const ready = checks.every(([, ok]) => ok);
+  checks.push(["Aprobado por alguien que no capturó", approved]);
+  $("checks").replaceChildren(...checks.map(([text, ok]) => Object.assign(document.createElement("li"), { textContent: (ok ? "Listo: " : "Pendiente: ") + text })));
+  const who = $("who").value;
+  $("approve").disabled = who !== "beto" || capturers.has("beto") || approved || !ready;
+  $("publish").disabled = !ready || !approved;
+  $("state").textContent = "Borrador compartido · v" + version + (approved ? " · aprobado" : "");
+  $("period-state").textContent = closed() ? "Cerrado automáticamente · 31/12/2029" : "En curso · 01/01 a 31/01";
+  $("closed-note").hidden = !closed();
+  $("correction").hidden = !closed();
+}
+
+function openVoid(index) {
+  target = index;
+  const pending = closed() && voidApproval?.index === index;
+  $("why").value = pending ? voidApproval.reason : "";
+  $("void-note").textContent = !closed()
+    ? "La celda queda sin valor vigente. No se recupera una versión anterior."
+    : pending && $("who").value !== "beto" ? "Aprobada por Beto. Al anular con el mismo motivo, la celda queda sin valor vigente."
+      : "Periodo cerrado: la anulación necesita la aprobación de otra persona.";
+  $("void-ok").textContent = !closed() || (pending && $("who").value !== "beto") ? "Anular" : $("who").value === "beto" ? "Aprobar anulación" : "Solicitar aprobación";
+  $("void").showModal();
+}
+
+$("save").onclick = () => {
+  if (seen !== version) { $("conflict").hidden = false; return; }
+  seen = ++version; approved = false; $("status").textContent = "Borrador guardado. No es visible para BI."; draw();
+};
+$("other").onclick = () => { version++; approved = false; draw(); };
+$("reload").onclick = () => { seen = version; $("conflict").hidden = true; };
+$("send").onclick = () => { $("status").textContent = "Enviado a aprobación de Beto."; };
+$("approve").onclick = () => { approved = true; $("status").textContent = "Aprobada la versión " + version + ". Un cambio posterior la invalida."; draw(); };
+$("publish").onclick = () => {
+  const changed = rows.filter((row) => row.value !== row.published);
+  const note = closed() ? " · corrección: " + $("fix-reason").value.trim() : "";
+  changed.forEach((row) => { row.published = row.value; row.history.unshift("v" + (row.history.length + 1) + " · " + (row.value ?? "sin valor") + " · publicada por Ana, aprobada por Beto" + note); });
+  log("Publicación de " + changed.length + " celda(s), aprobada por Beto" + note + "."); approved = false; capturers = new Set(); seen = ++version; draw();
+};
+$("void").addEventListener("close", () => {
+  const reason = $("why").value.trim();
+  if ($("void").returnValue !== "ok" || !reason) return;
+  const row = rows[target];
+  if (closed()) {
+    if ($("who").value === "beto") { voidApproval = { index: target, reason }; $("status").textContent = "Anulación aprobada para " + cellName(row) + "."; return; }
+    if (voidApproval?.index !== target || voidApproval.reason !== reason) { $("status").textContent = "Solicitud enviada: falta la aprobación de Beto."; return; }
+  }
+  row.history.unshift("v" + (row.history.length + 1) + " · anulada · " + reason);
+  row.published = null; row.value = null; approved = false; voidApproval = null; log("Anulada " + cellName(row) + ": " + reason); draw();
+});
+$("reason").oninput = $("fix-reason").oninput = () => { approved = false; draw(); };
+$("who").onchange = $("period").onchange = () => { approved = $("period").value === "closed" ? false : approved; draw(); };
+$("theme").onchange = (event) => { document.documentElement.dataset.theme = event.target.value; };
+
+// Escenarios fijos para las capturas: ?tema=dark&escenario=cerrado|conflicto|config|anular
+const params = new URLSearchParams(location.search);
+if (params.get("tema") === "dark") { document.documentElement.dataset.theme = "dark"; $("theme").value = "dark"; }
+draw();
+const scene = params.get("escenario");
+if (scene === "cerrado" || scene === "anular") { $("period").value = "closed"; }
+if (scene === "cerrado") {
+  rows[0].value = 42; capturers.add("ana"); $("fix-reason").value = "Ajuste inventado para la demo"; $("reason").value = "Diferencia inventada para la demo";
+  $("who").value = "beto"; approved = true;
+}
+if (scene === "conflicto") { version = 2; $("conflict").hidden = false; }
+if (scene === "config") { $("config").open = true; }
+draw();
+if (scene === "anular") { openVoid(1); $("why").value = "Motivo inventado para la demo"; }
+</script>
+</body>
+</html>
