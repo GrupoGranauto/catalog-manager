@@ -30,6 +30,7 @@ from app.services.catalog_import_service import catalog_import_service
 from app.services.catalog_service import catalog_service
 from app.services.reference_key_service import reference_key_service
 from app.services.temporal_service import temporal_service
+from app.utils import validation_metrics
 from app.utils import authorization
 
 USER = "u-1"
@@ -324,6 +325,17 @@ class ThroughTheRealApplication(Audited):
         status, _, payload = asyncio.run(arequest(method, path, headers=headers, body=json.dumps(body).encode() if body is not None else b""))
 
         return status, json.loads(payload)
+
+    def test_con_dash02_el_rechazo_se_audita_una_vez_y_no_se_cuenta_como_400(self):
+        self.missing(control(D))
+
+        with mock.patch.object(validation_metrics, "record") as counted:
+            status, body = self.call("POST", f"/catalogs/{D}/records", {"marca": "A1", "descripcion": SECRET})
+
+        self.assertNotEqual(status, 400)
+        self.assertEqual(body["detail"]["code"], rk.REFERENCE_CONTROL_MISSING)
+        self.assertEqual(len(self.rows_written), 1)
+        counted.assert_not_called()
 
     def test_alta_edicion_y_desactivacion_por_http(self):
         self.missing(control(D))
