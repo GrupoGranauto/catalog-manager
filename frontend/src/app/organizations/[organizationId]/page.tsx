@@ -95,6 +95,10 @@ export default async function OrganizationPage({
     if (isRedirectError(catalogsResult.error)) {
       throw catalogsResult.error;
     }
+    // M9-N4: el 403 ya redirige en services/api; un fallo del servidor o de red no se presenta como falta de acceso.
+    if (!(catalogsResult.error instanceof Error && catalogsResult.error.message.startsWith("Error API: 404"))) {
+      throw catalogsResult.error;
+    }
     forbidden = true;
   } else {
     response = catalogsResult.data;
@@ -228,7 +232,7 @@ export default async function OrganizationPage({
 
                     <Can organizationId={organizationId} capability="WRITE_RECORDS">
                       {catalog.puede_capturar === true && (
-                        <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                        <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} data-tooltip="Nuevo registro" className={btnRowPrimary}>
                           <Plus className="h-4 w-4" aria-hidden="true" />
                         </Link>
                       )}
@@ -288,7 +292,7 @@ export default async function OrganizationPage({
 
                       {showTable && (
                         <td className={tdMutedClass}>
-                          <span className="block max-w-[14rem] truncate" title={catalog.tabla_bigquery}>
+                          <span className="block max-w-[14rem] truncate" data-tooltip={catalog.tabla_bigquery}>
                             {catalog.tabla_bigquery ?? "—"}
                           </span>
                         </td>
@@ -319,7 +323,7 @@ export default async function OrganizationPage({
 
                           <Can organizationId={organizationId} capability="WRITE_RECORDS">
                             {catalog.puede_capturar === true && (
-                              <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                              <Link href={newRecordHref(organizationId, catalog.catalogo_id, `/organizations/${organizationId}`)} aria-label={`Nuevo registro en ${catalog.nombre}`} data-tooltip="Nuevo registro" className={btnRowPrimary}>
                                 <Plus className="h-4 w-4" aria-hidden="true" />
                               </Link>
                             )}

@@ -1,5 +1,6 @@
 "use client";
 
+import TooltipLayer from "@/components/ui/TooltipLayer";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
@@ -192,6 +193,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </main>
         </div>
       </div>
+
+      <TooltipLayer />
     </ShellProvider>
   );
 }

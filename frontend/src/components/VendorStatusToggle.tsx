@@ -173,7 +173,7 @@ export default function VendorStatusToggle({
           onClick={() => updateStatus({ ESTATUS: true, FECHA_BAJA: null })}
           disabled={saving}
           aria-busy={saving || undefined}
-          title={
+          data-tooltip={
             saving
               ? "Reactivando..."
               : `Reactivar (inactivo${fechaBaja ? ` desde ${fechaBaja}` : ""})`
@@ -201,7 +201,7 @@ export default function VendorStatusToggle({
       <button
         type="button"
         onClick={() => setShowForm(true)}
-        title="Dar de baja"
+        data-tooltip="Dar de baja"
         aria-label="Dar de baja"
         className={btnRowDanger}
       >

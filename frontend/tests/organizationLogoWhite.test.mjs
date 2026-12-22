@@ -72,12 +72,12 @@ test("si la imagen no se puede leer se muestra tal cual", () => {
   );
 });
 
-test("la version blanca es solo un filtro CSS sobre el menu lateral, sin generar ni subir otra imagen", () => {
+test("la version blanca es solo un filtro CSS (menu lateral y, en tema oscuro, tarjetas y vistas previas), sin generar ni subir otra imagen", () => {
   const surface = source("components/ui/OrganizationLogoSurface.tsx");
   const lib = source("lib/logoTransparency.ts");
 
   assert.match(surface, /const onDarkMenu = variant === "sidebar" \|\| variant === "menu-preview";/);
-  assert.match(surface, /onDarkMenu && whiteSrc === src \? " brightness-0 invert" : ""/);
+  assert.match(surface, /whiteSrc !== src \? "" : onDarkMenu \? " brightness-0 invert" : " dark:brightness-0 dark:invert"/);
   assert.doesNotMatch(lib, /toDataURL|toBlob|putImageData|fetch|localStorage/);
 });
 

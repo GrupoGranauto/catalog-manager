@@ -12,7 +12,8 @@ test("Campo de texto (AI DS 12): el error pone borde rojo en el control e icono 
   assert.match(field, /min-h-10/);                                                                    // 40 px
   assert.match(field, /import \{ CircleAlert \} from "lucide-react"/);
   assert.match(field, /<CircleAlert className="mt-px h-3\.5 w-3\.5 shrink-0" strokeWidth=\{1\.75\} aria-hidden="true" \/>/);
-  assert.match(field, /\{hint && !error && <p id=\{describedBy\} className="mt-2 text-xs text-muted">\{hint\}<\/p>\}/);
+  assert.match(field, /\{hint && !error && <p id=\{messageTarget\} className="mt-2 text-xs text-muted">\{hint\}<\/p>\}/);
+  assert.match(field, /const messageTarget = describedBy \?\? groupMessage;/);
 });
 
 test("Tabla de datos (AI DS 14): la celda principal (primera columna) va en Medium; el resto en Regular, sin cuadricula vertical", () => {

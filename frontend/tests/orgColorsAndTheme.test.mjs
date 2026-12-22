@@ -144,7 +144,7 @@ test("pie fijo: Ajustes y Cerrar sesion fuera de la navegacion con scroll, tambi
   assert.match(sidebar, /<FooterButton icon=\{Settings\} label="Ajustes" collapsed=\{collapsed\}/);
   assert.match(sidebar, /<FooterButton icon=\{LogOut\} label="Cerrar sesión" collapsed=\{collapsed\}/);
   assert.match(sidebar, /aria-label=\{collapsed \? label : undefined\}/);                              // contraido: icono con etiqueta accesible
-  assert.match(sidebar, /title=\{collapsed \? label : undefined\}/);                                   // y tooltip
+  assert.match(sidebar, /data-tooltip=\{collapsed \? label : undefined\}/);                                   // y tooltip
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{label\}<\/span>\}/);
 });
 
