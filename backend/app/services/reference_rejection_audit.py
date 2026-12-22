@@ -8,6 +8,7 @@ Dos puntos de entrada:
   * `record` directo: donde el rechazo se absorbe (renombrado de imagen y limpieza), con el usuario de la operacion.
 """
 
+import functools
 import logging
 import uuid
 
@@ -53,8 +54,10 @@ def _organization_of(catalog_id: str) -> str | None:
         return None
 
 
-def record(actor: dict | None, error: Exception, *, catalog_id: str | None = None, organization_id: str | None = None) -> None:
-    """Registra el evento si `error` es un rechazo por control ausente que aun no lo tiene. Cualquier otra cosa no hace nada."""
+def record(actor: dict | None, error: Exception, *, catalog_id: str | None = None, organization_id: str | None = None, once: str | None = None) -> None:
+    """Registra el evento si `error` es un rechazo por control ausente que aun no lo tiene. Cualquier otra cosa no hace nada.
+
+    `once` identifica un trabajo que se reintenta solo (p. ej. una operacion de imagen): como mucho una fila para el, aunque cada reintento vuelva a fallar."""
 
     if not isinstance(error, rk.ReferenceKeyRejection) or error.code != rk.REFERENCE_CONTROL_MISSING or error.audited:
         return
@@ -69,7 +72,8 @@ def record(actor: dict | None, error: Exception, *, catalog_id: str | None = Non
         error.audited = True
         catalog_id = error.control_catalog_id or catalog_id
         control = _missing_control(error.control_names)
-        audit_service.event(
+        write = functools.partial(audit_service.event_once, once) if once else audit_service.event
+        write(
             actor, AuditAction.REFERENCE_CONTROL_MISSING, outcome=Outcome.REJECTED, status_code=error.status_code,
             organization_id=organization_id or (_organization_of(catalog_id) if catalog_id else None), catalog_id=catalog_id,
             resource_type=CONTROL_RESOURCE, resource_id=control.name if control else None, metadata={"scope": control.scope} if control else None,

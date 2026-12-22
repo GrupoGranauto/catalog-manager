@@ -48,6 +48,15 @@ ORG_CONTROL = rc.control_for(rc.SCOPE_ORGANIZATION, ORG).name
 class Audited(records.Scenario):
     """ORIGEN O y DESTINO D (etapa 2), mas un Historico H (origen), otro Historico H2 y un Normal protegido P con «conservar bajas»."""
 
+    def _write_once(self, row, digest):
+        """Como el job de id determinista de BigQuery: el mismo `digest` solo escribe una vez."""
+
+        if digest not in self.once_digests:
+            self.once_digests.add(digest)
+            self.rows_written.append(row)
+
+        return True
+
     def setUp(self):
         super().setUp()
         self.w.catalog(5, historic=True, key="codigo", extra=[("nombre", "STRING")])
@@ -61,6 +70,7 @@ class Audited(records.Scenario):
         self.w.add(P, "p-2", clave="C2", nombre="Dos", _activo=False)
         self.w.reserve(H, "S1", "S1")
         self.rows_written = []
+        self.once_digests = set()
         world = self.w
         has_column = rg._has_column
 
@@ -69,6 +79,7 @@ class Audited(records.Scenario):
 
         for patcher in (
             mock.patch.object(audit_service, "_write", self.rows_written.append),
+            mock.patch.object(audit_service, "_write_once", self._write_once),
             mock.patch.object(audit_module, "emit_archive", lambda row: None),
             mock.patch.object(temporal_service, "read_versions", versions),
             mock.patch.object(rg, "_has_column", lambda catalog, name: True if name == "_activo" and catalog.get("conserva_bajas") else has_column(catalog, name)),
@@ -272,6 +283,21 @@ class SwallowedRejections(Audited):
         self.assertEqual(self.w.state(), before)
         self.assertEqual(len(self.rows_written), 1)
         self.assertEvent(self.rows_written[0], D, control(D), actor="u-autor")
+
+    def test_la_escritura_y_los_barridos_siguientes_dejan_una_sola_fila(self):
+        self.assertEqual(image_operations.finish_rename(self.operation, USER), "pending")
+
+        for attempts in (1, 2, 7):
+            later = image_operations.journal.Operation(**{**self.operation.__dict__, "intentos": attempts})
+            image_operations.recover(later)
+
+        self.assertEqual(len(self.rows_written), 1)
+
+    def test_un_barrido_tardio_audita_si_nadie_lo_habia_hecho(self):
+        later = image_operations.journal.Operation(**{**self.operation.__dict__, "intentos": 7})
+
+        self.assertEqual(image_operations.recover(later), "failed")
+        self.assertEqual(len(self.rows_written), 1)
 
 
 class ThroughTheRealApplication(Audited):

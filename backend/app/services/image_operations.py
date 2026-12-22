@@ -592,7 +592,8 @@ def _rename(operation: Operation, user: str) -> str:
         journal.confirm(journal.Commit(operation, write))
     except rk.ReferenceKeyRejection as rejection:
         # CL-M3: quien llama (renombrado y limpieza) absorbe el rechazo, no llega a la respuesta HTTP: se audita aqui, con el usuario de la operacion.
-        reference_rejection_audit.record({"usuario_id": user}, rejection, catalog_id=operation.catalogo_id, organization_id=operation.organizacion_id)
+        # La operacion sigue reservada y cada barrido la reintenta sin tope: una sola fila por operacion, la registre quien la registre primero.
+        reference_rejection_audit.record({"usuario_id": user}, rejection, catalog_id=operation.catalogo_id, organization_id=operation.organizacion_id, once=operation.operacion_id)
         raise
 
     operation.estado = journal.COMMITTED
