@@ -13,6 +13,8 @@ from app.utils import ops_events, validation_metrics
 from tests import test_authorization
 
 SECRET = "dato-capturado-9137 persona@example.com"
+CATALOG = "00000000-0000-4000-8000-000000000101"
+ORGANIZATION = "00000000-0000-4000-8000-0000000000a1"
 
 
 # App de prueba aparte (no se toca el inventario de rutas de la real) con el MISMO manejador que registra app.main.
@@ -26,7 +28,7 @@ def _fail(organization_id: str, catalog_id: str, status: int = 400, coded: bool 
     raise HTTPException(status_code=status, detail=detail, headers={"X-Probe": "si"})
 
 
-def get(query="", catalog="cat-1", organization="org-1"):
+def get(query="", catalog=CATALOG, organization=ORGANIZATION):
     path = f"/_dash02/organizations/{organization}/catalogs/{catalog}/fail{query}"
     with mock.patch.object(test_authorization, "app", probe):
         return asyncio.run(test_authorization.arequest("GET", path))
@@ -56,7 +58,7 @@ class ValidationMetricsTests(unittest.TestCase):
         self.assertEqual(line["route"], "/_dash02/organizations/{organization_id}/catalogs/{catalog_id}/fail")
         self.assertEqual((line["method"], line["status_code"]), ("GET", 400))
         self.assertEqual(line["error_code"], "REQUIRED_FIELD")
-        self.assertEqual((line["catalog_id"], line["organization_id"]), ("cat-1", "org-1"))
+        self.assertEqual((line["catalog_id"], line["organization_id"]), (CATALOG, ORGANIZATION))
 
     def test_no_message_query_or_request_id_reaches_the_log(self):
         get("?coded=false&texto=persona@example.com")
@@ -73,6 +75,18 @@ class ValidationMetricsTests(unittest.TestCase):
         [line] = self.lines()
 
         self.assertNotIn("catalog_id", line)
+
+    def test_only_uuids_are_accepted_as_identifiers(self):
+        for text in ("cat-1", "cualquier-texto-sin-token-1234", "0" * 36):
+            get(catalog=text)
+
+        [line] = self.lines()
+
+        self.assertEqual(line["count"], 3)
+        self.assertNotIn("catalog_id", line)
+
+        get(catalog=CATALOG.upper())
+        self.assertEqual(self.lines()[0]["catalog_id"], CATALOG)
 
     def test_response_is_the_framework_one(self):
         status, headers, body = get()
@@ -108,7 +122,7 @@ class ValidationMetricsTests(unittest.TestCase):
     def test_distinct_keys_are_bounded(self):
         with mock.patch.object(validation_metrics, "MAX_KEYS", 2):
             for index in range(5):
-                validation_metrics.record({"method": "GET", "path_params": {"catalog_id": f"c{index}"}})
+                validation_metrics.record({"method": "GET", "path_params": {"catalog_id": f"00000000-0000-4000-8000-{index:012d}"}})
 
             lines = self.lines()
 

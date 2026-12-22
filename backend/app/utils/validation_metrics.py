@@ -12,7 +12,7 @@ El conteo vive en el proceso: con varias instancias, cada una emite el suyo (se 
 import threading
 import time
 
-from app.utils.ops_events import OpsEvent, Severity, emit
+from app.utils.ops_events import OpsEvent, Severity, emit, resource_id
 
 WINDOW_SECONDS = 60
 # Tope de combinaciones por ventana; lo que sobra se cuenta junto, sin ruta ni ids.
@@ -35,8 +35,8 @@ def _key(scope: dict, detail) -> tuple:
         getattr(scope.get("route"), "path", None),
         scope.get("method"),
         code if isinstance(code, str) else NO_CODE,
-        params.get("catalog_id"),
-        params.get("organization_id"),
+        resource_id(params.get("catalog_id")),
+        resource_id(params.get("organization_id")),
     )
 
 

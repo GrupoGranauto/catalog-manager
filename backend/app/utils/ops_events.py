@@ -60,7 +60,6 @@ _ROUTE = re.compile(r"/[A-Za-z0-9_\-./{}]{0,119}")
 _IDENT = re.compile(r"[A-Za-z0-9_.]{1,80}")
 _UPPER = re.compile(r"[A-Z][A-Z0-9_]{0,59}")
 _LOWER = re.compile(r"[a-z][a-z0-9_]{0,39}")
-_RESOURCE_ID = re.compile(r"[A-Za-z0-9\-]{1,64}")
 _METHOD = re.compile(r"[A-Z]{3,7}")
 
 # campo -> validador (devuelve el valor normalizado o None si no es valido)
@@ -77,12 +76,21 @@ FIELDS = {
     "action": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,         # accion de auditoria
 }
 
+
+def resource_id(value) -> str | None:
+    """Id de recurso apto para el log: solo un UUID, en minusculas. Llega de la URL, a veces sin autenticar."""
+
+    text = value.lower() if isinstance(value, str) else ""
+
+    return text if _UUID.fullmatch(text) else None
+
+
 # Campos que SOLO admite un evento concreto. DASH-02 (agregado de 400) lleva ids de recurso por decision del Owner (16-12);
 # los demas eventos siguen descartandolos.
 _VALIDATION_FIELDS = {
     "error_code": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,
-    "catalog_id": lambda v: v if isinstance(v, str) and _RESOURCE_ID.fullmatch(v) else None,
-    "organization_id": lambda v: v if isinstance(v, str) and _RESOURCE_ID.fullmatch(v) else None,
+    "catalog_id": resource_id,
+    "organization_id": resource_id,
     "count": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None,
     "window_seconds": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None,
 }
