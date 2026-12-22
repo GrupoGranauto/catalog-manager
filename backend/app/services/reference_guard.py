@@ -812,7 +812,7 @@ def labels_for(config) -> None:
     config.labels = {**(config.labels or {}), TXN_LABEL: "1"}
 
 
-def rejection_from_error(error) -> HTTPException | None:
+def rejection_from_error(error, sql: str = "", catalog_id: str | None = None) -> HTTPException | None:
     """Traduccion de un error de BigQuery de un script protegido: nuestro RAISE -> rechazo estable; aborto por concurrencia -> 409 CATALOG_BUSY; control ausente -> REFERENCE_CONTROL_MISSING."""
 
     code = rk.code_from_error(error)
@@ -826,7 +826,7 @@ def rejection_from_error(error) -> HTTPException | None:
     if code == rk.REFERENCE_CONTROL_MISSING:
         logger.error("Falta una tabla o fila de control de referencias: no se modifico nada")
 
-    return rk.ReferenceKeyRejection(code)
+    return rk.ReferenceKeyRejection(code).about(sql, catalog_id=catalog_id, cause=str(error))
 
 
 def _with_params(config: bigquery.QueryJobConfig, extra) -> bigquery.QueryJobConfig:
@@ -858,7 +858,7 @@ def execute(script: Script, config_factory, *, sleep=None, retries: int = rc.MAX
             return job
         except GoogleAPICallError as error:
             if rk.code_from_error(error) is not None:
-                raise rejection_from_error(error) from error
+                raise rejection_from_error(error, text, script.catalog_id) from error
 
             if not rc.is_serialization_abort(error):
                 raise
@@ -1427,8 +1427,9 @@ def ensure_reference_controls(destination: dict, origin: dict, actor: dict | Non
     origin_control = rc.control_for(rc.SCOPE_CATALOG, origin["catalogo_id"])
     destination_control = rc.control_for(rc.SCOPE_CATALOG, destination["catalogo_id"])
 
-    if not rc.exists(origin_control) or not rc.exists(organization):
-        raise rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING)
+    for control in (origin_control, organization):
+        if not rc.exists(control):
+            raise rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING).about(control.name, catalog_id=destination["catalogo_id"])
 
     if rc.ensure(destination_control, organization_id=destination["organizacion_id"], catalog_id=destination["catalogo_id"]) and actor is not None:
         audit_service.event(

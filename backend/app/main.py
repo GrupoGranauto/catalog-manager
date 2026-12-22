@@ -29,6 +29,8 @@ from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
 from app.services.image_operations import log_startup_mode as log_image_operations_mode
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
 from app.services.keyed_audit import ReconcileScheduler
+from app.services.reference_keys import ReferenceKeyRejection
+from app.services.reference_rejection_audit import reference_rejection_handler
 from app.services.record_idempotency import log_startup_mode as log_idempotency_mode
 from app.services.required_enforcement import log_startup_mode as log_enforcement_mode
 from app.services.required_observation import log_startup_mode
@@ -99,6 +101,10 @@ async def unsafe_ftp_value_handler(request, error: UnsafeFtpValue):
     detail = MSG_FTP_PATH if isinstance(error, UnsafeFtpPath) else MSG_FTP_FILENAME
 
     return JSONResponse(status_code=400, content={"detail": detail})
+
+
+# CL-M3: una escritura rechazada por falta del control de referencias queda auditada; la respuesta no cambia.
+app.add_exception_handler(ReferenceKeyRejection, reference_rejection_handler)
 
 
 # A-10: red de seguridad para lo que escape de UnhandledErrorMiddleware (ver mas abajo).
