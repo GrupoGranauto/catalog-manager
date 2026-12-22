@@ -169,7 +169,7 @@ test("el pie esta disponible para todo usuario autenticado y el drawer movil tam
 // --- tema -----------------------------------------------------------------------------------------------------------------------------------------
 
 test("tema: claro por defecto y solo dos valores", () => {
-  assert.deepEqual([...THEMES], ["light", "dark"]);
+  assert.deepEqual([...THEMES], ["light", "dark", "system"]);
   assert.equal(THEME_KEY, "catalog-manager-theme");
 
   for (const value of [null, undefined, "", "light", "auto", "DARK", "x"]) {

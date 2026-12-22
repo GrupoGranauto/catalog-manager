@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun, type LucideIcon } from "lucide-react";
+import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import Modal from "@/components/ui/Modal";
 import { THEMES, type Theme } from "@/lib/theme";
@@ -9,9 +9,10 @@ import { useTheme } from "@/lib/useTheme";
 const OPTIONS: Record<Theme, { label: string; icon: LucideIcon }> = {
   light: { label: "Claro", icon: Sun },
   dark: { label: "Oscuro", icon: Moon },
+  system: { label: "Sistema", icon: Monitor },
 };
 
-// Ajustes: por ahora una sola configuración, el tema (claro/oscuro). Es una preferencia de este navegador; no toca la organización ni el backend.
+// Ajustes: por ahora una sola configuración, el tema (claro/oscuro/sistema). Es la preferencia de cada persona en este navegador; no toca la organización ni el backend.
 export default function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { theme, setTheme } = useTheme();
 
@@ -24,7 +25,7 @@ export default function SettingsDialog({ open, onClose }: { open: boolean; onClo
           Tema
         </p>
 
-        <div role="radiogroup" aria-labelledby="theme-label" className="mt-2 grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-labelledby="theme-label" className="mt-2 grid grid-cols-3 gap-2">
           {THEMES.map((option) => {
             const { label, icon: Icon } = OPTIONS[option];
             const selected = theme === option;
