@@ -6,6 +6,7 @@ import {
   isAccessNotAuthorizedResponse,
   LOGIN_DENIED_PATH,
 } from "@/lib/accessGate";
+import { apiErrorDigest } from "@/lib/apiErrorDigest";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -45,9 +46,9 @@ export async function apiGet<T>(endpoint: string): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new Error(
-      `Error API: ${response.status} ${response.statusText}`
-    );
+    throw Object.assign(new Error(`Error API: ${response.status} ${response.statusText}`), {
+      digest: apiErrorDigest(response.status, crypto.randomUUID().slice(0, 8)),
+    });
   }
 
   return response.json();

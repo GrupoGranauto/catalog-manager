@@ -8,20 +8,20 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
+import { apiErrorStatus } from "@/lib/apiErrorDigest";
 
 export default function OrganizationSectionError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
-  const statusMatch = error.message.match(/Error API: (\d+)/);
-  const status = statusMatch ? statusMatch[1] : null;
+  const status = apiErrorStatus(error);
 
   const isForbidden = status === "403";
   const isNotFound = status === "404";
@@ -51,7 +51,7 @@ export default function OrganizationSectionError({
           }
           action={
             <div className="flex flex-wrap justify-center gap-3">
-              <button type="button" onClick={reset} className={btnPrimary}>
+              <button type="button" onClick={retry} className={btnPrimary}>
                 Reintentar
               </button>
 
