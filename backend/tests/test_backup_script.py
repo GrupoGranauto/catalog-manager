@@ -1313,6 +1313,7 @@ class TestDatasetRetention24h(unittest.TestCase):
 
         self.assertEqual(self.expiries(client), ["2026-10-22 07:00:00 UTC"])
         self.assertIn("recortado", log)
+        self.assertNotIn("--expire-days None", log)
 
     def test_la_cli_de_restauracion_de_prueba_tampoco_evade_el_limite(self):
         for extra in ([], ["--expire-days", "1"]):

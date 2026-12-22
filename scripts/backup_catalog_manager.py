@@ -693,7 +693,7 @@ class Backups:
             if retention_limit is not None:
                 retention = f"retencion={RETENTION_DAYS[tier]} dias del nivel, limitada a 24 h por la prueba aislada (hasta {timestamp_text(retention_limit)})"
 
-            if pii_retention_days is not None and pii_retention_days < RETENTION_DAYS[tier]:
+            if retention_limit is None and pii_retention_days is not None and pii_retention_days < RETENTION_DAYS[tier]:
                 retention += f" (datos personales: {pii_retention_days} dias, solo en snapshots nuevos)"
 
             self.log(f"Respaldo {backup_id} | tier={tier} | {retention} | {len(items)} tablas "
@@ -877,7 +877,8 @@ class Backups:
 
             if limit is not None and limit < expires:
                 expires = limit
-                self.log(f"  --expire-days {expire_days} recortado: el snapshot vence antes; la copia vence con el, "
+                origin = f"--expire-days {expire_days}" if expire_days is not None else "Vencimiento de 24 h de la prueba"
+                self.log(f"  {origin} recortado: el snapshot vence antes; la copia vence con el, "
                          f"el {timestamp_text(limit)}.")
             elif not self.apply:
                 self.log("  Dry-run: no se consulto el snapshot; con --apply la copia no vencera despues que el.")
