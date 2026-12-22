@@ -64,6 +64,7 @@ class KeyField:
     nombre_campo: str
     tipo: str
     declared: bool                          # TRUE = declarada; FALSE = retirada pero reservada
+    orden: int = 0                          # posicion configurada en el catalogo (H-ORDEN)
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class RefField:
     nombre_campo: str
     tipo: str
     origin: Origin
+    orden: int = 0
 
 
 @dataclass(frozen=True)
@@ -279,7 +281,7 @@ def plan_for(catalog: dict) -> Plan | None:
     base = _base()
     catalog_id = catalog["catalogo_id"]
     rows = list(bigquery_service.client.query(
-        f"SELECT {fingerprint_sql(base)} AS fp, ARRAY(SELECT AS STRUCT f.catalogo_id, f.campo_id, f.nombre_campo, f.tipo, f.activo, f.clave_referencia, "
+        f"SELECT {fingerprint_sql(base)} AS fp, ARRAY(SELECT AS STRUCT f.catalogo_id, f.campo_id, f.nombre_campo, f.tipo, f.activo, f.clave_referencia, f.orden, "
         f"TO_JSON_STRING(f.referencia) AS referencia FROM `{base}.catalogos_campos` f WHERE {_where(base)}) AS campos, "
         f"(SELECT AS STRUCT {', '.join(f'c.{name}' for name in _STATE_COLUMNS)} FROM `{base}.catalogos` c WHERE c.catalogo_id = @ref_catalogo_id LIMIT 1) AS state",
         job_config=build_job_config(OP_REFERENCE_KEY, query_parameters=[_p("ref_catalogo_id", catalog_id)], catalog_id=catalog_id),
@@ -290,7 +292,8 @@ def plan_for(catalog: dict) -> Plan | None:
     if state.get("proteccion_estado") == ACTIVATING:
         raise rk.ReferenceKeyRejection(rk.REFERENCE_PROTECTION_PENDING)
 
-    fields = [dict(row) for row in (head.get("campos") or [])]
+    # H-ORDEN: la consulta no garantiza orden; sin esto el primer error dependia de como llegaran las filas.
+    fields = sorted((dict(row) for row in (head.get("campos") or [])), key=_field_position)
     key, outgoing, entering = None, [], []
     origin_keys = {row["catalogo_id"]: row for row in fields if row["catalogo_id"] != catalog_id and row.get("clave_referencia") is True}
 
@@ -298,7 +301,7 @@ def plan_for(catalog: dict) -> Plan | None:
         contract = json.loads(row["referencia"]) if row.get("referencia") not in (None, "", "null") else None
 
         if row["catalogo_id"] == catalog_id and row.get("clave_referencia") is not None:
-            key = KeyField(row["campo_id"], row["nombre_campo"], str(row["tipo"]).upper(), row["clave_referencia"] is True)
+            key = KeyField(row["campo_id"], row["nombre_campo"], str(row["tipo"]).upper(), row["clave_referencia"] is True, int(row.get("orden") or 0))
 
         if contract is None:
             continue
@@ -324,6 +327,10 @@ def plan_for(catalog: dict) -> Plan | None:
     return Plan(catalog, key, refs, incoming, head.get("fp") or "[]", historic, has_active, state)
 
 
+def _field_position(row: dict) -> tuple:
+    return row.get("orden") is None, row.get("orden") or 0, str(row.get("campo_id"))
+
+
 def _ref_field(row: dict, contract: dict, origin_key: dict | None) -> RefField:
     """Campo REFERENCIA propio con su origen (catalogo activo y columna de estado)."""
 
@@ -340,7 +347,7 @@ def _ref_field(row: dict, contract: dict, origin_key: dict | None) -> RefField:
         str(origin_key["tipo"]).upper() if valid else None,
         _is_historic(origin_catalog),
         False if _is_historic(origin_catalog) else _has_column(origin_catalog, "_activo"),
-    ))
+    ), int(row.get("orden") or 0))
 
 
 def _incoming_field(row: dict) -> Incoming:
@@ -535,25 +542,22 @@ def clean_input(plan: Plan, data: dict, *, creating: bool) -> tuple[dict, dict]:
 
     cleaned, normalized = dict(data), {}
 
-    if plan.key is not None:
-        name = plan.key.nombre_campo
+    fields = ([plan.key] if plan.key is not None else []) + list(plan.refs)
+
+    # El primer valor rechazado es el del primer campo segun el orden configurado, sea la llave o una referencia.
+    for item in sorted(fields, key=lambda field_: field_.orden):
+        name = item.nombre_campo
 
         if name in data:
-            stored, norm = key_value(data[name], plan.key.tipo)
+            stored, norm = key_value(data[name], item.tipo)
             cleaned[name] = stored
-            normalized[plan.key.campo_id] = norm
+            normalized[item.campo_id] = norm
 
-        if plan.key.declared and normalized.get(plan.key.campo_id) is None and (creating or name in data):
-            raise rk.ReferenceKeyRejection(rk.REFERENCE_KEY_REQUIRED, field=name)
-
-    for ref in plan.refs:
-        if ref.nombre_campo in data:
-            stored, norm = key_value(data[ref.nombre_campo], ref.tipo)
-            cleaned[ref.nombre_campo] = stored
-            normalized[ref.campo_id] = norm
-
-            if norm is not None and ref.origin.key_campo_id is None:
-                raise rk.ReferenceKeyRejection(rk.REFERENCE_KEY_NOT_DECLARED, field=ref.nombre_campo)
+        if item is plan.key:
+            if item.declared and normalized.get(item.campo_id) is None and (creating or name in data):
+                raise rk.ReferenceKeyRejection(rk.REFERENCE_KEY_REQUIRED, field=name)
+        elif name in data and normalized[item.campo_id] is not None and item.origin.key_campo_id is None:
+            raise rk.ReferenceKeyRejection(rk.REFERENCE_KEY_NOT_DECLARED, field=name)
 
     return cleaned, normalized
 
@@ -731,8 +735,19 @@ def _new_script(operation: str, plan: Plan, target: str | None = None) -> Script
     return script
 
 
-def _destination_checks(script: Script, plan: Plan, normalized: dict) -> None:
-    written = [(ref, script.param(f"ref_v{index}", normalized[ref.campo_id])) for index, ref in enumerate(plan.refs) if normalized.get(ref.campo_id) is not None]
+def _in_configured_order(plan: Plan, key_checks, ref_checks) -> None:
+    """H-ORDEN: emite las comprobaciones segun la posicion configurada (referencias anteriores a la llave, llave, demas referencias), asi que el primer rechazo es el del primer campo.
+    Solo cambia el orden: todas siguen dentro de la misma transaccion y antes de escribir."""
+
+    before = [ref for ref in plan.refs if plan.key is not None and ref.orden < plan.key.orden]
+
+    ref_checks(before)
+    key_checks()
+    ref_checks([ref for ref in plan.refs if ref not in before])
+
+
+def _destination_checks(script: Script, plan: Plan, normalized: dict, refs: list[RefField]) -> None:
+    written = [(ref, script.param(f"ref_v{plan.refs.index(ref)}", normalized[ref.campo_id])) for ref in refs if normalized.get(ref.campo_id) is not None]
 
     if written:
         _reference_checks(script, written)
@@ -746,9 +761,12 @@ def insert_script(plan: Plan, normalized: dict, registro_id_param: str, insert_s
 
     if plan.key is not None and normalized.get(plan.key.campo_id) is not None:
         key_param = script.param("ref_key", normalized[plan.key.campo_id])
-        _origin_key_checks(script, plan, registro_id_param, key_param, creating=True)
 
-    _destination_checks(script, plan, normalized)
+    def key_checks() -> None:
+        if key_param is not None:
+            _origin_key_checks(script, plan, registro_id_param, key_param, creating=True)
+
+    _in_configured_order(plan, key_checks, lambda refs: _destination_checks(script, plan, normalized, refs))
     script.add(insert_sql.strip().rstrip(";") + ";", kind="write", write="insert", table=plan.table)
     _row_count(script, 1, rk.REFERENCE_TARGET_INVALID)
 
@@ -768,12 +786,17 @@ def update_script(plan: Plan, normalized: dict, registro_id_param: str, update_s
     # Historico (correccion en sitio): el motor ya prohibe cambiar la clave de negocio = llave; solo se comprueban las referencias escritas.
     if plan.key is not None and not plan.historic and normalized.get(plan.key.campo_id) is not None:
         key_param = script.param("ref_key", normalized[plan.key.campo_id])
+
+    def key_checks() -> None:
+        if key_param is None:
+            return
+
         _origin_key_checks(script, plan, registro_id_param, key_param, creating=False)
 
         if plan.incoming:
             _key_change_check(script, plan, registro_id_param, key_param)
 
-    _destination_checks(script, plan, normalized)
+    _in_configured_order(plan, key_checks, lambda refs: _destination_checks(script, plan, normalized, refs))
     script.add(update_sql.strip().rstrip(";") + ";", kind="write", write="update", table=plan.table)
     _row_count(script, 1, rk.REFERENCE_RECORD_NOT_FOUND)
 
@@ -931,7 +954,9 @@ def _ref_value_columns(ref: RefField, value: str) -> tuple[str, str]:
 def import_problems(plan: Plan, rows: list[dict]) -> list[str]:
     """Comprobacion PREVIA de solo lectura para informar CADA fila (CL-04). La garantia real son las comprobaciones agregadas dentro de la transaccion."""
 
-    problems = []
+    # H-ORDEN: un grupo de problemas por campo; se devuelven segun la posicion configurada (a igual posicion, la llave primero).
+    groups: list[tuple[int, list[str]]] = []
+    problems: list[str] = []
     keyed = [row for row in rows if row.get("key") is not None]
 
     if plan.key is not None and keyed:
@@ -945,6 +970,7 @@ def import_problems(plan: Plan, rows: list[dict]) -> list[str]:
             ], catalog_id=plan.catalog_id),
         ).result())
         state = {(row["k"], row["e"]): row for row in found}
+        groups.append((plan.key.orden, problems))
 
         for row in keyed:
             hit = state.get((row["key"], row["registro_id"])) or {}
@@ -962,6 +988,8 @@ def import_problems(plan: Plan, rows: list[dict]) -> list[str]:
         if not values:
             continue
 
+        problems = []
+        groups.append((ref.orden, problems))
         total, active = _ref_value_columns(ref, "v")
         counted = list(bigquery_service.client.query(
             f"SELECT v, {total} AS n, {active} AS active FROM UNNEST(@ref_values) AS v",
@@ -985,7 +1013,7 @@ def import_problems(plan: Plan, rows: list[dict]) -> list[str]:
             elif live == 0:
                 problems.append(f"Fila {row['row']}: {ref.nombre_campo} corresponde a un registro inactivo")
 
-    return problems
+    return [message for _, group in sorted(groups, key=lambda item: item[0]) for message in group]
 
 
 def _import_origin_checks(script: Script, plan: Plan, keyed: list[dict], adding: int) -> None:
@@ -1006,8 +1034,9 @@ def _import_origin_checks(script: Script, plan: Plan, keyed: list[dict], adding:
         )
 
 
-def _import_reference_checks(script: Script, plan: Plan, rows: list[dict]) -> None:
-    for index, ref in enumerate(plan.refs):
+def _import_reference_checks(script: Script, plan: Plan, rows: list[dict], refs: list[RefField]) -> None:
+    for ref in refs:
+        index = plan.refs.index(ref)
         values = sorted({row["refs"][ref.campo_id] for row in rows if row["refs"].get(ref.campo_id) is not None})
 
         if not values:
@@ -1068,47 +1097,51 @@ def guard_historic(plan: Plan, sql: str, *, new_key: tuple[str, str] | None = No
     script = _new_script("historic", plan, target=plan.table)
     origin = plan.as_origin() if plan.key is not None else None
 
-    if origin is not None and new_key is not None:
-        key_param = script.param("ref_key", new_key[0])
-        entity_param = script.param("ref_key_entity", new_key[1])
-        script.add(f"IF EXISTS (SELECT 1 FROM `{origin.table}` t WHERE {origin.key('t')} = {key_param}) THEN {_raise(rk.REFERENCE_KEY_NOT_UNIQUE)} END IF;",
-                   kind="origin_unique", table=origin.table, column=origin.key_column, value="ref_key", entity=None)
-        script.add(
-            f"IF EXISTS (SELECT 1 FROM `{_base()}.{RESERVATIONS_TABLE}` r WHERE r.catalogo_id = @ref_catalogo_id AND r.llave_normalizada = {key_param} AND r.entidad != {entity_param}) "
-            f"THEN {_raise(rk.REFERENCE_KEY_RESERVED)} END IF;",
-            kind="origin_reserved", value="ref_key", entity="ref_key_entity",
-        )
-
-        if plan.key.declared:
-            script.add(f"IF (SELECT COUNT(DISTINCT {origin.entity('t')}) FROM `{origin.table}` t WHERE {origin.not_closed('t')}) >= {rk.MAX_ORIGIN_ROWS} THEN {_raise(rk.REFERENCE_ORIGIN_TOO_LARGE)} END IF;",
-                       kind="origin_size", table=origin.table)
-
-    if origin is not None and import_pairs:
-        keys = script.array("ref_keys", [key for key, _ in import_pairs])
-        script.array("ref_entities", [entity for _, entity in import_pairs])
-        script.add(f"IF EXISTS (SELECT 1 FROM UNNEST({keys}) k JOIN `{origin.table}` t ON {origin.key('t')} = k) THEN {_raise(rk.REFERENCE_KEY_NOT_UNIQUE)} END IF;",
-                   kind="import_unique_new", table=origin.table, column=origin.key_column)
-        script.add(
-            f"IF EXISTS (SELECT 1 FROM {_pairs('@ref_keys', '@ref_entities')} i JOIN `{_base()}.{RESERVATIONS_TABLE}` r ON r.catalogo_id = @ref_catalogo_id AND r.llave_normalizada = i.k "
-            f"AND r.entidad != i.e) THEN {_raise(rk.REFERENCE_KEY_RESERVED)} END IF;",
-            kind="import_reserved",
-        )
-
-        if plan.key.declared:
+    def key_checks() -> None:
+        if origin is not None and new_key is not None:
+            key_param = script.param("ref_key", new_key[0])
+            entity_param = script.param("ref_key_entity", new_key[1])
+            script.add(f"IF EXISTS (SELECT 1 FROM `{origin.table}` t WHERE {origin.key('t')} = {key_param}) THEN {_raise(rk.REFERENCE_KEY_NOT_UNIQUE)} END IF;",
+                       kind="origin_unique", table=origin.table, column=origin.key_column, value="ref_key", entity=None)
             script.add(
-                f"IF (SELECT COUNT(DISTINCT {origin.entity('t')}) FROM `{origin.table}` t WHERE {origin.not_closed('t')}) + {len(import_pairs)} > {rk.MAX_ORIGIN_ROWS} "
-                f"THEN {_raise(rk.REFERENCE_ORIGIN_TOO_LARGE)} END IF;",
-                kind="origin_size", adding=len(import_pairs),
+                f"IF EXISTS (SELECT 1 FROM `{_base()}.{RESERVATIONS_TABLE}` r WHERE r.catalogo_id = @ref_catalogo_id AND r.llave_normalizada = {key_param} AND r.entidad != {entity_param}) "
+                f"THEN {_raise(rk.REFERENCE_KEY_RESERVED)} END IF;",
+                kind="origin_reserved", value="ref_key", entity="ref_key_entity",
             )
 
-    if origin is not None and closing_param is not None and plan.incoming:
-        script.add(f"SET ref_old = (SELECT ANY_VALUE({origin.key('t')}) FROM `{origin.table}` t WHERE t.`_entidad_id` = {closing_param});", kind="read_old_entity", entity=closing_param.lstrip("@"))
-        _incoming_checks(script, plan, "ref_old IS NOT NULL", "close_in_use")
+            if plan.key.declared:
+                script.add(f"IF (SELECT COUNT(DISTINCT {origin.entity('t')}) FROM `{origin.table}` t WHERE {origin.not_closed('t')}) >= {rk.MAX_ORIGIN_ROWS} THEN {_raise(rk.REFERENCE_ORIGIN_TOO_LARGE)} END IF;",
+                           kind="origin_size", table=origin.table)
 
-    _destination_checks(script, plan, refs or {})
+        if origin is not None and import_pairs:
+            keys = script.array("ref_keys", [key for key, _ in import_pairs])
+            script.array("ref_entities", [entity for _, entity in import_pairs])
+            script.add(f"IF EXISTS (SELECT 1 FROM UNNEST({keys}) k JOIN `{origin.table}` t ON {origin.key('t')} = k) THEN {_raise(rk.REFERENCE_KEY_NOT_UNIQUE)} END IF;",
+                       kind="import_unique_new", table=origin.table, column=origin.key_column)
+            script.add(
+                f"IF EXISTS (SELECT 1 FROM {_pairs('@ref_keys', '@ref_entities')} i JOIN `{_base()}.{RESERVATIONS_TABLE}` r ON r.catalogo_id = @ref_catalogo_id AND r.llave_normalizada = i.k "
+                f"AND r.entidad != i.e) THEN {_raise(rk.REFERENCE_KEY_RESERVED)} END IF;",
+                kind="import_reserved",
+            )
 
-    if import_rows:
-        _import_reference_checks(script, plan, import_rows)
+            if plan.key.declared:
+                script.add(
+                    f"IF (SELECT COUNT(DISTINCT {origin.entity('t')}) FROM `{origin.table}` t WHERE {origin.not_closed('t')}) + {len(import_pairs)} > {rk.MAX_ORIGIN_ROWS} "
+                    f"THEN {_raise(rk.REFERENCE_ORIGIN_TOO_LARGE)} END IF;",
+                    kind="origin_size", adding=len(import_pairs),
+                )
+
+        if origin is not None and closing_param is not None and plan.incoming:
+            script.add(f"SET ref_old = (SELECT ANY_VALUE({origin.key('t')}) FROM `{origin.table}` t WHERE t.`_entidad_id` = {closing_param});", kind="read_old_entity", entity=closing_param.lstrip("@"))
+            _incoming_checks(script, plan, "ref_old IS NOT NULL", "close_in_use")
+
+    def ref_checks(subset: list[RefField]) -> None:
+        _destination_checks(script, plan, refs or {}, subset)
+
+        if import_rows:
+            _import_reference_checks(script, plan, import_rows, subset)
+
+    _in_configured_order(plan, key_checks, ref_checks)
 
     prefix_steps = list(script.steps)
 

@@ -114,6 +114,9 @@ def _conditions(plan: rg.Plan, staging: str) -> list[tuple[str, str, str, dict]]
         add("inactive_target", rk.REFERENCE_RECORD_INACTIVE,
             f"SELECT s._fila FROM {stg} s JOIN `{plan.table}` t ON t.registro_id = s.registro_id WHERE s._op = '{UPDATE_OP}' AND t.`_activo` = FALSE")
 
+    # H-ORDEN: la llave y las referencias se comprueban en el orden configurado de sus campos (la llave primero si empatan).
+    first = len(found)
+
     if plan.key is not None:
         origin = plan.as_origin()
         add("repeated_key", rk.REFERENCE_KEY_NOT_UNIQUE,
@@ -128,9 +131,17 @@ def _conditions(plan: rg.Plan, staging: str) -> list[tuple[str, str, str, dict]]
             f"SELECT s._fila FROM {stg} s JOIN `{base}.{rg.RESERVATIONS_TABLE}` r ON r.catalogo_id = @ref_catalogo_id AND r.llave_normalizada = s._llave "
             "WHERE r.entidad != s.registro_id")
 
+    key_checks = found[first:]
+    del found[first:]
+    key_pending = bool(key_checks)
+
     for index, ref in enumerate(plan.refs):
         if ref.origin.key_campo_id is None:
             continue
+
+        if key_pending and plan.key.orden <= ref.orden:
+            found.extend(key_checks)
+            key_pending = False
 
         column = f"_ref{index}"
         join = f"FROM {stg} s LEFT JOIN ({_origin_values(ref.origin)}) x ON x.k = s.{column} WHERE s.{column} IS NOT NULL"
@@ -138,6 +149,9 @@ def _conditions(plan: rg.Plan, staging: str) -> list[tuple[str, str, str, dict]]
         add("ref_found", rk.REFERENCE_KEY_NOT_FOUND, f"SELECT s._fila {join} AND x.k IS NULL", **data)
         add("ref_unique", rk.REFERENCE_KEY_CONFLICT, f"SELECT s._fila {join} AND x.n > 1", **data)
         add("ref_active", rk.REFERENCE_KEY_INACTIVE, f"SELECT s._fila {join} AND NOT x.vigente", **data)
+
+    if key_pending:
+        found.extend(key_checks)
 
     return found
 
