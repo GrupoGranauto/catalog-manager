@@ -102,6 +102,7 @@ export default function OrganizationsGrid({
                       <OrganizationLogo
                         organizationId={organization.organizacion_id}
                         organizationName={organization.nombre}
+                        hasLogo={organization.tiene_logo}
                         variant="header"
                         fallback={<OrgAvatar organization={organization} size="lg" />}
                       />
