@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 // Tooltip común (M9-N5): sustituye a `title`, que no aparece con teclado ni en táctil. Una sola capa para toda la app: cualquier elemento con `data-tooltip` lo muestra al pasar el cursor
-// (300 ms) o al recibir el foco del teclado. Escape lo oculta sin mover el foco y permanece mientras el cursor está encima. No contiene controles ni es la única fuente del nombre accesible:
+// (300 ms), al recibir el foco del teclado o, en táctil, al tocar un texto no interactivo. Escape lo oculta sin mover el foco y permanece mientras el cursor está encima. No contiene controles ni es la única fuente del nombre accesible:
 // el elemento conserva su texto o su `aria-label`. La posición se asigna por CSSOM (sin atributo `style` en el marcado, compatible con la CSP).
 const HOVER_DELAY = 300;
 const LEAVE_DELAY = 100;
@@ -94,6 +94,20 @@ export default function TooltipLayer() {
       }
     }
 
+    // Táctil: no hay cursor ni foco de teclado. Un toque sobre un texto NO interactivo muestra su contenido completo; en enlaces y botones el toque conserva su acción.
+    function onPointerUp(event: PointerEvent) {
+      if (event.pointerType !== "touch" || !(event.target instanceof Element) || event.target.closest("a, button, input, select, textarea, label, summary")) {
+        return;
+      }
+
+      const element = holder(event.target);
+
+      if (element) {
+        target = element;
+        show(element);
+      }
+    }
+
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && !layer.hidden) {
         hide();
@@ -104,6 +118,7 @@ export default function TooltipLayer() {
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", hide);
     document.addEventListener("pointerdown", hide);
+    document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", hide, true);
 
@@ -113,6 +128,7 @@ export default function TooltipLayer() {
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", hide);
       document.removeEventListener("pointerdown", hide);
+      document.removeEventListener("pointerup", onPointerUp);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", hide, true);
     };

@@ -40,3 +40,12 @@ test("FormField no reasigna claves al describir controles envueltos (no pierde e
   assert.doesNotMatch(code, /\.\.\.Children\.(toArray|map)\(/);
   assert.match(code, /\.\.\.list\.map\(/);
 });
+
+test("en tactil los nombres cortados se pueden leer sin controles nuevos", () => {
+  const layer = source("components/ui/TooltipLayer.tsx");
+  const styles = source("app/globals.css");
+
+  assert.match(layer, /addEventListener\("pointerup", onPointerUp\)/);
+  assert.match(layer, /closest\("a, button, input, select, textarea, label, summary"\)/);
+  assert.match(styles, /@media \(pointer: coarse\)[\s\S]*?\.truncate:not\(\[data-tooltip\], header nav \*\)[\s\S]*?white-space: normal;/);
+});
