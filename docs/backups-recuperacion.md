@@ -69,7 +69,22 @@ exactamente `ref_ctl_[co]_[0-9a-f]{32}` (la misma expresión que usa la aplicaci
 se **ignora** y se informa en `unclassified_tables` (aviso, no se respalda ni cambia el código de salida). Nunca se
 respalda por prefijo. `--max-dynamic` (por defecto 200): si se supera, código 2 y **ningún** snapshot dinámico.
 Completitud: si `catalogos` tiene catálogos con `proteccion_estado` no nulo y falta su `ref_ctl_c_*`, se avisa en
-`missing_reference_controls` y el código es 2 (si la columna no existe, no cuenta como fallo).
+`missing_reference_controls` y el código es 2 (si la columna no existe, no cuenta como fallo). Cada catálogo protegido
+exige además el control de su organización (`ref_ctl_o_*`). Si no se puede leer el esquema de `catalogos`, no se sabe
+qué catálogos exigen control y el respaldo queda incompleto.
+
+**Catálogos sin copia:** `catalogs_skipped` del manifiesto los enumera con su motivo. Solo `NOT_INITIALIZED` deja el
+respaldo completo; los demás dan código 2 y no permiten certificar una recuperación integral.
+
+| Motivo | Cuándo |
+|---|---|
+| `NOT_INITIALIZED` | El operador lo declaró con `--uninitialized <catalogo_id>` y la auditoría no tiene ninguna operación correcta que pruebe que la tabla existió. |
+| `EXPECTED` | La auditoría muestra que la tabla existió (creación o eliminación de la tabla, importación, exportación, alta, edición, baja, historial o imagen), se declare o no. |
+| `UNDETERMINED` | Sin declaración, o no se pudo leer la auditoría. |
+| `UNMANAGED` | La tabla existe sin las etiquetas: tiene datos que no se copian. |
+
+La declaración no se guarda: se repite en cada respaldo, y queda en `uninitialized_declared`. La auditoría solo sirve
+de contraprueba; que no tenga eventos no basta para eximir (puede haber huecos).
 
 **Regla de dos capas para pasar una opcional a esperada:**
 1. *Puerta de activación (runbook):* antes de activar la funcionalidad (aplicar la migración de Usuarios; aplicar la
@@ -85,8 +100,8 @@ Completitud: si `catalogos` tiene catálogos con `proteccion_estado` no nulo y f
 
 | Código | Significado |
 |:-:|---|
-| 0 | Respaldo completo (las opcionales ausentes y las tablas no clasificadas no cuentan). |
-| 2 | Incompleto: falta una esperada (`MISSING_REQUIRED`), permisos insuficientes (`FORBIDDEN`, nunca se trata como «no existe»), fallo de una tabla (`FAILED`), descubrimiento incompleto (`discovery_complete=false`, p. ej. error a mitad de la paginación), tope de dinámicas superado, catálogo protegido sin su control, error al leer `catalogos` o respaldo interrumpido. El motivo queda en `problems`. |
+| 0 | Respaldo completo (las opcionales ausentes, las tablas no clasificadas y los catálogos `NOT_INITIALIZED` no cuentan). |
+| 2 | Incompleto: falta una esperada (`MISSING_REQUIRED`), permisos insuficientes (`FORBIDDEN`, nunca se trata como «no existe»), fallo de una tabla (`FAILED`), descubrimiento incompleto (`discovery_complete=false`, p. ej. error a mitad de la paginación), tope de dinámicas superado, catálogo protegido sin su control, error al leer `catalogos` o su esquema, tabla de catálogo sin administrar, catálogo sin tabla no exento (`catalogos_sin_tabla`) o respaldo interrumpido. El motivo queda en `problems`. |
 | mensaje | Error de uso (p. ej. `--require` con un nombre no opcional, `--test-dataset` no válido, `--apply` sin `--environment production`): no se hace nada. |
 
 `verify` sale con 1 si no coincide. Los errores se registran solo por clase (`Forbidden`, `NotFound`…), nunca con el
@@ -162,6 +177,14 @@ Opciones sin efecto si no se indican (ninguna alarga la retención):
   total** (cada `CREATE TABLE … CLONE` tarda segundos). Un catálogo grande escalaría con su tamaño; hoy no hay ninguno.
   Un restore productivo suma el tiempo de decisión y de cambio de puntero (ver abajo).
 
+## Inicialización del dataset (`init`)
+
+`init` crea el dataset con sus accesos definitivos en la misma petición (propietarios del proyecto y la cuenta que lo
+crea): no hay un momento con lectores o editores del proyecto. La petición lleva además la marca `cm_init=pending`, que
+se retira al confirmar los accesos. Si el proceso se corta, repetir `init --apply` retira solo `projectReaders` y
+`projectWriters` de un dataset **con esa marca**. Un dataset sin marca que tenga esos accesos no se modifica: `init`
+termina con error para revisarlo a mano. Comportamiento real de BigQuery pendiente de validar en DEV.
+
 ## Procedimiento de backup (manual)
 
 Requiere sesión de `bdccenter@grupogranauto.mx` (el script aborta con otra cuenta). Todo `--apply` exige además `--environment production` (A-21: la identidad no decide dónde se escribe; estos respaldos son de PROD y el script no tiene modo DEV). Desde la raíz del repositorio:
@@ -206,8 +229,9 @@ recorta a ese límite.
 - Días fuera de rango (0, negativos, `--expire-days` > 30, `--pii-retention-days` > 365, no enteros) se rechazan antes de enviar nada,
   también al usar la clase directamente.
 
-**Decisión de política pendiente (no se aplicó):** la copia restaurada no vive más que su snapshot (decisión técnica de la
-corrección anterior); y fuera de la prueba aislada el nivel sigue definiendo la retención (30/84/365 días). Si el Owner quiere un
+**Decisión de política pendiente (no se aplicó):** con vencimiento (`--expire-days` o prueba aislada), la copia restaurada no
+vive más que su snapshot (decisión técnica de la corrección anterior). **Sin `--expire-days`, fuera de la prueba aislada,
+la copia no vence sola**, tampoco si tiene datos personales: retirarla con `drop-restore`. Además, fuera de la prueba aislada el nivel sigue definiendo la retención (30/84/365 días). Si el Owner quiere un
 máximo distinto para restauraciones de producción, es una decisión aparte; esta corrección no toca la política productiva.
 
 **Etiqueta de consumo (`--qa-activity`, K04):** con `--qa-activity <actividad>` (o la variable `CATALOG_BACKUP_QA_ACTIVITY`;
@@ -232,7 +256,9 @@ backend\.venv\Scripts\python scripts\backup_catalog_manager.py verify  --snapsho
    hash lógico contra lo registrado al respaldar. El destino no puede estar en `catalog_manager` ni en un dataset de catálogos.
 2. Inspeccionar la tabla restaurada (solo `bdccenter`).
 3. **Escalar a restore productivo** (decisión humana, con respaldo previo de la tabla actual):
-   - Primero un snapshot `manual` de la tabla actual.
+   - Primero un snapshot `manual` de la tabla actual. **Si ya hubo un `manual` ese día (UTC), no se crea otro**
+     (`SKIPPED_EXISTS`, con código 0): comprobar en el manifiesto que `snapshot_time` de la tabla es de ahora. Si no lo
+     es, el estado actual no está respaldado; no continuar sin una copia aparte, autorizada para ese caso.
    - Para recuperar filas concretas: `INSERT … SELECT` desde la tabla `restore_*` filtrando por clave.
    - Para reemplazar la tabla completa: renombrar/copiar con una sentencia revisada por dos personas, fuera de este script.
 4. Limpiar: `drop-restore --target restore_usuarios_1 --apply --environment production` (solo borra tablas `restore_*` del dataset de respaldos).
@@ -318,6 +344,7 @@ falla (A-24). Mientras tanto el backup es manual.
 
 Antes de `DROP` de un catálogo, cambios destructivos de esquema o una importación masiva destructiva, ejecutar un
 `backup --apply --tier manual`. A-28 (orden seguro de borrado) usará este mecanismo; no hay hooks automáticos.
+Revisar `snapshot_time` en el manifiesto: un segundo `manual` el mismo día no vuelve a copiar lo ya copiado.
 
 ## Limitaciones
 

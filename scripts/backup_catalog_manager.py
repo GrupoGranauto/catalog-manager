@@ -227,6 +227,15 @@ def reference_control_for_catalog(catalogo_id):
         return None
 
 
+def reference_control_for_organization(organizacion_id):
+    """`ref_ctl_o_<32 hex>` de la organizacion; None si el identificador no es un UUID."""
+
+    try:
+        return f"ref_ctl_o_{uuid.UUID(str(organizacion_id)).hex}"
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
 def restore_order(dynamic=()):
     """RESTORE_ORDER con las tablas dinamicas validas (primero `ref_ctl_o_*`, luego `ref_ctl_c_*`) tras DYNAMIC_AFTER."""
 
@@ -360,6 +369,23 @@ def snapshot_time(table):
     return value.isoformat() if hasattr(value, "isoformat") else None
 
 
+# Acciones de auditoria que prueban que la tabla de un catalogo llego a existir.
+TABLE_EVIDENCE_ACTIONS = (
+    "CREATE_OR_UPDATE_TABLE", "IMPORT_CATALOG_FROM_FILE", "IMPORT_RECORDS", "EXPORT_RECORDS", "DELETE_CATALOG_TABLE_DELETED", "UPLOAD_IMAGE",
+    "CREATE_RECORD", "UPDATE_RECORD", "DELETE_RECORD", "DEACTIVATE_RECORD", "REACTIVATE_RECORD",
+    "ENTITY_CREATED", "ENTITY_REACTIVATED", "VERSION_CREATED", "VERSION_CORRECTED", "VERSION_CLOSED",
+)
+
+# Marca del dataset mientras `init` no ha terminado.
+INIT_MARK = "cm_init"
+
+
+def is_default_project_access(entry):
+    """True solo para las dos concesiones que BigQuery anade por defecto a los lectores y editores del proyecto."""
+
+    return (entry.entity_type == "specialGroup" and (entry.entity_id, entry.role) in (("projectWriters", "WRITER"), ("projectReaders", "READER")))
+
+
 def error_kind(error):
     """NOT_FOUND, FORBIDDEN (permisos: nunca se confunde con «no existe») o FAILED. Solo mira la clase y el codigo HTTP."""
 
@@ -376,14 +402,18 @@ def error_kind(error):
 def write_manifest(manifest, path):
     """Guarda el manifiesto y su huella SHA256 (`<ruta>.sha256`) para detectar alteraciones o corrupcion."""
 
-    with open(path, "w", encoding="utf-8") as handle:
+    # Cada archivo se escribe aparte y se renombra: un corte a mitad nunca deja un JSON ni una huella truncados.
+    with open(f"{path}.tmp", "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, default=str)
 
-    with open(path, "rb") as handle:
+    with open(f"{path}.tmp", "rb") as handle:
         digest = hashlib.sha256(handle.read()).hexdigest()
 
-    with open(f"{path}.sha256", "w", encoding="utf-8") as handle:
+    with open(f"{path}.sha256.tmp", "w", encoding="utf-8") as handle:
         handle.write(f"{digest}  {path.replace(chr(92), '/').split('/')[-1]}\n")
+
+    os.replace(f"{path}.tmp", path)
+    os.replace(f"{path}.sha256.tmp", f"{path}.sha256")
 
     return digest
 
@@ -441,6 +471,8 @@ class Backups:
         self.backup_dataset = self.test_dataset or BACKUP_DATASET
         self.protected_catalogs = []
         self.catalog_errors = []
+        self.catalogs_skipped = []
+        self.uninitialized = frozenset()
 
     def _query(self, statement):
         """Unico punto de envio de consultas: con actividad QA anade solo la etiqueta qa; sin ella, igual que antes."""
@@ -487,12 +519,13 @@ class Backups:
         ref = f"{PROJECT}.{self.backup_dataset}"
 
         try:
-            self.client.get_dataset(ref)
-            self.log(f"El dataset {ref} ya existe. Nada que hacer.")
-            return
+            existing = self.client.get_dataset(ref)
         except Exception as error:
             if error_kind(error) != "NOT_FOUND":
                 raise
+        else:
+            self._review_existing_dataset(ref, existing)
+            return
 
         self.log(f"Plan: crear el dataset {ref} ({LOCATION}), sin los accesos 'projectWriters' y 'projectReaders' por defecto "
                  f"y sin dar acceso a la cuenta de servicio de la app"
@@ -515,26 +548,85 @@ class Backups:
             dataset.description = "Respaldos (snapshots) de Catalog Manager - A-20. Vencen solos segun la retencion."
             dataset.labels = {"managed_by": "catalog-manager-backups"}
 
-        created = self.client.create_dataset(dataset)
-        # Los respaldos contienen usuarios y roles: solo owners del proyecto y el creador (sin lectores/editores del proyecto).
-        created.access_entries = [e for e in created.access_entries if e.entity_id not in ("projectWriters", "projectReaders")]
-        self.client.update_dataset(created, ["access_entries"])
+        # Los respaldos contienen usuarios y roles: solo owners del proyecto y el creador. Los accesos van EN el alta, asi no hay un instante (ni un corte posible) con lectores o
+        # editores del proyecto. La marca `INIT_MARK` se pone en la misma peticion: es la evidencia de que lo que quede pendiente lo creo este script.
+        dataset.access_entries = [bigquery.AccessEntry("OWNER", "specialGroup", "projectOwners"), bigquery.AccessEntry("OWNER", "userByEmail", ACCOUNT)]
+        dataset.labels = {**dataset.labels, INIT_MARK: "pending"}
+        self._finish_init(self.client.create_dataset(dataset))
         self.log(f"Creado {ref}.")
 
+    def _finish_init(self, dataset):
+        """Quita los accesos por defecto del proyecto que hubiera y la marca, en UNA sola actualizacion. No toca ningun otro acceso. Se puede repetir."""
+
+        dataset.access_entries = [e for e in dataset.access_entries if not is_default_project_access(e)]
+        dataset.labels = {**(dataset.labels or {}), INIT_MARK: None}
+        self.client.update_dataset(dataset, ["access_entries", "labels"])
+
+    def _review_existing_dataset(self, ref, dataset):
+        """Dataset que ya existe: solo se toca si conserva la marca de un `init` sin terminar. Sin ella, unos accesos por defecto no se sabe de quien son y no se modifican."""
+
+        if (getattr(dataset, "labels", None) or {}).get(INIT_MARK) == "pending":
+            self.log(f"El dataset {ref} quedo a medio inicializar: se retiran solo 'projectWriters' y 'projectReaders' por defecto y la marca.")
+
+            if not self.apply:
+                self.log("Dry-run: no se cambio nada. Usa --apply.")
+                return
+
+            self._finish_init(dataset)
+            self.log(f"Inicializacion de {ref} terminada.")
+            return
+
+        if any(is_default_project_access(e) for e in (getattr(dataset, "access_entries", None) or [])):
+            raise Abort(f"El dataset {ref} ya existe y da acceso a lectores o editores del proyecto, sin marca de un init propio: no se modifica. Revise sus accesos a mano.")
+
+        self.log(f"El dataset {ref} ya existe. Nada que hacer.")
+
     # -- backup ---------------------------------------------------------------------------------
+    def table_events(self, catalogo_id):
+        """Operaciones correctas en auditoria que solo son posibles si la tabla del catalogo existio."""
+
+        actions = ", ".join(f"'{action}'" for action in TABLE_EVIDENCE_ACTIONS)
+        statement = (f"SELECT COUNT(1) AS eventos FROM `{PROJECT}.{self.source_dataset}.auditoria` "
+                     f"WHERE catalogo_id = '{uuid.UUID(str(catalogo_id))}' AND accion IN ({actions}) AND IFNULL(resultado, 'SUCCESS') = 'SUCCESS'")
+
+        return int(list(self._query(statement).result())[0]["eventos"])
+
+    def missing_table(self, catalogo_id, table_ref):
+        """Por que no esta la tabla de un catalogo registrado: NOT_INITIALIZED (exento), EXPECTED (deberia existir) o UNDETERMINED."""
+
+        entry = {"source": table_ref, "catalogo_id": catalogo_id, "declared_uninitialized": str(catalogo_id).lower() in self.uninitialized,
+                 "table_events": None, "reason": "UNDETERMINED"}
+
+        try:
+            entry["table_events"] = self.table_events(catalogo_id)
+        except Exception as error:
+            entry["error"] = error.__class__.__name__
+            return entry
+
+        if entry["table_events"]:
+            entry["reason"] = "EXPECTED"
+        elif entry["declared_uninitialized"]:
+            entry["reason"] = "NOT_INITIALIZED"
+
+        return entry
+
     def catalog_rows(self):
         """Catalogos administrados a respaldar. Ademas anota en `protected_catalogs` los catalogos con `proteccion_estado`
         no nulo (si la columna existe) y en `catalog_errors` las tablas que no se pudieron comprobar."""
 
         ref = f"{PROJECT}.{self.source_dataset}.catalogos"
-        self.protected_catalogs, self.catalog_errors = [], []
+        self.protected_catalogs, self.catalog_errors, self.catalogs_skipped = [], [], []
+        self.protected_organizations = []
 
         try:
             columns = {f.name for f in (getattr(self.lookup(ref), "schema", None) or [])}
-        except Exception:
-            columns = set()          # sin esquema legible: no se pide la columna; la consulta decide
+        except Exception as error:
+            # Sin esquema legible no se sabe que catalogos exigen control: la consulta sigue, pero el respaldo NO se declara completo.
+            columns = set()
+            self.catalog_errors.append({"source": "catalogos (esquema)", "status": error_kind(error), "error": error.__class__.__name__})
+            self.log(f"  ERROR ({error_kind(error)}) al leer el esquema de {ref}; el respaldo queda INCOMPLETO.")
 
-        protection = ", proteccion_estado" if "proteccion_estado" in columns else ""
+        protection = ", organizacion_id, proteccion_estado" if "proteccion_estado" in columns else ""
         rows = self._query(
             f"SELECT catalogo_id, proyecto_bigquery, dataset_bigquery, tabla_bigquery{protection} "
             f"FROM `{ref}`").result()
@@ -548,6 +640,11 @@ class Backups:
 
             if state is not None:
                 self.protected_catalogs.append(row["catalogo_id"])
+
+                try:
+                    self.protected_organizations.append(row["organizacion_id"])
+                except (KeyError, IndexError):
+                    pass
 
             if self.test_dataset:
                 continue                 # prueba aislada: nunca se tocan tablas de catalogo reales
@@ -564,13 +661,18 @@ class Backups:
                     self.log(f"  ERROR ({kind}) al comprobar {table_ref}; el respaldo queda INCOMPLETO.")
                     continue
 
-                self.log(f"  OMITIDO {table_ref}: la tabla no existe.")
+                # Solo se exime un catalogo declarado sin inicializar y sin rastro de que la tabla haya existido; cualquier otra ausencia deja el respaldo incompleto.
+                entry = self.missing_table(row["catalogo_id"], table_ref)
+                self.catalogs_skipped.append(entry)
+                self.log(f"  OMITIDO {table_ref}: la tabla no existe ({entry['reason']}).")
                 continue
 
             labels = table.labels or {}
 
             if labels.get(MANAGED_LABEL[0]) != MANAGED_LABEL[1] or labels.get("catalogo_id") != row["catalogo_id"]:
-                self.log(f"  OMITIDO {table_ref}: sin las etiquetas managed_by/catalogo_id (A-06); no es una tabla administrada.")
+                # La tabla existe y tiene datos que NO se copian: el respaldo queda incompleto.
+                self.catalogs_skipped.append({"source": table_ref, "catalogo_id": row["catalogo_id"], "reason": "UNMANAGED"})
+                self.log(f"  OMITIDO {table_ref}: sin las etiquetas managed_by/catalogo_id (A-06); no es una tabla administrada. El respaldo queda INCOMPLETO.")
                 continue
 
             valid.append({"catalogo_id": row["catalogo_id"], "proyecto": row["proyecto_bigquery"],
@@ -613,7 +715,7 @@ class Backups:
         return found
 
     def backup(self, tier, with_hash=False, require=(), max_dynamic=DEFAULT_MAX_DYNAMIC, manifest_path=None,
-               pii_retention_days=None):
+               pii_retention_days=None, uninitialized=()):
         """Crea (o planifica) los snapshots. Devuelve el manifiesto v2; `manifest["exit_code"]` es 0 o 2.
         Con `manifest_path`, el manifiesto se guarda tras cada tabla y, pase lo que pase, en un `finally`
         (`interrupted=true` si una excepcion corto el respaldo)."""
@@ -624,6 +726,11 @@ class Backups:
         if not isinstance(max_dynamic, int) or max_dynamic < 0:
             raise Abort("--max-dynamic debe ser un entero mayor o igual que 0.")
 
+        try:
+            self.uninitialized = frozenset(str(uuid.UUID(str(value))) for value in uninitialized)
+        except (ValueError, AttributeError, TypeError):
+            raise Abort("--uninitialized solo admite identificadores de catalogo (UUID).") from None
+
         tier = resolve_tier(tier, self.now.date())
         backup_id = f"{self.now:%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
         manifest = {
@@ -632,6 +739,7 @@ class Backups:
             "test_mode": bool(self.test_dataset), "test_retention_limit": None, "required_by_flag": require, "max_dynamic": max_dynamic,
             "dynamic_discovered": [], "dynamic_over_limit": False, "unclassified_tables": [], "discovery_complete": False,
             "discovery_pages": 0, "discovery_error": None, "catalogs_read_complete": False, "catalog_errors": [],
+            "catalogs_skipped": [], "uninitialized_declared": sorted(self.uninitialized),
             "missing_reference_controls": [], "missing_required": [], "missing_optional": [], "forbidden": [], "failed": [],
             "interrupted": True, "completed_items": 0, "complete": False, "exit_code": 2, "items": [],
         }
@@ -658,6 +766,7 @@ class Backups:
                 self.log(f"  ERROR ({error_kind(error)}) al leer catalogos: sin tablas de catalogo; el respaldo queda INCOMPLETO.")
 
             manifest["catalog_errors"] += self.catalog_errors
+            manifest["catalogs_skipped"] += self.catalogs_skipped
             found = self.discover()
             manifest.update(dynamic_discovered=found["dynamic"], unclassified_tables=found["unclassified"],
                             discovery_complete=found["complete"], discovery_pages=found["pages"], discovery_error=found["error"])
@@ -677,9 +786,12 @@ class Backups:
 
             if self.protected_catalogs:
                 discovered = set(found["dynamic"])
-                manifest["missing_reference_controls"] = sorted(
-                    reference_control_for_catalog(c) or f"catalogo_id_invalido_{i}"
-                    for i, c in enumerate(self.protected_catalogs) if reference_control_for_catalog(c) not in discovered)
+                missing = {reference_control_for_catalog(c) or f"catalogo_id_invalido_{i}"
+                           for i, c in enumerate(self.protected_catalogs) if reference_control_for_catalog(c) not in discovered}
+                # Un catalogo protegido tiene ademas el control de su organizacion (las operaciones de estructura y estado lo toman primero).
+                missing |= {reference_control_for_organization(o) or "organizacion_id_invalido"
+                            for o in self.protected_organizations if reference_control_for_organization(o) not in discovered}
+                manifest["missing_reference_controls"] = sorted(missing)
 
                 if manifest["missing_reference_controls"]:
                     self.log(f"ATENCION: catalogos protegidos sin su tabla de control: {manifest['missing_reference_controls']}.")
@@ -743,6 +855,7 @@ class Backups:
                 item.pop("stage", None)
                 item["status"] = "SKIPPED_EXISTS"
                 item["snapshot_time"] = snapshot_time(existing)
+                item["snapshot_rows"] = getattr(existing, "num_rows", None)          # las del snapshot; `rows` son las del origen AHORA
                 note = ""
                 # El snapshot no se modifica: se anota su vencimiento REAL (metadatos), nunca el planificado ni el solicitado.
                 current = getattr(existing, "expires", None)
@@ -831,6 +944,8 @@ class Backups:
             "controles_de_referencia_faltantes": bool(manifest["missing_reference_controls"]),
             "retencion_de_prueba_excedida": any(i.get("retention_exceeds_limit") for i in items),
             "catalogos_incompletos": not manifest["catalogs_read_complete"] or bool(manifest["catalog_errors"]),
+            "catalogos_sin_administrar": any(c["reason"] == "UNMANAGED" for c in manifest["catalogs_skipped"]),
+            "catalogos_sin_tabla": any(c["reason"] in ("EXPECTED", "UNDETERMINED") for c in manifest["catalogs_skipped"]),
         }
         manifest["problems"] = sorted(k for k, v in problems.items() if v)
         manifest["complete"] = not manifest["problems"]
@@ -839,6 +954,11 @@ class Backups:
         if items:
             self.log(f"Resumen: " + ", ".join(f"{s}={sum(1 for i in items if i['status'] == s)}"
                                                for s in sorted({i['status'] for i in items})))
+        repeated = sum(1 for i in items if i["status"] == "SKIPPED_EXISTS")
+
+        if manifest["tier"] == "manual" and repeated:
+            self.log(f"ATENCION: {repeated} tablas ya tenian un snapshot manual de hoy y NO se volvieron a copiar; no reflejan el estado "
+                     f"actual (revise snapshot_time en el manifiesto antes de una operacion destructiva o una reversa).")
         if manifest["missing_required"]:
             self.log(f"ATENCION: faltan tablas esperadas {manifest['missing_required']}; el respaldo esta INCOMPLETO (codigo de salida 2).")
         if not manifest["complete"]:
@@ -959,6 +1079,8 @@ def main(argv=None, client=None):
     parser.add_argument("--target")
     parser.add_argument("--manifest", help="backup --apply: ruta donde guardar el manifiesto JSON y su .sha256 (no versionar); verify: manifiesto contra el que comparar")
     parser.add_argument("--with-hash", action="store_true", help="backup --apply: guarda tambien el hash logico de cada snapshot (lee las tablas)")
+    parser.add_argument("--uninitialized", action="append", default=[], metavar="CATALOGO_ID",
+                        help="backup: declara que este catalogo registrado todavia no tiene tabla porque nunca se inicializo (repetible)")
     parser.add_argument("--require", action="append", default=[], metavar="TABLA",
                         help=f"backup: vuelve esperada una opcional en esta ejecucion (repetible): {', '.join(OPTIONAL_CONTROL_TABLES)}")
     parser.add_argument("--max-dynamic", type=int, default=DEFAULT_MAX_DYNAMIC,
@@ -1025,7 +1147,7 @@ def main(argv=None, client=None):
             backups.init()
         elif args.command == "backup":
             try:
-                manifest = backups.backup(args.tier, with_hash=args.with_hash, require=require, max_dynamic=args.max_dynamic,
+                manifest = backups.backup(args.tier, with_hash=args.with_hash, require=require, max_dynamic=args.max_dynamic, uninitialized=args.uninitialized,
                                           manifest_path=args.manifest if args.apply else None,
                                           pii_retention_days=pii_retention_days)
             except Abort:
