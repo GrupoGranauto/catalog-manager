@@ -151,10 +151,10 @@ test("pie fijo: Ajustes y Cerrar sesion fuera de la navegacion con scroll, tambi
 test("Cerrar sesion reutiliza el flujo existente de Firebase (signOut(auth)) sin autenticacion nueva", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
 
-  assert.match(sidebar, /onClick=\{\(\) => requestLeave\(\(\) => void signOut\(auth\)\)\}/);                // con cambios sin guardar pregunta antes
+  assert.match(sidebar, /onClick=\{\(\) => requestLeave\(\(\) => void signOutSafely\(\(\) => signOut\(auth\)\)\)\}/);                // con cambios sin guardar pregunta antes
   assert.match(sidebar, /import \{ signOut \} from "firebase\/auth";/);
   assert.match(sidebar, /import \{ auth \} from "@\/lib\/firebase";/);
-  assert.match(source("components/UserBadge.tsx"), /onClick=\{\(\) => requestLeave\(\(\) => void signOut\(auth\)\)\}/);              // el mismo flujo que el menu de usuario
+  assert.match(source("components/UserBadge.tsx"), /onClick=\{\(\) => requestLeave\(\(\) => void signOutSafely\(\(\) => signOut\(auth\)\)\)\}/);              // el mismo flujo que el menu de usuario
   assert.doesNotMatch(sidebar, /localStorage|sessionStorage|document\.cookie|getAuth|signInWith/);
 });
 

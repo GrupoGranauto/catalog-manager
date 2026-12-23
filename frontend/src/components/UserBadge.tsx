@@ -1,6 +1,7 @@
 "use client";
 
 import { signOut } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import { ChevronDown, LogOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -91,7 +92,7 @@ export default function UserBadge() {
               ref={itemRef}
               type="button"
               role="menuitem"
-              onClick={() => requestLeave(() => void signOut(auth))}
+              onClick={() => requestLeave(() => void signOutSafely(() => signOut(auth)))}
               className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-ink hover:bg-hover"
             >
               <LogOut className="h-4 w-4 text-muted" aria-hidden="true" />

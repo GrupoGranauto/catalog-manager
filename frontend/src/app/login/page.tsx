@@ -1,6 +1,7 @@
 "use client";
 
 import { signInWithPopup, signOut } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import {
   ArrowLeftRight,
   Building2,
@@ -82,7 +83,7 @@ export default function LoginPage() {
   // El servidor ya rechazó esta cuenta: se cierra también la sesión local de Firebase para no dejarla a medias.
   useEffect(() => {
     if (deniedByServer && user) {
-      void signOut(auth);
+      void signOutSafely(() => signOut(auth));
     }
   }, [deniedByServer, user]);
 
