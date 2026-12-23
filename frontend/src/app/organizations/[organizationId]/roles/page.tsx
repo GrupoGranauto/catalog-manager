@@ -26,6 +26,8 @@ interface RolesPageProps {
   }>;
 }
 
+const MSG_PENDING = "Aún no ha iniciado sesión (el nombre se completa en su primer inicio de sesión)";
+
 const ROLE_TONES: Record<string, BadgeTone> = {
   ADMIN: "success",
   EDITOR: "primary",
@@ -118,8 +120,11 @@ export default async function RolesPage({
                             {role.nombre}
 
                             {role.nombre === role.email && (
-                              <span title="Aún no ha iniciado sesión (el nombre se completa en su primer inicio de sesión)">
-                                <Badge tone="neutral">Pendiente</Badge>
+                              <span tabIndex={0} data-tooltip={MSG_PENDING} className="inline-flex rounded-full">
+                                <Badge tone="neutral">
+                                  Pendiente
+                                  <span className="sr-only">: {MSG_PENDING}</span>
+                                </Badge>
                               </span>
                             )}
                           </div>
