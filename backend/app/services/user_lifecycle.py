@@ -4,27 +4,36 @@
   vuelve a resolver la identidad (la cache se vacia al terminar; es local a la instancia, la API corre con una replica).
 * Reactivar solo vuelve a poner `activo = TRUE`: organizaciones, catalogos y permisos se conservan como estaban. Con una eliminacion pendiente no se
   puede: antes la resuelve un SUPER_ADMIN.
-* Solicitar la eliminacion desactiva al instante y deja la solicitud pendiente en `usuario_perfil`. Solo un SUPER_ADMIN aprueba o rechaza; con
-  `four_eyes_delete_approval_enabled` ademas no puede aprobar quien solicito. Rechazar cancela la solicitud y la persona sigue desactivada.
-* Aprobar limpia en este orden, de modo que un fallo deja la solicitud pendiente y se puede reintentar: fotografias, identidad de Firebase,
-  asignaciones y preferencias, y por ultimo el perfil y el usuario. La auditoria nunca se borra.
+* Solicitar la eliminacion desactiva al instante y deja la solicitud pendiente en `usuario_perfil`. Solo un SUPER_ADMIN aprueba o rechaza, y
+  nunca aprueba quien solicito: no depende de `four_eyes_delete_approval_enabled` (que es de catalogos) ni hay excepcion con un solo SUPER_ADMIN.
+  Los permisos de quien aprueba se releen al aprobar y otra vez justo antes de borrar la identidad.
+* Aprobar limpia en este orden: identidad de Firebase, fotografias, asignaciones, preferencias y por ultimo el perfil y el usuario. Un fallo en
+  cualquier etapa deja la solicitud pendiente, se audita (`USER_DELETION_FAILED`) y se reintenta aprobando de nuevo: cada etapa tolera lo ya borrado.
+  La identidad se busca por el correo registrado y por los identificadores anotados (`cambio_correo_uid`, y `borrado_uid` al solicitar), porque la
+  cuenta puede tener ya otro correo; si alguna cuenta hallada usa el correo de otra persona registrada, no se borra nada.
+  En cuanto se va a borrar la identidad se anota `borrado_etapa`: desde ahi la solicitud ya no se puede rechazar. La auditoria nunca se borra.
+* Rechazar cancela la solicitud y la persona sigue desactivada.
 
 Quien puede actuar sobre quien lo decide `AccessService.permissions`.
 """
 
 import logging
+import threading
 
 from google.api_core.exceptions import NotFound
+from fastapi import HTTPException
 from google.cloud import bigquery
 
 from app.config import settings
 from app.services.access_service import access_service, fail
-from app.services.audit_service import AuditAction, audit_service, mask_email
+from app.services.audit_service import AuditAction, Outcome, audit_service, mask_email
 from app.services.bigquery_service import bigquery_service
 from app.services.user_profile import MSG_UNAVAILABLE, TABLE, utc_now
 from app.utils.cache import invalidates_users
 
 logger = logging.getLogger(__name__)
+
+STAGE_IDENTITY = "identidad"
 
 
 class UserLifecycleRepository:
@@ -97,6 +106,8 @@ class UserLifecycleService:
     def __init__(self, repository: UserLifecycleRepository | None = None, access=None):
         self.repo = repository or UserLifecycleRepository()
         self.access = access or access_service
+        # Aprobar y rechazar la misma solicitud no se cruzan (la API corre con una replica).
+        self._locks: dict[str, threading.Lock] = {}
 
     # --- reglas ----------------------------------------------------------------------------------------------------
     def _authorized_target(self, actor: dict, usuario_id: str, flag: str) -> tuple[dict, list[dict]]:
@@ -141,12 +152,61 @@ class UserLifecycleService:
 
     def _request_row(self, usuario_id: str) -> dict:
         try:
-            return self.access.profiles.repo.get(usuario_id, ("borrado_solicitado_por",))
+            return self.access.profiles.repo.get(usuario_id, ("borrado_solicitado_por", "borrado_etapa"))
         except NotFound:
             raise fail(503, "PROFILE_UNAVAILABLE", MSG_UNAVAILABLE)
 
-    def _audit(self, actor: dict, action: AuditAction, user: dict, **metadata) -> None:
-        audit_service.event(actor, action, field=mask_email(user.get("email")), resource_type="usuario", resource_id=user["usuario_id"], metadata=metadata)
+    def _audit(self, actor: dict, action: AuditAction, user: dict, outcome: Outcome = Outcome.SUCCESS, **metadata) -> None:
+        audit_service.event(
+            actor, action, outcome=outcome,
+            field=mask_email(user.get("email")), resource_type="usuario", resource_id=user["usuario_id"], metadata=metadata,
+        )
+
+    def _lock(self, usuario_id: str) -> threading.Lock:
+        return self._locks.setdefault(usuario_id, threading.Lock())
+
+    def _check_approver(self, actor: dict, requester: str) -> None:
+        """Permisos VIGENTES, no los de la identidad en cache: cuenta activa, correo todavia en SUPER_ADMIN y distinta de quien solicito."""
+
+        row = self.access.repo.get_user(actor.get("usuario_id"))
+
+        if row is None or row.get("activo") is not True or not self.access.is_super_admin_email(row.get("email")):
+            raise fail(403, "SUPER_ADMIN_REQUIRED", "Requiere rol SUPER_ADMIN.")
+
+        if requester == actor.get("usuario_id"):
+            raise fail(403, "SELF_APPROVAL", "Debe aprobar un SUPER_ADMIN distinto de quien solicitó la eliminación.")
+
+    @staticmethod
+    def _error_type(error: Exception) -> str:
+        """Solo el tipo: nunca el mensaje de un proveedor, que puede llevar datos."""
+
+        if isinstance(error, HTTPException):
+            detail = error.detail
+
+            return str(detail["code"]) if isinstance(detail, dict) and detail.get("code") else f"HTTP_{error.status_code}"
+
+        return type(error).__name__
+
+    def _identity_id(self, user: dict) -> str | None:
+        """La identidad que la persona tiene al pedir su eliminacion. Si no se puede consultar, la solicitud sigue: se buscara al aprobar."""
+
+        try:
+            found = self.access.identities.account_ids(user["email"])
+        except HTTPException:
+            logger.warning("No se pudo anotar la identidad al solicitar la eliminacion")
+
+            return None
+
+        return found[0] if found else None
+
+    def _start_identity_deletion(self, usuario_id: str, emails: list[str]) -> None:
+        for email in emails:
+            owner = self.access.repo.find_user_by_email(email) if email else None
+
+            if owner is not None and owner["usuario_id"] != usuario_id:
+                raise fail(409, "IDENTITY_CONFLICT", "La identidad de esta persona usa el correo de otro usuario: requiere revisión antes de eliminar.")
+
+        self.access.profiles.repo.upsert(usuario_id, {"borrado_etapa": STAGE_IDENTITY})
 
     # --- acciones --------------------------------------------------------------------------------------------------
     @invalidates_users
@@ -184,7 +244,9 @@ class UserLifecycleService:
 
         # Primero se bloquea el acceso; si despues fallara la solicitud, la persona queda desactivada y se puede volver a pedir.
         self.repo.set_inactive(usuario_id)
-        self.access.profiles.repo.upsert(usuario_id, {"borrado_solicitado_por": actor["usuario_id"], "borrado_solicitado_en": utc_now().isoformat()})
+        self.access.profiles.repo.upsert(usuario_id, {
+            "borrado_solicitado_por": actor["usuario_id"], "borrado_solicitado_en": utc_now().isoformat(), "borrado_uid": self._identity_id(user),
+        })
         self._audit(actor, AuditAction.USER_DELETION_REQUESTED, user, alcance="global", organizaciones_afectadas=len(assignments))
 
         return {"status": "ok"}
@@ -211,9 +273,15 @@ class UserLifecycleService:
     @invalidates_users
     def reject_deletion(self, actor: dict, usuario_id: str) -> dict:
         self._require_super_admin(actor)
-        user, _requester = self._pending_target(usuario_id)
-        self.access.profiles.repo.upsert(usuario_id, {"borrado_solicitado_por": None, "borrado_solicitado_en": None})
-        self._audit(actor, AuditAction.USER_DELETION_REJECTED, user)
+
+        with self._lock(usuario_id):
+            user, _requester = self._pending_target(usuario_id)
+
+            if self._request_row(usuario_id).get("borrado_etapa"):
+                raise fail(409, "DELETION_IN_PROGRESS", "La eliminación ya empezó y no se puede rechazar: apruébala de nuevo para completarla.")
+
+            self.access.profiles.repo.upsert(usuario_id, {"borrado_solicitado_por": None, "borrado_solicitado_en": None, "borrado_uid": None})
+            self._audit(actor, AuditAction.USER_DELETION_REJECTED, user)
 
         return {"status": "ok", "message": "Solicitud rechazada: el usuario sigue desactivado."}
 
@@ -224,24 +292,45 @@ class UserLifecycleService:
         if usuario_id == actor.get("usuario_id"):
             raise fail(403, "SELF_ACTION", "No puedes eliminar tu propia cuenta.")
 
-        user, requester = self._pending_target(usuario_id)
+        with self._lock(usuario_id):
+            user, requester = self._pending_target(usuario_id)
+            stage = "autorizacion"
 
-        if settings.four_eyes_delete_approval_enabled and requester == actor.get("usuario_id"):
-            raise fail(403, "SELF_APPROVAL", "Debe aprobar un SUPER_ADMIN distinto de quien solicitó la eliminación.")
+            try:
+                self._check_approver(actor, requester)
+                self._keep_super_admin(user)
 
-        self._keep_super_admin(user)
+                # Mientras el correo siga en SUPER_ADMIN_EMAILS volveria a crearse al entrar: la eliminacion no seria efectiva.
+                if self.access.is_super_admin_email(user.get("email")):
+                    raise fail(409, "SUPER_ADMIN_CONFIGURED", "Primero retira su correo de la lista de SUPER_ADMIN del servicio.")
 
-        # Mientras el correo siga en SUPER_ADMIN_EMAILS volveria a crearse al entrar: la eliminacion no seria efectiva.
-        if self.access.is_super_admin_email(user.get("email")):
-            raise fail(409, "SUPER_ADMIN_CONFIGURED", "Primero retira su correo de la lista de SUPER_ADMIN del servicio.")
+                stage = "desactivar"
+                self.repo.set_inactive(usuario_id)
 
-        self.repo.set_inactive(usuario_id)
-        self.access.profiles.erase_photos(usuario_id)
-        self.access.identities.delete_account(user["email"])
-        self.access.repo.purge_assignments(usuario_id)
-        self.repo.purge_preferences(usuario_id)
-        self.repo.delete_identity_rows(usuario_id)
-        self._audit(actor, AuditAction.USER_DELETED, user, solicitado_por=requester)
+                stage = STAGE_IDENTITY
+                self._check_approver(actor, requester)
+                noted = self.access.profiles.repo.get(usuario_id, ("cambio_correo_uid", "borrado_uid"))
+                self.access.identities.delete_account(
+                    user["email"], before_delete=lambda emails: self._start_identity_deletion(usuario_id, emails),
+                    uids=sorted({noted[key] for key in ("cambio_correo_uid", "borrado_uid") if noted.get(key)}),
+                )
+
+                for stage, purge in (
+                    ("fotografias", self.access.profiles.erase_photos),
+                    ("accesos", self.access.repo.purge_assignments),
+                    ("preferencias", self.repo.purge_preferences),
+                    ("datos", self.repo.delete_identity_rows),
+                ):
+                    purge(usuario_id)
+            except Exception as error:
+                rejected = isinstance(error, HTTPException) and error.status_code in (403, 409)
+                self._audit(
+                    actor, AuditAction.USER_DELETION_FAILED, user, Outcome.REJECTED if rejected else Outcome.FAILURE,
+                    solicitado_por=requester, etapa=stage, tipo_error=self._error_type(error),
+                )
+                raise
+
+            self._audit(actor, AuditAction.USER_DELETED, user, solicitado_por=requester)
 
         return {"status": "ok", "message": "Usuario eliminado definitivamente."}
 
