@@ -50,7 +50,7 @@ export default function SidebarCatalogsMenu({
         href={href}
         onClick={onNavigate}
         aria-label="Catálogos"
-        title="Catálogos"
+        data-tooltip="Catálogos" data-tooltip-side="right"
         aria-current={active ? "page" : undefined}
         className={`relative flex items-center justify-center rounded-md py-2.5 transition-colors duration-100 ${
           active
@@ -93,7 +93,7 @@ export default function SidebarCatalogsMenu({
             aria-expanded={expanded}
             aria-controls={listId}
             aria-label={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
-            title={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
+            data-tooltip={expanded ? "Ocultar catálogos" : "Mostrar catálogos"}
             className="mr-1.5 rounded-md p-1.5 text-sidebar-muted transition hover:bg-sidebar-hover hover:text-sidebar-fg"
           >
             <ChevronDown
@@ -122,15 +122,16 @@ export default function SidebarCatalogsMenu({
                     href={catalogHref(organizationId, catalog.catalogo_id)}
                     onClick={onNavigate}
                     aria-current={current ? "true" : undefined}
-                    title={catalog.nombre}
-                    className={`block truncate rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
+                    data-tooltip={catalog.nombre}
+                    className={`relative block rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
                       current
                         ? "bg-sidebar-active font-medium text-sidebar-active-fg"
                         : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
                     }`}
                   >
-                    {catalog.nombre}
-                    <LinkPendingHint className="float-right mt-0.5" />
+                    {/* El nombre se recorta en su propia caja y la pista de carga va en el margen izquierdo: no baja de linea, no hace mas alta la fila ni quita ancho al nombre (en tactil se ve completo). */}
+                    <span className="block truncate">{catalog.nombre}</span>
+                    <LinkPendingHint className="absolute left-3.5 top-1/2 -translate-y-1/2" />
                   </Link>
                 </li>
               );

@@ -5,6 +5,7 @@ import { useEffect } from "react";
 
 import { useAuth } from "@/context/AuthContext";
 import { sessionSignature } from "@/lib/navigation";
+import { useThemeSync } from "@/lib/useTheme";
 
 // Ultima identidad dibujada en esta pestaña (sobrevive a cerrar e iniciar sesion sin recargar).
 let lastSignature: string | null = null;
@@ -16,6 +17,9 @@ export default function SessionSync() {
   const router = useRouter();
   const { appUser, recheck } = useAuth();
   const signature = sessionSignature(appUser);
+
+  // USR-08: preferencia de tema de la persona que entra.
+  useThemeSync();
 
   useEffect(() => {
     recheck();

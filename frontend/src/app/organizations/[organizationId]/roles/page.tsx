@@ -26,6 +26,8 @@ interface RolesPageProps {
   }>;
 }
 
+const MSG_PENDING = "Aún no ha iniciado sesión (el nombre se completa en su primer inicio de sesión)";
+
 const ROLE_TONES: Record<string, BadgeTone> = {
   ADMIN: "success",
   EDITOR: "primary",
@@ -44,6 +46,10 @@ export default async function RolesPage({
     response = await getOrganizationRoles(organizationId);
   } catch (error) {
     if (isRedirectError(error)) {
+      throw error;
+    }
+    // M9-N4: el 403 ya redirige en services/api; un fallo del servidor o de red no se presenta como falta de permiso.
+    if (!(error instanceof Error && error.message.startsWith("Error API: 404"))) {
       throw error;
     }
     forbidden = true;
@@ -114,8 +120,11 @@ export default async function RolesPage({
                             {role.nombre}
 
                             {role.nombre === role.email && (
-                              <span title="Aún no ha iniciado sesión (el nombre se completa en su primer inicio de sesión)">
-                                <Badge tone="neutral">Pendiente</Badge>
+                              <span tabIndex={0} data-tooltip={MSG_PENDING} className="inline-flex rounded-full">
+                                <Badge tone="neutral">
+                                  Pendiente
+                                  <span className="sr-only">: {MSG_PENDING}</span>
+                                </Badge>
                               </span>
                             )}
                           </div>

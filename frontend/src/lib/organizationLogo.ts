@@ -83,6 +83,23 @@ export function invalidateOrganizationLogo(organizationId: string): void {
 
 export function clearOrganizationLogos(): void {
   cache.clear();
+  changed.clear();
+}
+
+// --- ¿Hay algo que pedir? ----------------------------------------------------------------------------------------------------------------
+
+// Altas y bajas hechas en esta pestaña: mandan sobre el `tiene_logo` de una lista leída antes del cambio.
+const changed = new Map<string, boolean>();
+
+export function rememberLogoState(organizationId: string, hasLogo: boolean): void {
+  changed.set(organizationId, hasLogo);
+}
+
+// `hasLogo` es el `tiene_logo` de GET /organizations: false = no se pide; ausente (API anterior) = se pide como siempre; null = la lista aún no llega, se espera.
+export function shouldRequestLogo(organizationId: string, hasLogo?: boolean | null): boolean {
+  const known = changed.get(organizationId) ?? hasLogo;
+
+  return known !== false && known !== null;
 }
 
 export function hasCachedLogo(organizationId: string): boolean {
