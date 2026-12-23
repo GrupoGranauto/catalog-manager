@@ -10,10 +10,11 @@ export default function VigenciaBadge({ catalog }: { catalog: { modo_vigencia?: 
   }
 
   return (
-    <span title={MSG_VIGENCIA_IMMUTABLE} data-vigencia-mode={mode} className="inline-flex align-middle">
+    <span tabIndex={0} data-tooltip={MSG_VIGENCIA_IMMUTABLE} data-vigencia-mode={mode} className="inline-flex rounded-full align-middle">
       <Badge tone="info">
         <span className="sr-only">Vigencia del catálogo: </span>
         {VIGENCIA_MODE_LABELS[mode]}
+        <span className="sr-only">. {MSG_VIGENCIA_IMMUTABLE}</span>
       </Badge>
     </span>
   );
