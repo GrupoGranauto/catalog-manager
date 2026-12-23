@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import DeletionRequestControls from "@/components/DeletionRequestControls";
 import UserDeletionActions from "@/components/access/UserDeletionActions";
+import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -47,6 +48,8 @@ export default async function DeletionRequestsPage() {
 
   // Aparte: si fallara, las solicitudes de catalogos se siguen mostrando.
   let users: UserDeletionRequest[] = [];
+  // Si esa lectura falla no se presenta como «no hay solicitudes».
+  let usersFailed = false;
 
   if (!forbidden) {
     try {
@@ -55,6 +58,8 @@ export default async function DeletionRequestsPage() {
       if (isRedirectError(error)) {
         throw error;
       }
+
+      usersFailed = true;
     }
   }
 
@@ -84,6 +89,7 @@ export default async function DeletionRequestsPage() {
         status={
           <Badge tone={response.total + users.length > 0 ? "warning" : "neutral"}>
             {response.total + users.length === 1 ? "1 pendiente" : `${response.total + users.length} pendientes`}
+            {usersFailed ? " (sin usuarios)" : ""}
           </Badge>
         }
         description="Borrados definitivos que esperan la aprobación de un SUPER_ADMIN: catálogos inactivos (de uno distinto de quien lo solicitó) y usuarios desactivados."
@@ -99,6 +105,8 @@ export default async function DeletionRequestsPage() {
           </ul>
         }
       />
+
+      {usersFailed && <Alert tone="warning">No pudimos cargar las solicitudes de usuarios por ahora. Recarga la página para intentarlo de nuevo.</Alert>}
 
       {users.length > 0 && (
         <Card padded={false} className="overflow-hidden">
@@ -129,7 +137,7 @@ export default async function DeletionRequestsPage() {
         {response.total === 0 ? (
           <EmptyState
             icon={Trash2}
-            title="No hay solicitudes pendientes."
+            title={usersFailed ? "No hay solicitudes de catálogos pendientes." : "No hay solicitudes pendientes."}
             description="Cuando un administrador solicite borrar definitivamente un catálogo inactivo, aparecerá aquí."
           />
         ) : (
