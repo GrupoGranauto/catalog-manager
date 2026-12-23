@@ -7,10 +7,10 @@ import Alert from "@/components/ui/Alert";
 // Senal visual de un campo PROTEGIDO (no se puede eliminar). Solo representa la proteccion que el backend ya aplica (imageProtection.ts); no define reglas. Pensado para crecer: un campo
 // protegido por un requisito del catalogo (p. ej. un catalogo de objetivos) usa el mismo componente con su mensaje y, si aplica, el tipo requerido.
 
-// Etiqueta corta para listas y tablas: candado + «Protegido»; el motivo completo va en el `title`.
+// Etiqueta corta para listas y tablas: candado + «Protegido»; el motivo completo va en el tooltip común (ratón, teclado y táctil) y en el texto para lector de pantalla.
 export function FieldProtectionBadge({ protection }: { protection: FieldProtection }) {
   return (
-    <span title={protection.message} className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
+    <span tabIndex={0} data-tooltip={protection.message} className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning">
       <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
       Protegido
       <span className="sr-only">: {protection.message}</span>
