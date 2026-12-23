@@ -100,6 +100,11 @@ export function useUnsavedChanges({ dirty, busy = false }: UnsavedOptions) {
 
   const armed = dirty || busy;
 
+  // Ya no hay nada que perder (p. ej. el guardado termino con el aviso abierto): la salida pendiente se descarta y el aviso se cierra.
+  if (pending && !armed) {
+    setPending(null);
+  }
+
   useEffect(() => {
     if (!armed || leaving.current) {
       return;

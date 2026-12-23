@@ -116,6 +116,38 @@ class AgainstLocalFtps(unittest.TestCase):
         self.assertEqual(self.files(), [])
         self.assertNotIn("localhost", output)
 
+    def test_credenciales_pedidas_fuerzan_tls_y_no_se_imprimen(self):
+        for name in ("ftp_user", "ftp_password", "ftp_port"):
+            patcher = mock.patch.object(settings, name, getattr(settings, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        settings.ftp_security = "plain"
+
+        with mock.patch("builtins.input", side_effect=["localhost", "usuario-secreto"]), mock.patch("getpass.getpass", return_value="clave-secreta"):
+            code, output = run("--folder", FOLDER, "--apply", "--ask-credentials")
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(settings.ftp_security, "tls")
+        self.assertEqual((settings.ftp_user, settings.ftp_password), ("usuario-secreto", "clave-secreta"))
+        self.assertNotIn("secret", output)
+
+    def test_sin_datos_no_conecta_y_un_fallo_de_conexion_no_revela_el_servidor(self):
+        for name in ("ftp_user", "ftp_password", "ftp_port"):
+            patcher = mock.patch.object(settings, name, getattr(settings, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        with mock.patch("builtins.input", side_effect=["", ""]), mock.patch("getpass.getpass", return_value=""), self.assertRaises(SystemExit):
+            run("--folder", FOLDER, "--apply", "--ask-credentials")
+
+        with mock.patch("builtins.input", side_effect=["servidor-oculto.test", "u"]), mock.patch("getpass.getpass", return_value="c"):
+            code, output = run("--folder", FOLDER, "--apply", "--ask-credentials")
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("FALLA al conectar", output)
+        self.assertNotIn("servidor-oculto", output)
+
     def test_carpeta_con_archivos_no_ejecuta_nada(self):
         self.disk.files[FOLDER + "ajeno.jpg"] = b"x"
         code, output = run("--folder", FOLDER, "--apply")

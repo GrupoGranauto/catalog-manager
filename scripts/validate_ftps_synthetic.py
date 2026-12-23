@@ -9,6 +9,7 @@ La salida no contiene host, usuario ni mensajes del servidor. Las credenciales s
 """
 
 import argparse
+import getpass
 import os
 import sys
 import uuid
@@ -69,17 +70,44 @@ def expect(condition: bool) -> None:
         raise AssertionError
 
 
-def run(folder_path: str) -> int:
+def ask_credentials(settings) -> None:
+    """Pide el FTPS al ejecutarse: no se guarda, no se imprime y no se lee de argumentos. Solo TLS.
+
+    Excepcion deliberada y SOLO de este script a la regla de entorno (development no admite un FTP real): se aplica despues de cargar
+    la configuracion, sobre una carpeta `qa...` ya validada."""
+
+    host = input("Servidor FTPS: ").strip()
+    user = input("Usuario: ").strip()
+    password = getpass.getpass("Contrasena (no se muestra): ")
+
+    if not (host and user and password):
+        raise SystemExit("Faltan datos: no se conecta")
+
+    settings.ftp_host, settings.ftp_port, settings.ftp_user, settings.ftp_password, settings.ftp_security = host, 21, user, password, "tls"
+
+
+def run(folder_path: str, ask: bool = False) -> int:
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
     from app.services import ftp_trash
     from app.services.ftp_service import ftp_service
 
+    if ask:
+        from app.config import settings
+
+        ask_credentials(settings)
+
     budget = Budget(ftp_service)
     folder = ftp_service.resolve_folder(folder_path)
     trash = ftp_trash.trash_folder(folder)
 
-    if [item for item in ftp_service.list_directory(folder) if item != ftp_trash.TRASH_DIR]:
+    try:
+        present = ftp_service.list_directory(folder)
+    except Exception as error:          # solo el tipo: el detalle puede llevar el servidor o el usuario
+        print(f"FALLA al conectar o listar la carpeta ({type(error).__name__}); no se ejecuta ningun caso")
+        return 1
+
+    if [item for item in present if item != ftp_trash.TRASH_DIR]:
         print("La carpeta no esta vacia: no se ejecuta ningun caso")
         return 2
 
@@ -156,6 +184,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--folder", required=True)
     parser.add_argument("--apply", action="store_true", help="conecta y ejecuta (requiere autorizacion)")
+    parser.add_argument("--ask-credentials", action="store_true", help="pide servidor, usuario y contrasena (solo TLS) en lugar de los configurados")
     args = parser.parse_args(argv)
     folder = check_folder_argument(args.folder)
 
@@ -164,7 +193,7 @@ def main(argv=None) -> int:
         print(f"limites: {MAX_CONNECTIONS} conexiones, {MAX_FILES} archivos, {MAX_BYTES} bytes")
         return 0
 
-    return run(folder)
+    return run(folder, args.ask_credentials)
 
 
 if __name__ == "__main__":
