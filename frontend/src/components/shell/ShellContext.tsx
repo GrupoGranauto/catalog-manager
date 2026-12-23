@@ -46,6 +46,8 @@ interface ShellContextValue {
   organizationNames: Record<string, string>;
   // organizacion_id -> colores del icono (del mismo GET /organizations); el menú contraído los usa para su avatar.
   organizationColors: Record<string, OrganizationColors>;
+  // organizacion_id -> tiene_logo (del mismo GET /organizations; undefined con una API anterior). null = la lectura aún no termina.
+  organizationLogos: Record<string, boolean | undefined> | null;
   // Nombres que las páginas ya conocen (p. ej. el catálogo) para las migas.
   labels: Record<string, string>;
   setLabel: (key: string, label: string) => void;
@@ -64,6 +66,7 @@ interface ShellContextValue {
 const ShellContext = createContext<ShellContextValue>({
   organizationNames: {},
   organizationColors: {},
+  organizationLogos: null,
   labels: {},
   setLabel: () => {},
   catalogs: {},
@@ -84,6 +87,9 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [organizationColors, setOrganizationColors] = useState<
     Record<string, OrganizationColors>
   >({});
+  const [organizationLogos, setOrganizationLogos] = useState<
+    Record<string, boolean | undefined> | null
+  >(null);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
 
@@ -121,11 +127,16 @@ export function ShellProvider({ children }: { children: ReactNode }) {
         const response = await authFetch(`${API_URL}/organizations`);
 
         if (!response.ok) {
+          // Sin lista no se sabe quién tiene logo: se pide como siempre.
+          if (!cancelled) {
+            setOrganizationLogos((current) => current ?? {});
+          }
+
           return;
         }
 
         const body = (await response.json()) as {
-          data: ({ organizacion_id: string; nombre: string } & OrganizationColors)[];
+          data: ({ organizacion_id: string; nombre: string; tiene_logo?: boolean } & OrganizationColors)[];
         };
 
         if (!cancelled) {
@@ -145,10 +156,18 @@ export function ShellProvider({ children }: { children: ReactNode }) {
               ])
             )
           );
+          setOrganizationLogos(
+            Object.fromEntries(
+              body.data.map((o) => [o.organizacion_id, o.tiene_logo])
+            )
+          );
           setLoaded(true);
         }
       } catch {
         // Sin nombre se muestra el texto genérico; no es un error de usuario.
+        if (!cancelled) {
+          setOrganizationLogos((current) => current ?? {});
+        }
       }
     })();
 
@@ -231,6 +250,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     () => ({
       organizationNames,
       organizationColors,
+      organizationLogos,
       labels,
       setLabel,
       catalogs,
@@ -243,6 +263,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     [
       organizationNames,
       organizationColors,
+      organizationLogos,
       labels,
       setLabel,
       catalogs,
