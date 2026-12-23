@@ -41,7 +41,7 @@ const SHIMS = {
   authContext: `export function useAuth() { return { appUser: globalThis.__formHarness.appUser }; }`,
   navigation: `export function useRouter() { return globalThis.__formHarness.router; }`,
   imageOperations: `export const sendImageCreate = (catalogId, key, replaces, data, file) => globalThis.__formHarness.fetch("/catalogs/" + catalogId + "/records/with-image", { method: "POST", headers: { "Idempotency-Key": key, ...(replaces ? { "Replaces-Key": replaces } : {}) }, body: JSON.stringify({ data, file: file && file.name }) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
-export const getImageOperation = async (catalogId, key) => { const r = await globalThis.__formHarness.fetch("/catalogs/" + catalogId + "/image-operations/" + key, {}); const b = await r.json().catch(() => null); const o = (b && b.operation) || {}; return o.state === "succeeded" ? { state: "succeeded", registroId: b.registro_id } : { state: o.state || "received" }; };`,
+export const getImageOperation = async (catalogId, key) => { const r = await globalThis.__formHarness.fetch("/catalogs/" + catalogId + "/image-operations/" + key, {}); const b = await r.json().catch(() => null); const o = (b && b.operation) || {}; return o.state === "succeeded" ? { state: "succeeded", registroId: b.registro_id } : { state: o.state || "received", message: o.message }; };`,
   authFetch: `export function authFetch(url, init) { return globalThis.__formHarness.fetch(url, init ?? {}); }`,
   guard: `
     import { useState } from "./react.mjs";
@@ -50,7 +50,7 @@ export const getImageOperation = async (catalogId, key) => { const r = await glo
   `,
   // Sin DOM no hay cambios que detectar: salir y cerrar ejecutan la accion directamente (la logica real se prueba en unsavedChanges.test.mjs y en navegador).
   unsaved: `
-    export const useFormDirty = () => ({ dirty: false, check() {} });
+    export const useFormDirty = () => ({ dirty: globalThis.__formHarness.formDirty === true, check() {} });
     export const useUnsavedChanges = (state) => { globalThis.__formHarness.unsaved = state; return { request: (action) => action(), leave: (action) => action(), dialog: {} }; };
   `,
 };
@@ -114,6 +114,7 @@ export async function mountRecordForm(props, respond, environment = {}) {
 
   const store = { slots: [], cursor: 0, calls: [], navigations: [], files: {}, typed: {}, effects: [], effectCursor: 0 };
 
+  store.formDirty = environment.formDirty === true;
   store.appUser = environment.appUser === undefined ? { usuario_id: "user-synthetic" } : environment.appUser;
   store.window = { localStorage: environment.storage ?? null, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true };
 
@@ -226,6 +227,37 @@ export async function mountRecordForm(props, respond, environment = {}) {
       }
 
       return focused;
+    },
+    // Lo que el formulario declara a la proteccion de cambios sin guardar.
+    unsaved() {
+      render();
+
+      return store.unsaved;
+    },
+    // Ejecuta el efecto que lleva a la vista el aviso general; devuelve con que opciones se desplazo (o null si no hay aviso).
+    revealAlert(fakeDocument) {
+      const [wrapper] = elements((item) => item.props["data-form-message"] !== undefined);
+
+      if (!wrapper) {
+        return null;
+      }
+
+      let options = null;
+
+      wrapper.props.ref.current = { focus: () => {}, scrollIntoView: (value) => (options = value) };
+      render();
+
+      const RealDocument = globalThis.document;
+
+      globalThis.document = fakeDocument;
+
+      try {
+        store.effects.slice(0, store.effectCursor).find((effect) => String(effect).includes("scrollIntoView"))?.();
+      } finally {
+        globalThis.document = RealDocument;
+      }
+
+      return options;
     },
     // La accion Cancelar de siempre.
     cancel() {

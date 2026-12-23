@@ -64,7 +64,7 @@ import type { CatalogField } from "@/services/catalogSchema";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
-import { ImageCreateKeys, fingerprint, submitDeferred } from "@/lib/imageCreate";
+import { ImageCreateKeys, MSG_STILL_SAVING, fingerprint, submitDeferred } from "@/lib/imageCreate";
 import { getImageOperation, sendImageCreate } from "@/services/imageOperations";
 
 interface FieldProblem {
@@ -149,6 +149,8 @@ export default function DynamicRecordForm({
   const [unconfirmed, setUnconfirmed] = useState(false);
   // Lo que YA quedo guardado en este formulario; vive fuera del render porque decide que se vuelve a enviar en un reintento.
   const imageKeys = useRef(new ImageCreateKeys());
+  // E3.2: el envio quedo recibido y el servidor lo sigue guardando. Se informa (no es un error) y salir no pierde nada mientras no se cambie otra cosa.
+  const [stillSaving, setStillSaving] = useState(false);
   const progress = useRef({
     createdId: undefined as string | undefined,
     unconfirmed: false,
@@ -243,7 +245,7 @@ export default function DynamicRecordForm({
   const unresolved = operation.activity === null && ["pending", "mismatch", "failed", "review"].includes(outcome.kind);
 
   // Un envio sin confirmar ya salio (y se conserva): salir no pierde nada de lo capturado.
-  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty && !operation.locked && !unresolved && !unconfirmed && !savedBefore, busy: saving });
+  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty && !operation.locked && !unresolved && !unconfirmed && !savedBefore && !stillSaving, busy: saving });
 
   // Con los campos ya habilitados otra vez, el foco va al primero con error.
   useEffect(() => {
@@ -259,6 +261,20 @@ export default function DynamicRecordForm({
     if (error !== null && (document.activeElement === null || document.activeElement === document.body)) {
       errorRef.current?.focus();
     }
+
+    if (error === null) {
+      return;
+    }
+
+    // La barra fija de acciones puede taparlo aunque el navegador lo de por visible: se lleva al centro.
+    const reveal = () => errorRef.current?.scrollIntoView({ block: "center" });
+    // Si deja de haber algo que proteger, la guarda de «Atras» retrocede una entrada y el navegador devuelve la pagina arriba: se repite despues.
+    const again = () => window.setTimeout(reveal, 50);
+
+    reveal();
+    window.addEventListener("popstate", again, { once: true });
+
+    return () => window.removeEventListener("popstate", again);
   }, [error]);
 
   const problemOf = (name: string) => problems.find((item) => item.name === name)?.message ?? null;
@@ -275,6 +291,11 @@ export default function DynamicRecordForm({
 
   // Cualquier cambio del formulario, nativo o del selector de referencia.
   function handleChange(name: string) {
+    if (stillSaving) {
+      setStillSaving(false);
+      setError(null);
+    }
+
     clearProblem(name);
     formDirty.check();
   }
@@ -343,6 +364,7 @@ export default function DynamicRecordForm({
 
     setSaving(true);
     setSavingAnother(another);
+    setStillSaving(false);
     setError(null);
     setProblems([]);
 
@@ -570,6 +592,7 @@ export default function DynamicRecordForm({
         if (outcome.kind !== "saved") {
           // Nada mas se envia: el aviso explica el estado. Con datos incompletos o recuperables la persona corrige y vuelve a guardar (clave nueva).
           setError(outcome.message);
+          setStillSaving(outcome.kind === "pending" && outcome.message === MSG_STILL_SAVING);
           return;
         }
 
@@ -1149,8 +1172,8 @@ export default function DynamicRecordForm({
       {!savedBefore && operationAlert}
 
       {error && (
-        <div ref={errorRef} tabIndex={-1} className="rounded-lg">
-          <Alert tone="danger">
+        <div ref={errorRef} tabIndex={-1} className="rounded-lg" data-form-message>
+          <Alert tone={stillSaving ? "info" : "danger"}>
             {error}
           </Alert>
         </div>
