@@ -144,9 +144,16 @@ errores de la app y corrupción; **no** contra la pérdida total del proyecto. P
 
 No hay limpieza que mantener: cada snapshot lleva `expiration_timestamp`.
 
-Opciones sin efecto si no se indican: `backup --pii-retention-days N` acorta (nunca alarga) el vencimiento de los snapshots con
-datos personales (propuesta P13: 90 días, **sin decidir**), y `restore --expire-days N` (1–30) hace que la copia restaurada venza
-sola; sin ella vive hasta `drop-restore`, porque un clon no hereda el vencimiento del snapshot.
+Opciones sin efecto si no se indican (ninguna alarga la retención):
+
+- `backup --pii-retention-days N` (1–365) acorta el vencimiento de los snapshots con datos personales (propuesta P13: 90 días,
+  **sin decidir**). Solo vale para los snapshots que se crean en esa ejecución: uno que ya existía (`SKIPPED_EXISTS`) **no se
+  modifica**. Con la opción, el manifiesto registra `pii_retention_days`, el `expires` de un snapshot existente es el leído de
+  sus metadatos (`null` si no se puede comprobar) y el de una tabla sin snapshot creado es `null`.
+- `restore --expire-days N` (1–30) hace que la copia restaurada venza sola; sin ella vive hasta `drop-restore`, porque un clon no
+  hereda el vencimiento del snapshot. Con la opción, la copia **nunca vence después que su snapshot**: si al snapshot le queda
+  menos, se recorta y el log lo dice (en dry-run no se consulta el snapshot). En la prueba aislada (`--test-dataset`), donde las
+  tablas vencen a las 24 h, solo se admite `--expire-days 1` y, sin la opción, la copia vence igualmente a las 24 h.
 
 ## RPO y RTO (objetivos técnicos propuestos; no son un SLA corporativo)
 
@@ -180,6 +187,28 @@ origen, snapshots y restauraciones vivan en ese dataset (prueba de recuperación
 de catálogo y `init` lo crearía con vencimiento de tablas de 24 h. Cualquier otro nombre se rechaza (en particular
 `catalog_manager`, `catalog_manager_backups`, `catalog_manager_dev` y `raw_catalogos*`). Escribir sigue exigiendo
 `--apply --environment production`. Su ejecución requiere una autorización propia.
+
+**Límite de 24 h de la prueba aislada (verificable).** Ninguna tabla *nueva* de la prueba (snapshot o restauración) vence más allá
+de `ahora + 24 h`, sea cual sea el nivel (`daily`, `weekly`, `monthly`, `manual`, `auto`), `--pii-retention-days` o `--expire-days`:
+un `expiration_timestamp` explícito sustituye al vencimiento por defecto del dataset, así que el script lo fija siempre y lo
+recorta a ese límite.
+- `backup`: el plan, el DDL y el manifiesto llevan el vencimiento recortado; el manifiesto añade `test_retention_limit` (el
+  límite, `null` fuera de la prueba) y, con `--apply`, el log y el manifiesto dejan constancia si BigQuery informa un
+  vencimiento mayor tras crear (`retention_exceeds_limit`). Una protección final aborta antes de crear si algo superara el límite.
+- `restore`: la copia lleva **siempre** un vencimiento explícito (con o sin `--expire-days`; por defecto 24 h) y nunca vence
+  después que su snapshot. `--expire-days` mayor que 1 se rechaza.
+- Snapshots que ya existían (`SKIPPED_EXISTS`): **no se modifican**. Ahora, con o sin `--pii-retention-days`, el manifiesto y el log
+  informan su vencimiento **real** (metadatos; `null` si no se puede comprobar): el manifiesto siempre, y el log en la
+  prueba aislada o con `--pii-retention-days` en los snapshots con datos personales. En la prueba, si vence después del límite o no vence,
+  se marca `retention_exceeds_limit`, el log dice «INCUMPLE», el manifiesto añade el problema `retencion_de_prueba_excedida` y el
+  respaldo termina con código 2 (no se oculta). Se resuelve esperando su vencimiento o retirándolo a mano con una autorización específica
+  (`drop-restore` solo borra copias `restore_*`, no snapshots).
+- Días fuera de rango (0, negativos, `--expire-days` > 30, `--pii-retention-days` > 365, no enteros) se rechazan antes de enviar nada,
+  también al usar la clase directamente.
+
+**Decisión de política pendiente (no se aplicó):** la copia restaurada no vive más que su snapshot (decisión técnica de la
+corrección anterior); y fuera de la prueba aislada el nivel sigue definiendo la retención (30/84/365 días). Si el Owner quiere un
+máximo distinto para restauraciones de producción, es una decisión aparte; esta corrección no toca la política productiva.
 
 **Etiqueta de consumo (`--qa-activity`, K04):** con `--qa-activity <actividad>` (o la variable `CATALOG_BACKUP_QA_ACTIVITY`;
 la opción manda) cada trabajo de BigQuery que envía el script lleva la etiqueta de trabajo `qa=<actividad>`, para atribuir y

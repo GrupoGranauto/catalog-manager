@@ -111,6 +111,12 @@ SNAPSHOT_NAME = re.compile(r"(daily|weekly|monthly|manual)_\d{8}_(ctl|cat)_[a-z0
 # Prueba aislada: unico patron aceptado para --test-dataset (jamas produccion, respaldos ni datasets de catalogos).
 TEST_DATASET_NAME = re.compile(r"catalog_manager_recovery_test_[0-9a-z_]{1,64}", re.ASCII)
 TEST_DATASET_EXPIRATION_MS = 24 * 3600 * 1000
+# Mayor --expire-days que no alarga ese vencimiento (1 dia).
+TEST_DATASET_MAX_EXPIRE_DAYS = TEST_DATASET_EXPIRATION_MS // (24 * 3600 * 1000)
+# Retencion efectiva maxima de CUALQUIER tabla nueva de la prueba aislada (snapshots y restauraciones), contada desde `now`:
+# manda sobre el nivel (daily/weekly/monthly/manual), --pii-retention-days y --expire-days. El vencimiento por defecto del
+# dataset NO basta: un `expiration_timestamp` explicito lo sustituye.
+TEST_DATASET_MAX_RETENTION = timedelta(milliseconds=TEST_DATASET_EXPIRATION_MS)
 
 # Trazabilidad de consumo (K04): con una actividad QA, cada trabajo de BigQuery de este script lleva la etiqueta de trabajo
 # qa=<actividad>. Sin actividad, no se envia configuracion de trabajo (comportamiento anterior). Solo [a-z0-9_-], 1 a 63
@@ -165,10 +171,22 @@ def expiration(tier, now):
 def days_guard(option, value, maximum):
     """Dias opcionales de retencion: None (sin cambio) o un entero entre 1 y `maximum`."""
 
-    if value is not None and not 1 <= value <= maximum:
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum):
         raise Abort(f"{option} debe estar entre 1 y {maximum} dias.")
 
     return value
+
+
+def timestamp_text(moment):
+    """Instante UTC con el formato de los literales TIMESTAMP del SQL y del manifiesto."""
+
+    return moment.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def parse_timestamp(text):
+    """Inverso de `timestamp_text` (instante UTC con zona)."""
+
+    return datetime.strptime(text, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
 
 
 def part(value):
@@ -260,7 +278,14 @@ def backup_dataset_guard(dataset):
     return dataset if dataset == BACKUP_DATASET else test_dataset_guard(dataset)
 
 
-def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=CONTROL_DATASET, backup_dataset=BACKUP_DATASET, pii_retention_days=None):
+def test_retention_limit(now):
+    """Ultimo instante permitido para el vencimiento de una tabla NUEVA de la prueba aislada: `now` + 24 h."""
+
+    return now + TEST_DATASET_MAX_RETENTION
+
+
+def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=CONTROL_DATASET, backup_dataset=BACKUP_DATASET,
+               pii_retention_days=None, retention_limit=None):
     """Fuentes a respaldar. `catalog_rows` son filas de catalogos con las etiquetas ya verificadas; `dynamic`, nombres
     `ref_ctl_*` ya validados por el descubrimiento; `required`, opcionales que `--require` vuelve esperadas."""
 
@@ -289,7 +314,11 @@ def plan_items(catalog_rows, tier, now, required=(), dynamic=(), source_dataset=
         if pii_retention_days is not None and item["pii"]:
             expires = min(expires, now + timedelta(days=pii_retention_days))
 
-        item["expires"] = expires.strftime("%Y-%m-%d %H:%M:%S UTC")
+        # Prueba aislada: ningun snapshot nuevo vive mas de 24 h, sea cual sea el nivel.
+        if retention_limit is not None:
+            expires = min(expires, retention_limit)
+
+        item["expires"] = timestamp_text(expires)
 
     return items
 
@@ -447,6 +476,12 @@ class Backups:
     def exists(self, ref):
         return self.lookup(ref) is not None
 
+    @staticmethod
+    def within_limit(expires, limit):
+        """Sin vencimiento (None) nunca cumple el limite; con vencimiento, debe ser <= limite."""
+
+        return expires is not None and expires <= limit
+
     # -- init -----------------------------------------------------------------------------------
     def init(self):
         ref = f"{PROJECT}.{self.backup_dataset}"
@@ -584,6 +619,7 @@ class Backups:
         (`interrupted=true` si una excepcion corto el respaldo)."""
 
         require = validate_require(require)
+        days_guard("--pii-retention-days", pii_retention_days, max(RETENTION_DAYS.values()))
 
         if not isinstance(max_dynamic, int) or max_dynamic < 0:
             raise Abort("--max-dynamic debe ser un entero mayor o igual que 0.")
@@ -593,13 +629,21 @@ class Backups:
         manifest = {
             "schema_version": SCHEMA_VERSION, "backup_id": backup_id, "timestamp": self.now.isoformat(), "tier": tier,
             "dry_run": not self.apply, "source_dataset": self.source_dataset, "backup_dataset": self.backup_dataset,
-            "test_mode": bool(self.test_dataset), "required_by_flag": require, "max_dynamic": max_dynamic,
+            "test_mode": bool(self.test_dataset), "test_retention_limit": None, "required_by_flag": require, "max_dynamic": max_dynamic,
             "dynamic_discovered": [], "dynamic_over_limit": False, "unclassified_tables": [], "discovery_complete": False,
             "discovery_pages": 0, "discovery_error": None, "catalogs_read_complete": False, "catalog_errors": [],
             "missing_reference_controls": [], "missing_required": [], "missing_optional": [], "forbidden": [], "failed": [],
             "interrupted": True, "completed_items": 0, "complete": False, "exit_code": 2, "items": [],
         }
         finished = False
+
+        if pii_retention_days is not None:
+            manifest["pii_retention_days"] = pii_retention_days
+
+        retention_limit = test_retention_limit(self.now) if self.test_dataset else None
+
+        if retention_limit is not None:
+            manifest["test_retention_limit"] = timestamp_text(retention_limit)
 
         try:
             catalogs = []
@@ -642,13 +686,21 @@ class Backups:
 
             items = plan_items(catalogs, tier, self.now, required=require, dynamic=dynamic,
                                source_dataset=self.source_dataset, backup_dataset=self.backup_dataset,
-                               pii_retention_days=pii_retention_days)
+                               pii_retention_days=pii_retention_days, retention_limit=retention_limit)
             manifest["items"] = items
-            self.log(f"Respaldo {backup_id} | tier={tier} | retencion={RETENTION_DAYS[tier]} dias | {len(items)} tablas "
+            retention = f"retencion={RETENTION_DAYS[tier]} dias"
+
+            if retention_limit is not None:
+                retention = f"retencion={RETENTION_DAYS[tier]} dias del nivel, limitada a 24 h por la prueba aislada (hasta {timestamp_text(retention_limit)})"
+
+            if retention_limit is None and pii_retention_days is not None and pii_retention_days < RETENTION_DAYS[tier]:
+                retention += f" (datos personales: {pii_retention_days} dias, solo en snapshots nuevos)"
+
+            self.log(f"Respaldo {backup_id} | tier={tier} | {retention} | {len(items)} tablas "
                      f"({len(dynamic)} dinamicas){' | PRUEBA AISLADA ' + self.backup_dataset if self.test_dataset else ''}")
 
             for item in items:
-                self.backup_item(item, tier, with_hash)
+                self.backup_item(item, tier, with_hash, pii_retention_days, retention_limit)
                 manifest["completed_items"] += 1
 
                 if manifest_path:
@@ -663,7 +715,7 @@ class Backups:
 
         return manifest
 
-    def backup_item(self, item, tier, with_hash):
+    def backup_item(self, item, tier, with_hash, pii_retention_days=None, retention_limit=None):
         """Respalda una tabla. Un fallo de esta tabla queda en su estado (FORBIDDEN / FAILED) y no detiene las demas."""
 
         try:
@@ -691,7 +743,24 @@ class Backups:
                 item.pop("stage", None)
                 item["status"] = "SKIPPED_EXISTS"
                 item["snapshot_time"] = snapshot_time(existing)
-                self.log(f"  existe, se omite: {item['snapshot']}")
+                note = ""
+                # El snapshot no se modifica: se anota su vencimiento REAL (metadatos), nunca el planificado ni el solicitado.
+                current = getattr(existing, "expires", None)
+                item["expires"] = timestamp_text(current) if current else None
+
+                if pii_retention_days is not None and item["pii"]:
+                    note = (f" (sin cambios: --pii-retention-days no modifica snapshots ya creados; "
+                            f"vence: {item['expires'] or 'no comprobado'})")
+                elif retention_limit is not None:
+                    note = f" (vence: {item['expires'] or 'no comprobado'})"
+
+                if retention_limit is not None and not self.within_limit(current, retention_limit):
+                    # Incumplimiento de la prueba aislada: se informa, no se oculta ni se corrige (el snapshot no se toca).
+                    item["retention_exceeds_limit"] = True
+                    note += (f" (INCUMPLE la retencion de 24 h de la prueba aislada: vence {item['expires'] or 'nunca/no comprobado'}; "
+                             f"no se modifica; espere su vencimiento o retirelo a mano con una autorizacion especifica)")
+
+                self.log(f"  existe, se omite: {item['snapshot']}{note}")
                 return
 
             pairs = [("backup_tier", tier), ("backup_of", "catalog-manager"), ("backup_kind", item["kind"]),
@@ -701,6 +770,10 @@ class Backups:
                 pairs.append(("backup_sensitivity", item["sensitivity"]))
 
             labels = "[" + ",".join(f'("{key}","{value}")' for key, value in pairs) + "]"
+
+            if retention_limit is not None and not self.within_limit(parse_timestamp(item["expires"]), retention_limit):
+                raise Abort(f"Prueba aislada: el vencimiento {item['expires']} de {item['snapshot']} supera el limite de 24 h. No se crea.")
+
             item["stage"] = "snapshot"
             self.sql(f"CREATE SNAPSHOT TABLE `{item['snapshot']}` CLONE `{item['source']}` "
                      f"OPTIONS(expiration_timestamp=TIMESTAMP '{item['expires']}', labels={labels})")
@@ -712,6 +785,14 @@ class Backups:
                 item["snapshot_rows"] = created.num_rows
                 item["snapshot_schema_sha256"] = schema_signature(created)
                 item["snapshot_time"] = snapshot_time(created)
+
+                if retention_limit is not None:
+                    real = getattr(created, "expires", None)
+                    item["expires_real"] = timestamp_text(real) if real else None
+
+                    if not self.within_limit(real, retention_limit):
+                        item["retention_exceeds_limit"] = True
+                        self.log(f"  ATENCION: {item['snapshot']} vence {item['expires_real'] or 'nunca'}, mas alla de las 24 h de la prueba aislada.")
 
                 if with_hash:
                     item["hash_logico"] = self.fingerprint(item["snapshot"])[1]
@@ -733,6 +814,11 @@ class Backups:
         for item in items:
             item.setdefault("status", "PENDING")             # no procesada (respaldo interrumpido)
 
+            # Con --pii-retention-days solo se afirma un vencimiento planificado, creado o leido de los metadatos.
+            if ("pii_retention_days" in manifest and item["status"] not in ("PLANNED", "CREATED", "SKIPPED_EXISTS")
+                    and not item.get("snapshot_created")):
+                item["expires"] = None
+
         name = lambda item: item.get("table") or item["source"]
         by_status = lambda status: sorted(name(i) for i in items if i["status"] == status)
         manifest.update(interrupted=interrupted, missing_required=by_status("MISSING_REQUIRED"),
@@ -743,6 +829,7 @@ class Backups:
             "permisos_insuficientes": bool(manifest["forbidden"]), "tablas_fallidas": bool(manifest["failed"]),
             "descubrimiento_incompleto": not manifest["discovery_complete"], "tope_dinamicas": manifest["dynamic_over_limit"],
             "controles_de_referencia_faltantes": bool(manifest["missing_reference_controls"]),
+            "retencion_de_prueba_excedida": any(i.get("retention_exceeds_limit") for i in items),
             "catalogos_incompletos": not manifest["catalogs_read_complete"] or bool(manifest["catalog_errors"]),
         }
         manifest["problems"] = sorted(k for k, v in problems.items() if v)
@@ -761,18 +848,42 @@ class Backups:
     def restore(self, snapshot, target, expire_days=None):
         source = snapshot_guard(snapshot, self.backup_dataset)
         destination = restore_target_guard(target, self.backup_dataset)
+        days_guard("--expire-days", expire_days, 30)      # tambien al usar la clase directamente (sin pasar por la CLI)
 
-        if self.apply and not self.exists(source):
+        if expire_days is not None and self.test_dataset and expire_days > TEST_DATASET_MAX_EXPIRE_DAYS:
+            raise Abort(f"--expire-days {expire_days} alargaria la retencion: en la prueba aislada las tablas vencen a las "
+                        f"24 h (maximo {TEST_DATASET_MAX_EXPIRE_DAYS}).")
+
+        existing = self.lookup(source) if self.apply else None
+
+        if self.apply and existing is None:
             raise Abort(f"El snapshot {source} no existe.")
         if self.apply and self.exists(destination):
             raise Abort(f"{destination} ya existe: no se sobrescribe.")
 
         options = ""
-
         # Un clon no hereda el vencimiento del snapshot: sin esta opcion la copia restaurada vive hasta `drop-restore`.
-        if expire_days is not None:
-            expires = (self.now + timedelta(days=expire_days)).strftime("%Y-%m-%d %H:%M:%S UTC")
-            options = f" OPTIONS(expiration_timestamp=TIMESTAMP '{expires}')"
+        # En la prueba aislada el vencimiento es SIEMPRE explicito y nunca pasa de 24 h (con o sin --expire-days).
+        days = expire_days if expire_days is not None else (TEST_DATASET_MAX_EXPIRE_DAYS if self.test_dataset else None)
+
+        if days is not None:
+            expires = self.now + timedelta(days=days)
+
+            if self.test_dataset:
+                expires = min(expires, test_retention_limit(self.now))
+
+            # La copia tampoco vive mas que su snapshot (vencimiento del nivel o acortado por datos personales).
+            limit = getattr(existing, "expires", None)
+
+            if limit is not None and limit < expires:
+                expires = limit
+                origin = f"--expire-days {expire_days}" if expire_days is not None else "Vencimiento de 24 h de la prueba"
+                self.log(f"  {origin} recortado: el snapshot vence antes; la copia vence con el, "
+                         f"el {timestamp_text(limit)}.")
+            elif not self.apply:
+                self.log("  Dry-run: no se consulto el snapshot; con --apply la copia no vencera despues que el.")
+
+            options = f" OPTIONS(expiration_timestamp=TIMESTAMP '{timestamp_text(expires)}')"
 
         self.sql(f"CREATE TABLE `{destination}` CLONE `{source}`{options}")
 
@@ -858,7 +969,8 @@ def main(argv=None, client=None):
     parser.add_argument("--snapshot-date", help="restore-plan: fecha YYYYMMDD del respaldo")
     parser.add_argument("--snapshot-list", help="restore-plan: archivo local con los snapshots existentes (salida de `list`); marca los no disponibles")
     parser.add_argument("--pii-retention-days", type=int, help="backup: acorta el vencimiento de los snapshots con datos personales (por defecto no cambia)")
-    parser.add_argument("--expire-days", type=int, help="restore: la copia restaurada vence sola en N dias (1-30; por defecto no vence)")
+    parser.add_argument("--expire-days", type=int, help="restore: la copia restaurada vence sola en N dias (1-30; por defecto no vence). Nunca despues "
+                                                          "que su snapshot; con --test-dataset solo 1")
     parser.add_argument("--environment", help="obligatorio con --apply: production (A-21)")
     args = parser.parse_args(argv)
 
