@@ -7,12 +7,14 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
 import SectionCard from "@/components/ui/SectionCard";
 import LoadingButton from "@/components/ui/LoadingButton";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnDanger, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { LOGO_ACCEPT, announceLogoChanged, bindLogoObjectUrl, logoUrl, rememberLogoState, validateLogoFile, type BoundLogo } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -34,6 +36,9 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => () => boundRef.current?.release(), []);
+
+  // D1: un logo elegido y sin subir se pierde al salir.
+  const unsaved = useUnsavedChanges({ dirty: file !== null, busy });
 
   function select(next: File | null) {
     boundRef.current?.release();
@@ -152,6 +157,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
       title="Logo de la organización"
       description="Personaliza la identidad visual. Se muestra en la esquina superior izquierda al trabajar dentro de esta organización. PNG, JPG o WEBP, hasta 2 MB."
     >
+      <UnsavedChangesDialog {...unsaved.dialog} />
       <div className="space-y-4">
         {preview || hasLogo ? (
           <div className="space-y-2">
