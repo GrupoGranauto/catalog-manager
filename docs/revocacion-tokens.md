@@ -4,7 +4,9 @@ Fila del plan: *"Revocación inmediata de tokens (`check_revoked`) — CA-5"*; r
 
 > **Registro del 2026-10-29 (Railway): `TOKEN_REVOCATION_CHECK=off`.** Railway ya no se utiliza y el proyecto fue eliminado. La producción actual corre en **Coolify**; el valor actual de `TOKEN_REVOCATION_CHECK` en producción permanece **NOT VERIFIED** en este documento. En ese registro el backend lo advertía al arrancar. Es el pendiente **A-31**: no es un error de deployment y **no se activó al desplegar** (el permiso `firebaseauth.users.get` de la cuenta de runtime no está demostrado con su identidad real; ver «Evidencia IAM»). Se trata como tarea separada; ver `docs/runbook-despliegue.md`, apartado 6.
 
-> **Estado actual (2026-11-21, Coolify): `TOKEN_REVOCATION_CHECK=off`.** Verificado por el aviso de arranque del contenedor desplegado («TOKEN_REVOCATION_CHECK=off en produccion…»), que solo se emite en producción con la revocación apagada. La producción corre en Coolify; las referencias a Railway de este documento son registros históricos del 2026-10-29.
+> **Actualización (registro operativo, 18-12-2026): producción está en `TOKEN_REVOCATION_CHECK=observe`;** `enforce` sigue sin autorizar. El párrafo siguiente es el registro anterior.
+>
+> **Estado al 2026-11-21 (Coolify): `TOKEN_REVOCATION_CHECK=off`.** Verificado por el aviso de arranque del contenedor desplegado («TOKEN_REVOCATION_CHECK=off en produccion…»), que solo se emite en producción con la revocación apagada. La producción corre en Coolify; las referencias a Railway de este documento son registros históricos del 2026-10-29.
 
 ## Flujo real
 
