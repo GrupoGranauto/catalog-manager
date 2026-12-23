@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
   // `next build` y `next start` siguen funcionando igual.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
 
+  poweredByHeader: false,
+
   // A-14: cabeceras de seguridad fijas en todas las respuestas. La Content-Security-Policy
   // (lleva nonce) se pone en src/proxy.ts. Detalle: docs/headers-seguridad.md.
   async headers() {
