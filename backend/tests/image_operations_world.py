@@ -4,6 +4,7 @@ misma semantica que el FTPS (un renombrado que sobrescribe hace fallar la prueba
 import ftplib
 import re
 import threading
+from datetime import datetime, timezone
 
 from google.api_core.exceptions import BadRequest, NotFound, ServiceUnavailable
 
@@ -48,6 +49,12 @@ class Job:
 
     def result(self, **_):
         return iter(self.rows)
+
+
+def _moment(seconds):
+    """El reloj simulado como lo entrega BigQuery (TIMESTAMP con microsegundos)."""
+
+    return datetime.fromtimestamp(seconds, timezone.utc)
 
 
 def _values(config):
@@ -190,7 +197,7 @@ class BigQuery:
             raise BadRequest("Assertion failed: cm_img_fence")
 
         if (old is None or old["estado"] != "RECEIVED" or (old["usuario_id"], old["organizacion_id"], old["catalogo_id"]) != (params["usuario"], params["org"], params["cat"])
-                or old.get("vence_en", 0) <= self.now):
+                or old.get("vence_en", 0) <= self.now or ("vence_en = @vence" in sql and _moment(old["vence_en"]) != params["vence"])):
             raise BadRequest("Assertion failed: cm_img_superseded")
 
         new.update(estado="RECEIVED", datos=params["datos"], vence_en=old["vence_en"], error_code=None, actualizado=self.now, lease_hasta=self.now + 180)
@@ -224,7 +231,7 @@ class BigQuery:
         if row is None or row["estado"] != "RECEIVED":
             return Job([])
 
-        return Job([{"datos": row.get("datos"), "vencida": row.get("vence_en", 0) < self.now, "restante": int(row.get("vence_en", 0) - self.now)}])
+        return Job([{"datos": row.get("datos"), "vencida": row.get("vence_en", 0) < self.now, "vence_en": _moment(row.get("vence_en", 0))}])
 
     def _takeover(self, sql, params):
         row = self.operations.get(params["id"])

@@ -263,13 +263,7 @@ def _replaceable(old_id: str, catalog: dict, actor: str):
     if received is None or received.vencida:
         raise _rejection(409, "IMAGE_REPLACE_UNAVAILABLE", MSG_REPLACE_UNAVAILABLE)
 
-    return found, _vence_of(received)
-
-
-def _vence_of(received: journal.Received):
-    from datetime import datetime, timedelta, timezone
-
-    return datetime.now(timezone.utc) + timedelta(seconds=received.restante)
+    return found, received.vence_en
 
 
 def _receive(operation: Operation, existing, insert, remote, unreferenced, content: bytes, deadline: float, user: dict, envelope: dict, wnd: Windows, old, old_vence) -> dict:

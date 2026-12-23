@@ -661,7 +661,7 @@ class SupersedeRejected(Exception):
 class Received:
     datos: str | None
     vencida: bool
-    restante: int                      # segundos hasta el vencimiento; negativo si ya vencio
+    vence_en: object                   # datetime guardado, sin recalcular: la sustitucion exige que sea identico
 
 
 @dataclass(frozen=True)
@@ -808,11 +808,11 @@ def save_data(operation: Operation, datos: str) -> bool:
 
 def load_received(operacion_id: str) -> Received | None:
     rows = list(bigquery_service.client.query(
-        f"SELECT datos, vence_en < CURRENT_TIMESTAMP() AS vencida, TIMESTAMP_DIFF(vence_en, CURRENT_TIMESTAMP(), SECOND) AS restante FROM `{table()}` WHERE operacion_id = @id AND estado = '{RECEIVED}'",
+        f"SELECT datos, vence_en < CURRENT_TIMESTAMP() AS vencida, vence_en FROM `{table()}` WHERE operacion_id = @id AND estado = '{RECEIVED}'",
         job_config=_config([_p("id", operacion_id)], "read"),
     ).result())
 
-    return Received(rows[0]["datos"], bool(rows[0]["vencida"]), int(rows[0]["restante"] or 0)) if rows else None
+    return Received(rows[0]["datos"], bool(rows[0]["vencida"]), rows[0]["vence_en"]) if rows else None
 
 
 _PENDING_EXTRA = ", GREATEST(TIMESTAMP_DIFF(lease_hasta, CURRENT_TIMESTAMP(), SECOND), 0) AS lease_en, vence_en < CURRENT_TIMESTAMP() AS vencida, datos"
