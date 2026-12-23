@@ -97,7 +97,7 @@ test("rol del pie: solo etiqueta de presentacion", () => {
 // --- Header ---------------------------------------------------------------------------------------------------------------------------
 
 test("Header: 64 px, superficie con borde, sticky; el control del menu esta a la izquierda y el cajon movil se abre con ☰", () => {
-  assert.match(topbar, /<header className="group\/topbar sticky top-0 z-30 flex h-\(--ai-header-height\) items-center justify-between gap-4 border-b border-line bg-surface px-4 lg:px-6">/);                          // encabezado compacto global: misma barra de 64 px
+  assert.match(topbar, /<header className="group\/topbar sticky top-0 z-30 flex h-\(--ai-header-height\) items-stretch border-b border-line bg-surface">/);                          // encabezado compacto global: misma barra de 64 px
   assert.match(topbar, /aria-label="Abrir menú"/);
   assert.match(topbar, /aria-haspopup="dialog"/);
   assert.match(topbar, /<ThemedBrandMark className="w-8" \/>/);                                            // isotipo en movil (lg:hidden)

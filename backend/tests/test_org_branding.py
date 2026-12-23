@@ -780,6 +780,23 @@ class Routes(BrandingCase):
                 self.assertEqual(self.ftp.logo_files(), ["logo.jpg"])
                 self.assertEqual(self.repo.orgs[A]["logo_ruta"], "_branding/logo.jpg")
 
+    def test_un_png_transparente_se_guarda_y_se_sirve_con_su_transparencia(self):
+        out = io.BytesIO()
+        source = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
+        source.paste((120, 30, 160, 255), (10, 5, 30, 15))
+        source.save(out, "PNG")
+
+        self.assertEqual(self.put(A, ADMIN_A, "logo.png", out.getvalue())[0], 200)
+
+        status, headers, body = self.call("GET", f"/organizations/{A}/logo", VIEWER)
+
+        self.assertEqual((status, headers["content-type"]), (200, "image/png"))
+
+        with Image.open(io.BytesIO(body)) as served:
+            self.assertEqual(served.mode, "RGBA")
+            self.assertEqual(served.getpixel((0, 0))[3], 0)
+            self.assertEqual(served.getpixel((20, 10)), (120, 30, 160, 255))           # los colores del archivo no cambian: el blanco es solo visual
+
     def test_el_nombre_fisico_sale_del_formato_real_recodificado(self):
         # Un WEBP subido como .webp se guarda como logo.webp y se puede leer como image/webp.
         self.assertEqual(self.put(A, ADMIN_A, "x.webp", WEBP, "image/webp")[0], 200)

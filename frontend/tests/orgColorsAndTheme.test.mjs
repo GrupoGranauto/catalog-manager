@@ -144,7 +144,7 @@ test("pie fijo: Ajustes y Cerrar sesion fuera de la navegacion con scroll, tambi
   assert.match(sidebar, /<FooterButton icon=\{Settings\} label="Ajustes" collapsed=\{collapsed\}/);
   assert.match(sidebar, /<FooterButton icon=\{LogOut\} label="Cerrar sesión" collapsed=\{collapsed\}/);
   assert.match(sidebar, /aria-label=\{collapsed \? label : undefined\}/);                              // contraido: icono con etiqueta accesible
-  assert.match(sidebar, /title=\{collapsed \? label : undefined\}/);                                   // y tooltip
+  assert.match(sidebar, /data-tooltip=\{collapsed \? label : undefined\}/);                                   // y tooltip
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{label\}<\/span>\}/);
 });
 
@@ -169,7 +169,7 @@ test("el pie esta disponible para todo usuario autenticado y el drawer movil tam
 // --- tema -----------------------------------------------------------------------------------------------------------------------------------------
 
 test("tema: claro por defecto y solo dos valores", () => {
-  assert.deepEqual([...THEMES], ["light", "dark"]);
+  assert.deepEqual([...THEMES], ["light", "dark", "system"]);
   assert.equal(THEME_KEY, "catalog-manager-theme");
 
   for (const value of [null, undefined, "", "light", "auto", "DARK", "x"]) {

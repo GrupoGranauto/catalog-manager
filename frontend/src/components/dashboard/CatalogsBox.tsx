@@ -89,7 +89,7 @@ export default function CatalogsBox({
 
                   <Can organizationId={organizationId} capability="WRITE_RECORDS">
                     {catalog.puede_capturar === true && (
-                      <Link href={newRecordHref(organizationId, catalog.catalogo_id, origin)} aria-label={`Nuevo registro en ${catalog.nombre}`} title="Nuevo registro" className={btnRowPrimary}>
+                      <Link href={newRecordHref(organizationId, catalog.catalogo_id, origin)} aria-label={`Nuevo registro en ${catalog.nombre}`} data-tooltip="Nuevo registro" className={btnRowPrimary}>
                         <Plus className="h-4 w-4" aria-hidden="true" />
                       </Link>
                     )}

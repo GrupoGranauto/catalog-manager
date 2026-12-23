@@ -320,7 +320,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
 
                           <Link
                             href={`/organizations/${organizationId}/catalogs/${catalogId}/fields/${field.campo_id}/edit`}
-                            title="Editar campo"
+                            data-tooltip="Editar campo"
                             aria-label={`Editar campo ${field.nombre_campo}`}
                             className={btnRowPrimary}
                           >

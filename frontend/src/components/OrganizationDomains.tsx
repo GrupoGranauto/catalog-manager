@@ -42,6 +42,8 @@ export default function OrganizationDomains({ organizationId }: { organizationId
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [disabling, setDisabling] = useState<OrganizationDomain | null>(null);
   const [busy, setBusy] = useState(false);
+  // A-06: un alta rechazada por el servidor devuelve el foco al campo del dominio cuando vuelve a estar habilitado.
+  const rejected = useRef(false);
   // Una sola solicitud activa (los envios repetidos se ignoran). `busyKey` dice que boton esta trabajando: «add», «save», «<id>:primary», «<id>:enable», «disable».
   const guard = useRef(createActionGuard());
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -51,6 +53,13 @@ export default function OrganizationDomains({ organizationId }: { organizationId
     dirty: newDomain.trim() !== "" || (editing !== null && editing.text !== domains?.find((domain) => domain.domain_id === editing.id)?.dominio),
     busy,
   });
+
+  useEffect(() => {
+    if (rejected.current && !busy) {
+      rejected.current = false;
+      document.getElementById("new_domain")?.focus();
+    }
+  }, [busy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +141,8 @@ export default function OrganizationDomains({ organizationId }: { organizationId
     if (await send(base, "POST", { dominio: normalizeEmailDomain(newDomain), principal: newPrimary }, "add")) {
       setNewDomain("");
       setNewPrimary(false);
+    } else {
+      rejected.current = true;
     }
   }
 

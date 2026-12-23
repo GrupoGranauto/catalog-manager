@@ -119,7 +119,7 @@ function CellValue({
     }
 
     return (
-      <span className="flex max-w-[20rem] flex-col gap-0.5" title={key}>
+      <span className="flex max-w-[20rem] flex-col gap-0.5" data-tooltip={key}>
         {cell.estado === "OK" ? (
           <>
             <span className="truncate">{cell.presentacion ?? key}</span>
@@ -153,7 +153,7 @@ function CellValue({
   const text = field.tipo.toUpperCase() === "TIMESTAMP" ? formatInstant(value) : String(value);
 
   return (
-    <span className="block max-w-[20rem] truncate" title={text}>
+    <span className="block max-w-[20rem] truncate" data-tooltip={text}>
       {text}
     </span>
   );

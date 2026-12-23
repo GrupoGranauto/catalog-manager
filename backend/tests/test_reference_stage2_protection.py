@@ -280,6 +280,18 @@ class StatusGuards(ProtectedBase):
 
         self.assertIs(self.w.rows(D)[0]["_activo"], True)
 
+    def test_escribir_despues_de_reactivar_conserva_la_llave_y_sus_guardas(self):
+        """CL-M4: tras baja y reactivacion, el registro se edita con normalidad y la llave sigue reservada y protegida."""
+        self.run_script(rg.record_deactivation_script(self.catalog(), "r-a"))
+        self.run_script(rg.record_reactivation_script(self.catalog(), "r-a"))
+        clave = self.w.rows(P)[0]["clave"]
+
+        catalog_service.update_record(P, "r-a", {"clave": clave, "nombre": "Despues"}, USER)
+
+        self.assertEqual((self.w.rows(P)[0]["nombre"], self.w.rows(P)[0]["_activo"]), ("Despues", True))
+        self.assertEqual(len(self.w.reservations), 1)
+        self.assertRejected(rk.REFERENCE_KEY_NOT_UNIQUE, lambda: catalog_service.create_record(P, {"clave": clave, "nombre": "Otro"}, USER))
+
     def test_sin_modo_protegido_o_sin_conservacion_no_hay_script(self):
         self.assertRejected(rk.REFERENCE_PROTECTION_REQUIRED, lambda: rg.record_deactivation_script(self.catalog(D), "d-1"))
         self.w.catalogs[P]["conserva_bajas"] = False

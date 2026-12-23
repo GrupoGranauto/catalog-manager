@@ -54,9 +54,10 @@ export function ColumnsEditor({ columns, disabled, onChange }: { columns: Import
                     onChange={(event) => update(index, { nombre: event.target.value.toUpperCase() })}
                     aria-label={`Nombre del campo para ${label}`}
                     aria-invalid={problem !== null}
+                    aria-describedby={problem ? `import-column-error-${column.indice}` : undefined}
                     className={CONTROL}
                   />
-                  {problem && <p className="mt-1 text-xs text-danger">{problem}</p>}
+                  {problem && <p id={`import-column-error-${column.indice}`} className="mt-1 text-xs text-danger">{problem}</p>}
                 </td>
                 <td className={tdCompactClass}>
                   <select

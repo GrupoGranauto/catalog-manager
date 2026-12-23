@@ -380,7 +380,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
                       Aplicar
                     </button>
                     {(!ofCatalog || canManage) && (
-                      <button type="button" onClick={() => setDoomed({ set, label, ofCatalog })} aria-label={`Eliminar ${label}`} title="Eliminar" className={btnIconDanger}>
+                      <button type="button" onClick={() => setDoomed({ set, label, ofCatalog })} aria-label={`Eliminar ${label}`} data-tooltip="Eliminar" className={btnIconDanger}>
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     )}

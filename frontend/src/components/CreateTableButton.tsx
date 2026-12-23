@@ -141,7 +141,7 @@ export default function CreateTableButton({
       )}
 
       {error && (
-        <p className="mt-2 max-w-md whitespace-normal text-sm text-danger">
+        <p role="alert" className="mt-2 max-w-md whitespace-normal text-sm text-danger">
           {error}
         </p>
       )}
