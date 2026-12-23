@@ -21,6 +21,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import PageMeta from "@/components/ui/PageMeta";
 
+import { recordsReadState } from "@/lib/apiErrorDigest";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { fieldFunction } from "@/lib/fieldFunction";
 import { RECORDS_PAGE_SIZE } from "@/lib/recordsPaging";
@@ -76,22 +77,19 @@ export default async function CatalogPage({
       throw error;
     }
 
-    // Un 403 (sin permiso) no es lo mismo que "tabla no creada todavia" —
-    // deja que el error.tsx de arriba lo maneje con el mensaje correcto.
-    if (error instanceof Error && /Error API: 403/.test(error.message)) {
+    // Un 409 no es "tabla sin crear": es la vista de campos calculados desactualizada (la
+    // definicion cambio y falta "Actualizar tabla"); se distingue para no ofrecer crear una
+    // tabla que ya existe. Solo el 404 dice que la tabla no existe: un 403, un 429, un 500 o un
+    // corte de red los maneja error.tsx de arriba, con su mensaje y su reintento.
+    const state = recordsReadState(error);
+
+    if (state === null) {
       throw error;
     }
 
     recordsResponse = null;
-
-    // Un 409 no es "tabla sin crear": es la vista de campos calculados desactualizada (la
-    // definicion cambio y falta "Actualizar tabla"); se distingue para no ofrecer crear una
-    // tabla que ya existe.
-    if (error instanceof Error && /Error API: 409/.test(error.message)) {
-      viewStale = true;
-    } else {
-      tableMissing = true;
-    }
+    viewStale = state === "viewStale";
+    tableMissing = state === "tableMissing";
   }
 
   const fields = schemaResponse.fields
