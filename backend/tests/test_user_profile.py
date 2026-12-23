@@ -337,6 +337,15 @@ class Photos(Audited):
 
         return self.repo.rows["u1"]["foto"]
 
+    def test_sin_organizacion_y_ruta_invalida_tienen_avisos_distintos(self):
+        for organizations, text in (([], "organización asignada para"),
+                                    ([{"organizacion_id": "o1", "nombre": "Demo", "ruta_ftp_base": "DemoDev"}], "ruta de imágenes válida")):
+            self.service.repo.organizations["u1"] = organizations
+            with self.assertRaises(HTTPException) as error:
+                self.service.set_photo(person(), "u1", data_url())
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertIn(text, error.exception.detail)
+
     def test_se_guarda_en_la_primera_organizacion_y_solo_quedan_actual_y_anterior(self):
         first, second, third = self.upload(), self.upload(), self.upload()
 
@@ -448,6 +457,13 @@ class EmailChange(Audited):
 
     def request(self, email="nuevo@grupogranauto.mx", taken=False, user=None):
         return self.service.request_email_change(user or person(), lambda: "uid-1", email, taken=lambda _: taken)
+
+    def test_con_una_eliminacion_pendiente_el_correo_no_cambia(self):
+        self.request()
+        self.service.repo.rows["u1"]["borrado_solicitado_por"] = "sa"
+        self.assertFalse(self.service.apply_email_change("uid-1", "nuevo@grupogranauto.mx"))
+        self.assertEqual(self.service.repo.emails_updated, [])
+        self.assertEqual(self.service.repo.rows["u1"]["cambio_correo_uid"], "uid-1")
 
     def test_solo_se_aplica_con_el_mismo_uid_una_vez_y_dentro_del_plazo(self):
         self.request()

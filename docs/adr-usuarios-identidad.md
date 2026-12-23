@@ -13,7 +13,7 @@ Estado: implementado y probado en entornos de desarrollo con datos sintéticos. 
 | Reactivación | Global. ADMIN: EDITOR y VIEWER de cualquiera de sus organizaciones. SUPER_ADMIN: cualquiera menos a sí mismo. Solo vuelve a activar la cuenta: conserva organizaciones, catálogos y permisos. Con eliminación pendiente se rechaza (`DELETION_PENDING`). Audita `USER_REACTIVATED`. |
 | Catálogos | Asignación individual existente, sin cambios: reactivar o editar no concede catálogos; se administran desde Accesos. |
 | Desactivación | Global. ADMIN: solo EDITOR y VIEWER de sus organizaciones; nunca ADMIN, SUPER_ADMIN ni su propia cuenta. SUPER_ADMIN: cualquiera menos a sí mismo; siempre queda un SUPER_ADMIN activo y se confirma el último ADMIN de una organización. Bloquea también las sesiones abiertas. |
-| Eliminación | Solicitar desactiva al instante y queda pendiente; solo un SUPER_ADMIN aprueba (con cuatro ojos activo, uno distinto de quien solicitó). Limpia fotografías, identidad externa, accesos, preferencias, perfil y usuario, en ese orden: un fallo deja la solicitud pendiente. La auditoría se conserva. |
+| Eliminación | Solicitar desactiva al instante y queda pendiente. Solo un SUPER_ADMIN aprueba, **siempre uno distinto de quien solicitó** (ver «Eliminación definitiva»). Borra primero la identidad externa y después fotografías, accesos, preferencias, perfil y usuario. La auditoría se conserva. |
 | Puestos | Catálogo global (`puestos`), administrado por ADMIN y SUPER_ADMIN. Baja lógica. No concede permisos. |
 | Acceso | Google es el principal. Microsoft, contraseña (correo o usuario) y SMS son alternativas **apagadas por omisión**. El backend exige siempre correo verificado y dominio permitido. |
 | Vinculación | Solo desde una sesión iniciada. El alta con contraseña crea la cuenta con correo sin verificar y nunca modifica una existente. |
@@ -22,6 +22,20 @@ Estado: implementado y probado en entornos de desarrollo con datos sintéticos. 
 | Fotografías | PNG de máximo 1024 KB, recortado a cuadrado y sin metadatos. Se guardan en una carpeta privada del almacenamiento de fotos, fuera del directorio público. Actual y anterior; restauración durante 72 h. La base solo guarda referencias. |
 | Entrega de la foto | Autenticada: la propia (`GET /me/photo`) y la de otra persona solo para administradores autorizados; respuesta privada sin caché. |
 | Último filtro | Por persona, organización y catálogo, en el navegador y en el servidor para recuperarlo en otro equipo; gana el más reciente. Vence tras 1 hora sin usar el catálogo. «Restablecer» afecta solo al catálogo actual y no borra filtros personales guardados. |
+
+## Eliminación definitiva (aprobado e implementado en local el 23-12-2026; sin publicar)
+
+Lo siguiente es la decisión vigente y lo que hace el código.
+
+- **Orden:** desactivar → identidad externa → fotografías → accesos → preferencias → perfil y usuario (una transacción) → auditar `USER_DELETED`.
+- **Consistencia:** un fallo en cualquier etapa deja la solicitud pendiente y a la persona sin acceso. Nunca se marca como eliminada sin completar todas las etapas.
+- **Reintento idempotente:** aprobar de nuevo repite las etapas; una identidad, fotografía o fila que ya no existe no es un error.
+- **Recuperación:** desde que se va a borrar la identidad externa (hay respuesta del proveedor sobre la cuenta), la solicitud no se puede rechazar; solo completar. Si ni siquiera se pudo consultar la cuenta, sigue siendo rechazable.
+- **Permisos vigentes:** al aprobar y justo antes de borrar la identidad se relee que quien aprueba siga activo, siga en SUPER_ADMIN y no sea quien solicitó.
+- **Auditoría de fallos:** cada intento fallido registra `USER_DELETION_FAILED` con la etapa y el tipo de error, con el correo enmascarado y sin mensajes del proveedor.
+- **Doble aprobación:** propia de usuarios e independiente de la de catálogos; quien solicita no puede aprobar. Con un único SUPER_ADMIN no hay excepción automática: su solicitud queda pendiente hasta que exista un segundo SUPER_ADMIN. Como solo un SUPER_ADMIN puede pedir eliminar a un ADMIN, con uno solo no se puede eliminar ninguna cuenta ADMIN.
+- **Identidad correcta:** se busca por el correo registrado y por los identificadores de la persona anotados al pedir un cambio de correo o al solicitar la eliminación, porque la cuenta puede tener ya otro correo. Si una cuenta hallada usa el correo de otro usuario, no se borra nada. Con una eliminación pendiente no se aplica ningún cambio de correo. Límite: un cambio hecho directamente en Firebase antes de la solicitud, sin pasar por la aplicación, no deja rastro.
+- **Etapa guardada:** columna `borrado_etapa` de `usuario_perfil`, incluida en `scripts/migrate_user_profile.py` (la tabla aún no existe en producción).
 
 ## Configuración (todo apagado por omisión)
 
