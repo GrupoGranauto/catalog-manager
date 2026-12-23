@@ -301,9 +301,10 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                     </td>
 
                     <td className={tdClass}>
-                      <span title={event.accion}>
+                      <span tabIndex={0} data-tooltip={event.accion} className="inline-flex rounded-full">
                         <Badge tone={actionTone(event.accion)}>
                           {actionLabel(event.accion)}
+                          <span className="sr-only"> ({event.accion})</span>
                         </Badge>
                       </span>
                     </td>

@@ -11,7 +11,7 @@ import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnDanger, btnSecondary } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
-import { LOGO_ACCEPT, announceLogoChanged, bindLogoObjectUrl, logoUrl, validateLogoFile, type BoundLogo } from "@/lib/organizationLogo";
+import { LOGO_ACCEPT, announceLogoChanged, bindLogoObjectUrl, logoUrl, rememberLogoState, validateLogoFile, type BoundLogo } from "@/lib/organizationLogo";
 import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
@@ -21,8 +21,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 // Seccion «Logo de la organización». Solo se dibuja para quien recibe la metadata administrativa de la organizacion (la decide el backend); el backend vuelve a comprobar el permiso
 // en cada peticion. El logo se ve con object-fit: contain; no hay recorte ni editor.
-export default function OrganizationLogoManager({ organizationId, organizationName }: { organizationId: string; organizationName?: string }) {
-  const current = useOrganizationLogo(organizationId);
+export default function OrganizationLogoManager({ organizationId, organizationName, listedLogo }: { organizationId: string; organizationName?: string; listedLogo?: boolean }) {
+  const current = useOrganizationLogo(organizationId, listedLogo);
 
   const inputRef = useRef<HTMLInputElement>(null);
   // Archivo elegido y su vista previa (antes de subirlo). La URL de objeto se crea al elegir y se revoca al cambiar de archivo, cancelar, subir o desmontar.
@@ -104,6 +104,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
         return;
       }
 
+      rememberLogoState(organizationId, true);
       announceLogoChanged(organizationId);
       reset();
       setNotice("Logo actualizado.");
@@ -136,6 +137,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
         return;
       }
 
+      rememberLogoState(organizationId, false);
       announceLogoChanged(organizationId);
       reset();
       setNotice("Logo eliminado. Se usa el logo de Catalog Manager.");
