@@ -64,6 +64,8 @@ TABLES = {
             "cambio_correo_expira": "STRING",
             "borrado_solicitado_por": "STRING",
             "borrado_solicitado_en": "STRING",
+            "borrado_etapa": "STRING",
+            "borrado_uid": "STRING",
             "fecha_actualizacion": "TIMESTAMP",
         },
         ("usuario_id", "fecha_actualizacion"),
