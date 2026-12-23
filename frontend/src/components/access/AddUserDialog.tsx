@@ -40,7 +40,7 @@ interface AddUserDialogProps {
 
 const describeError = (error: unknown) => (error instanceof AccessApiError ? error.message : "Ocurrió un error inesperado.");
 
-// Alta integral en una sola pantalla: datos personales, rol, organizaciones y catalogos -> resumen -> confirmar. Todo es obligatorio salvo el telefono. El backend
+// Alta integral en una sola pantalla: datos personales, rol, organizaciones y catalogos -> resumen -> confirmar. Todo es obligatorio salvo el telefono y la fotografia (se puede agregar despues). El backend
 // valida todo antes de escribir y no duplica correos ni cambia los datos de quien ya existe.
 function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCreated: (user: CreatedUser) => void; onBusy: (busy: boolean) => void }) {
   const [email, setEmail] = useState("");
@@ -92,12 +92,11 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
   const catalogNames = (organizationId: string, ids: string[]) =>
     (organizations.find((org) => org.organizacion_id === organizationId)?.catalogs ?? []).filter((catalog) => ids.includes(catalog.catalogo_id)).map((catalog) => catalog.nombre);
 
-  // Todos los datos del alta son obligatorios salvo el telefono (el backend lo vuelve a exigir).
+  // Los datos del alta son obligatorios salvo el telefono y la fotografia (el backend lo vuelve a exigir).
   const missing = [
     [nombre.trim(), "nombre"],
     [username.trim(), "nombre de usuario"],
     [puestoId, "puesto"],
-    [foto, "fotografía"],
     [chosen.length > 0, "organización"],
     ...(AUTH_METHODS.password ? [[password, "contraseña inicial"]] : []),
   ]
@@ -210,7 +209,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
             <input id="new_user_phone" type="tel" maxLength={20} value={telefono} onChange={(event) => setTelefono(event.target.value)} className={inputClass} />
           </FormField>
 
-          <FormField label="Fotografía" htmlFor="new_user_photo" required>
+          <FormField label="Fotografía" htmlFor="new_user_photo">
             <PhotoField id="new_user_photo" value={foto} onChange={setFoto} />
           </FormField>
 
@@ -279,7 +278,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
               ["Usuario", username.trim()],
               ["Puesto", puesto],
               ["Teléfono", telefono.trim() || "Sin registrar"],
-              ["Fotografía", "Incluida"],
+              ["Fotografía", foto ? "Incluida" : "Sin registrar"],
               ...(AUTH_METHODS.password ? [["Contraseña", "Inicial asignada"]] : []),
             ].map(([label, value]) => (
               <div key={label} className="flex gap-2">

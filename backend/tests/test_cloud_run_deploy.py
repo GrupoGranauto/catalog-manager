@@ -440,6 +440,21 @@ class RuntimeAssumptions(unittest.TestCase):
         self.assertNotIn("--proxy-headers ", self.dockerfile.replace("--no-proxy-headers", ""))
         self.assertNotIn("forwarded-allow-ips", self.dockerfile)
 
+    def test_uvicorn_no_anuncia_su_nombre_en_server(self):
+        cmd = [line for line in self.dockerfile.splitlines() if line.startswith("CMD")]
+
+        self.assertEqual(len(cmd), 1)
+        self.assertIn("--no-server-header", cmd[0])
+
+    def test_la_imagen_trae_su_healthcheck_sin_curl_ni_wget(self):
+        # PERF-5: Coolify usa el HEALTHCHECK del Dockerfile; la imagen slim no tiene curl ni wget.
+        healthcheck = [line for line in self.dockerfile.splitlines() if line.startswith("HEALTHCHECK") or "urllib.request.urlopen" in line]
+
+        self.assertTrue(healthcheck)
+        self.assertIn("127.0.0.1", "\n".join(healthcheck))
+        self.assertIn("/health", "\n".join(healthcheck))
+        self.assertNotIn("curl", "\n".join(healthcheck))
+
     def test_la_imagen_corre_sin_root_y_en_produccion_por_defecto(self):
         self.assertIn("USER appuser", self.dockerfile)
         self.assertIn("ENVIRONMENT=production", self.dockerfile)

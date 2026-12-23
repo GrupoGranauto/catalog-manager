@@ -57,6 +57,8 @@ Gestionar el logo usa el permiso `MANAGE_CATALOG` (solo ADMIN y SUPER_ADMIN lo t
 
 Cabeceras: `ETag` (hash del contenido), `Cache-Control: private, no-cache` (el navegador siempre revalida con `If-None-Match` y recibe `304` si no cambió; así un logo reemplazado se ve de inmediato), `X-Content-Type-Options: nosniff`. No lleva ninguna ruta.
 
+El servidor guarda en memoria el logo de cada organización (y el «sin logo») durante 10 minutos (PERF-5): la revalidación no vuelve a consultar BigQuery ni a descargar el archivo. Subir o quitar el logo invalida la copia en el proceso; la autorización se comprueba siempre antes de servirla.
+
 | Situación | Respuesta |
 |---|---|
 | Sin logo configurado | `404 LOGO_NOT_CONFIGURED` |
@@ -107,7 +109,9 @@ El cliente solo ve mensajes genéricos, por ejemplo «No fue posible guardar el 
 - Al subir, cambiar o quitar el logo se invalida la cache de esa organización y se avisa a los componentes abiertos (evento `organization-logo-changed`).
 - La organización actual **se deriva de la URL** (`parseShellPath`); no hay un segundo estado. Cualquier fallo del logo (sin logo, sin acceso, FTPS caído, imagen rota) cae al `DEFAULT_LOGO`: la navegación nunca se bloquea.
 - Sección **Logo de la organización** en la página de la organización: solo se dibuja si el backend envió la metadata administrativa (SUPER_ADMIN y ADMIN de esa organización). VIEWER y EDITOR no ven controles. Tiene vista previa del archivo elegido, **Cambiar logo** y **Quitar logo** (con confirmación). El backend vuelve a autorizar cada petición.
-- El logo de organización se dibuja sobre una pastilla blanca para que un logo oscuro sea legible sobre la barra lateral morada.
+- En el menú lateral (fondo oscuro) el logo se dibuja sin pastilla. Si es una figura sobre fondo transparente se muestra en **blanco** (filtro CSS `brightness-0 invert`); sin transparencia, o si lo visible es un bloque casi macizo (cubre más del 75 % del rectángulo que lo encierra: rectángulo, esquinas redondeadas, círculo), se muestra con sus colores para no convertirlo en una mancha blanca. La decisión la toma el navegador leyendo los píxeles (`lib/logoTransparency.ts`): el archivo no se modifica, no se genera una segunda imagen y no se quita ningún fondo; aplica también a los logos ya subidos, sin volver a cargarlos.
+- En cabecera, tarjetas e identidad (superficie `primary-soft`) el logo conserva sus colores en tema claro; en tema oscuro, una figura sobre fondo transparente se muestra también en blanco para que tenga contraste. La sección de administración muestra, además, la vista previa sobre el menú lateral antes de subir el archivo.
+- Para la versión blanca se recomienda un PNG (o WEBP) con fondo transparente. Limitación: un detalle opaco de otro color dentro de la figura (p. ej. letras blancas sobre un emblema) queda blanco como el resto.
 
 ## Seguridad
 

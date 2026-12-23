@@ -108,7 +108,7 @@ export function BarList({ items, caption, tone = "primary" }: { items: readonly 
       <ul className="space-y-2">
         {items.map((item) => (
           <li key={item.key} className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_5.5rem]">
-            <span className="truncate text-secondary" title={item.label}>
+            <span className="truncate text-secondary" data-tooltip={item.label}>
               {item.label}
             </span>
 

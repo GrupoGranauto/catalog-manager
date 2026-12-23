@@ -98,7 +98,7 @@ export default function DeleteRecordButton({
           }}
           disabled={working}
           aria-busy={working || undefined}
-          title={working ? "Eliminando registro..." : "Eliminar registro"}
+          data-tooltip={working ? "Eliminando registro..." : "Eliminar registro"}
           aria-label="Eliminar registro"
           className={btnIconDanger}
         >

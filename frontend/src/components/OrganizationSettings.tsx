@@ -42,7 +42,7 @@ export default function OrganizationSettings({ organization }: { organization: O
 
       {sections.domains && <OrganizationDomains organizationId={organizationId} />}
 
-      {sections.logo && <OrganizationLogoManager organizationId={organizationId} organizationName={organization.nombre} />}
+      {sections.logo && <OrganizationLogoManager organizationId={organizationId} organizationName={organization.nombre} listedLogo={organization.tiene_logo} />}
 
       {!sections.general && (
         <div className="flex justify-end">

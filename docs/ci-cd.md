@@ -98,8 +98,8 @@ Se ejecutan en CI y en `backend/tests/test_ci_security.py` (con pruebas negativa
   cuenta de servicio, servicio o región; production exige `refs/heads/main`; development bloqueado; sin `id-token` ni
   comandos de despliegue reales; no se cancela por otro despliegue; ejecuta antes el CI del mismo commit.
 
-Residual de cadena de suministro: las actions se fijan por **tag** (`@v4`, `@v5`), no por SHA (no se inventan hashes).
-Fijarlas por SHA y mantenerlas con Dependabot queda para cuando se revise A-23/A-25.
+Las actions se fijan por **SHA de commit** (el tag queda como comentario); `test_ci_security.py` lo exige. Para actualizar
+una se resuelve el SHA del tag nuevo y se cambia en `ci.yml`. Dependabot para actualizarlas sigue pendiente.
 
 ## Artefactos trazables
 

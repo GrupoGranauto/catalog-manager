@@ -35,6 +35,28 @@ npm run dev
 App en http://localhost:3000.
 
 ## Verificación antes de subir cambios
+El CI (`.github/workflows/ci.yml`) ejecuta estas comprobaciones y otras adicionales.
+
+### Backend
+
+Ejecuta las pruebas con la configuración de pruebas.
+
+**Windows (CMD)**
+
+```cmd
+cd backend
+set "ENVIRONMENT=test"
+python -m unittest discover -s tests
+```
+
+**Linux, macOS o Git Bash**
+
+```bash
+cd backend
+ENVIRONMENT=test python -m unittest discover -s tests
+```
+
+### Frontend
 ```bash
 cd frontend
 npx tsc --noEmit

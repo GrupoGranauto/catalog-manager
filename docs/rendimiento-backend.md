@@ -251,3 +251,31 @@ PERF-2 bajó el costo de CADA consulta (≈ 0,9 → ≈ 0,5 s). PERF-3 ataca lo 
 - `bytes_processed`/`bq_server_ms` provienen del job ya terminado; si BigQuery no los informa, aparecen vacíos.
 - El tiempo hasta el último byte no entra en `Server-Timing` (las cabeceras salen antes); sí en el log.
 - `rows_ms` mide solo las descargas de página lentas (> 1 ms); la conversión de filas queda en `app`.
+
+## PERF-4: el uso y los favoritos ya no vacían la caché; límite general del cuerpo
+
+**Evidencia (producción, logs `request_timing` del 2026-12-18).** Abrir un catálogo manda `POST /organizations/{id}/catalogs/{id}/usage`, que lanzaba una MERGE (1,7–2,3 s) en cada apertura aunque la MERGE no contara nada dentro de la espera de 30 minutos. Al ser un `POST`, además vaciaba `metadata_cache`: las siguientes `/schema` y `/records` de cualquier persona pasaban de ≈ 10 ms a 2–3 s (≈ 2 s solo de autenticación en frío).
+
+**Qué se hizo.**
+
+- `clear_metadata_cache_after_writes` ya no vacía la caché con `POST …/usage` ni con `POST`/`DELETE …/favorites/{catalogo}`: solo escriben en `preferencias_catalogo`, que no pasa por `metadata_cache`. Cualquier otra escritura la sigue vaciando.
+- `catalog_preferences.record_use` recuerda en memoria (por proceso, 30 min, máx. 5000 entradas) las aperturas que la MERGE **sí contó** (`num_dml_affected_rows > 0`) y no repite la MERGE en ese plazo. Si la MERGE no contó, no se recuerda nada. Tras un reinicio el filtro empieza vacío y decide la MERGE: nunca se cuenta de más.
+- Límite general de 1 MB para `POST`/`PUT`/`PATCH`/`DELETE` sin límite propio (`DEFAULT_MAX_REQUEST_SIZE` en `app/main.py`). Antes, un cuerpo de cualquier tamaño se recibía entero, aun sin token, antes del 401 (verificado en producción con 5 MB). `PUT /access/users/{id}` (fotografía de 1,5 MB en base64) recibe el mismo límite de 1,6 MB que `POST /access/users`. Las rutas con límite propio lo conservan.
+
+**Pruebas.** `tests/test_request_limits.py` y la clase `UseThrottle` de `tests/test_dashboard.py`. Sin medición en DEV ni en producción todavía.
+
+## PERF-5: logo en memoria, subida de imágenes fuera del event loop y exportación acotada
+
+**Evidencia (producción, 2026-12-18).** `GET /organizations/{id}/logo` tardaba 1,4–2,2 s en cada carga, incluso para responder 304: una consulta BigQuery más la descarga completa del archivo por FTPS para calcular el ETag. La subida de una foto (`POST /images/catalogs/{id}/records/{id}`) es `async def`, pero llamaba a BigQuery y FTPS de forma síncrona: mientras subía, el único proceso no atendía nada más, ni `/health`. La exportación armaba el XLSX en modo normal (un objeto por celda) y no limitaba cuántas corrían a la vez.
+
+**Qué se hizo.**
+
+- `BrandingService` guarda el logo de cada organización en memoria (10 min, máx. 32 entradas de hasta 2 MB) y también el 404 de «sin logo». Subir o quitar el logo lo invalida en este proceso, aunque falle la escritura de la referencia. Un fallo de FTPS no se guarda. La autorización sigue en la ruta, antes de leer la copia.
+- `upload_record_image` corre en el threadpool su parte síncrona: `prepare()` (autorización, organización, campos, registro, nombre y carpeta) y `store()` (FTPS, BigQuery y auditoría), en el mismo orden de antes. Leer y procesar la imagen sigue igual.
+- `build_xlsx` usa `Workbook(write_only=True)`. Los textos siguen forzados a texto, para que `=1+1` no sea fórmula. Medido en local con 20 000 filas × 6 columnas: pico de 38 MB → 1 MB.
+- Como máximo 3 exportaciones a la vez (`MAX_CONCURRENT_EXPORTS`). La siguiente espera hasta 30 s y luego recibe un 503 con `Retry-After`.
+- `/health` es `async def`: ya no espera un hilo libre.
+
+**Fuera de alcance.** No hay timeout por omisión en `.result()`. `GovernedClient` manda `result()` con argumentos al camino de dos viajes (PERF-2), y las transacciones de E3 tardan hasta ≈ 38 s. Necesita su propio diseño.
+
+**Pruebas.** `LogoCache` en `tests/test_org_branding.py`, `test_la_subida_no_bloquea_a_las_demas_peticiones` en `tests/test_image_security.py` (falla con el código anterior: 1 tick contra ≥ 10) y `tests/test_export_xlsx.py`.

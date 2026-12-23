@@ -81,7 +81,7 @@ export default function ColumnHeaderFilter({
         ref={buttonRef}
         type="button"
         onClick={toggle}
-        title={active ? "Filtro activo" : "Filtrar esta columna"}
+        data-tooltip={active ? "Filtro activo" : "Filtrar esta columna"}
         aria-label={active ? `Filtrar ${column.etiqueta} (filtro activo)` : `Filtrar ${column.etiqueta}`}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -209,6 +209,20 @@ function FilterPopover({
   const setChecked = (
     update: Set<string> | ((current: Set<string>) => Set<string>)
   ) => setTouched(typeof update === "function" ? update(checked) : update);
+
+  // M9-N1: el foco entra al panel al abrir y vuelve al disparador al cerrar, salvo que la persona ya lo haya llevado a otro sitio.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+
+    panel?.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
+
+    return () => {
+      if (!document.activeElement || document.activeElement === document.body || panel?.contains(document.activeElement)) {
+        previous?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   // Cerrar al hacer scroll fuera del panel: el popover es "fixed" y se
   // quedaría flotando lejos de su cabecera.
@@ -378,6 +392,8 @@ function FilterPopover({
 
       <div
         ref={panelRef}
+        role="dialog"
+        aria-label={`Filtrar ${column.etiqueta}`}
         style={{
           top: position.top,
           left: position.left,
@@ -492,7 +508,7 @@ function FilterPopover({
                       className={`min-w-0 flex-1 truncate ${
                         option.key === "" ? "italic text-muted" : ""
                       }`}
-                      title={labelFor(option)}
+                      data-tooltip={labelFor(option)}
                     >
                       {labelFor(option)}
                     </span>

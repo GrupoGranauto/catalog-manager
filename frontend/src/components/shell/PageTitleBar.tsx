@@ -27,8 +27,8 @@ export default function PageTitleBar({
     <div data-page-title className="min-w-0">
       {breadcrumb}
 
-      <div className="flex min-w-0 items-center gap-2">
-        <h1 title={title} className="min-w-0 truncate text-lg font-semibold leading-6 tracking-[-0.01em] text-ink">
+      <div className="mt-0.5 flex min-w-0 items-center gap-3">
+        <h1 data-tooltip={title} className="min-w-0 truncate text-lg font-semibold leading-6 tracking-[-0.01em] text-ink">
           {title}
         </h1>
 
@@ -36,7 +36,7 @@ export default function PageTitleBar({
 
         {/* La descripción cede el espacio primero: el título solo se trunca cuando ya no cabe solo. */}
         {inlineDescription && (
-          <p title={inlineDescription} className="hidden min-w-0 shrink-[999] truncate text-sm text-secondary xl:block">
+          <p data-tooltip={inlineDescription} className="hidden min-w-0 shrink-[999] truncate text-sm text-secondary xl:block">
             <span aria-hidden="true" className="mr-2 text-muted">·</span>
             {inlineDescription}
           </p>
