@@ -58,6 +58,17 @@ numérica, mayor de 1 TiB) **impide arrancar**: nunca se elimina el límite.
 > particiones. La paginación protege memoria y tiempo de respuesta; el presupuesto es la
 > protección económica.
 
+## Tope de tiempo de las lecturas (F18)
+
+`BQ_READ_JOB_TIMEOUT_SECONDS` (0 por omisión = sin tope; máximo 600) pone `job_timeout_ms` a las lecturas de **una sola sentencia** `SELECT`/`WITH … SELECT`.
+BigQuery cancela el trabajo y la API responde **504** `La consulta tardó demasiado. Intenta de nuevo.`
+
+- **Nunca** se aplica a DML, DDL, transacciones ni scripts: las operaciones largas de escritura (E3 ≈ 38 s) no cambian y no quedan resultados sin conocer.
+- Tampoco a trabajos con `job_id` propio (protocolo de idempotencia) ni a un `SELECT` con tabla destino.
+- Una lectura de comprobación dentro de un flujo de escritura sí queda sujeta al tope; si se corta, el flujo la trata como cualquier lectura fallida.
+- `/health` no depende de esto: es `async def` (PERF-5).
+- No cubre la espera de red del cliente. El texto del error de BigQuery que se traduce a 504 está **sin verificar en DEV**.
+
 ## Paginación, conteo y búsqueda
 
 - `GET /catalogs/{id}/records?limit=&offset=&search=&filters=` → `{total, total_unfiltered,

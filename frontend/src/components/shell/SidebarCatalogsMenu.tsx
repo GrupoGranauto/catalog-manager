@@ -123,14 +123,15 @@ export default function SidebarCatalogsMenu({
                     onClick={onNavigate}
                     aria-current={current ? "true" : undefined}
                     data-tooltip={catalog.nombre}
-                    className={`block truncate rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
+                    className={`relative block rounded-md py-1.5 pl-10 pr-3 text-[13px] transition ${
                       current
                         ? "bg-sidebar-active font-medium text-sidebar-active-fg"
                         : "text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
                     }`}
                   >
-                    {catalog.nombre}
-                    <LinkPendingHint className="float-right mt-0.5" />
+                    {/* El nombre se recorta en su propia caja y la pista de carga va en el margen izquierdo: no baja de linea, no hace mas alta la fila ni quita ancho al nombre (en tactil se ve completo). */}
+                    <span className="block truncate">{catalog.nombre}</span>
+                    <LinkPendingHint className="absolute left-3.5 top-1/2 -translate-y-1/2" />
                   </Link>
                 </li>
               );

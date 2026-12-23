@@ -18,6 +18,7 @@ from app.services.field_names import names_for
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_folders import images_folder
 from app.services.catalog_service import catalog_service
+from app.services.temporal_service import temporal_service
 from app.services.ftp_service import (
     ALLOWED_IMAGE_EXTENSIONS,
     ImageTooLargeToRead,
@@ -34,7 +35,7 @@ from app.services.image_service import (
 )
 from app.utils.auth import get_current_user
 from app.utils.ops_events import emit_error
-from app.utils.authorization import Permission, authorize_catalog
+from app.utils.authorization import Permission, authorize_catalog, can
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,10 @@ async def upload_record_image(
     # (todas las demas peticiones, incluido /health, esperaban a que terminara la subida). Van al threadpool, en el mismo orden.
     def prepare():
         catalog = authorize_catalog(current_user, catalog_id, Permission.UPLOAD_IMAGE, load_catalog=True).catalog
+
+        # Un historico no admite imagenes (regla de la creacion): tambien si se le agrego despues un campo IMAGEN, que dejaria cambiar la foto de una version cerrada.
+        if catalog_vigencia.is_historic(catalog):
+            raise catalog_vigencia.TemporalRejection(catalog_vigencia.TEMPORAL_IMAGES_NOT_SUPPORTED)
 
         organization = catalog_service.get_organization(
             catalog["organizacion_id"]
@@ -271,7 +276,8 @@ def check_record_image_exists(
     current_user: dict = Depends(get_current_user),
 ):
     # Obtener configuración del catálogo
-    catalog = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True).catalog
+    context = authorize_catalog(current_user, catalog_id, Permission.READ, load_catalog=True)
+    catalog = context.catalog
 
     # Obtener organización
     organization = catalog_service.get_organization(
@@ -301,6 +307,10 @@ def check_record_image_exists(
         catalog_id=catalog_id,
         registro_id=registro_id,
     )
+
+    # Igual que el detalle del registro: sin permiso de historial, una version sustituida no existe.
+    if not can(context.role, Permission.VIEW_HISTORY) and temporal_service.is_superseded(catalog_id, record):
+        raise HTTPException(status_code=404, detail="Registro no encontrado")
 
     # Obtener nombre del archivo guardado en BigQuery
     filename = record.get(field_name)

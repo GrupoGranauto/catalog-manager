@@ -246,7 +246,7 @@ function AccessList({ initialEstado }: { initialEstado: string }) {
         ) : loading && users.length === 0 ? (
           <div className="flex justify-center p-6"><AutoInsightsLoader label="Cargando…" /></div>
         ) : users.length === 0 ? (
-          <EmptyState icon={Users} title="No hay usuarios que coincidan con la búsqueda." />
+          <EmptyState icon={Users} title={search || estado ? "No hay usuarios que coincidan con la búsqueda." : "Todavía no hay usuarios."} />
         ) : (
           <div className={loading ? "opacity-60" : ""}>
             {/* Desde 768 px: una fila por usuario con tres columnas; la altura no crece con el numero de organizaciones. */}
