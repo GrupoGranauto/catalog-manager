@@ -12,7 +12,8 @@ import { authFetch } from "@/lib/authFetch";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { parseTemporalFailure } from "@/lib/temporalErrors";
-import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import { useGuardedAction } from "@/lib/useGuardedAction";
+import { useVisibleDataStale, whenVisibleDataSettled } from "@/lib/visibleData";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -32,10 +33,10 @@ const MODES = {
 
 // Baja y reactivacion de un registro (catalogo que conserva bajas), como item del menu de la fila. Mismas garantias que «Eliminar»: turno por fila, dialogo abierto con loader hasta la
 // respuesta y sin exito antes del 2xx.
-export default function RecordStatusButton({ catalogId, registroId, mode }: { catalogId: string; registroId: string; mode: keyof typeof MODES }) {
+export default function RecordStatusButton({ catalogId, registroId, mode, refreshAndWait }: { catalogId: string; registroId: string; mode: keyof typeof MODES; refreshAndWait: () => Promise<void> }) {
   const action = MODES[mode];
   const { run, busy } = useGuardedAction();
-  const { refresh, refreshing } = useRefreshPending();
+  const [refreshing, setRefreshing] = useState(false);
   const working = busy || refreshing;
 
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,9 @@ export default function RecordStatusButton({ catalogId, registroId, mode }: { ca
   const [completed, setCompleted] = useState(false);
   const finished = completed && !working;
   const dialogOpen = confirmOpen && !finished;
-  const locked = useRowLocked(recordLockKey(catalogId, registroId));
+  const rowLocked = useRowLocked(recordLockKey(catalogId, registroId));
+  const stale = useVisibleDataStale(catalogId);
+  const locked = rowLocked || stale;
   const feedbackKey = `${mode}-record:${catalogId}:${registroId}`;
   usePublishRowActionFeedback(feedbackKey, true, null, error && !dialogOpen ? error : null);
 
@@ -68,8 +71,16 @@ export default function RecordStatusButton({ catalogId, registroId, mode }: { ca
     if (outcome.status === "failed") {
       setError(errorMessage(outcome.error));
     } else if (outcome.status === "done") {
-      setCompleted(true);
-      refresh();
+      // El turno de la fila y el dialogo siguen ocupados hasta que las filas visibles son las nuevas.
+      setRefreshing(true);
+
+      try {
+        await refreshAndWait();
+        await whenVisibleDataSettled(catalogId);
+      } finally {
+        setRefreshing(false);
+        setCompleted(true);
+      }
     }
   }
 

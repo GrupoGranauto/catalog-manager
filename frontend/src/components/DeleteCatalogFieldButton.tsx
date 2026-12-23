@@ -1,8 +1,7 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { btnIconDanger } from "@/components/ui/buttons";
@@ -11,8 +10,10 @@ import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { authFetch } from "@/lib/authFetch";
 import { submitFieldDelete } from "@/lib/fieldEdit";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { useRefreshAndWait } from "@/lib/useGuardedAction";
 import { fieldLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { TABLE_CHANGED_EVENT } from "@/lib/tableSync";
+import { markVisibleDataFresh, markVisibleDataPending, useVisibleDataStale } from "@/lib/visibleData";
 import Alert from "@/components/ui/Alert";
 
 interface DeleteCatalogFieldButtonProps {
@@ -32,12 +33,17 @@ export default function DeleteCatalogFieldButton({
   campoId,
   asMenuItem = false,
 }: DeleteCatalogFieldButtonProps) {
-  const router = useRouter();
+  const refreshAndWait = useRefreshAndWait();
 
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const locked = useRowLocked(fieldLockKey(catalogId, campoId));
+  const rowLocked = useRowLocked(fieldLockKey(catalogId, campoId));
+  // El campo ya se elimino pero la lista no llego a tiempo: sigue bloqueado, en la tabla y en la tarjeta, hasta que la lista nueva lo quita.
+  const staleKey = `campo:${fieldLockKey(catalogId, campoId)}`;
+  const stale = useVisibleDataStale(staleKey);
+  const locked = rowLocked || stale;
+  useEffect(() => () => markVisibleDataFresh(staleKey), [staleKey]);
   // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
   usePublishRowActionFeedback(`delete-field:${catalogId}:${campoId}`, asMenuItem, null, error && !confirmOpen ? error : null);
   // Una segunda confirmacion (doble clic) no arranca otra solicitud.
@@ -62,8 +68,15 @@ export default function DeleteCatalogFieldButton({
 
       if (result.outcome === "deleted") {
         setConfirmOpen(false);
-        router.refresh();
+        const refreshed = refreshAndWait();
         window.dispatchEvent(new Event(TABLE_CHANGED_EVENT));       // la estructura cambio: la pantalla Campos vuelve a leer el estado de la tabla
+
+        // El turno del campo no se suelta hasta ver la lista nueva; la espera es acotada.
+        if (!(await refreshed)) {
+          markVisibleDataPending(staleKey);
+          setError("El campo se eliminó, pero la lista no se actualizó a tiempo. Recarga la página.");
+        }
+
         return;
       }
 

@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
 import { createActionGuard, runGuarded, type GuardedOutcome } from "@/lib/asyncAction";
+import { settledWithin } from "@/lib/visibleData";
 
 // Una accion con espera: `busy` refleja la solicitud REAL en curso (sin temporizadores) y un segundo envio mientras dura se ignora (el turno lo lleva un guard fuera del render, asi dos
 // clics seguidos no arrancan dos solicitudes aunque React aun no haya pintado `busy`). Las excepciones no se propagan: salen como `failed` y el turno queda libre.
@@ -48,4 +49,52 @@ export function useRefreshPending() {
   }, [router]);
 
   return { refresh, refreshing };
+}
+
+// OPS-04: como `useRefreshPending`, pero devuelve una promesa que se cumple cuando llega la lectura nueva (o cuando el componente se desmonta porque su fila ya no existe). Quien tiene un
+// turno de fila lo espera DENTRO del turno: la accion no vuelve a ofrecerse con datos viejos, ni en la tabla ni en la tarjeta. La espera es acotada: `false` = la lectura no llego a tiempo y las
+// filas visibles siguen siendo las viejas; quien llama debe mantenerlas bloqueadas.
+export function useRefreshAndWait() {
+  const router = useRouter();
+  const [refreshing, startTransition] = useTransition();
+  const waiting = useRef<(() => void)[]>([]);
+  const mounted = useRef(true);
+
+  const settle = useCallback(() => {
+    waiting.current.splice(0).forEach((resolve) => resolve());
+  }, []);
+
+  useEffect(() => {
+    if (!refreshing) {
+      settle();
+    }
+  }, [refreshing, settle]);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+      settle();
+    };
+  }, [settle]);
+
+  return useCallback(
+    (): Promise<boolean> => {
+      // Si la fila ya se desmonto mientras la API respondia (paginar, buscar, navegar), nadie cumpliria la promesa y el turno quedaria tomado.
+      if (!mounted.current) {
+        router.refresh();
+
+        return Promise.resolve(true);
+      }
+
+      return settledWithin(
+        new Promise<void>((resolve) => {
+          waiting.current.push(resolve);
+          startTransition(() => router.refresh());
+        })
+      );
+    },
+    [router]
+  );
 }
