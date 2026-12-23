@@ -175,7 +175,7 @@ test("encabezado compacto: la Topbar ofrece el hueco del titulo sin resolver mig
 
   assert.doesNotMatch(topbar, /Breadcrumb/);
   assert.equal(existsSync(new URL("../src/components/shell/Breadcrumbs.tsx", import.meta.url)), false);
-  assert.match(topbar, /<header className="group\/topbar sticky top-0 z-30 flex h-\(--ai-header-height\) items-center justify-between gap-4 border-b border-line bg-surface px-4 lg:px-6">/, "misma barra de 64 px");
+  assert.match(topbar, /<header className="group\/topbar sticky top-0 z-30 flex h-\(--ai-header-height\) items-stretch border-b border-line bg-surface">/, "misma barra de 64 px");
   assert.match(topbar, /<div ref=\{setPageTitleSlot\} className="min-w-0 flex-1" \/>/);
   assert.match(bar, /createPortal\(block, pageTitleSlot\)/);
   assert.match(source("components/ui/PageHeader.tsx"), /<PageTitleBar title=\{title\} status=\{status\} description=\{description\} breadcrumb=\{breadcrumb\} \/>/);
@@ -206,7 +206,7 @@ test("PageHeader muestra las migas arriba del titulo cuando se le pasan", () => 
 test("D2 actualizada (encabezado compacto): un solo h1 de 18 px en la barra, truncado con el titulo completo en el tooltip, sin estilos en linea", () => {
   const markup = html(createElement(PageHeader, { title: "Vendedores", breadcrumb: null }));
 
-  assert.match(markup, /<h1 title="Vendedores" class="min-w-0 truncate text-lg font-semibold leading-6 tracking-\[-0\.01em\] text-ink">Vendedores<\/h1>/);
+  assert.match(markup, /<h1 data-tooltip="Vendedores" class="min-w-0 truncate text-lg font-semibold leading-6 tracking-\[-0\.01em\] text-ink">Vendedores<\/h1>/);
   assert.equal(count(markup, "<h1"), 1);
   assert.doesNotMatch(markup, /text-xl|sm:text-2xl|style=/);
 });
@@ -215,9 +215,9 @@ test("descripcion: en la barra (texto, truncada, >= xl) y en el contenido por de
   const withDescription = html(createElement(PageHeader, { title: "T", description: "Descripcion", breadcrumb: null }));
   const rich = html(createElement(PageHeader, { title: "T", description: createElement("span", null, "Rica"), breadcrumb: null }));
 
-  assert.match(withDescription, /<p title="Descripcion" class="hidden min-w-0 shrink-\[999\] truncate text-sm text-secondary xl:block">/);
+  assert.match(withDescription, /<p data-tooltip="Descripcion" class="hidden min-w-0 shrink-\[999\] truncate text-sm text-secondary xl:block">/);
   assert.match(withDescription, /<div class="text-sm text-secondary xl:hidden">Descripcion<\/div>/);
-  assert.doesNotMatch(rich, /<p title=/, "una descripcion con marcado no se trunca en la barra");
+  assert.doesNotMatch(rich, /<p (title|data-tooltip)=/, "una descripcion con marcado no se trunca en la barra");
   assert.match(rich, /<div class="text-sm text-secondary "><span>Rica<\/span><\/div>/);
   assert.equal(html(createElement(PageHeader, { title: "T", breadcrumb: null })).includes("space-y-3"), false);
   assert.doesNotMatch(html(createElement(PageHeader, { title: "T", breadcrumb: null })), /text-secondary/);

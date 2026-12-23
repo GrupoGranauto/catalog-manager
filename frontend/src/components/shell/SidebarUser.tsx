@@ -32,7 +32,8 @@ export default function SidebarUser({ collapsed }: { collapsed: boolean }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title={collapsed ? label : undefined}
+        data-tooltip={collapsed ? label : undefined}
+        data-tooltip-side="right"
         aria-label={`Mi perfil: ${label}`}
         aria-haspopup="dialog"
         className={`flex w-full items-center rounded-md py-1 text-left transition-colors duration-100 hover:bg-sidebar-hover ${collapsed ? "justify-center" : "gap-3 px-3"}`}

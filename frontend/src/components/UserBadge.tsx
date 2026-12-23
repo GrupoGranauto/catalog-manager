@@ -3,7 +3,7 @@
 import { signOut } from "firebase/auth";
 import { signOutSafely } from "@/lib/signOut";
 import { ChevronDown, LogOut } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import UserAvatar from "@/components/ui/UserAvatar";
 import { useAuth } from "@/context/AuthContext";
@@ -14,15 +14,30 @@ import { requestLeave } from "@/lib/unsavedChanges";
 export default function UserBadge() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRef = useRef<HTMLButtonElement>(null);
+  // Abierto con teclado (click sin puntero): el foco entra al menú.
+  const focusItem = useRef(false);
 
   useEffect(() => {
     if (!open) {
       return;
     }
 
+    if (focusItem.current) {
+      itemRef.current?.focus();
+    }
+
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setOpen(false);
+        triggerRef.current?.focus();
+      } else if (event.key === "Tab") {
+        setOpen(false);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        // Un solo ítem: las flechas lo enfocan.
+        event.preventDefault();
+        itemRef.current?.focus();
       }
     }
 
@@ -40,8 +55,12 @@ export default function UserBadge() {
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          focusItem.current = event.detail === 0;
+          setOpen((current) => !current);
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={email ? `Menú de usuario, ${email}` : "Menú de usuario"}
@@ -53,7 +72,7 @@ export default function UserBadge() {
           {email}
         </span>
 
-        <ChevronDown className="h-4 w-4 text-muted" aria-hidden="true" />
+        <ChevronDown className="hidden h-4 w-4 text-muted sm:block" aria-hidden="true" />
       </button>
 
       {open && (
@@ -70,6 +89,7 @@ export default function UserBadge() {
             <p className="truncate px-3 py-2 text-xs text-muted">{email}</p>
 
             <button
+              ref={itemRef}
               type="button"
               role="menuitem"
               onClick={() => requestLeave(() => void signOutSafely(() => signOut(auth)))}

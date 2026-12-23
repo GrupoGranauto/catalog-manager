@@ -30,4 +30,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 # A-15: --no-proxy-headers evita que uvicorn reescriba la IP del cliente con X-Forwarded-For; el
 # limitador de frecuencia la lee por su cuenta (RATE_LIMIT_TRUSTED_PROXY_HOPS) y no es falsificable.
 # Un solo proceso por instancia (sin --workers): los contadores del limitador son por proceso.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers"]
+# --no-server-header: no anunciar "Server: uvicorn".
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --no-proxy-headers --no-server-header"]

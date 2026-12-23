@@ -190,6 +190,12 @@ export default function LoginPage() {
             </Alert>
           )}
 
+          {user !== null && bootstrap === "error" && !denied && !error && (
+            <Alert tone="danger" className="mt-4">
+              No se pudo verificar tu acceso. Intenta de nuevo.
+            </Alert>
+          )}
+
           {error && (
             <Alert tone="danger" className="mt-4">
               {error}

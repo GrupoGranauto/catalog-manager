@@ -118,8 +118,13 @@ class IdentityGateway:
         raise HTTPException(status_code=503, detail="El servicio no puede asignar contraseñas todavía.")
 
 
-    def delete_account(self, email: str) -> None:
-        """Elimina la cuenta de Firebase del correo (eliminacion definitiva aprobada). Sin cuenta no hay nada que hacer; sin permiso, 503 y no se sigue."""
+    def account_ids(self, email: str) -> list[str]:
+        """Identificadores de las cuentas que HOY tienen ese correo. 503 si no se puede consultar."""
+
+        return [account["localId"] for account in self._accounts(email)[2]]
+
+    def _accounts(self, email: str, uids=()) -> tuple[str, dict, list[dict]]:
+        """Cuentas del correo mas las de los identificadores dados (una sola vez cada una), con la base y las cabeceras para borrarlas."""
 
         unavailable = HTTPException(status_code=503, detail="No se pudo eliminar la identidad de acceso. No se eliminó nada más; reintenta.")
 
@@ -131,18 +136,36 @@ class IdentityGateway:
 
         base = f"{identity_toolkit_url(settings)}/projects/{firebase_project(settings)}/accounts"
         headers = {"Authorization": f"Bearer {token}", **identity_admin_headers(settings)}
-        found = self._post(f"{base}:lookup", headers=headers, json={"email": [email]})
+        accounts: dict[str, dict] = {}
 
-        if found.status_code != 200:
-            logger.warning("Identity Toolkit respondio %s al buscar una cuenta", found.status_code)
-            raise unavailable
+        for query in [{"email": [email]}, *([{"localId": list(uids)}] if uids else [])]:
+            found = self._post(f"{base}:lookup", headers=headers, json=query)
 
-        for account in found.json().get("users") or []:
+            if found.status_code != 200:
+                logger.warning("Identity Toolkit respondio %s al buscar una cuenta", found.status_code)
+                raise unavailable
+
+            accounts.update({account["localId"]: account for account in found.json().get("users") or []})
+
+        return base, headers, list(accounts.values())
+
+    def delete_account(self, email: str, before_delete=None, uids=()) -> None:
+        """Elimina las cuentas de Firebase de la persona (eliminacion definitiva aprobada). Sin cuenta no hay nada que hacer; sin permiso, 503 y no se sigue.
+
+        `uids` son las identidades anotadas de la persona: su cuenta puede tener ya otro correo (cambio pendiente o posterior a la solicitud).
+        `before_delete` recibe los correos de las cuentas halladas, antes de borrar nada: a partir de ahi no hay vuelta atras; puede impedirlo lanzando."""
+
+        base, headers, accounts = self._accounts(email, uids)
+
+        if before_delete:
+            before_delete([str(account.get("email") or "").strip().lower() for account in accounts])
+
+        for account in accounts:
             response = self._post(f"{base}:delete", headers=headers, json={"localId": account["localId"]})
 
             if response.status_code != 200:
                 logger.warning("Identity Toolkit respondio %s al eliminar una cuenta", response.status_code)
-                raise unavailable
+                raise HTTPException(status_code=503, detail="No se pudo eliminar la identidad de acceso. No se eliminó nada más; reintenta.")
 
 
 identity_gateway = IdentityGateway()

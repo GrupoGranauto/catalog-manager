@@ -75,7 +75,7 @@ test("escritorio: el control contrae/expande; el menu del movil (drawer) nunca s
   assert.match(topbar, /<PanelLeft className="h-5 w-5" aria-hidden="true" \/>/);
   assert.doesNotMatch(topbar, /PanelLeftClose|PanelLeftOpen|Arrow/);
   assert.match(topbar, /"Expandir menú lateral" : "Colapsar menú lateral"/);
-  assert.match(topbar, /aria-label=\{toggleLabel\}\s+title=\{toggleLabel\}/);
+  assert.match(topbar, /aria-label=\{toggleLabel\}\s+data-tooltip=\{toggleLabel\}/);
   assert.match(topbar, /aria-expanded=\{!collapsed\}/);
   assert.match(topbar, /aria-controls="app-sidebar"/);
   assert.doesNotMatch(sidebar, /PanelLeft|ToggleButton|onToggleCollapsed/);
@@ -91,7 +91,7 @@ test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo h
   // UI-LOADERS-1: sin pendientes el nombre accesible es la etiqueta de siempre (navLabel); con pendientes la incluye junto al conteo.
   assert.match(sidebar, /const accessibleName = navLabel\(item\.label, item\.badge\);/);
   assert.match(sidebar, /aria-label=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
-  assert.match(sidebar, /title=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
+  assert.match(sidebar, /data-tooltip=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
 
   // El BrandLogo (logo horizontal) solo esta en la rama expandida.
@@ -114,7 +114,7 @@ test("el isotipo contraido usa los archivos oficiales claro/oscuro sin filtros, 
   assert.match(mark, /hidden h-auto \$\{className\} dark:block/);
   assert.doesNotMatch(mark, /\b(filter|invert|brightness|hue-rotate|shadow|rounded|border|ring)\b|\bbg-/);     // asset oficial tal cual, sin caja
   assert.match(mark, /alt="Auto Insights"/);
-  assert.doesNotMatch(collapsedBranch, /title=|CM\b|Catalog Manager<\//);                              // sin tooltip ni texto visible
+  assert.doesNotMatch(collapsedBranch, /title=|data-tooltip=|CM\b|Catalog Manager<\//);                              // sin tooltip ni texto visible
   assert.match(collapsedBranch, /aria-label="Catalog Manager, ir al inicio"/);                         // el enlace conserva su nombre accesible
   assert.match(sidebar, /<BrandLogo organizationId=\{orgId\} organizationName=\{organizationName\} \/>/);   // expandido intacto
   assert.match(sidebar, /text-sidebar-title">\s*Catalog Manager\s*<\/span>/);
@@ -242,7 +242,7 @@ test("colapsado, Catalogos es solo el icono con tooltip y navega normalmente (si
   const collapsedBranch = menu.slice(menu.indexOf("if (collapsed) {"), menu.indexOf("return (\n    <div>"));
 
   assert.match(collapsedBranch, /aria-label="Catálogos"/);
-  assert.match(collapsedBranch, /title="Catálogos"/);
+  assert.match(collapsedBranch, /data-tooltip="Catálogos"/);
   assert.match(collapsedBranch, /<Link\s+href=\{href\}/);
   assert.doesNotMatch(collapsedBranch, /catalogs\.map|<button/);
 });
