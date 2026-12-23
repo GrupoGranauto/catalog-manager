@@ -177,6 +177,46 @@ def limit_message(field_name: str, kind: str) -> str:
 _INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}[T ]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?(Z|[+-]((0\d|1[0-3]):[0-5]\d|14:00))", re.ASCII)
 
 
+# Fecha y hora sin segundos (con o sin zona): es la forma que envia un control `datetime-local`. BigQuery no la admite; los segundos omitidos son 00.
+_NO_SECONDS = re.compile(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})?", re.ASCII)
+# DATETIME (hora civil, sin zona) en la forma que BigQuery admite; la parte de hora es opcional.
+_CIVIL = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ Tt](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.\d{1,6})?)?)?", re.ASCII)
+
+
+def complete_seconds(kind, value):
+    """Agrega `:00` a una fecha y hora escrita sin segundos (DATETIME y TIMESTAMP). No agrega ni cambia la zona."""
+
+    if str(kind or "").upper() not in ("DATETIME", "TIMESTAMP") or not isinstance(value, str):
+        return value
+
+    match = _NO_SECONDS.fullmatch(value)
+
+    return f"{match.group(1)}:00{match.group(2) or ''}" if match else value
+
+
+def is_civil_datetime(value) -> bool:
+    """True si `value` es una fecha y hora civil valida (sin zona), o un valor interno de fecha."""
+
+    if isinstance(value, datetime.date):
+        return getattr(value, "tzinfo", None) is None
+
+    match = _CIVIL.fullmatch(value) if isinstance(value, str) else None
+
+    if match is None:
+        return False
+
+    try:
+        datetime.datetime(*(int(part or 0) for part in match.groups()))
+    except ValueError:
+        return False
+
+    return True
+
+
+def civil_message(field_name: str) -> str:
+    return f'El campo "{field_name}" requiere una fecha y hora válida sin zona, por ejemplo 2026-01-31T14:30:00.'
+
+
 def is_zoned_instant(value) -> bool:
     """True si `value` es un instante sin ambiguedad: texto con zona valida y dentro del rango, o un datetime con zona (valores internos)."""
 
@@ -206,6 +246,11 @@ def validate_field_value(field: dict, value) -> None:
 
         raise HTTPException(status_code=400, detail=zone_message(str(field.get("nombre_campo"))))
 
+    if str(field.get("tipo") or "").upper() == "DATETIME" and value is not None and not is_civil_datetime(value):
+        logger.info("Valor rechazado por fecha y hora no valida: campo=%s", field.get("nombre_campo"))
+
+        raise HTTPException(status_code=400, detail=civil_message(str(field.get("nombre_campo"))))
+
     problem = not_numeric(field.get("tipo"), value)
 
     if problem is not None:
@@ -223,3 +268,12 @@ def validate_field_value(field: dict, value) -> None:
     logger.info("Valor rechazado por limite de entrada: campo=%s tipo=%s medida=%s", name, str(field.get("tipo")).upper(), size)
 
     raise HTTPException(status_code=400, detail=limit_message(str(name), kind))
+
+
+def prepare_field_value(field: dict, value):
+    """El valor que se va a escribir: completa los segundos omitidos y lo valida (400 antes de cualquier escritura)."""
+
+    value = complete_seconds(field.get("tipo"), value)
+    validate_field_value(field, value)
+
+    return value
