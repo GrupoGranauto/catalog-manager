@@ -390,6 +390,7 @@ export default async function OrganizationPage({
               organizationId={organizationId}
               organizationName={organization.nombre}
               variant="identity"
+              hasLogo={organization.tiene_logo}
               fallback={
                 <LogoSurface variant="identity">
                   <ThemedWordmark className="w-40" />
@@ -447,6 +448,7 @@ export default async function OrganizationPage({
             <OrganizationLogo
               organizationId={organizationId}
               organizationName={organizationName}
+              hasLogo={organization?.tiene_logo}
               variant="header"
               fallback={<OrgAvatar organization={organization ?? { nombre: organizationName }} size="lg" />}
             />

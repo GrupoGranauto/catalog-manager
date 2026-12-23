@@ -12,6 +12,7 @@ import re
 from fastapi import HTTPException
 
 from app.utils.authorization import Role, role_for
+from app.utils.sql_identifiers import INTERNAL_COLUMNS
 
 RESTRICTED_ROLES = frozenset({Role.VIEWER.value, Role.EDITOR.value})
 
@@ -100,6 +101,7 @@ class AliasNames(RealNames):
         self._out: dict[str, str] = {}
         self._in: dict[str, str] = {}
         self._labels: dict[str, str] = {}
+        self._active = {str(field.get("nombre_campo") or "").upper() for field in fields}
 
         for field in fields:
             name = str(field.get("nombre_campo") or "")
@@ -135,6 +137,9 @@ class AliasNames(RealNames):
     def in_list(self, names):
         return [self.inn(name) for name in names] if isinstance(names, list) else names
 
+    def _visible(self, key: str) -> bool:
+        return key.startswith("_") or key == "registro_id" or key in INTERNAL_COLUMNS or key.upper() in self._active
+
     def _key_out(self, key: str) -> str:
         if key.startswith(REFERENCE_PREFIX):
             for suffix in REFERENCE_SUFFIXES:
@@ -147,7 +152,8 @@ class AliasNames(RealNames):
         if not isinstance(record, dict):
             return record
 
-        translated = {self._key_out(key): value for key, value in record.items()}
+        # La fila fisica conserva las columnas de campos desactivados: un rol restringido solo recibe campos activos y columnas de sistema.
+        translated = {self._key_out(key): value for key, value in record.items() if self._visible(key)}
         references = translated.get(REFERENCES_KEY)
 
         # El detalle de los campos REFERENCIA va anidado por nombre de campo (reference_read.shape_rows): sus claves tambien se traducen.
@@ -178,7 +184,9 @@ class AliasNames(RealNames):
         if not isinstance(definition, dict) or not isinstance(definition.get("filters"), list):
             return definition
 
-        filters = [{**item, "field": self.out(item["field"])} if isinstance(item, dict) and "field" in item else item for item in definition["filters"]]
+        # Un filtro guardado sobre un campo ya desactivado llevaria su nombre fisico y el valor filtrado: no se entrega.
+        filters = [{**item, "field": self.out(item["field"])} if isinstance(item, dict) and "field" in item else item for item in definition["filters"]
+                   if not (isinstance(item, dict) and isinstance(item.get("field"), str) and not self._visible(item["field"]))]
 
         return {**definition, "filters": filters}
 
