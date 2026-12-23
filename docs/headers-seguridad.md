@@ -102,6 +102,7 @@ organización). A cambio, `script-src` no necesita `'unsafe-inline'`.
 | `Permissions-Policy` | sí | no | desactiva accelerometer, bluetooth, camera, geolocation, gyroscope, magnetometer, microphone, midi, payment, serial, usb |
 | `X-Frame-Options` | sí | sí | `DENY` (complementa `frame-ancestors 'none'`; Catalog Manager nunca se embebe) |
 | `Strict-Transport-Security` | solo producción | solo producción | `max-age=604800` (1 semana), **sin** `includeSubDomains` **ni** `preload` |
+| `X-Powered-By` / `Server` | no se envía (`poweredByHeader: false`) | no se envía (`--no-server-header`) | no anunciar Next.js ni uvicorn |
 
 Los navegadores ignoran HSTS sobre `http://`, así que `next start` local no se ve afectado.
 

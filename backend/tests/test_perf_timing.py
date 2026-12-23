@@ -130,7 +130,7 @@ def timing_logs(captured):
 
 class RequestTimingTests(unittest.TestCase):
 
-    def call(self, path="/items/abc", headers=None, **middleware):
+    def call(self, path="/items/id-real-zzq", headers=None, **middleware):
         with self.assertLogs("app.perf", level=logging.INFO) as captured:
             response = asgi_get(build_app(**middleware), path, headers)
 
@@ -158,7 +158,7 @@ class RequestTimingTests(unittest.TestCase):
         )
         dump = json.dumps(record) + str(dict(response.headers))
 
-        for forbidden in ("TOKEN-SECRETO", "COOKIE-SECRETA", "ana@example.com", "SELECT", "usuarios", "catalog_manager_dev", "abc"):
+        for forbidden in ("TOKEN-SECRETO", "COOKIE-SECRETA", "ana@example.com", "SELECT", "usuarios", "catalog_manager_dev", "id-real-zzq"):
             self.assertNotIn(forbidden, dump)
 
     def test_server_timing_disabled_by_default(self):

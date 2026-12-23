@@ -213,6 +213,17 @@
   }
 }
 
+/* Táctil: sin cursor no hay forma de leer un nombre cortado, así que se muestra completo en varias líneas. La barra superior conserva su alto: allí, y en los textos con `data-tooltip`
+   que no son enlaces, un toque abre el tooltip (TooltipLayer). Con ratón el diseño no cambia. */
+@media (pointer: coarse) {
+  .truncate:not([data-tooltip], header nav *),
+  a.truncate:not(header nav *),
+  :is(a, button, label) .truncate:not(header nav *) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 body {
   background: var(--ai-background);
   color: var(--ai-black);

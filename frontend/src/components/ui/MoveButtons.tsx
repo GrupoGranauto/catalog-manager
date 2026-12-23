@@ -26,7 +26,7 @@ export default function MoveButtons({ id, label, index, total, disabled = false,
         data-move-dir="-1"
         disabled={disabled || !canMove(total, index, -1)}
         onClick={() => onMove(id, -1)}
-        title="Subir"
+        data-tooltip="Subir"
         aria-label={`Mover ${label} arriba`}
         className={BUTTON}
       >
@@ -39,7 +39,7 @@ export default function MoveButtons({ id, label, index, total, disabled = false,
         data-move-dir="1"
         disabled={disabled || !canMove(total, index, 1)}
         onClick={() => onMove(id, 1)}
-        title="Bajar"
+        data-tooltip="Bajar"
         aria-label={`Mover ${label} abajo`}
         className={BUTTON}
       >

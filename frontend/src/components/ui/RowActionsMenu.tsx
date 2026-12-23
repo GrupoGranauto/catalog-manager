@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -89,6 +90,16 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
       focusItem(focus);
     }
   }
+
+  // M9-N1: si no cabe debajo (última fila), el panel se abre hacia arriba.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const rect = triggerRef.current?.getBoundingClientRect();
+
+    if (open && panel && rect && rect.bottom + 4 + panel.offsetHeight > window.innerHeight - 8) {
+      panel.style.top = `${Math.max(8, rect.top - 4 - panel.offsetHeight)}px`;
+    }
+  }, [open, position]);
 
   // Mientras está abierto: cierra al hacer clic o llevar el foco fuera (así abrir el menú de otra fila cierra este), al desplazarse o al cambiar el tamaño.
   useEffect(() => {
@@ -211,7 +222,7 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
           aria-expanded={open}
           aria-controls={id}
           aria-label={label}
-          title={label}
+          data-tooltip={label}
           onClick={handleTriggerClick}
           onKeyDown={handleTriggerKeyDown}
           className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong bg-surface text-secondary transition-colors duration-100 hover:bg-hover hover:text-ink"

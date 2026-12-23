@@ -1,4 +1,5 @@
 import { CircleAlert, Lock } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import Alert from "@/components/ui/Alert";
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
@@ -29,6 +30,14 @@ interface CatalogDatasetSelectorProps {
 // Un dataset: fijo y deshabilitado. Varios: selector (el default que indica el backend; si no llega ninguno, sin seleccion). El dataset es inmutable despues de crear el catalogo.
 export default function CatalogDatasetSelector({ state, onChange, onRetry, disabled = false, error = null, embedded = false }: CatalogDatasetSelectorProps) {
   const fixed = isFixedDataset(state);
+  const selectRef = useRef<HTMLSelectElement>(null);
+
+  // A-06: tras un rechazo del servidor el foco va al selector, cuando vuelve a estar habilitado.
+  useEffect(() => {
+    if (error && !disabled) {
+      selectRef.current?.focus();
+    }
+  }, [error, disabled]);
   const message = state.message;
 
   const fields = (
@@ -74,6 +83,7 @@ export default function CatalogDatasetSelector({ state, onChange, onRetry, disab
             <div className="relative">
               <select
                 id="dataset_bigquery"
+                ref={selectRef}
                 required
                 value={state.selected ?? ""}
                 disabled={disabled || fixed}

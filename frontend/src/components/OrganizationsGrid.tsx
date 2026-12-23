@@ -102,6 +102,7 @@ export default function OrganizationsGrid({
                       <OrganizationLogo
                         organizationId={organization.organizacion_id}
                         organizationName={organization.nombre}
+                        hasLogo={organization.tiene_logo}
                         variant="header"
                         fallback={<OrgAvatar organization={organization} size="lg" />}
                       />
@@ -111,7 +112,7 @@ export default function OrganizationsGrid({
 
                         {showCode && organization.codigo && <span className="block truncate text-xs text-muted">{organization.codigo}</span>}
 
-                        {showProject && organization.proyecto_bigquery && <span className="block max-w-[14rem] truncate text-xs text-muted" title={organization.proyecto_bigquery}>{organization.proyecto_bigquery}</span>}
+                        {showProject && organization.proyecto_bigquery && <span className="block max-w-[14rem] truncate text-xs text-muted" data-tooltip={organization.proyecto_bigquery}>{organization.proyecto_bigquery}</span>}
 
                         {organization.organizacion_id === lastId && <Badge tone="primary">Última usada</Badge>}
                       </span>

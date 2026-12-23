@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useShell } from "@/components/shell/ShellContext";
 import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
 import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import { DEFAULT_LOGO_ALT } from "@/lib/organizationLogo";
@@ -15,7 +16,10 @@ export default function BrandLogo({
   organizationId: string | null;
   organizationName?: string;
 }) {
-  const brand = useOrganizationLogo(organizationId);
+  const { organizationLogos } = useShell();
+  // null mientras GET /organizations no responde: así no se pide un logo que quizá no existe.
+  const hasLogo = organizationId === null ? undefined : organizationLogos === null ? null : organizationLogos[organizationId];
+  const brand = useOrganizationLogo(organizationId, hasLogo);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   if (brand.kind === "organization" && failedUrl !== brand.url) {

@@ -51,7 +51,7 @@ export default function QuickExportButton({ catalogId, catalogName }: { catalogI
         disabled={downloading}
         aria-busy={downloading}
         aria-label={`Exportar ${catalogName} a Excel`}
-        title="Exportar a Excel (filtros predeterminados)"
+        data-tooltip="Exportar a Excel (filtros predeterminados)"
         className={btnRowSuccess}
         data-quick-export
       >

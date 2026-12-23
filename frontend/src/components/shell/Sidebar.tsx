@@ -78,7 +78,8 @@ function FooterButton({
       type="button"
       onClick={onClick}
       aria-label={collapsed ? label : undefined}
-      title={collapsed ? label : undefined}
+      data-tooltip={collapsed ? label : undefined}
+      data-tooltip-side="right"
       aria-haspopup={haspopup ? "dialog" : undefined}
       className={`flex w-full items-center rounded-md py-2.5 text-sm font-medium text-sidebar-muted transition-colors duration-100 hover:bg-sidebar-hover hover:text-sidebar-fg ${
         collapsed ? "justify-center" : "gap-3 px-3"
@@ -327,7 +328,8 @@ export default function Sidebar({
           onClick={onNavigate}
           aria-current={item.active ? "page" : undefined}
           aria-label={collapsed || hasBadge ? accessibleName : undefined}
-          title={collapsed || hasBadge ? accessibleName : undefined}
+          data-tooltip={collapsed || hasBadge ? accessibleName : undefined}
+          data-tooltip-side="right"
           className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
             collapsed ? "justify-center" : "gap-3 px-3"
           } ${
@@ -394,7 +396,7 @@ export default function Sidebar({
 
       <nav
         aria-label="Navegación principal"
-        className={`min-h-0 flex-1 space-y-6 overflow-y-auto pb-6 ${collapsed ? "px-2" : "px-3"}`}
+        className={`min-h-0 flex-1 space-y-6 overflow-y-auto pb-6 [scrollbar-color:color-mix(in_srgb,var(--ai-sidebar-text-active)_45%,transparent)_transparent] [scrollbar-width:thin] ${collapsed ? "px-2" : "px-3"}`}
       >
         {sections.map((section, index) => (
           <div key={index}>
@@ -404,7 +406,7 @@ export default function Sidebar({
               ) : (
                 <p
                   className="mb-2 truncate px-3 text-xs font-semibold uppercase tracking-wider text-sidebar-title"
-                  title={section.title}
+                  data-tooltip={section.title}
                 >
                   {section.title}
                 </p>
@@ -419,7 +421,7 @@ export default function Sidebar({
                 return (
                   <li key={id}>
                     <div className="flex items-center rounded-md text-sidebar-muted transition-colors duration-100 hover:bg-sidebar-hover hover:text-sidebar-fg">
-                      <Link href={`/organizations/${id}`} onClick={onNavigate} title={name} className="min-w-0 flex-1 truncate px-3 py-2.5 text-sm font-medium">
+                      <Link href={`/organizations/${id}`} onClick={onNavigate} data-tooltip={name} className="min-w-0 flex-1 truncate px-3 py-2.5 text-sm font-medium">
                         {name}
                       </Link>
 

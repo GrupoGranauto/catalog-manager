@@ -124,7 +124,7 @@ function ValueCell({ before, after }: { before: string | null; after: string | n
   return (
     <span
       className="flex max-w-md items-center gap-1.5"
-      title={full}
+      data-tooltip={full}
     >
       <span className="min-w-0 max-w-[12rem] truncate text-muted">
         {before === null || before === "" ? "-" : before}
@@ -301,9 +301,10 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                     </td>
 
                     <td className={tdClass}>
-                      <span title={event.accion}>
+                      <span tabIndex={0} data-tooltip={event.accion} className="inline-flex rounded-full">
                         <Badge tone={actionTone(event.accion)}>
                           {actionLabel(event.accion)}
+                          <span className="sr-only"> ({event.accion})</span>
                         </Badge>
                       </span>
                     </td>
