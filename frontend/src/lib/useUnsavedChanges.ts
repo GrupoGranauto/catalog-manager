@@ -6,8 +6,6 @@ import { leavesPage, registerLeaveGuard, snapshotOf } from "@/lib/unsavedChanges
 
 // La guarda de historial se retira con un history.back() asincrono: se navega cuando ya termino.
 const RELEASE_MS = 400;
-// Si despues de salir la pantalla sigue abierta (p. ej. no habia pagina anterior), la proteccion vuelve.
-const REARM_MS = 1500;
 
 interface UnsavedOptions {
   // Hay datos capturados que se perderian.
@@ -32,6 +30,7 @@ export function useUnsavedChanges({ dirty, busy = false }: UnsavedOptions) {
   const leaving = useRef(false);
   const dispose = useRef<(() => void) | null>(null);
   const alive = useRef(false);
+  const unwatch = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     state.current = { dirty, busy };
@@ -42,8 +41,26 @@ export function useUnsavedChanges({ dirty, busy = false }: UnsavedOptions) {
 
     return () => {
       alive.current = false;
+      unwatch.current?.();
     };
   }, []);
+
+  // Si despues de salir la pantalla sigue abierta, la proteccion vuelve con lo siguiente que se capture (o se guarde).
+  // Nunca por tiempo: armar la guarda escribe en el historial y el enrutador cancela la navegacion que aun no llega.
+  const rearm = useCallback(() => {
+    unwatch.current?.();
+
+    if (leaving.current && alive.current) {
+      leaving.current = false;
+      setEpoch((value) => value + 1);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (busy) {
+      rearm();
+    }
+  }, [busy, rearm]);
 
   // Sale de verdad (tras confirmar, o tras guardar): retira la proteccion y entonces ejecuta la accion.
   const leave = useCallback((action: () => void) => {
@@ -68,19 +85,22 @@ export function useUnsavedChanges({ dirty, busy = false }: UnsavedOptions) {
       done = true;
       window.removeEventListener("popstate", finish);
       action();
-      window.setTimeout(() => {
-        leaving.current = false;
 
-        if (alive.current) {
-          setEpoch((value) => value + 1);
-        }
-      }, REARM_MS);
+      if (alive.current) {
+        document.addEventListener("input", rearm, true);
+        document.addEventListener("change", rearm, true);
+        unwatch.current = () => {
+          document.removeEventListener("input", rearm, true);
+          document.removeEventListener("change", rearm, true);
+          unwatch.current = null;
+        };
+      }
     };
 
     window.addEventListener("popstate", finish);
     window.setTimeout(finish, RELEASE_MS);
     release();
-  }, []);
+  }, [rearm]);
 
   // Cierre propio del formulario. Guardando no se cierra: su resultado debe verse.
   const request = useCallback((action: () => void) => {
