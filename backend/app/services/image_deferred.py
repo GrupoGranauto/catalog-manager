@@ -15,6 +15,7 @@ Vigencia 24 h desde la recepcion (la fija BigQuery y la confirmacion la exige). 
 """
 
 import copy
+import itertools
 import json
 import logging
 import random
@@ -205,9 +206,44 @@ def authorize_fresh(usuario_id: str, catalog_id: str) -> tuple[dict, dict]:
 # --- recepcion ----------------------------------------------------------------------------------------------------------------------------------
 
 
-def receive(catalog: dict, fields, data: dict, upload_digest: str, content: bytes, extension: str, user: dict, raw_key: str, replaces_key: str | None = None) -> dict:
+_loaded = time.monotonic()                     # aproxima el arranque del proceso, para reconocer la recepcion en frio
+_receptions_seen = itertools.count()
+
+
+class Stages:
+    """Milisegundos por tramo de UNA recepcion. Solo nombres de tramo, cifras e indicadores: ningun dato, clave, persona, catalogo ni ruta."""
+
+    def __init__(self):
+        self.started = self.last = time.perf_counter()
+        self.uptime = time.monotonic() - _loaded
+        self.marks: dict[str, float] = {}
+
+    def mark(self, name: str) -> None:
+        now = time.perf_counter()
+        self.marks[name] = self.marks.get(name, 0.0) + (now - self.last) * 1000
+        self.last = now
+
+    def log(self, outcome: str, replacement: bool) -> None:
+        parts = " ".join(f"{name}_ms={value:.0f}" for name, value in self.marks.items())
+        logger.info("image_deferred_reception outcome=%s replacement=%d first=%d uptime_s=%.1f total_ms=%.0f %s", outcome, replacement, next(_receptions_seen) == 0, self.uptime,
+                    (time.perf_counter() - self.started) * 1000, parts)
+
+
+def receive(catalog: dict, fields, data: dict, upload_digest: str, content: bytes, extension: str, user: dict, raw_key: str, replaces_key: str | None = None, stages: Stages | None = None) -> dict:
     """Recibe el alta de forma persistente y devuelve {"state": "received"|"in_progress"|"succeeded", ...}. Quien llama ya autorizo y proceso la imagen."""
 
+    stages, outcome = stages or Stages(), "error"
+
+    try:
+        result = _accept(catalog, fields, data, upload_digest, content, extension, user, raw_key, replaces_key, stages)
+        outcome = result["state"]
+
+        return result
+    finally:
+        stages.log(outcome, bool(replaces_key))
+
+
+def _accept(catalog: dict, fields, data: dict, upload_digest: str, content: bytes, extension: str, user: dict, raw_key: str, replaces_key: str | None, stages: Stages) -> dict:
     from app.services.catalog_service import catalog_service
 
     wnd = windows()
@@ -219,28 +255,30 @@ def receive(catalog: dict, fields, data: dict, upload_digest: str, content: byte
     values = {**data, field: filename}
     identifier = _identifier(catalog_id, actor, key)
     record_id = ops._stable_id("registro", identifier)
-    old = old_vence = None
+    old_id = None
 
     if replaces_key:
         old_key, _ = record_idempotency.parse_key(replaces_key, allow_expired=True)
-        old, old_vence = _replaceable(_identifier(catalog_id, actor, old_key), catalog, actor)
+        old_id = _identifier(catalog_id, actor, old_key)
 
     opened: list = []
     tasks = [parallel.submit(journal.get, identifier), parallel.submit(catalog_service.prepare_record_insert, catalog_id, values, actor, record_id, one_fetch=True, executor=ops._pool)]
+
+    replaced = parallel.submit(_replaceable, old_id, catalog, actor) if old_id else None
 
     try:
         folder = ops.folder_for(catalog_service.get_organization(catalog["organizacion_id"]), catalog)
         operation = Operation(
             identifier, journal.CREATE, catalog["organizacion_id"], catalog_id, actor, record_id, ops._digest(values, upload_digest), folder.root, folder.path, field, filename,
-            sha256=storage.digest(content), bytes=len(content), reemplaza=old.operacion_id if old else None,
+            sha256=storage.digest(content), bytes=len(content), reemplaza=old_id,
         )
         tasks += [parallel.submit(ops._open_storage, operation, opened, executor=ops._pool), parallel.submit(ops._assert_unreferenced, operation)]
         envelope = {"v": 1, "clave": key, "usuario_id": actor, "valores": values, "extension": extension, "tamano": len(content), "huella": operation.huella, "reanudaciones": 0, "ultima_reanudacion": 0,
                     "ventana_hasta": 0}
 
-        return _receive(operation, *tasks, content, deadline, user, envelope, wnd, old, old_vence)
+        return _receive(operation, *tasks, content, deadline, user, envelope, wnd, replaced, stages)
     finally:
-        for pending in tasks:
+        for pending in tasks + ([replaced] if replaced else []):
             pending.wait()                                 # su resultado ya no importa
 
         for connection in opened:
@@ -250,7 +288,8 @@ def receive(catalog: dict, fields, data: dict, upload_digest: str, content: byte
 def _replaceable(old_id: str, catalog: dict, actor: str):
     """La operacion que esta sustituiria: de la misma persona, organizacion y catalogo, recibida y vigente. Si ya se confirmo no se crea nada."""
 
-    found = journal.get(old_id)
+    current = journal.load_replaceable(old_id)
+    found = current.operation if current else None
 
     if found is not None and found.estado in journal.CONFIRMED and (found.usuario_id, found.catalogo_id) == (actor, catalog["catalogo_id"]):
         raise _rejection(409, "IMAGE_REPLACED_ALREADY_SAVED", MSG_REPLACED_SAVED)
@@ -258,19 +297,22 @@ def _replaceable(old_id: str, catalog: dict, actor: str):
     if found is None or (found.usuario_id, found.organizacion_id, found.catalogo_id) != (actor, catalog["organizacion_id"], catalog["catalogo_id"]) or found.estado != journal.RECEIVED:
         raise _rejection(409, "IMAGE_REPLACE_UNAVAILABLE", MSG_REPLACE_UNAVAILABLE)
 
-    received = journal.load_received(old_id)
-
-    if received is None or received.vencida:
+    if current.vencida:
         raise _rejection(409, "IMAGE_REPLACE_UNAVAILABLE", MSG_REPLACE_UNAVAILABLE)
 
-    return found, received.vence_en
+    return found, current.vence_en
 
 
-def _receive(operation: Operation, existing, insert, remote, unreferenced, content: bytes, deadline: float, user: dict, envelope: dict, wnd: Windows, old, old_vence) -> dict:
+def _receive(operation: Operation, existing, insert, remote, unreferenced, content: bytes, deadline: float, user: dict, envelope: dict, wnd: Windows, replaced, stages: Stages) -> dict:
     connection = None
 
     with journal.expect_reception() as receiving, journal.expect_reservation() as seat:
         found = existing.get()
+        old = old_vence = None
+
+        # Solo si esta peticion todavia puede recibir: repetir una sustitucion YA aceptada devuelve su estado, aunque la anterior ya no exista.
+        if replaced is not None and (found is None or found.estado == journal.RESERVED):
+            old, old_vence = replaced.get()
 
         if found is None:
             if not accepts_new():
@@ -284,7 +326,9 @@ def _receive(operation: Operation, existing, insert, remote, unreferenced, conte
             if unreferenced.ready():
                 unreferenced.get()
 
+            stages.mark("reads")
             reservation = ops._reserve(operation, seat)
+            stages.mark("reserve")
 
             if reservation.kind == "name_taken":
                 raise ops._conflict(busy=True)
@@ -292,18 +336,23 @@ def _receive(operation: Operation, existing, insert, remote, unreferenced, conte
             found = reservation.operation if reservation.kind == "existing" else None
 
         if found is not None:
-            return resubmitted(found, operation, user, content=content, deadline=deadline, envelope=envelope, wnd=wnd, insert=insert)
+            stages.mark("reads")
 
-        return _stage_and_receive(operation, content, deadline, connection, envelope, wnd, old, old_vence, receiving)
+            return resubmitted(found, operation, user, content=content, deadline=deadline, envelope=envelope, wnd=wnd, insert=insert, old=old, old_vence=old_vence, stages=stages)
+
+        return _stage_and_receive(operation, content, deadline, connection, envelope, wnd, old, old_vence, receiving, stages)
 
 
-def _stage_and_receive(operation: Operation, content: bytes, deadline: float, connection, envelope: dict, wnd: Windows, old, old_vence, seat=None) -> dict:
+def _stage_and_receive(operation: Operation, content: bytes, deadline: float, connection, envelope: dict, wnd: Windows, old, old_vence, seat=None, stages: Stages | None = None) -> dict:
+    stages = stages or Stages()
+
     try:
         storage.stage(operation, content, deadline, connection)
     except Exception as error:  # noqa: BLE001 - nada quedo recibido: la misma clave retoma la operacion y vuelve a subir
         journal.release(operation, "STORAGE")
         raise ops._storage_unavailable(error, ops.MSG_STORAGE) from None
 
+    stages.mark("stage")
     envelope = {**envelope, "ventana_hasta": _clock() + wnd.retry}
 
     try:
@@ -318,29 +367,34 @@ def _stage_and_receive(operation: Operation, content: bytes, deadline: float, co
         journal.release(operation, "UNCONFIRMED")
         raise ops._unknown() from None
 
-    if old is not None:
-        _clean_superseded(old)
-
+    stages.mark("mark")
     spawn_finish(operation, envelope)
+
+    if old is not None:
+        _spawn_cleanup(old.operacion_id)                   # la sustitucion ya la invalido: retirar su temporal no hace esperar a la persona
 
     return {"state": "received", "key": envelope["clave"]}
 
 
-def _clean_superseded(old: Operation) -> None:
-    """La anterior ya esta ABORTING (misma transaccion que la nueva recibida): se retira lo suyo. Solo temporales: nunca el archivo final, que la nueva pudo reutilizar. Un fallo lo termina la limpieza."""
+def _spawn_cleanup(identifier: str) -> None:
+    _spawn(lambda: _clean_superseded(identifier))
+
+
+def _clean_superseded(identifier: str) -> None:
+    """Retira el temporal de una sustituida. La sustitucion ya la invalido (ABORTING, `fence` nuevo, sin `datos`), asi que esto solo limpia y se puede repetir: el turno lo da `take_over`, a una sola
+    ejecucion. Nunca toca el archivo final. Si falla o el proceso muere, la retoman el arranque (`discover`) o el barrido."""
 
     try:
-        taken = journal.take_over(journal.get(old.operacion_id), to_state=journal.ABORTING)
+        found = journal.get(identifier)
 
-        if taken is not None:
-            ops._undo(taken, published=False)
-            journal.move(taken, journal.ABORTED, "SUPERSEDED")
+        if found is not None and found.estado == journal.ABORTING and found.error_code == journal.SUPERSEDED:
+            ops.recover(found)
     except Exception as error:  # noqa: BLE001
         logger.warning("image_deferred_supersede_cleanup_pending error=%s", type(error).__name__)
 
 
 def resubmitted(found: Operation, operation: Operation, user: dict, content: bytes | None = None, deadline: float | None = None, envelope: dict | None = None, wnd: Windows | None = None,
-                insert=None) -> dict:
+                insert=None, old=None, old_vence=None, stages: Stages | None = None) -> dict:
     """La misma clave llega otra vez. Datos distintos: conflicto. Segun el estado: repite el resultado, continua la recepcion, reanuda o consulta."""
 
     if found.huella != operation.huella:
@@ -368,7 +422,7 @@ def resubmitted(found: Operation, operation: Operation, user: dict, content: byt
         ops._abort(taken, "REJECTED", published=False)
         raise
 
-    return _stage_and_receive(taken, content, deadline, None, envelope, wnd, None, None)
+    return _stage_and_receive(taken, content, deadline, None, envelope, wnd, old, old_vence, stages=stages)       # un reintento tambien sustituye a la anterior
 
 
 # --- reanudar y consultar ----------------------------------------------------------------------------------------------------------------------
@@ -728,7 +782,7 @@ def _attempt(operation: Operation, data: dict, seat) -> None:
         raise _Outcome("cancel", "CATALOG_UNAVAILABLE")
 
     try:
-        storage.finalize(operation, deadline, lambda: ops._assert_unreferenced(operation))
+        renamed = storage.finalize(operation, deadline, lambda: ops._assert_unreferenced(operation))
     except ops.Rejection as rejection:
         if rejection.code == "IMAGE_NAME_BUSY":
             raise _Outcome("wait", "NAME_BUSY") from None
@@ -749,7 +803,7 @@ def _attempt(operation: Operation, data: dict, seat) -> None:
         journal.confirm(journal.Commit(operation, write, audit, deferred=True), seat)
         operation.estado = journal.COMMITTED
     except journal.FenceLost:
-        _after_fence_lost(operation)
+        _after_fence_lost(operation, renamed)
     except (journal.Unconfirmed, journal.QueueBusy):
         raise _Outcome("retry", "UNCONFIRMED") from None
     except Exception:  # noqa: BLE001
@@ -758,7 +812,7 @@ def _attempt(operation: Operation, data: dict, seat) -> None:
     emit_archive(row)
 
 
-def _after_fence_lost(operation: Operation) -> None:
+def _after_fence_lost(operation: Operation, renamed: bool = False) -> None:
     """La confirmacion no escribio nada: se lee por que. Confirmada por otra ejecucion = hecho; vencida = se cancela; otra cosa = otra ejecucion la tiene."""
 
     try:
@@ -775,6 +829,13 @@ def _after_fence_lost(operation: Operation) -> None:
         if received is not None and received.vencida:
             raise _Outcome("cancel", "EXPIRED")
 
+    if renamed and current is not None and current.error_code == journal.SUPERSEDED:
+        # La sustituyeron mientras esta ejecucion le daba el nombre final: solo ella sabe que ese archivo es suyo, y lo retira (a la papelera, si nadie lo usa).
+        try:
+            ops._undo(operation)
+        except Exception as error:  # noqa: BLE001
+            logger.warning("image_deferred_supersede_withdraw_failed error=%s", type(error).__name__)
+
     raise _Outcome("lost", "FENCE")
 
 
@@ -790,6 +851,8 @@ def discover(limit: int = DISCOVER_LIMIT, chain: int = 0) -> dict:
     if not finishes():
         return summary
 
+    started = time.perf_counter()
+
     try:
         pending = journal.pending_received(limit)
     except Exception as error:  # noqa: BLE001 - sin migrar o BigQuery no disponible: no hay nada que descubrir
@@ -801,11 +864,16 @@ def discover(limit: int = DISCOVER_LIMIT, chain: int = 0) -> dict:
     for item in pending:
         operation = item.operation
 
-        if item.vencida:
+        replaced = operation.estado == journal.ABORTING              # sustituida con la limpieza pendiente
+
+        if item.vencida and not replaced:
             summary["expired"] += expire(operation)
         elif item.lease_en > 0:
             summary["owned"] += 1
             soonest = item.lease_en if soonest is None else min(soonest, item.lease_en)
+        elif replaced:
+            _spawn_cleanup(operation.operacion_id)
+            summary["superseded"] = summary.get("superseded", 0) + 1
         elif operation.error_code in RECOVERABLE:
             summary["waiting"] += 1                                    # espera a la persona
         else:
@@ -818,6 +886,8 @@ def discover(limit: int = DISCOVER_LIMIT, chain: int = 0) -> dict:
 
     if soonest is not None and chain < MAX_DISCOVER_CHAIN:
         _schedule(soonest + 5, chain + 1)
+
+    logger.info("image_deferred_discover uptime_s=%.1f total_ms=%.0f %s", time.monotonic() - _loaded, (time.perf_counter() - started) * 1000, " ".join(f"{k}={int(v)}" for k, v in summary.items()))
 
     return summary
 

@@ -279,8 +279,9 @@ def read_staged(operation: Operation) -> bytes:
     return content
 
 
-def finalize(operation: Operation, deadline: float, before_final=None) -> None:
-    """Da a la foto recibida su nombre final. Repetirlo reconoce lo ya hecho por la propia operacion. `before_final`: ultima comprobacion antes del renombrado; si lanza, solo queda el temporal."""
+def finalize(operation: Operation, deadline: float, before_final=None) -> bool:
+    """Da a la foto recibida su nombre final. Repetirlo reconoce lo ya hecho por la propia operacion. `before_final`: ultima comprobacion antes del renombrado; si lanza, solo queda el temporal.
+    True: ESTA ejecucion hizo el renombrado (sabe que el archivo final es de la operacion)."""
 
     final, staged = safe_filename(operation.archivo), staged_name(operation)
 
@@ -291,7 +292,7 @@ def finalize(operation: Operation, deadline: float, before_final=None) -> None:
         if found is not None:
             # Con el temporal ya renombrado, lo que hay es de la operacion si tiene su contenido (se cayo entre renombrar y confirmar). Con el temporal aun presente, el nombre es de otro.
             if staged not in names and found == final and remote.sha(found) == operation.sha256:
-                return
+                return False
 
             raise NameTaken()
 
@@ -325,6 +326,8 @@ def finalize(operation: Operation, deadline: float, before_final=None) -> None:
             raise IncompleteUpload()
 
         _discard_temporaries(remote, operation, left)
+
+        return True
 
 
 def _discard_temporaries(remote: Session, operation: Operation, names: list[str]) -> None:

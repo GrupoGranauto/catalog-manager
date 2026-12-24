@@ -335,3 +335,118 @@ Estado: implementado y probado en local; sin migración, sin BigQuery, sin FTPS 
 Decisiones de implementación: (1) los plazos propios (`IMAGE_DEFERRED_*_SECONDS`) solo se aceptan con `ENVIRONMENT=development`; fuera de él la aplicación no arranca. (2) Descubrimiento: una lectura al arrancar con retraso aleatorio de 5 a 15 s, un único aviso para el plazo vivo más próximo y el sondeo de estado; no hay barrido periódico. (3) El estado se sirve desde memoria cuando este proceso la está terminando (cero consultas). (4) La sustitución es una sola transacción: la nueva queda `RECEIVED` con la vigencia de la anterior y la anterior pasa a cancelada; si la anterior se confirmó antes, la transacción falla y no se crea nada. Lo retirado de la anterior son solo temporales, nunca el archivo final que la nueva pudo reutilizar. (5) Tras un reinicio, quien retoma da su propia ventana de 10 min; solo lo recuperable (`RETRIES_EXHAUSTED`, `NAME_BUSY`, `NAME_CONFLICT`, `DATA_INVALID`) espera a la persona.
 
 Pendiente en el formulario (no implementado, requiere decisión de interfaz): al abrir el alta no se listan ni se rellenan envíos pendientes de otro dispositivo; los servicios `listImageOperations` y `recoverImageOperation` existen pero ninguna pantalla los usa, y no se añadió ningún control nuevo. Reanudar tampoco tiene botón: hoy se reanuda al volver a guardar.
+
+## Criterio F16 y medición en DEV (2026-12-23)
+
+Decisión del Owner: **el límite de 15 s aplica a la recepción durable**, desde que inicia el envío hasta su aceptación segura (`202 received`). La **confirmación definitiva se mide aparte**, con los límites ya aprobados (un alta 25 s; mediana de seis 40 s; máximo 60 s). F16 sigue abierto; E3 y E3.2 siguen apagados. Las cifras anteriores de este documento se conservan.
+
+Condiciones de la medición: DEV desde un equipo local contra BigQuery (no desde Coolify), FTPS local, fotos sintéticas pequeñas. El arnés conectaba a `localhost` con el servidor en `127.0.0.1`: cada conexión FTPS nueva pagó unos 2 s ajenos a la aplicación (comprobado en local: 2,1 s frente a 0,0 s). La latencia del FTPS real no está medida.
+
+| Caso | Recepción | Confirmación (desde el envío) |
+| --- | --- | --- |
+| Alta suelta | 6,2 a 9,6 s | sin tiempo registrado por separado |
+| Primera tras reiniciar la instancia (una muestra) | **19,2 s** | n/d |
+| 3 simultáneas, 2 procesos | 10,0 a 14,2 s | 26,5 a 32,2 s |
+| 6 simultáneas, 2 procesos | 12,0 a 14,9 s | 27,4 a 35,5 s |
+| Sustitución (V3c) | **20,3 s** | 35,8 s |
+| Reanudación | no aplica | 22,6 s |
+| Caída de la instancia receptora | (la de su alta) | 236 s |
+
+**Sustitución (20,3 s):** BigQuery 18,2 s, almacenamiento 4,1 s en 2 conexiones, 19 consultas (un alta normal: unas 15). Por código, hace en serie lo que el alta normal no hace: dos lecturas previas de la anterior, una transacción de dos actualizaciones en lugar de una, y la retirada de la anterior **antes** de responder. No se midió cada tramo por separado.
+
+**Reinicio (19,2 s):** no quedó el desglose de esa petición. Se envió cerca de 1 s después de arrancar. Otras primeras peticiones de un proceso tardaron 9 a 10 s, así que el arranque en frío por sí solo no lo explica. La coincidencia con el descubrimiento de arranque (5 a 15 s después) es una hipótesis sin comprobar.
+
+### Optimizaciones propuestas (ver F16-OPT-01: las tres implementadas en local)
+
+1. Sustitución: retirar la anterior después de aceptar, en segundo plano. La anterior ya queda `ABORTING` en la misma transacción y la limpieza ya retoma los fallos; no se borra nada.
+2. Sustitución: leer la anterior en una sola consulta y en paralelo con las demás lecturas; la transacción sigue comprobando todas las condiciones.
+3. Reinicio: primero registrar el tiempo por tramo de la recepción; después decidir sobre precalentar el cliente de BigQuery o aplazar el descubrimiento.
+
+No se propone tocar el `fence`, la transacción única de confirmación ni la auditoría. Estimación no medida de 1 y 2: la sustitución quedaría cerca de 13 a 15 s.
+
+## F16-OPT-01: recepción de E3.2 (2026-12-23; local, sin commit, sin medir en DEV)
+
+Sin cambios de esquema. La reserva, la sustitución y la confirmación conservan sus sentencias y condiciones.
+
+**Qué cambia**
+
+1. **La limpieza de la sustituida se difiere.** La transacción de siempre acepta el envío nuevo e invalida el anterior (`ABORTING`, `fence` nuevo, sin `datos`, `SUPERSEDED`). La retirada de su temporal corre después, en segundo plano.
+   - Tras una caída la retoman el descubrimiento de arranque (la misma lectura única), el barrido y la reserva que encuentre su nombre ocupado.
+   - Entre instancias solo limpia quien toma el turno (`take_over`). Repetirla no hace nada.
+   - Nunca toca el archivo final, y la marca `SUPERSEDED` se conserva si la limpieza falla.
+2. **Lecturas.** La anterior se lee en una consulta (antes dos) y en paralelo con las demás. En las pruebas, una sustitución ejecuta 4 sentencias antes de responder (antes 8) y una conexión de almacenamiento menos. La limpieza sigue costando 3 sentencias, fuera de la petición.
+3. **Tiempos por tramo.** `image_deferred_reception` (`outcome`, `replacement`, `first`, `uptime_s`, `total_ms` y milisegundos de `authorize`, `fields`, `image`, `reads`, `reserve`, `stage`, `mark`) y `image_deferred_discover`. Sin datos, claves, personas, catálogos ni rutas. No incluye lo anterior a la función de la ruta (autenticación y lectura del formulario): para eso, `request_timing`.
+
+**Defectos de `69b016e` encontrados con las pruebas nuevas y corregidos** (solo se alcanzan con E3.2 encendido)
+
+- Reintentar una sustitución que quedó a medias no invalidaba el envío anterior: seguía vivo junto al nuevo.
+- Repetir una sustitución ya aceptada respondía 409 en lugar de su estado.
+- Si la retirada inmediata fallaba, su recuperación podía mandar a la papelera la foto final del envío nuevo, si tenía el mismo nombre y contenido y aún no estaba confirmada.
+- Si la anterior se sustituía justo después de nombrar su foto, quedaba una foto suelta. Ahora la retira la ejecución que la nombró.
+
+**Límites conocidos**
+
+- Hasta que corre la limpieza, la sustituida retiene su nombre unos segundos: otra alta o subida con ese nombre recibe «ocupado». Una nueva sustitución de la cadena la recupera dentro de su petición.
+- Queda una foto suelta si la anterior ya había nombrado su archivo con la confirmación en duda y se sustituye antes del reintento, o si el proceso muere entre nombrarlo y detectar la sustitución (ya ocurría).
+- Si la nueva intenta usar el nombre en el instante entre que la anterior lo toma y lo retira, queda en conflicto de nombre y la persona reintenta.
+- El reinicio (19,2 s) **no está optimizado**: solo queda instrumentado.
+
+**Pruebas locales:** 15 nuevas en `test_image_deferred_supersede.py` (contra `69b016e` fallan 8). En `test_image_deferred.py` una afirmación cambia a propósito: al aceptar, la anterior está `ABORTING` y pasa a `ABORTED` al correr la limpieza. Los dobles no validan SQL de BigQuery ni miden latencia.
+
+**Validación propuesta en DEV (requiere autorización)**
+
+- Sustitución 3 veces, primera recepción tras reiniciar 3 veces y 6 simultáneas 1 vez (regresión), con `FTP_HOST=127.0.0.1` en el arnés.
+- Recepción y confirmación medidas aparte, con las líneas por tramo y `request_timing`.
+- Cumple si cada recepción es ≤ 15 s y la confirmación respeta 25/40/60 s.
+- Invariantes: un registro, una auditoría y una foto por alta aceptada; ningún temporal; sustituidas en `ABORTED`.
+- Comprobar en BigQuery real las dos consultas nuevas: lectura de la anterior y descubrimiento con limpiezas pendientes.
+
+## Medición en DEV de F16-OPT-01 (2026-12-23, autorizada por el Owner)
+
+Candidata: `69b016e` más los cambios locales sin commit. DEV desde un equipo local contra BigQuery, FTPS local en `127.0.0.1`, datos sintéticos.
+
+| Caso | Recepción (≤ 15 s) | Confirmación desde el envío |
+| --- | --- | --- |
+| Primera tras reiniciar (5 muestras) | 7,9 a 9,7 s | 22,6 a 26,8 s (4 válidas; **2 superan 25 s**) |
+| Sustitución, muestra 1 | **51,1 s** | **66,4 s** (supera 60 s) |
+| Sustitución, muestra 2 | **41,1 s** | 57,0 s |
+| Sustitución, muestra 3 | 9,2 s | 23,9 s |
+| 6 simultáneas, 2 procesos | 5,6 a 10,7 s | 22,4 a 30,3 s; mediana 26,4 s |
+
+**F16 no cierra.** Dos sustituciones exceden los 15 s y dos altas sueltas exceden los 25 s de confirmación.
+
+**Dónde se fue el tiempo en las lentas.** Metadatos de los 320 trabajos propios: ninguno duró más de 6,6 s (mediana 0,19 s). En las recepciones de 51,1, 41,1 y 29,4 s (la última, un alta normal) hay un hueco de 34, 29 y 20 s en el que BigQuery no tenía ningún trabajo de la instancia; en las demás el mayor hueco es de 0,9 s, salvo un alta de 12,2 s con uno de 5,4 s. El tiempo se pierde antes de que la consulta llegue a BigQuery. La causa **no está determinada**: una conexión reutilizada que murió tras la espera de 30 s del procedimiento es una hipótesis sin comprobar. No hay registro de consultas de la medición anterior (20,3 s), así que no puede saberse si tuvo lo mismo.
+
+**Comparación con la medición anterior.** No es directa: el arnés anterior pagaba unos 2 s por conexión FTPS. La mejora de la primera recepción tras reiniciar (19,2 s antes) no puede atribuirse a esta optimización, que no cambia ese camino.
+
+**Invariantes.** 13 altas confirmadas = 13 registros = 13 auditorías = 13 filas; 3 sustituidas en `ABORTED`; `datos` nulo en todas; ningún temporal al final. Una operación más terminó `PHOTO_MISSING` porque mi arnés perdió su FTPS en memoria al detener la primera corrida: se canceló sin crear registro. Las dos consultas nuevas corrieron en BigQuery real. Una limpieza diferida tardó, chocó con la falla inyectada del caso siguiente, se retomó sola y terminó.
+
+**Incidencia del arnés.** La primera corrida se detuvo en el segundo caso porque el arnés leía el libro de gasto mientras el nodo lo reescribía. Corregido; se repitió completa.
+
+**Consumo y limpieza.** 369 sentencias y unos 1,6 GiB (tope 700 / 6 GiB). DEV quedó igual al inventario inicial.
+
+## Repetición de la sustitución con traza de cada llamada (2026-12-23, autorizada por el Owner)
+
+Misma candidata, cinco sustituciones: tres con la espera previa de 30 s y dos sin ella.
+
+| Muestra | Espera previa | Recepción (≤ 15 s) | Confirmación desde el envío |
+| --- | --- | --- | --- |
+| 1 | 30 s | 8,0 s | 21,3 s |
+| 2 | no | 11,1 s | 23,8 s |
+| 3 | 30 s | **30,7 s** | 43,8 s |
+| 4 | no | **36,2 s** | 50,0 s |
+| 5 | 30 s | **50,4 s** | **63,6 s** |
+
+- **La espera previa no lo explica:** también hay una lenta sin ella. Tampoco hubo conexiones reiniciadas ni reintentos.
+- **Dónde está el tiempo:** las recepciones lentas transcurren enteras dentro de llamadas HTTP a BigQuery. En las tres mayores esperas de envío, BigQuery creó el trabajo 9, 10 y 18 s después de que saliera la petición y el trabajo corrió en 1,5 s. En 8 de 302 consultas de resultados de trabajos ya terminados la respuesta tardó 4 s o más (casi siempre unos 5 s). Los hilos detenidos esperaban la primera línea de la respuesta.
+- **Sonda de red:** 706 peticiones sin credenciales a la misma dirección, desde el mismo equipo y sin la aplicación, durante 4 minutos: ninguna pasó de 0,29 s. Se corrió después, sin autenticación y en serie, así que no descarta demoras intermitentes.
+- **Conclusión:** la demora ocurre entre el envío y la respuesta, fuera del código de la aplicación. No está determinado si es la red de este equipo o el servicio de Google, ni si ocurre en producción. **F16 no cierra.**
+- Invariantes: 5 confirmadas = 5 registros = 5 auditorías = 5 filas; 5 sustituidas en `ABORTED`; sin temporales. 222 sentencias y 1,0 GiB (tope 300 / 3 GiB). DEV quedó igual al inventario inicial.
+
+## Sonda sin la aplicación (2026-12-23, autorizada por el Owner)
+
+400 consultas `SELECT 1` desde el mismo equipo, con la misma credencial y librería, sin la aplicación ni datos (0 bytes facturados, 0 errores). La mitad de las peticiones llevaba unos 8 KB.
+
+- Reapareció la demora de unos 5 s: 5 de 800 llamadas (5,0 a 5,2 s), en peticiones pequeñas y en lecturas de resultado; una consulta completa llegó a 10,3 s (mediana 0,52 s). Sin reconexiones ni reintentos.
+- **La aplicación no es necesaria para que ocurra.** Queda entre este equipo y BigQuery. No se distingue la red local del servicio de Google, y producción sigue sin medir.
+- En la sonda fue menos frecuente que en la corrida de la aplicación (0,6 % frente a 3,3 % de las llamadas) y las esperas de 11 a 20 s no se reprodujeron.
