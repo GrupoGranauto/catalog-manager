@@ -8,6 +8,8 @@ import CatalogCreationBusyNotice from "@/components/CatalogCreationBusyNotice";
 import CatalogDatasetSelector from "@/components/CatalogDatasetSelector";
 import { ColumnsEditor, SampleTable, ValidationSummary } from "@/components/ImportPreview";
 import FormField, { inputClass } from "@/components/ui/FormField";
+import ImportZoneField from "@/components/ImportZoneField";
+import { columnsUseInstant, isSourceZoneRequired, MSG_CHOOSE_SOURCE_ZONE } from "@/lib/importZone";
 import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
@@ -110,6 +112,10 @@ export default function NewCatalogForm({
   const previewRequest = useRef(0);
   const [previewTotalFilas, setPreviewTotalFilas] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
+  // MOT-03: zona de origen de las horas sin desfase. Se pide solo cuando el servidor la necesita, acompana a la revision y a la creacion y se borra al cambiar de archivo.
+  const [zoneNeeded, setZoneNeeded] = useState(false);
+  const [sourceZone, setSourceZone] = useState("");
+  const zoneRequired = zoneNeeded && columnsUseInstant(columns);
   const [previewError, setPreviewError] = useState<string | null>(null);
   // Destino: opciones del backend para ESTA organizacion (sin cache; al cambiar de organizacion se reinician) y rechazo del servidor sobre el dataset elegido.
   const datasets = useCatalogDatasets(organizationId);
@@ -182,7 +188,7 @@ export default function NewCatalogForm({
   }
 
   // Analisis y revision usan la misma ruta (no escribe nada). Con `columns` devuelve ademas los errores por fila y campo.
-  async function previewFile(file: File, chosen?: ImportColumn[]) {
+  async function previewFile(file: File, chosen?: ImportColumn[], zone: string = sourceZone) {
     const uploadData = new FormData();
     // El backend valida el permiso del usuario sobre esta organización (A-08).
     uploadData.append("organization_id", organizationId);
@@ -192,6 +198,10 @@ export default function NewCatalogForm({
       uploadData.append("columns", JSON.stringify(columnsPayload(chosen)));
     }
 
+    if (zone) {
+      uploadData.append("zona_origen", zone);
+    }
+
     const response = await authFetch(`${API_URL}/catalogs/preview-file`, {
       method: "POST",
       body: uploadData,
@@ -199,6 +209,11 @@ export default function NewCatalogForm({
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => null);
+
+      if (isSourceZoneRequired(errorData)) {
+        setZoneNeeded(true);
+      }
+
       throw new Error(parseApiError(response.status, errorData, "No se pudo leer el archivo").message);
     }
 
@@ -218,6 +233,8 @@ export default function NewCatalogForm({
     setColumns(null);
     setReview(null);
     setPreviewError(null);
+    setZoneNeeded(false);
+    setSourceZone("");
 
     if (!file) {
       setHasFile(false);
@@ -231,7 +248,7 @@ export default function NewCatalogForm({
     setPreviewLoading(true);
 
     try {
-      const result = await previewFile(file);
+      const result = await previewFile(file, undefined, "");
 
       // Si mientras tanto se eligio otro archivo, esta respuesta ya no aplica.
       if (request !== previewRequest.current) return;
@@ -307,6 +324,12 @@ export default function NewCatalogForm({
           return;
         }
 
+        if (zoneRequired && !sourceZone) {
+          setError(MSG_CHOOSE_SOURCE_ZONE);
+
+          return;
+        }
+
         // Primer paso: revisar con esta configuracion. La creacion se confirma con un segundo envio.
         if (!review) {
           setReview((await previewFile(file, columns)).validacion);
@@ -332,6 +355,9 @@ export default function NewCatalogForm({
         // Crear desde archivo es siempre un catalogo normal: no se envia ningun tipo (el backend rechaza `objetivos` en este flujo).
         uploadData.append("columns", JSON.stringify(columnsPayload(columns)));
         uploadData.append("file", file);
+        if (sourceZone) {
+          uploadData.append("zona_origen", sourceZone);
+        }
 
         const response = await authFetch(`${API_URL}/catalogs/import-file`, {
           method: "POST",
@@ -355,6 +381,10 @@ export default function NewCatalogForm({
             }
 
             return;
+          }
+
+          if (isSourceZoneRequired(errorData)) {
+            setZoneNeeded(true);
           }
 
           throw new Error(
@@ -836,6 +866,17 @@ export default function NewCatalogForm({
           {previewTotalFilas === 0 && <p className={HELP}>El archivo no tiene filas de datos: se creará el catálogo sin registros.</p>}
           <ColumnsEditor columns={columns} disabled={saving} onChange={handleColumnsChange} />
           <SampleTable {...columnSample(columns, sample)} />
+          {zoneRequired && (
+            <ImportZoneField
+              value={sourceZone}
+              disabled={saving}
+              onChange={(zone) => {
+                setSourceZone(zone);
+                setReview(null);
+                setError(null);
+              }}
+            />
+          )}
           {review && <ValidationSummary validation={review} />}
         </div>
       )}

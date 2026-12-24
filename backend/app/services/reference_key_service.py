@@ -44,6 +44,14 @@ def enabled() -> bool:
     return bool(getattr(settings, "reference_keys_enabled", False))
 
 
+def _already_audited(rejection: rk.ReferenceKeyRejection) -> rk.ReferenceKeyRejection:
+    """CL-M3: este servicio ya registro el evento del control ausente; el manejador general no lo repite."""
+
+    rejection.audited = True
+
+    return rejection
+
+
 def require_enabled() -> None:
     if not enabled():
         raise rk.ReferenceKeyRejection(rk.REFERENCE_KEYS_DISABLED)
@@ -337,7 +345,7 @@ class ReferenceKeyService:
             if had_history:
                 if not rc.exists(control):
                     self._audit_control(actor, AuditAction.REFERENCE_CONTROL_MISSING, control, catalog, outcome=Outcome.REJECTED, status_code=409)
-                    raise rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING)
+                    raise _already_audited(rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING))
 
                 continue
 
@@ -355,7 +363,7 @@ class ReferenceKeyService:
         for control in (organization, catalog_control):
             if not rc.exists(control):
                 self._audit_control(actor, AuditAction.REFERENCE_CONTROL_MISSING, control, catalog, outcome=Outcome.REJECTED, status_code=409)
-                raise rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING)
+                raise _already_audited(rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING))
 
         return organization, catalog_control
 
@@ -390,7 +398,7 @@ class ReferenceKeyService:
                 intact.append(control.scope)
             else:
                 self._audit_control(actor, AuditAction.REFERENCE_CONTROL_MISSING, control, catalog, outcome=Outcome.FAILURE, status_code=409)
-                raise rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING, reason="unexpected_rows")
+                raise _already_audited(rk.ReferenceKeyRejection(rk.REFERENCE_CONTROL_MISSING, reason="unexpected_rows"))
 
         return {"status": "ok", "catalogo_id": catalog_id, "reparados": repaired, "intactos": intact}
 

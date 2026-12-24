@@ -277,7 +277,10 @@ test("el boton de eliminar confirma, muestra «Eliminando campo...», bloquea el
   const success = button.match(/if \(result\.outcome === "deleted"\) \{[\s\S]*?return;\s*\}/)[0];
 
   assert.match(success, /setConfirmOpen\(false\)/);
-  assert.match(success, /router\.refresh\(\)/);
+  assert.match(success, /refreshAndWait\(\)/);
+  assert.match(success, /if \(!\(await refreshed\)\) \{\s+markVisibleDataPending\(staleKey\);/, "el turno no se suelta antes de la lectura nueva");
+  assert.match(source("lib/useGuardedAction.ts"), /startTransition\(\(\) => router\.refresh\(\)\)/);
+  assert.match(source("lib/useGuardedAction.ts"), /if \(!mounted\.current\) \{\s+router\.refresh\(\);\s+return Promise\.resolve\(true\);/, "una fila desmontada no retiene el turno");
   assert.match(success, /TABLE_CHANGED_EVENT/);
   assert.doesNotMatch(button.replace(success, ""), /TABLE_CHANGED_EVENT\)\)/, "el aviso de estructura solo tras el exito");
   assert.match(button, /setError\(result\.message\)/);
@@ -320,7 +323,7 @@ test("senal visual: candado y «Protegido» con el motivo; el aviso muestra el t
 
   assert.match(badge, /lucide-lock/);
   assert.match(badge, />Protegido</);
-  assert.match(badge, /title="Es el único campo de imagen/);
+  assert.match(badge, /data-tooltip="Es el único campo de imagen/);
   assert.match(notice, /role="note"/);
   assert.match(notice, /Campo protegido: no se puede eliminar\./);
   assert.match(notice, /Tipo requerido: Imagen/);

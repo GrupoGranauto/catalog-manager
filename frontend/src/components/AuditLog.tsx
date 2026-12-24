@@ -17,6 +17,7 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { formatInstantLocale, instantDay } from "@/lib/hermosillo";
 import type { AuditEvent } from "@/services/audit";
 
 function actionTone(action: string): BadgeTone {
@@ -87,6 +88,7 @@ const ACTION_LABELS: Record<string, string> = {
   USER_DELETION_REQUESTED: "Solicitar eliminación de usuario",
   USER_DELETION_REJECTED: "Rechazar eliminación de usuario",
   USER_DELETED: "Eliminar usuario",
+  USER_DELETION_FAILED: "Eliminación de usuario fallida",
   ORG_ROLE_GRANTED: "Conceder acceso a organización",
   ORG_ROLE_CHANGED: "Cambiar rol",
   ORG_ROLE_REVOKED: "Revocar acceso a organización",
@@ -98,18 +100,9 @@ function actionLabel(action: string): string {
   return ACTION_LABELS[action] || action;
 }
 
-// Día calendario local (el mismo que ve el usuario en la columna Fecha).
+// Día calendario de Hermosillo (el mismo que ve el usuario en la columna Fecha).
 function localDay(value: string): string | null {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${date.getFullYear()}-${month}-${day}`;
+  return instantDay(value);
 }
 
 const subscribeNothing = () => () => {};
@@ -124,7 +117,7 @@ function ValueCell({ before, after }: { before: string | null; after: string | n
   return (
     <span
       className="flex max-w-md items-center gap-1.5"
-      title={full}
+      data-tooltip={full}
     >
       <span className="min-w-0 max-w-[12rem] truncate text-muted">
         {before === null || before === "" ? "-" : before}
@@ -292,7 +285,7 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                   <tr key={event.auditoria_id} className={trClass}>
                     <td className={tdMutedClass}>
                       {mounted
-                        ? new Date(event.fecha_evento).toLocaleString()
+                        ? formatInstantLocale(event.fecha_evento, undefined, undefined, "—")
                         : ""}
                     </td>
 
@@ -301,9 +294,10 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                     </td>
 
                     <td className={tdClass}>
-                      <span title={event.accion}>
+                      <span tabIndex={0} data-tooltip={event.accion} className="inline-flex rounded-full">
                         <Badge tone={actionTone(event.accion)}>
                           {actionLabel(event.accion)}
+                          <span className="sr-only"> ({event.accion})</span>
                         </Badge>
                       </span>
                     </td>

@@ -53,6 +53,7 @@ class AuditAction(str, Enum):
     USER_DELETION_REQUESTED = "USER_DELETION_REQUESTED"
     USER_DELETION_REJECTED = "USER_DELETION_REJECTED"
     USER_DELETED = "USER_DELETED"
+    USER_DELETION_FAILED = "USER_DELETION_FAILED"
     USER_PROFILE_UPDATED = "USER_PROFILE_UPDATED"        # cambio del perfil propio (solo que campos, nunca sus valores)
     JOB_TITLE_SAVED = "JOB_TITLE_SAVED"                  # catalogo global de puestos
     ORG_ROLE_GRANTED = "ORG_ROLE_GRANTED"

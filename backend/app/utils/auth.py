@@ -53,12 +53,16 @@ def get_current_user(request: Request, authorization: str | None = Header(defaul
 
     try:
         with perf.span(perf.CAT_AUTH, "resolve_current_user"):
-            return auth_service.resolve_current_user(token)
+            user = auth_service.resolve_current_user(token)
     except HTTPException as error:
         if error.status_code in (401, 403):
             record_auth_failure(ip)
 
         raise
+
+    request.state.current_user = user          # CL-M3: actor autenticado para los manejadores de rechazo (solo servidor)
+
+    return user
 
 
 def require_super_admin(

@@ -10,7 +10,7 @@ from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.catalog_dataset_service import CatalogDatasetRejection, catalog_dataset_service
 from app.services.catalog_service import catalog_service
-from app.services.branding_service import FORMAT_EXTENSION, LOGO_MAX_BYTES, branding_service
+from app.services.branding_service import FORMAT_EXTENSION, HAS_LOGO_COLUMN, LOGO_MAX_BYTES, branding_service
 from app.services.image_service import process_uploaded_image, read_upload_limited
 from app.routes.images import _processing_slots              # mismo tope global de imagenes decodificandose a la vez
 from app.services.organization_service import organization_service
@@ -47,7 +47,8 @@ def get_organizations(
         ruta_ftp_base,
         url_publica_base,
         color_icono_fondo,
-        color_icono_texto
+        color_icono_texto,
+        {HAS_LOGO_COLUMN}
     FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.organizaciones`
     WHERE activo = TRUE
     ORDER BY nombre

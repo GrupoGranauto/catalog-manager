@@ -1,7 +1,6 @@
 "use client";
 
 import { RotateCcw, UserMinus } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
@@ -12,14 +11,18 @@ import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { todayHermosillo } from "@/lib/catalogVigencia";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useVisibleDataStale, whenVisibleDataSettled } from "@/lib/visibleData";
 import { userDetail } from "@/lib/friendlyMessages";
 
 interface VendorStatusToggleProps {
   catalogId: string;
   registroId: string;
+  // La recarga es de la TABLA, no de la fila: si la fila se desmonta (paginar y volver) el turno sigue tomado hasta ver los datos nuevos.
+  refreshAndWait: () => Promise<void>;
   estatus: boolean;
   fechaBaja: string | null;
   // Dentro de un RowActionsMenu: el disparador es un ítem del menú; la fecha de baja se pide en un diálogo con los mismos controles y la misma llamada.
@@ -34,14 +37,12 @@ export default function VendorStatusToggle({
   registroId,
   estatus,
   fechaBaja,
+  refreshAndWait,
   asMenuItem = false,
 }: VendorStatusToggleProps) {
-  const router = useRouter();
 
   const [showForm, setShowForm] = useState(false);
-  const [fecha, setFecha] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [fecha, setFecha] = useState(todayHermosillo());
   const [saving, setSaving] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +84,8 @@ export default function VendorStatusToggle({
       }
 
       setShowForm(false);
-      router.refresh();
+      await refreshAndWait();
+      await whenVisibleDataSettled(catalogId);
 
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
@@ -102,7 +104,9 @@ export default function VendorStatusToggle({
     saving && !estatus ? "Reactivando..." : null,
     error && !showForm ? error : null
   );
-  const locked = useRowLocked(recordLockKey(catalogId, registroId));
+  const rowLocked = useRowLocked(recordLockKey(catalogId, registroId));
+  const stale = useVisibleDataStale(catalogId);
+  const locked = rowLocked || stale;
   const menuBusy = saving || Boolean(shared.pending) || locked;
 
   if (asMenuItem) {
@@ -173,7 +177,7 @@ export default function VendorStatusToggle({
           onClick={() => updateStatus({ ESTATUS: true, FECHA_BAJA: null })}
           disabled={saving}
           aria-busy={saving || undefined}
-          title={
+          data-tooltip={
             saving
               ? "Reactivando..."
               : `Reactivar (inactivo${fechaBaja ? ` desde ${fechaBaja}` : ""})`
@@ -201,7 +205,7 @@ export default function VendorStatusToggle({
       <button
         type="button"
         onClick={() => setShowForm(true)}
-        title="Dar de baja"
+        data-tooltip="Dar de baja"
         aria-label="Dar de baja"
         className={btnRowDanger}
       >

@@ -9,7 +9,8 @@ import { authFetch } from "@/lib/authFetch";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { parseTemporalFailure } from "@/lib/temporalErrors";
-import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
+import { useGuardedAction } from "@/lib/useGuardedAction";
+import { useVisibleDataStale, whenVisibleDataSettled } from "@/lib/visibleData";
 import Alert from "@/components/ui/Alert";
 import { btnIconDanger } from "@/components/ui/buttons";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
@@ -18,6 +19,8 @@ import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 interface DeleteRecordButtonProps {
   catalogId: string;
   registroId: string;
+  // La recarga es de la TABLA, no de la fila: si la fila se desmonta (paginar y volver) el turno sigue tomado hasta ver los datos nuevos.
+  refreshAndWait: () => Promise<void>;
   // Dentro de un RowActionsMenu: el disparador es un ítem del menú (misma confirmación, mismos textos, misma llamada).
   asMenuItem?: boolean;
 }
@@ -30,10 +33,11 @@ const API_URL =
 export default function DeleteRecordButton({
   catalogId,
   registroId,
+  refreshAndWait,
   asMenuItem = false,
 }: DeleteRecordButtonProps) {
   const { run, busy } = useGuardedAction();
-  const { refresh, refreshing } = useRefreshPending();
+  const [refreshing, setRefreshing] = useState(false);
   const working = busy || refreshing;
 
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +45,9 @@ export default function DeleteRecordButton({
   const [completed, setCompleted] = useState(false);
   const finished = completed && !working;
   const dialogOpen = confirmOpen && !finished;
-  const locked = useRowLocked(recordLockKey(catalogId, registroId));
+  const rowLocked = useRowLocked(recordLockKey(catalogId, registroId));
+  const stale = useVisibleDataStale(catalogId);
+  const locked = rowLocked || stale;
   // En un menú, el error posterior al diálogo se dibuja FUERA del panel oculto (RowMenuFeedback); el diálogo ya muestra el progreso.
   usePublishRowActionFeedback(`delete-record:${catalogId}:${registroId}`, asMenuItem, null, error && !dialogOpen ? error : null);
 
@@ -68,8 +74,16 @@ export default function DeleteRecordButton({
     if (outcome.status === "failed") {
       setError(errorMessage(outcome.error));
     } else if (outcome.status === "done") {
-      setCompleted(true);
-      refresh();
+      // El turno de la fila y el dialogo siguen ocupados hasta que las filas visibles son las nuevas.
+      setRefreshing(true);
+
+      try {
+        await refreshAndWait();
+        await whenVisibleDataSettled(catalogId);
+      } finally {
+        setRefreshing(false);
+        setCompleted(true);
+      }
     }
   }
 
@@ -98,7 +112,7 @@ export default function DeleteRecordButton({
           }}
           disabled={working}
           aria-busy={working || undefined}
-          title={working ? "Eliminando registro..." : "Eliminar registro"}
+          data-tooltip={working ? "Eliminando registro..." : "Eliminar registro"}
           aria-label="Eliminar registro"
           className={btnIconDanger}
         >

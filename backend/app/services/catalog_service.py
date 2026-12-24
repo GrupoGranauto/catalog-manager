@@ -40,7 +40,7 @@ from app.services.bq_policy import (
 )
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.services.record_filters import FILTER_BY, build_condition, key_expression, referenced_fields, where_clause
-from app.services.field_limits import validate_field_value
+from app.services.field_limits import prepare_field_value
 from app.services.record_filters import column as column_sql
 from app.utils import parallel, perf
 from app.utils.cache import cached_metadata, invalidates_metadata, invalidates_users, metadata_cache
@@ -1873,9 +1873,11 @@ class CatalogService:
                     )
 
         # Limites de entrada (STRING 60 caracteres, INT64/NUMERIC 12 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
+        data = dict(data)
+
         for field in fields:
             if field["nombre_campo"] in data:
-                validate_field_value(field, data[field["nombre_campo"]])
+                data[field["nombre_campo"]] = prepare_field_value(field, data[field["nombre_campo"]])
 
         columns = [
             "`registro_id`"
@@ -2068,11 +2070,13 @@ class CatalogService:
         required_enforcement.check_update(fields, data, current_record)          # D2: solo con REQUIRED_FIELD_ENFORCEMENT=on
 
         # Limites de entrada: solo sobre lo que se modifica. Un valor existente que se reenvia sin cambios (dato anterior al limite) no obliga a corregirlo.
-        for key, value in data.items():
+        data = dict(data)
+
+        for key, value in list(data.items()):
             if current_record is not None and key in current_record and str(current_record.get(key)) == str(value):
                 continue
 
-            validate_field_value(allowed_fields[key], value)
+            data[key] = prepare_field_value(allowed_fields[key], value)
 
         set_clauses = []
 
@@ -3227,7 +3231,7 @@ class CatalogService:
             ).result()
         except GoogleAPICallError as error:
             # CAT-LOOKUP etapa 2: un RAISE de referencias (o su control ausente) es un rechazo estable; nada se escribio.
-            rejection = reference_guard.rejection_from_error(error) if not reference_guard.rc.is_serialization_abort(error) else None
+            rejection = reference_guard.rejection_from_error(error, query, catalog_id) if not reference_guard.rc.is_serialization_abort(error) else None
 
             if rejection is not None:
                 raise rejection from error

@@ -81,6 +81,11 @@ class Names(unittest.TestCase):
 
         self.assertEqual(record, {"registro_id": "r1", "c_aaaa1111": "7", "_ref_c_aaaa1111_estado": "ok", "_ref_c_aaaa1111_presentacion": "Ana"})
 
+    def test_el_registro_no_entrega_columnas_de_campos_desactivados(self):
+        record = self.names.record({"registro_id": "r1", "fecha_creacion": "2026-01-01", "_activo": True, "NUM_EMPLEADO": "7", "SUELDO_RETIRADO": "1000"})
+
+        self.assertEqual(record, {"registro_id": "r1", "fecha_creacion": "2026-01-01", "_activo": True, "c_aaaa1111": "7"})
+
     def test_el_detalle_de_referencias_se_entrega_por_alias(self):
         original = {"NUM_EMPLEADO": "7", "_referencias": {"NUM_EMPLEADO": {"presentacion": "Ana", "estado": "OK"}}}
         record = self.names.record(original)
@@ -95,6 +100,14 @@ class Names(unittest.TestCase):
         self.assertEqual(real["filters"][0]["field"], "NUM_EMPLEADO")
         self.assertEqual(self.names.definition_out(real), definition)
         self.assertEqual(self.names.columns_in("c_aaaa1111, c_bbbb2222"), "NUM_EMPLEADO,ESTATUS")
+
+    def test_un_filtro_guardado_sobre_un_campo_desactivado_no_se_entrega(self):
+        stored = {"filters": [{"field": "NUM_EMPLEADO", "op": "eq", "value": "7"}, {"field": "SUELDO_RETIRADO", "op": "eq", "value": "1000"}, {"field": "fecha_creacion", "op": "eq", "value": "x"}]}
+        result = self.names.filter_sets_out({"definition": stored})
+
+        self.assertEqual([item["field"] for item in result["definition"]["filters"]], ["c_aaaa1111", "fecha_creacion"])
+        self.assertNotIn("SUELDO_RETIRADO", json.dumps(result))
+        self.assertEqual(len(stored["filters"]), 3)
 
     def test_el_esquema_lleva_alias_y_la_funcion_de_los_campos_convencionales(self):
         schema = self.names.schema_out([dict(field) for field in FIELDS])

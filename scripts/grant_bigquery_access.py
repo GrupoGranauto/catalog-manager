@@ -34,8 +34,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "backend
 
 from google.api_core.exceptions import NotFound  # noqa: E402
 from google.cloud import bigquery  # noqa: E402
+from google.oauth2.credentials import Credentials  # noqa: E402
 
 from _environment import require_environment  # noqa: E402
+from migrate_image_cleanup_table import token  # noqa: E402 - comprueba la cuenta bdccenter
 from app.environments import Environment, catalog_barrier  # noqa: E402
 from app.services import catalog_dataset_policy as policy  # noqa: E402
 
@@ -140,7 +142,8 @@ def main() -> int:
     require_environment(args.environment, args.apply, "grant_bigquery_access.py")
 
     sa = args.service_account.strip().lower()
-    client = bigquery.Client(project=args.project)
+    # OPS-01: con --apply la identidad se comprueba antes de la primera escritura; la simulacion sigue igual.
+    client = bigquery.Client(project=args.project, credentials=Credentials(token())) if args.apply else bigquery.Client(project=args.project)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
     # Este script solo opera sobre PRODUCCION (require_environment): la barrera es la de produccion.

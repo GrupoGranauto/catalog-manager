@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import DeletionRequestControls from "@/components/DeletionRequestControls";
 import UserDeletionActions from "@/components/access/UserDeletionActions";
+import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -20,6 +21,7 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { instantDay } from "@/lib/hermosillo";
 import { isRedirectError } from "@/services/api";
 import {
   getDeletionRequests,
@@ -38,11 +40,17 @@ export default async function DeletionRequestsPage() {
     if (isRedirectError(error)) {
       throw error;
     }
+    // M9-N4: el 403 ya redirige en services/api; un fallo del servidor o de red no se presenta como falta de permiso.
+    if (!(error instanceof Error && error.message.startsWith("Error API: 404"))) {
+      throw error;
+    }
     forbidden = true;
   }
 
   // Aparte: si fallara, las solicitudes de catalogos se siguen mostrando.
   let users: UserDeletionRequest[] = [];
+  // Si esa lectura falla no se presenta como «no hay solicitudes».
+  let usersFailed = false;
 
   if (!forbidden) {
     try {
@@ -51,6 +59,8 @@ export default async function DeletionRequestsPage() {
       if (isRedirectError(error)) {
         throw error;
       }
+
+      usersFailed = true;
     }
   }
 
@@ -80,6 +90,7 @@ export default async function DeletionRequestsPage() {
         status={
           <Badge tone={response.total + users.length > 0 ? "warning" : "neutral"}>
             {response.total + users.length === 1 ? "1 pendiente" : `${response.total + users.length} pendientes`}
+            {usersFailed ? " (sin usuarios)" : ""}
           </Badge>
         }
         description="Borrados definitivos que esperan la aprobación de un SUPER_ADMIN: catálogos inactivos (de uno distinto de quien lo solicitó) y usuarios desactivados."
@@ -96,6 +107,8 @@ export default async function DeletionRequestsPage() {
         }
       />
 
+      {usersFailed && <Alert tone="warning">No pudimos cargar las solicitudes de usuarios por ahora. Recarga la página para intentarlo de nuevo.</Alert>}
+
       {users.length > 0 && (
         <Card padded={false} className="overflow-hidden">
           <h2 className="border-b border-line px-4 py-3 text-sm font-semibold text-ink">Usuarios</h2>
@@ -107,7 +120,7 @@ export default async function DeletionRequestsPage() {
                   <p className="font-medium text-ink">{user.nombre || user.email}</p>
                   <p className="text-xs text-muted">{user.email}</p>
                   <p className="mt-1 text-xs text-muted">
-                    Solicitada por {user.solicitado_por || "—"} · {user.solicitado_en ? String(user.solicitado_en).slice(0, 10) : "—"} · usuario desactivado
+                    Solicitada por {user.solicitado_por || "—"} · {instantDay(user.solicitado_en) ?? "—"} · usuario desactivado
                   </p>
                 </div>
 
@@ -125,7 +138,7 @@ export default async function DeletionRequestsPage() {
         {response.total === 0 ? (
           <EmptyState
             icon={Trash2}
-            title="No hay solicitudes pendientes."
+            title={usersFailed ? "No hay solicitudes de catálogos pendientes." : "No hay solicitudes pendientes."}
             description="Cuando un administrador solicite borrar definitivamente un catálogo inactivo, aparecerá aquí."
           />
         ) : (
@@ -169,7 +182,7 @@ export default async function DeletionRequestsPage() {
 
                 <p className="text-xs text-muted">
                   Solicitada por {request.borrado_solicitado_por || "—"} ·{" "}
-                  {request.fecha_actualizacion ? request.fecha_actualizacion.slice(0, 10) : "—"}
+                  {instantDay(request.fecha_actualizacion) ?? "—"}
                 </p>
 
                 <Badge tone="warning">Pendiente</Badge>
@@ -229,9 +242,7 @@ export default async function DeletionRequestsPage() {
                     </td>
 
                     <td className={tdMutedClass}>
-                      {request.fecha_actualizacion
-                        ? request.fecha_actualizacion.slice(0, 10)
-                        : "—"}
+                      {instantDay(request.fecha_actualizacion) ?? "—"}
                     </td>
 
                     <td className={tdClass}>

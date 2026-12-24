@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import catalog_vigencia, image_journal as journal, image_operation_storage as storage, record_idempotency
+from app.services import catalog_vigencia, image_journal as journal, image_operation_storage as storage, record_idempotency, reference_rejection_audit
 from app.services import reference_keys as rk
 from app.services.audit_service import AuditAction, audit_service
 from app.services.catalog_folders import images_folder
@@ -587,7 +587,15 @@ def _rename(operation: Operation, user: str) -> str:
         return "missing"
 
     write = catalog_service.prepare_image_update(operation.catalogo_id, operation.registro_id, operation.campo, operation.archivo, user, operation.anterior)
-    journal.confirm(journal.Commit(operation, write))
+
+    try:
+        journal.confirm(journal.Commit(operation, write))
+    except rk.ReferenceKeyRejection as rejection:
+        # CL-M3: quien llama (renombrado y limpieza) absorbe el rechazo, no llega a la respuesta HTTP: se audita aqui, con el usuario de la operacion.
+        # La operacion sigue reservada y cada barrido la reintenta sin tope: una sola fila por operacion, la registre quien la registre primero.
+        reference_rejection_audit.record({"usuario_id": user}, rejection, catalog_id=operation.catalogo_id, organization_id=operation.organizacion_id, once=operation.operacion_id)
+        raise
+
     operation.estado = journal.COMMITTED
 
     return "completed"
@@ -637,7 +645,7 @@ def recover(operation: Operation) -> str:
             if renaming and not journal.move(owned, journal.ABORTING, "NOT_WANTED"):
                 return "skipped"
 
-            _undo(owned)
+            _undo(owned, published=owned.error_code != journal.SUPERSEDED)
 
             if journal.move(owned, journal.ABORTED, owned.error_code or "ABANDONED"):
                 return "undone"
@@ -647,7 +655,7 @@ def recover(operation: Operation) -> str:
     exhausted = owned.intentos >= journal.MAX_CLEANUP_ATTEMPTS and owned.estado == journal.ABORTING
 
     try:
-        journal.move(owned, journal.CLEANUP_FAILED if exhausted else owned.estado, "CLEANUP")
+        journal.move(owned, journal.CLEANUP_FAILED if exhausted else owned.estado, journal.SUPERSEDED if owned.error_code == journal.SUPERSEDED else "CLEANUP")     # la marca no se pierde
     except Exception as error:  # noqa: BLE001
         logger.warning("image_operation_recover_failed error=%s", type(error).__name__)
 

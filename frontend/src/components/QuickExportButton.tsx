@@ -6,6 +6,7 @@ import { useState } from "react";
 import Alert from "@/components/ui/Alert";
 import { btnRowSuccess } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { todayHermosillo } from "@/lib/catalogVigencia";
 import { downloadBlob, safeFileName } from "@/lib/downloadFile";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -34,7 +35,7 @@ export default function QuickExportButton({ catalogId, catalogName }: { catalogI
         throw new Error((await readTemporalFailure(response, "No se pudo exportar")).message);
       }
 
-      downloadBlob(await response.blob(), `${safeFileName(catalogName)}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      downloadBlob(await response.blob(), `${safeFileName(catalogName)}_${todayHermosillo()}.xlsx`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
     } finally {
@@ -51,7 +52,7 @@ export default function QuickExportButton({ catalogId, catalogName }: { catalogI
         disabled={downloading}
         aria-busy={downloading}
         aria-label={`Exportar ${catalogName} a Excel`}
-        title="Exportar a Excel (filtros predeterminados)"
+        data-tooltip="Exportar a Excel (filtros predeterminados)"
         className={btnRowSuccess}
         data-quick-export
       >

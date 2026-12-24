@@ -69,7 +69,7 @@ class EventShape(unittest.TestCase):
     def test_nombres_de_evento_estables(self):
         self.assertEqual({e.value for e in ops.OpsEvent}, {
             "UNHANDLED_ERROR", "AUDIT_WRITE_FAILED", "BIGQUERY_FAILURE", "FTP_FAILURE", "ACCESS_REJECTED",
-            "RATE_LIMITED", "STARTUP_REJECTED", "BACKUP_FAILED", "BACKUP_MISSING"})
+            "RATE_LIMITED", "STARTUP_REJECTED", "BACKUP_FAILED", "BACKUP_MISSING", "VALIDATION_REJECTED"})
 
     def test_el_evento_lleva_severidad_mensaje_evento_y_entorno(self):
         cm = captured(lambda: ops.emit(ops.OpsEvent.AUDIT_WRITE_FAILED, ops.Severity.CRITICAL, error_type="ValueError"))

@@ -134,6 +134,14 @@ class Settings(BaseSettings):
     # operaciones nuevas, pero se consultan, se limpian y siguen protegiendo sus nombres de archivo; "on" = activa. Cualquier otro valor se trata como "off" con un aviso. Se lee al arrancar.
     # "drain" y "on" exigen la tabla de scripts/migrate_image_operations_table.py. Retirar: on -> drain (hasta que no queden pendientes) -> off.
     image_operations: str = "off"
+    # E3.2: guardado diferido (app/services/image_deferred.py). "off" (por defecto) = el alta con foto es la sincrona de E3.1. "on" admite altas NUEVAS diferidas solo con IMAGE_OPERATIONS=on; las ya recibidas
+    # terminan con IMAGE_OPERATIONS=on o drain aunque esta bandera vuelva a "off". Retirar: DEFERRED=off -> IMAGE_OPERATIONS=drain hasta que no queden recibidas -> off. Un valor invalido equivale a "off".
+    # Exige la migracion de scripts/migrate_image_operations_deferred.py (columnas `datos` y `vence_en`).
+    image_operations_deferred: str = "off"
+    # E3.2: plazos propios, SOLO con ENVIRONMENT=development (para probar vigencia y reintentos sin esperar horas). 0 = el valor aprobado. Fuera de desarrollo, cualquier valor distinto de 0 impide arrancar.
+    image_deferred_vigencia_seconds: int = 0
+    image_deferred_retry_seconds: int = 0
+    image_deferred_resume_gap_seconds: int = 0
 
     # A-28 cuatro ojos: con FOUR_EYES_DELETE_APPROVAL_ENABLED=true quien solicito la eliminacion de un catalogo no puede aprobarla (409 `self_approval_not_allowed`).
     # Apagado por defecto: mientras exista un solo SUPER_ADMIN efectivo, encenderlo bloquearia todas las eliminaciones. Solo restringe APROBAR (no rechazar ni reactivar).

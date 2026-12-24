@@ -27,7 +27,7 @@ from app.services import required_enforcement, required_observation
 from app.services import reference_guard
 from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
-from app.services.field_limits import validate_field_value
+from app.services.field_limits import prepare_field_value
 from app.utils.sql_identifiers import quote_column
 
 HERMOSILLO = timezone(timedelta(hours=-7), "America/Hermosillo")
@@ -217,10 +217,7 @@ class TemporalService:
                 if field["obligatorio"] and values.get(name) is None:
                     raise HTTPException(status_code=400, detail=f"Campo obligatorio faltante: {name}")
 
-        for key, value in values.items():
-            validate_field_value(by_name[key], value)
-
-        return values
+        return {key: prepare_field_value(by_name[key], value) for key, value in values.items()}
 
     def _biz_sql(self, ctx: dict, values: dict):
         """(columnas citadas, parametros `@field_n`, QueryParameters) de los valores de negocio, en el orden logico de los campos."""

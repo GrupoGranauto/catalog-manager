@@ -397,6 +397,31 @@ class AuthService:
 
         return [dict(row.items()) for row in rows]
 
+    def resolve_fresh_user(self, usuario_id: str) -> dict | None:
+        """Identidad ACTUAL de una persona SIN token ni cache, para terminar en segundo plano una operacion que ella misma inicio (E3.2): lee usuario, roles y catalogos asignados otra vez.
+        None si ya no existe, esta desactivada o no tiene acceso efectivo. No crea nada ni toca la cache de sesiones."""
+
+        rows = list(bigquery_service.client.query(
+            f"SELECT usuario_id, email, nombre, activo FROM `{settings.google_cloud_project}.{settings.catalog_manager_dataset}.usuarios` WHERE usuario_id = @usuario_id LIMIT 1",
+            job_config=bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("usuario_id", "STRING", usuario_id)]),
+        ).result())
+
+        if not rows or rows[0]["activo"] is not True:
+            return None
+
+        user = dict(rows[0].items())
+        roles = self.get_user_roles(usuario_id)
+        grants = self.get_user_catalog_grants(usuario_id) if any(str(role.get("rol") or "").upper() in ("VIEWER", "EDITOR") for role in roles) else []
+        resolved = {"usuario_id": usuario_id, "email": user["email"], "nombre": user["nombre"], "is_super_admin": normalize_email(user["email"]) in settings.super_admin_emails_list, "roles": roles,
+                    "catalog_grants": grants}
+
+        try:
+            self.require_platform_access(resolved)
+        except HTTPException:
+            return None
+
+        return resolved
+
     def is_token_cached(self, token: str) -> bool:
         """True si este token ya fue validado hace poco (cache de 60 s): validarlo otra vez es barato."""
 

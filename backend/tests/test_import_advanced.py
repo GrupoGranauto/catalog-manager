@@ -168,7 +168,9 @@ class TemporalValues(unittest.TestCase):
             ("DATETIME", "2024-01-01 10:00", "2024-01-01T10:00:00"),
             ("DATETIME", "2024-01-01 10:00:05", "2024-01-01T10:00:05"),
             ("TIMESTAMP", "2024-01-01T03:00-07:00", "2024-01-01 10:00:00+00:00"),
-            ("TIMESTAMP", "2024-01-01", "2024-01-01 00:00:00"),
+            ("TIMESTAMP", "2024-01-01", "2024-01-01 07:00:00+00:00"),            # MOT-03: sin zona = hora de Hermosillo (antes se tomaba como UTC: 00:00:00)
+            ("TIMESTAMP", "2024-01-01 10:00:00", "2024-01-01 17:00:00+00:00"),
+            ("TIMESTAMP", "2024-01-01T10:00:00Z", "2024-01-01 10:00:00+00:00"),
             ("DATE", "20240131", "2024-01-31"),
         ):
             with self.subTest(kind=kind, text=text):

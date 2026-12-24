@@ -13,6 +13,7 @@ import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportScopeFor, exportVigenciaParam, recordStateParam, type ExportScope } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
+import { todayHermosillo } from "@/lib/catalogVigencia";
 import { canViewCatalogAdminMetadata, canViewHistory } from "@/lib/uiPermissions";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
@@ -67,6 +68,7 @@ export default function ExportButton({
 
   // Solo posición del panel: se alinea al botón sin salirse de la pantalla.
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState({ left: 0, width: 416 });
 
   function toggleOpen() {
@@ -99,8 +101,17 @@ export default function ExportButton({
     }
 
     window.addEventListener("keydown", handleKey);
+    // M9-N1: foco dentro del panel al abrir; al cerrarlo vuelve al disparador si no quedó en otro control.
+    panelRef.current?.focus();
+    const trigger = buttonRef.current;
 
-    return () => window.removeEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+
+      if (!document.activeElement || document.activeElement === document.body) {
+        trigger?.focus();
+      }
+    };
   }, [open]);
 
   function toggle(name: string) {
@@ -160,7 +171,7 @@ export default function ExportButton({
 
       const blob = await response.blob();
 
-      const date = new Date().toISOString().slice(0, 10);
+      const date = todayHermosillo();
 
       downloadBlob(blob, `${safeFileName(catalogName)}${historic && fileScope === "historico" ? "_historial" : ""}_${date}.${fileFormat}`);
       setOpen(false);
@@ -188,6 +199,7 @@ export default function ExportButton({
         ref={buttonRef}
         type="button"
         onClick={toggleOpen}
+        aria-haspopup="dialog"
         aria-expanded={open}
         className={btnSecondary}
       >
@@ -197,6 +209,10 @@ export default function ExportButton({
 
       {open && (
         <div
+          ref={panelRef}
+          role="dialog"
+          aria-label="Exportar catálogo"
+          tabIndex={-1}
           style={{ left: layout.left, width: layout.width }}
           className="absolute z-40 mt-2 max-h-[80vh] overflow-y-auto rounded-lg border border-line bg-surface p-4 text-left shadow-ai-2"
         >

@@ -50,6 +50,7 @@ Monitoring con el token de `bdccenter`.
 | `ACCESS_REJECTED` | WARNING | `_deny` de A-17 (403 autenticado), **acotado** como la auditoría | `catalog_manager_access_rejected` | solo **pico** |
 | `RATE_LIMITED` | WARNING | `_log_rejection` de A-15 (un cubo nuevo agotado) | `catalog_manager_rate_limited` | solo **pico** |
 | `BACKUP_FAILED`, `BACKUP_MISSING` | — | **reservados**: A-20 aún no tiene job programado | — | no (dependencia A-20/A-26) |
+| `VALIDATION_REJECTED` | INFO | `validation_metrics.flush` (DASH-02): 400 agregados por ventana de 60 s, con plantilla de ruta, código estable, ids de catálogo y organización (solo UUID) y conteo; sin valores, cuerpos ni datos personales | — | no |
 | 401 / 403 / 429 individuales, `QUERY_REJECTED_LIMIT`, validación de archivos | — | solo logs / auditoría existentes | — | **no** |
 
 Además, políticas sobre métricas nativas de Cloud Run: **5xx sostenidos** (`run.googleapis.com/request_count`,

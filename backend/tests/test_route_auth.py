@@ -139,6 +139,10 @@ ROUTE_SECURITY = {
     ("POST", "/catalogs/{catalog_id}/record-operations/{operation_key}/close"): ("WRITE_RECORDS", "", None),   # E2-5: cierre de un alta propia
     ("POST", "/catalogs/{catalog_id}/records"): ("WRITE_RECORDS", "", "json"),
     ("GET", "/catalogs/{catalog_id}/image-operations/{operation_key}"): ("WRITE_RECORDS", "", None),    # E3: estado de un alta con foto propia
+    ("GET", "/catalogs/{catalog_id}/image-operations"): ("WRITE_RECORDS", "", None),                     # E3.2: envios recibidos de la propia persona
+    ("POST", "/catalogs/{catalog_id}/image-operations/{operation_key}/resume"): ("WRITE_RECORDS", "", None),   # E3.2: reanudar (exige ademas UPLOAD_IMAGE)
+    ("GET", "/catalogs/{catalog_id}/image-operations/{operation_key}/recover"): ("WRITE_RECORDS", "", None),  # E3.2: datos recuperables del autor
+    ("GET", "/catalogs/{catalog_id}/image-operations/{operation_key}/photo"): ("WRITE_RECORDS", "", None),    # E3.2: foto recuperable del autor
     ("POST", "/catalogs/{catalog_id}/records/with-image"): ("WRITE_RECORDS", "", "record_image"),       # E3: exige ademas UPLOAD_IMAGE (mismo rol)
     ("PUT", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", "json"),
     ("DELETE", "/catalogs/{catalog_id}/records/{registro_id}"): ("WRITE_RECORDS", "", None),
@@ -253,7 +257,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 129)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 133)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -516,7 +520,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 45, "EDITOR": 61, "ADMIN": 93, "SUPER_ADMIN": 110})
+        self.assertEqual(allowed_by_role, {"VIEWER": 45, "EDITOR": 65, "ADMIN": 97, "SUPER_ADMIN": 114})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

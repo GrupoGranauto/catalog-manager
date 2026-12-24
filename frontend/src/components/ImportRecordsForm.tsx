@@ -6,12 +6,15 @@ import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useRole } from "@/components/Can";
 import { SampleTable, ValidationSummary } from "@/components/ImportPreview";
+import ImportZoneField from "@/components/ImportZoneField";
+import { isSourceZoneRequired, mappingUsesInstant, MSG_CHOOSE_SOURCE_ZONE, zoneLabel } from "@/lib/importZone";
 import { canViewCatalogAdminMetadata } from "@/lib/uiPermissions";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
 import Stepper from "@/components/ui/Stepper";
 import UploadZone from "@/components/ui/UploadZone";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
@@ -23,6 +26,7 @@ import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 
 interface KeyOption {
@@ -99,9 +103,16 @@ export default function ImportRecordsForm({
   const [mapping, setMapping] = useState<ColumnMapping>({});
   const [review, setReview] = useState<ImportValidation | null>(null);
   const analysisRequest = useRef(0);
+  // MOT-03: zona de origen de las horas sin desfase. Se pide solo cuando el servidor la necesita, acompana a vista previa, revision e importacion y se borra al cambiar de archivo.
+  const [zoneNeeded, setZoneNeeded] = useState(false);
+  const [sourceZone, setSourceZone] = useState("");
+  const chosenFile = useRef<File | null>(null);
+  const zoneRequired = zoneNeeded && mappingUsesInstant(analysis?.campos, mapping);
 
   // El nombre fisico de la columna solo lo ven ADMIN y SUPER_ADMIN; EDITOR trabaja con etiquetas (el backend acepta ambas en el archivo).
   const seesTechnical = canViewCatalogAdminMetadata(useRole(organizationId));
+  // D1: un archivo ya leido (con su asignacion y su revision) se pierde al salir; importando no se puede salir sin ver el resultado.
+  const unsaved = useUnsavedChanges({ dirty: !result && (analyzing || analysis !== null), busy: saving });
   const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
   const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
 
@@ -119,9 +130,13 @@ export default function ImportRecordsForm({
   }
 
   // El archivo con la configuracion de pantalla: lo mismo para revisar (no escribe) y para importar.
-  function uploadDataFor(file: File, chosen: ColumnMapping | null): FormData {
+  function uploadDataFor(file: File, chosen: ColumnMapping | null, zone: string = sourceZone): FormData {
     const uploadData = new FormData();
     uploadData.append("file", file);
+
+    if (zone) {
+      uploadData.append("zona_origen", zone);
+    }
 
     if (historic) {
       uploadData.append("fecha_efectiva", effectiveDate);          // vacia = sin fecha comun (solo historico automatico)
@@ -138,6 +153,10 @@ export default function ImportRecordsForm({
   }
 
   async function failureFrom(response: Response, fallback: string): Promise<Error> {
+    if (isSourceZoneRequired(await response.clone().json().catch(() => null))) {
+      setZoneNeeded(true);
+    }
+
     const failure = await readTemporalFailure(response, fallback);
     const where = failure.rows.length > 0 ? ` (${rowsText(failure.rows)})` : "";
 
@@ -146,8 +165,8 @@ export default function ImportRecordsForm({
     return new Error(`${failure.message}${where}`);
   }
 
-  async function previewRecords(file: File, chosen: ColumnMapping | null) {
-    const response = await authFetch(`${API_URL}/catalogs/${catalogId}/import-preview`, { method: "POST", body: uploadDataFor(file, chosen) });
+  async function previewRecords(file: File, chosen: ColumnMapping | null, zone?: string) {
+    const response = await authFetch(`${API_URL}/catalogs/${catalogId}/import-preview`, { method: "POST", body: uploadDataFor(file, chosen, zone) });
 
     if (!response.ok) {
       throw await failureFrom(response, "No se pudo revisar el archivo");
@@ -162,6 +181,8 @@ export default function ImportRecordsForm({
     setAnalyzing(false);
     setMapping({});
     setReview(null);
+    setZoneNeeded(false);
+    setSourceZone("");
   }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -170,14 +191,33 @@ export default function ImportRecordsForm({
     resetPreview();
     setError(null);
     setErrorDetails([]);
+    chosenFile.current = file;
 
     if (!file) return;
 
+    await analyze(file, "");
+  }
+
+  function handleZoneChange(zone: string) {
+    setSourceZone(zone);
+    setReview(null);
+    setPendingFile(null);
+    setError(null);
+    setErrorDetails([]);
+
+    // Sin analisis, la zona faltaba para leer el archivo: se vuelve a leer con la elegida.
+    if (!analysis && chosenFile.current) {
+      analysisRequest.current += 1;
+      void analyze(chosenFile.current, zone);
+    }
+  }
+
+  async function analyze(file: File, zone: string) {
     const request = analysisRequest.current;
     setAnalyzing(true);
 
     try {
-      const result: Analysis = await previewRecords(file, null);
+      const result: Analysis = await previewRecords(file, null, zone);
 
       // Si mientras tanto se eligio otro archivo, esta respuesta ya no aplica.
       if (request !== analysisRequest.current) return;
@@ -243,6 +283,11 @@ export default function ImportRecordsForm({
       }
     }
 
+    if (zoneRequired && !sourceZone) {
+      setError(MSG_CHOOSE_SOURCE_ZONE);
+      return;
+    }
+
     if (!analysis) {
       setError("No se pudo leer el archivo. Selecciónalo de nuevo.");
       return;
@@ -281,6 +326,10 @@ export default function ImportRecordsForm({
       );
 
       if (!response.ok) {
+        if (isSourceZoneRequired(await response.clone().json().catch(() => null))) {
+          setZoneNeeded(true);
+        }
+
         const failure = await readTemporalFailure(response, "No se pudo importar el archivo");
         const where = failure.rows.length > 0 ? ` (${rowsText(failure.rows)})` : "";
 
@@ -367,6 +416,7 @@ export default function ImportRecordsForm({
 
   return (
     <div className="rounded-lg border border-line bg-surface" data-work-surface="import">
+      <UnsavedChangesDialog {...unsaved.dialog} />
       <ConfirmDialog
         open={pendingFile !== null && review !== null}
         title="Confirmar importación"
@@ -390,6 +440,12 @@ export default function ImportRecordsForm({
                 <dt className="text-muted">Catálogo de destino:</dt>
                 <dd className="font-medium text-ink">{catalogName}</dd>
               </div>
+              {review.zona_origen && (
+                <div className="flex flex-wrap gap-x-2">
+                  <dt className="text-muted">Fechas y horas sin desfase:</dt>
+                  <dd className="font-medium text-ink">{zoneLabel(review.zona_origen.zona)}</dd>
+                </div>
+              )}
             </dl>
 
             <div className="grid grid-cols-2 gap-2">
@@ -475,6 +531,12 @@ export default function ImportRecordsForm({
               />
 
               {analyzing && <p className="mt-2 text-sm text-muted">Leyendo archivo...</p>}
+
+              {zoneRequired && (
+                <div className="mt-4">
+                  <ImportZoneField value={sourceZone} disabled={saving || analyzing} onChange={handleZoneChange} />
+                </div>
+              )}
 
               {analysis && (
                 <div data-import-mapping className="mt-4 space-y-3">
@@ -626,7 +688,7 @@ export default function ImportRecordsForm({
             <FormActions card>
               <button
                 type="button"
-                onClick={backToCatalog}
+                onClick={() => unsaved.request(backToCatalog)}
                 className={btnSecondary}
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />

@@ -8,6 +8,10 @@ credencial, de radio de impacto, de revocacion ni de atribucion por aplicacion (
 EXPLICITA y CERRADA (`ALLOWED_SERVICE_ACCOUNTS`): un JSON valido de cualquier otra cuenta se rechaza (la exclusiva `catalog-manager-railway`, la de build, la de Cloud Run, las
 de Compute/App Engine por defecto y cualquier otra). Cambiar de cuenta exige cambiar este codigo y revisarlo.
 
+TRANSICION (S03): se admite ademas `catalog-manager-api@`, la cuenta propia y acotada de la aplicacion. Su llave llega en `GOOGLE_SERVICE_ACCOUNT_JSON_CM`, que tiene
+prioridad sobre `GOOGLE_SERVICE_ACCOUNT_JSON`; borrar esa variable y volver a publicar regresa a la llave anterior sin tocarla. Si la nueva existe pero es invalida, el arranque
+se rechaza (no se cae a la anterior). `autoinsights@` se retira cuando la cuenta propia quede estable.
+
 Reglas:
 - La llave solo vive en la variable de Railway del servicio backend: no se escribe a disco, no entra en la imagen, ni en `.env`, ni en logs, auditoria o respuestas HTTP, ni en el
   frontend. Se parsea en memoria con `google.oauth2.service_account.Credentials.from_service_account_info`.
@@ -30,6 +34,7 @@ from app.config import UNDER_TEST, settings
 # Lista CERRADA: correo de la cuenta aprobada -> proyecto propietario esperado en la llave.
 ALLOWED_SERVICE_ACCOUNTS = {
     "autoinsights@base-maestra-gn.iam.gserviceaccount.com": "base-maestra-gn",
+    "catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com": "base-maestra-gn",
 }
 BIGQUERY_SCOPES = ("https://www.googleapis.com/auth/bigquery",)
 CLOUD_PLATFORM_SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
@@ -45,6 +50,7 @@ class GcpCredentialSettings(BaseSettings):
 
     # SecretStr: no se imprime en repr/str de la configuracion.
     google_service_account_json: SecretStr | None = None
+    google_service_account_json_cm: SecretStr | None = None
 
 
 def parse_service_account_info(raw: str) -> dict:
@@ -80,8 +86,11 @@ def load_credentials(scopes=BIGQUERY_SCOPES, credential_settings: GcpCredentialS
 
     config = credential_settings or GcpCredentialSettings()
     app_config = app_settings or settings
-    secret = config.google_service_account_json
-    raw = secret.get_secret_value().strip() if secret is not None else ""
+    raw = ""
+    for secret in (config.google_service_account_json_cm, config.google_service_account_json):
+        raw = secret.get_secret_value().strip() if secret is not None else ""
+        if raw:
+            break
 
     if not raw:
         if app_config.is_production:
