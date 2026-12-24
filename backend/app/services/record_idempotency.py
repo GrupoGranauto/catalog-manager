@@ -425,7 +425,12 @@ def script_rejection(job) -> HTTPException | None:
     if code is None and rc.is_serialization_abort(Exception(message)):
         code = rk.CATALOG_BUSY
 
-    return rk.ReferenceKeyRejection(code) if code is not None else None
+    if code is None:
+        return None
+
+    plan = reference_guard.plan_comment(getattr(job, "query", "")) or {}
+
+    return rk.ReferenceKeyRejection(code).about(str(getattr(job, "query", "") or ""), catalog_id=plan.get("catalog"), cause=message)
 
 
 def job_outcome(job) -> str:

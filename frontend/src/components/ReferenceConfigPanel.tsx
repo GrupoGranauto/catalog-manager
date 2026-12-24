@@ -191,7 +191,7 @@ export default function ReferenceConfigPanel({ organizationId, catalogId, fields
 
       setDraft(EMPTY_DRAFT);
       setShowProblems(false);
-      setFieldMessage({ tone: "info", text: "Campo de referencia creado. Usa «Actualizar tabla» para que se pueda capturar y consultar." });
+      setFieldMessage({ tone: "info", text: "Campo de referencia creado. Usa «Actualizar tabla» para que se pueda capturar, importar y consultar." });
       unsaved.leave(() => router.refresh());
     } catch (failure) {
       setFieldMessage({ tone: "danger", text: failure instanceof Error ? failure.message : "No se pudo crear el campo." });

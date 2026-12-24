@@ -3227,7 +3227,7 @@ class CatalogService:
             ).result()
         except GoogleAPICallError as error:
             # CAT-LOOKUP etapa 2: un RAISE de referencias (o su control ausente) es un rechazo estable; nada se escribio.
-            rejection = reference_guard.rejection_from_error(error) if not reference_guard.rc.is_serialization_abort(error) else None
+            rejection = reference_guard.rejection_from_error(error, query, catalog_id) if not reference_guard.rc.is_serialization_abort(error) else None
 
             if rejection is not None:
                 raise rejection from error
