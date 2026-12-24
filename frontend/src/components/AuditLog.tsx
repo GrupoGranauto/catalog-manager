@@ -17,6 +17,7 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { formatInstantLocale, instantDay } from "@/lib/hermosillo";
 import type { AuditEvent } from "@/services/audit";
 
 function actionTone(action: string): BadgeTone {
@@ -99,18 +100,9 @@ function actionLabel(action: string): string {
   return ACTION_LABELS[action] || action;
 }
 
-// Día calendario local (el mismo que ve el usuario en la columna Fecha).
+// Día calendario de Hermosillo (el mismo que ve el usuario en la columna Fecha).
 function localDay(value: string): string | null {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${date.getFullYear()}-${month}-${day}`;
+  return instantDay(value);
 }
 
 const subscribeNothing = () => () => {};
@@ -293,7 +285,7 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                   <tr key={event.auditoria_id} className={trClass}>
                     <td className={tdMutedClass}>
                       {mounted
-                        ? new Date(event.fecha_evento).toLocaleString()
+                        ? formatInstantLocale(event.fecha_evento, undefined, undefined, "—")
                         : ""}
                     </td>
 

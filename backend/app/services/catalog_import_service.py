@@ -17,6 +17,8 @@ from app.services import bq_policy, catalog_type, catalog_vigencia, image_operat
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import build_job_config
 from app.services import required_enforcement, required_observation
+from app.services import hermosillo
+from app.services import timestamp_source
 from app.services import reference_guard
 from app.services import import_config
 from app.services import reference_import
@@ -326,7 +328,14 @@ def cast_value(text: str | None, field_type: str):
     if field_type == "BOOL":
         return text.strip().upper() in ("TRUE", "1", "SI", "SÍ", "YES"), bq_type
 
-    # STRING, DATE, DATETIME, TIMESTAMP, IMAGEN: BigQuery recibe el texto
+    if field_type == "TIMESTAMP":
+        # MOT-03: misma regla que la validacion estricta; un valor que no se lee se envia tal cual (BigQuery lo rechazara, como antes).
+        try:
+            return hermosillo.read_timestamp(text).isoformat(sep=" "), bq_type
+        except ValueError:
+            return text, bq_type
+
+    # STRING, DATE, DATETIME, IMAGEN: BigQuery recibe el texto
     # y lo interpreta segun el tipo del parametro.
     return text, bq_type
 
@@ -338,6 +347,22 @@ RESERVED_HEADERS = frozenset({"ENTIDAD_ID", "VERSION", "VIGENCIA_DESDE", "VIGENC
 def normalize_header(value: str) -> str:
     name = re.sub(r"[^A-Za-z0-9_]+", "_", (value or "").strip().upper())
     return name.strip("_")
+
+
+def timestamp_columns(fields: list[dict], column_of_field: list) -> dict[int, str]:
+    """{indice de columna del archivo: nombre del campo} de los campos TIMESTAMP con columna asignada (MOT-03)."""
+
+    return {index: field["nombre_campo"] for field, index in zip(fields, column_of_field)
+            if index is not None and str(field["tipo"]).upper() == "TIMESTAMP"}
+
+
+def with_source_notice(summary: dict, source: dict | None) -> dict:
+    """La vista previa dice en que zona se leyeron las fechas sin desfase (la del archivo o la declarada): nada se convierte sin avisar."""
+
+    if source:
+        summary["zona_origen"] = source
+
+    return summary
 
 
 def parse_value_strict(text: str, field_type: str):
@@ -430,10 +455,8 @@ def parse_value_strict(text: str, field_type: str):
         if field_type == "DATETIME":
             return moment.isoformat(), field_type
 
-        if moment.tzinfo is not None:
-            moment = moment.astimezone(datetime.timezone.utc)
-
-        return moment.isoformat(sep=" "), field_type
+        # MOT-03: un TIMESTAMP sin zona es hora de Hermosillo; con `Z` o desfase explicito se respeta. Se envia SIEMPRE como instante UTC con zona (nada queda para que BigQuery lo asuma UTC).
+        return hermosillo.read_timestamp(text).isoformat(sep=" "), field_type
 
     raise ValueError(f"Tipo no soportado: {field_type}")
 
@@ -445,7 +468,7 @@ TEMPLATE_HINTS = {
     "BOOL": ("Sí / No", "Sí o No (también 1/0, TRUE/FALSE)", "Sí"),
     "DATE": ("Fecha", "AAAA-MM-DD", "2026-01-31"),
     "DATETIME": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS", "2026-01-31 14:30:00"),
-    "TIMESTAMP": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS", "2026-01-31 14:30:00"),
+    "TIMESTAMP": ("Fecha y hora", "AAAA-MM-DD HH:MM:SS (hora de Hermosillo)", "2026-01-31 14:30:00"),
     "IMAGEN": ("Nombre de imagen", "Nombre del archivo de la foto", "foto.png"),
 }
 
@@ -633,6 +656,7 @@ class CatalogImportService:
         omitted = [f for f in fields if is_optional(f)]
 
         workbook = Workbook()
+        workbook.properties.keywords = timestamp_source.MARKER          # MOT-03: las fechas y horas sin zona de la plantilla son de Hermosillo (asi lo indica la Guia)
         sheet = workbook.active
         sheet.title = "Plantilla"
 
@@ -732,7 +756,7 @@ class CatalogImportService:
 
     def import_historic_entities(
         self, catalog: dict, filename: str, content: bytes, user: str, key_fields: list[str] | None, on_duplicate: str, effective_date: str | None,
-        mapping: dict | None = None, dry_run: bool = False,
+        mapping: dict | None = None, dry_run: bool = False, source_zone: str | None = None,
     ) -> dict:
         """Importacion inicial de un catalogo HISTORICO (H-C): solo crea entidades nuevas (`_version = 1`, `_vigencia_desde = fecha efectiva comun`, `_vigencia_hasta = NULL`), TODO O NADA y en una sola
         transaccion. Sin actualizacion, upsert ni reconstruccion de historia. Reutiliza la lectura, la coincidencia de cabeceras y la validacion de filas de la importacion normal."""
@@ -807,6 +831,7 @@ class CatalogImportService:
         if any(column_of_field[names.index(name)] is None for name in key_names):
             raise rejection(catalog_vigencia.TEMPORAL_IMPORT_MISSING_KEY, "El archivo debe incluir las columnas de la clave de negocio.")
 
+        data_rows, source = timestamp_source.localize(data_rows, timestamp_columns(fields, column_of_field), filename, content, source_zone)          # MOT-03: antes de escribir
         valid_rows, errors, _ = parse_rows(fields, column_of_field, data_rows)
         if not dry_run:
             required_observation.observe_rows("historic_import", catalog["catalogo_id"], fields, column_of_field, data_rows)        # E1: solo registra
@@ -874,11 +899,11 @@ class CatalogImportService:
             temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers, dry_run=True)
             self._assert_new_entities(catalog, ctx, rows, row_numbers)
 
-            return import_summary(insert=len(rows))
+            return with_source_notice(import_summary(insert=len(rows)), source)
 
         result = temporal_service.import_entities(ctx, rows, desde, user, row_numbers=row_numbers, **({"dates": dates} if dates is not None else {}))
 
-        return {
+        return with_source_notice({
             "status": "ok",
             "message": "Importacion terminada",
             "modo_vigencia": catalog_vigencia.MODE_HISTORIC,
@@ -888,7 +913,7 @@ class CatalogImportService:
             "duplicados_omitidos": 0,
             "filas_omitidas": 0,
             "errores": [],
-        }
+        }, source)
 
     def import_records_into_catalog(
         self,
@@ -901,6 +926,7 @@ class CatalogImportService:
         effective_date: str | None = None,
         mapping: dict | None = None,
         dry_run: bool = False,
+        source_zone: str | None = None,
     ) -> dict:
         if on_duplicate not in ("skip", "update"):
             raise HTTPException(
@@ -913,7 +939,7 @@ class CatalogImportService:
 
         # Catalogo con historial por vigencia (H-C): importacion inicial atomica de entidades NUEVAS con una fecha efectiva comun; no hay actualizacion ni upsert.
         if catalog_vigencia.is_historic(catalog):
-            return self.import_historic_entities(catalog, filename, content, user, key_fields, on_duplicate, effective_date, mapping=mapping, dry_run=dry_run)
+            return self.import_historic_entities(catalog, filename, content, user, key_fields, on_duplicate, effective_date, mapping=mapping, dry_run=dry_run, source_zone=source_zone)
 
         if effective_date not in (None, ""):
             raise HTTPException(status_code=400, detail="La fecha efectiva solo aplica a catalogos con historial por vigencia")
@@ -975,6 +1001,7 @@ class CatalogImportService:
             + ["`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
         )
 
+        data_rows, source = timestamp_source.localize(data_rows, timestamp_columns(fields, column_of_field), filename, content, source_zone)          # MOT-03: antes de escribir
         valid_rows, errors, skipped = parse_rows(fields, column_of_field, data_rows)
 
         # --- Deteccion de duplicados por campo(s) clave ---
@@ -1079,10 +1106,10 @@ class CatalogImportService:
         if dry_run:
             blocking = [] if guard_plan is None else self._guard_preview(guard_plan, fields, insert_rows, update_rows, inactive or set())
 
-            return import_summary(
+            return with_source_notice(import_summary(
                 insert=len(insert_rows), update=len(update_rows), duplicates=duplicates, skipped=skipped,
                 errors=blocking + errors, blocked=bool(blocking),
-            )
+            ), source)
 
         # E1: solo registra. Las filas validas que actualizan o se omiten por duplicadas no crean registro.
         not_inserted = {row_index for row_index, _ in valid_rows} - {row_index for row_index, _ in insert_rows}
@@ -1090,9 +1117,9 @@ class CatalogImportService:
 
         # CAT-LOOKUP etapa 2: un catalogo con llave o referencias importa en UNA transaccion protegida (todo o nada respecto de las referencias).
         if guard_plan is not None:
-            return self._guarded_import(
+            return with_source_notice(self._guarded_import(
                 guard_plan, catalog, fields, field_names, column_of_field, insert_rows, update_rows, duplicates, errors, skipped, user,
-            )
+            ), source)
 
         # --- Actualizacion de registros existentes (modo update) ---
         updated = 0
@@ -1216,7 +1243,7 @@ class CatalogImportService:
                     skipped += 1
                     errors.append(f"Fila {row_index}: {message}")
 
-        return {
+        return with_source_notice({
             "status": "ok",
             "message": "Importacion terminada",
             "registros_insertados": inserted,
@@ -1225,7 +1252,7 @@ class CatalogImportService:
             "filas_omitidas": skipped,
             "duplicados": duplicates[:100],
             "errores": errors[:100],
-        }
+        }, source)
 
     def _guarded_import(self, plan, catalog, fields, field_names, column_of_field, insert_rows, update_rows, duplicates, errors, skipped, user) -> dict:
         """Importacion de un catalogo involucrado en referencias: normaliza la llave y las referencias, informa CADA fila con problema y no escribe nada si alguna falla;
@@ -1296,7 +1323,7 @@ class CatalogImportService:
 
     def preview_records(
         self, catalog_id: str, filename: str, content: bytes, user: str, mapping: dict | None = None,
-        key_fields: list[str] | None = None, on_duplicate: str = "skip", effective_date: str | None = None,
+        key_fields: list[str] | None = None, on_duplicate: str = "skip", effective_date: str | None = None, source_zone: str | None = None,
     ) -> dict:
         """Vista previa para un catalogo existente: columnas del archivo, campos destino y, con `mapping`, lo que haria la importacion (misma ruta de codigo, sin escribir)."""
 
@@ -1326,7 +1353,7 @@ class CatalogImportService:
         if mapping is not None:
             result["validacion"] = self.import_records_into_catalog(
                 catalog_id, filename, content, user, key_fields=key_fields, on_duplicate=on_duplicate,
-                effective_date=effective_date, mapping=mapping, dry_run=True,
+                effective_date=effective_date, mapping=mapping, dry_run=True, source_zone=source_zone,
             )
 
         return result
@@ -1410,7 +1437,7 @@ class CatalogImportService:
 
         return mandatory & {f["nombre_campo"] for f in fields}
 
-    def preview_file(self, filename: str, content: bytes, columns: list | None = None) -> dict:
+    def preview_file(self, filename: str, content: bytes, columns: list | None = None, source_zone: str | None = None) -> dict:
         """Analiza un archivo SIN escribir nada: columnas con nombre y tipo propuestos y las primeras filas. Con `columns` valida ademas esa configuracion fila por fila."""
 
         headers, data_rows = parse_file(filename, content)
@@ -1442,8 +1469,10 @@ class CatalogImportService:
 
         if columns is not None:
             chosen = import_config.resolve_columns(headers, columns, ALLOWED_FIELD_TYPES)
+            data_rows, source = timestamp_source.localize(
+                data_rows, {item["indice"]: item["nombre_campo"] for item in chosen if item["tipo"] == "TIMESTAMP"}, filename, content, source_zone)
             valid, errors, skipped = self._configured_rows(chosen, data_rows)
-            result["validacion"] = import_summary(insert=len(valid), skipped=skipped, errors=errors)
+            result["validacion"] = with_source_notice(import_summary(insert=len(valid), skipped=skipped, errors=errors), source)
 
         return result
 
@@ -1469,6 +1498,7 @@ class CatalogImportService:
         carpeta_imagenes: str | None = None,
         dataset_bigquery: str | None = None,
         columns: list | None = None,
+        source_zone: str | None = None,
     ) -> dict:
         headers, data_rows = parse_file(filename, content)
 
@@ -1501,6 +1531,14 @@ class CatalogImportService:
 
             if permite_imagenes and campo_nombre_imagen and campo_nombre_imagen.strip().upper() not in used_names:
                 raise HTTPException(status_code=400, detail="El campo que nombra la imagen debe ser una de las columnas que se importan.")
+
+        # MOT-03: la zona de las fechas sin desfase se comprueba ANTES de crear el catalogo (si no se sabe, no se crea nada).
+        instant_columns = ({item["indice"]: item["nombre_campo"] for item in chosen if item["tipo"] == "TIMESTAMP"} if chosen is not None
+                           else {index: name for index, name in enumerate(field_names) if resolved_types[name] == "TIMESTAMP"})
+        data_rows, _ = timestamp_source.localize(data_rows, instant_columns, filename, content, source_zone)
+
+        if chosen is None:
+            timestamp_source.assert_readable(data_rows, instant_columns)
 
         catalog_result = catalog_service.create_catalog(
             organization_id=organization_id,

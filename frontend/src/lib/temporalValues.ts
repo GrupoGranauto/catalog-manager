@@ -4,6 +4,7 @@
 
 import { changedValues } from "@/lib/catalogVigencia";
 import { fieldInputError, parseNumericInput } from "@/lib/fieldLimits";
+import { formatInstant } from "@/lib/hermosillo";
 import { dateTimePayload, inputText, isUnchanged } from "@/lib/recordIntegrity";
 
 export interface ValueField {
@@ -79,14 +80,18 @@ export function editedValues(fields: ValueField[], current: Record<string, unkno
   return changedValues(current, edited);
 }
 
-// Valor legible para el resumen y el historial.
-export function displayValue(value: unknown): string {
+// Valor legible para el resumen y el historial. Con el tipo del campo, un TIMESTAMP (instante) se muestra en hora de Hermosillo; DATE y DATETIME no se convierten.
+export function displayValue(value: unknown, type?: string): string {
   if (value === null || value === undefined || value === "") {
     return "—";
   }
 
   if (typeof value === "boolean") {
     return value ? "Sí" : "No";
+  }
+
+  if (type?.toUpperCase() === "TIMESTAMP") {
+    return formatInstant(value);
   }
 
   return String(value);

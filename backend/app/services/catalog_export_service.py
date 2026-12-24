@@ -7,6 +7,9 @@ from fastapi import HTTPException
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 
+from app.services import hermosillo
+from app.services import timestamp_source
+
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
 
 
@@ -18,7 +21,18 @@ def _cell_value(value):
         return float(value)
 
     if isinstance(value, datetime.datetime):
-        return value.replace(tzinfo=None) if value.tzinfo else value
+        if not hermosillo.is_instant(value):
+            return value                                  # DATETIME: hora civil, tal cual
+
+        # MOT-03: un instante (TIMESTAMP) se escribe en hora de Hermosillo, sin zona (Excel no la tiene). Al importar, una hora sin zona es de Hermosillo: el instante vuelve igual.
+        local = hermosillo.to_local(value)
+
+        # Excel guarda la hora con precision de milisegundos: con fraccion de segundo se escribe como texto con desfase, que se relee exacto.
+        # Igual si no hay hora local (primeras horas del ano 1): sin desfase se leeria como otro instante. Y antes de 1900: Excel no tiene esas fechas (1899-12-31 queda como hora sin dia).
+        if local.microsecond or local.tzinfo is not hermosillo.ZONE or local.year < 1900:
+            return local.isoformat(sep=" ")
+
+        return local.replace(tzinfo=None)
 
     return value
 
@@ -31,7 +45,11 @@ def _csv_text(value) -> str:
         return "TRUE" if value else "FALSE"
 
     if isinstance(value, (datetime.datetime, datetime.date)):
-        return value.isoformat(sep=" ") if isinstance(value, datetime.datetime) else value.isoformat()
+        if isinstance(value, datetime.datetime):
+            # MOT-03: un instante sale en hora de Hermosillo CON su desfase (-07:00): inequivoco y se relee como el mismo instante. DATETIME (sin zona) no se convierte.
+            return (hermosillo.to_local(value) if hermosillo.is_instant(value) else value).isoformat(sep=" ")
+
+        return value.isoformat()
 
     text = str(value)
 
@@ -78,6 +96,9 @@ def cell_key(value, tipo: str) -> str:
         return "true" if value else "false"
 
     if tipo in ("DATE", "DATETIME", "TIMESTAMP"):
+        if hermosillo.is_instant(value):
+            return hermosillo.local_day(value).isoformat()          # MOT-03: el dia de Hermosillo (igual que key_expression)
+
         day = value.date() if isinstance(value, datetime.datetime) else value
         return day.isoformat()
 
@@ -110,7 +131,8 @@ class CatalogExportService:
         # PERF-5: modo de solo escritura. El modo normal guarda un objeto por celda (con el tope de 1 M de celdas,
         # cientos de MB por exportacion); este escribe las filas conforme llegan.
         workbook = Workbook(write_only=True)
-        sheet = workbook.create_sheet("Registros")
+        workbook.properties.keywords = timestamp_source.MARKER          # MOT-03: las horas sin zona del libro son de Hermosillo
+        sheet = workbook.create_sheet(timestamp_source.EXPORT_SHEET)
 
         sheet.append([f.get("encabezado") or f["nombre_campo"] for f in fields])
 

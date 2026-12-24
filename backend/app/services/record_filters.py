@@ -20,6 +20,7 @@ import decimal
 from fastapi import HTTPException
 from google.cloud import bigquery
 
+from app.services import hermosillo
 from app.services.bq_policy import MAX_FILTER_VALUES, MAX_FILTERS, MAX_SEARCH_LENGTH
 from app.services.catalog_export_service import _to_date, _to_decimal
 from app.utils.sql_identifiers import quote_column
@@ -49,9 +50,21 @@ def key_expression(col: str, tipo: str) -> str:
         return f"IFNULL(LOWER(CAST({col} AS STRING)), '')"
 
     if tipo in DATE_TYPES:
-        return f"IFNULL(CAST(CAST({col} AS DATE) AS STRING), '')"
+        return f"IFNULL(CAST({day_expression(col, tipo)} AS STRING), '')"
 
     return f"IFNULL(CAST({col} AS STRING), '')"
+
+
+def day_expression(col: str, tipo: str) -> str:
+    """Dia calendario de una celda de fecha. MOT-03: un TIMESTAMP es un instante y su dia es el de Hermosillo (el que se ve en pantalla); DATE y DATETIME son civiles y no se convierten."""
+
+    return hermosillo.sql_local_day(col) if tipo.upper() == "TIMESTAMP" else f"CAST({col} AS DATE)"
+
+
+def search_text(col: str, tipo: str) -> str:
+    """Texto de una celda para la busqueda. MOT-03: un TIMESTAMP se busca como se ve (hora de Hermosillo), no en UTC."""
+
+    return hermosillo.sql_local_text(col) if tipo.upper() == "TIMESTAMP" else f"CAST({col} AS STRING)"
 
 
 class Condition:
@@ -117,9 +130,9 @@ def build_condition(fields: list[dict], search: str | None, filters: list | None
 
     if needle and fields:
         placeholder = condition.param("STRING", needle)
-        searched = [f["nombre_campo"] for f in fields] + [f["_presentacion"]["columna"] for f in fields if f.get("_presentacion")]
+        searched = [(f["nombre_campo"], f["tipo"]) for f in fields] + [(f["_presentacion"]["columna"], f["_presentacion"]["tipo"]) for f in fields if f.get("_presentacion")]
         any_field = " OR ".join(
-            f"STRPOS(LOWER(CAST({column(searched_column)} AS STRING)), {placeholder}) > 0" for searched_column in searched
+            f"STRPOS(LOWER({search_text(column(searched_column), searched_type)}), {placeholder}) > 0" for searched_column, searched_type in searched
         )
         condition.add(any_field)
 
@@ -164,10 +177,10 @@ def build_condition(fields: list[dict], search: str | None, filters: list | None
                 raise HTTPException(status_code=400, detail=f"En {name}, la fecha inicial es posterior a la final")
 
             if start:
-                condition.add(f"CAST({col} AS DATE) >= {condition.param('DATE', start)}")
+                condition.add(f"{day_expression(col, tipo)} >= {condition.param('DATE', start)}")
 
             if end:
-                condition.add(f"CAST({col} AS DATE) <= {condition.param('DATE', end)}")
+                condition.add(f"{day_expression(col, tipo)} <= {condition.param('DATE', end)}")
 
         elif tipo in NUMBER_TYPES:
             low = _numeric(flt.get("min"), name)

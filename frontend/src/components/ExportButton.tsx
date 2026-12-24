@@ -13,6 +13,7 @@ import { authFetch } from "@/lib/authFetch";
 import { MSG_EXPORT_NOT_IMPORTABLE } from "@/lib/calculatedFields";
 import { DEFAULT_EXPORT_SCOPE, EXPORT_SCOPE_HELP, EXPORT_SCOPE_LABELS, exportScopeFor, exportVigenciaParam, recordStateParam, type ExportScope } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
+import { todayHermosillo } from "@/lib/catalogVigencia";
 import { canViewCatalogAdminMetadata, canViewHistory } from "@/lib/uiPermissions";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import {
@@ -170,7 +171,7 @@ export default function ExportButton({
 
       const blob = await response.blob();
 
-      const date = new Date().toISOString().slice(0, 10);
+      const date = todayHermosillo();
 
       downloadBlob(blob, `${safeFileName(catalogName)}${historic && fileScope === "historico" ? "_historial" : ""}_${date}.${fileFormat}`);
       setOpen(false);

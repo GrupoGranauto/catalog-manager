@@ -9,6 +9,7 @@ import InfoHint from "@/components/ui/InfoHint";
 import { fieldFunction } from "@/lib/fieldFunction";
 import ReferenceStatusBadge from "@/components/ReferenceStatusBadge";
 import SavedFilters from "@/components/SavedFilters";
+import { formatInstant } from "@/lib/hermosillo";
 import { referenceCellOf } from "@/lib/referenceFields";
 import DeleteRecordButton from "@/components/DeleteRecordButton";
 import RecordStatusButton from "@/components/RecordStatusButton";
@@ -148,7 +149,8 @@ function CellValue({
     return <Badge tone={on ? "success" : "neutral"}>{on ? "Sí" : "No"}</Badge>;
   }
 
-  const text = String(value);
+  // MOT-03: un TIMESTAMP es un instante y se ve en hora de Hermosillo; DATE y DATETIME son civiles y se muestran tal cual.
+  const text = field.tipo.toUpperCase() === "TIMESTAMP" ? formatInstant(value) : String(value);
 
   return (
     <span className="block max-w-[20rem] truncate" data-tooltip={text}>

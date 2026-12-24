@@ -11,6 +11,7 @@ import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
 import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
+import { todayHermosillo } from "@/lib/catalogVigencia";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
 import { recordLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
@@ -41,9 +42,7 @@ export default function VendorStatusToggle({
 }: VendorStatusToggleProps) {
 
   const [showForm, setShowForm] = useState(false);
-  const [fecha, setFecha] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [fecha, setFecha] = useState(todayHermosillo());
   const [saving, setSaving] = useState(false);
   const submitGuard = useSubmitGuard();
   const [error, setError] = useState<string | null>(null);
