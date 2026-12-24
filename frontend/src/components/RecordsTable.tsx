@@ -2,7 +2,7 @@
 
 import { History, Pencil, SearchX, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
 import InfoHint from "@/components/ui/InfoHint";
@@ -31,6 +31,8 @@ import {
   thStickyClass,
   trClass,
 } from "@/components/ui/table";
+import { useRefreshAndWait } from "@/lib/useGuardedAction";
+import { RELOAD_TIMEOUT_MS, isVisibleDataStale, markVisibleDataFailed, markVisibleDataFresh, markVisibleDataPending } from "@/lib/visibleData";
 import { useRole } from "@/components/Can";
 import {
   LIST_SCOPE_LABELS,
@@ -183,6 +185,7 @@ export default function RecordsTable({
   // Historico: panel de historial de una entidad (el alcance de la lista se comparte con Exportar).
   const [drawer, setDrawer] = useState<{ entityId: string; label: string; action: EntityActionKind | null } | null>(null);
   const router = useRouter();
+  const refreshFromServer = useRefreshAndWait();
   const today = todayHermosillo();
   const businessFields = fields.filter((field) => !field.calculado && field.tipo.toUpperCase() !== "IMAGEN");
   const keyFieldNames = fields.filter((field) => field.clave_negocio === true).map((field) => field.nombre_campo);
@@ -232,6 +235,27 @@ export default function RecordsTable({
   const usingInitial = useRef(true);
   const firstRender = useRef(true);
   const [refreshToken, setRefreshToken] = useState(0);
+  // OPS-04: cada lectura del servidor abre una generacion; solo una peticion iniciada en la ultima puede dar por actualizadas las filas.
+  const generation = useRef(0);
+  const retried = useRef(false);
+
+  useEffect(() => () => markVisibleDataFresh(catalogId), [catalogId]);
+
+  // Las filas visibles son anteriores a un cambio: se bloquean sus acciones y se vuelve a pedir la vista actual.
+  const readAgain = useCallback(() => {
+    generation.current += 1;
+    retried.current = false;
+    markVisibleDataPending(catalogId);
+    setRefreshToken((token) => token + 1);
+  }, [catalogId, setRefreshToken]);
+
+  // Si la recarga del servidor no responde a tiempo, la tabla lee sus filas por su cuenta. Solo lecturas: la escritura no se repite.
+  const refreshAndWait = useCallback(async () => {
+    if (!(await refreshFromServer())) {
+      usingInitial.current = false;
+      readAgain();
+    }
+  }, [refreshFromServer, readAgain]);
 
   useEffect(() => {
     if (firstRender.current) {
@@ -246,10 +270,11 @@ export default function RecordsTable({
         total: initialTotal,
         totalUnfiltered: initialTotal,
       });
+      markVisibleDataFresh(catalogId);
     } else {
-      setRefreshToken((token) => token + 1);
+      readAgain();
     }
-  }, [initialRecords, initialTotal]);
+  }, [catalogId, initialRecords, initialTotal, readAgain]);
 
   useEffect(() => {
     if (
@@ -263,6 +288,7 @@ export default function RecordsTable({
     usingInitial.current = false;
 
     const controller = new AbortController();
+    const startedAt = generation.current;
     const params = new URLSearchParams({
       limit: String(pageSize),
       offset: String((currentPage - 1) * pageSize),
@@ -289,6 +315,36 @@ export default function RecordsTable({
     setLoading(true);
     setError(null);
 
+    let finished = false;
+
+    const fail = (message: string) => {
+      finished = true;
+
+      if (startedAt !== generation.current) {
+        return;                                                      // ya viene otra lectura, posterior al ultimo cambio
+      }
+
+      // Un reintento automatico de la lectura posterior a un cambio; si tambien falla, las filas quedan atrasadas.
+      if (isVisibleDataStale(catalogId) && !retried.current) {
+        retried.current = true;
+        setRefreshToken((token) => token + 1);
+
+        return;
+      }
+
+      markVisibleDataFailed(catalogId);
+      setError(message);
+      setLoading(false);
+    };
+
+    // Solo se acota la lectura que tiene acciones esperando; despues del limite su respuesta ya no cuenta.
+    const deadline = isVisibleDataStale(catalogId)
+      ? setTimeout(() => {
+          fail("La lista no respondió a tiempo. Busca, filtra, cambia de página o recarga la página para volver a leerla.");
+          controller.abort();
+        }, RELOAD_TIMEOUT_MS)
+      : undefined;
+
     authFetch(
       `${API_URL}/catalogs/${encodeURIComponent(catalogId)}/records?${params.toString()}`,
       { signal: controller.signal }
@@ -303,6 +359,12 @@ export default function RecordsTable({
         return (await response.json()) as RecordsResponse;
       })
       .then((result) => {
+        if (finished) {
+          return;
+        }
+
+        clearTimeout(deadline);
+
         const pages = Math.max(1, Math.ceil(result.total / pageSize));
 
         // Si la página quedó fuera de rango (p. ej. al borrar el último registro
@@ -320,19 +382,25 @@ export default function RecordsTable({
         });
         setLoadedPage(currentPage);
         setLoading(false);
+
+        if (startedAt === generation.current) {
+          markVisibleDataFresh(catalogId);
+        }
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (finished || (err instanceof DOMException && err.name === "AbortError")) {
           return;
         }
 
-        setError(
-          err instanceof Error ? err.message : "Ocurrió un error inesperado"
-        );
-        setLoading(false);
+        clearTimeout(deadline);
+        fail(err instanceof Error ? err.message : "Ocurrió un error inesperado");
       });
 
-    return () => controller.abort();
+    return () => {
+      finished = true;
+      clearTimeout(deadline);
+      controller.abort();
+    };
     // activeFilters y debouncedSearch ya están representados por viewKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogId, pageSize, currentPage, viewKey, refreshToken, historic, listScope, estadoParam]);
@@ -608,7 +676,7 @@ export default function RecordsTable({
                       {/* Un registro dado de baja solo se reactiva (administradores). */}
                       {hasIdentity && inactive && canManage && (
                         <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
-                          <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="reactivate" />
+                          <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="reactivate" refreshAndWait={refreshAndWait} />
                         </RowActionsMenu>
                       )}
 
@@ -618,6 +686,7 @@ export default function RecordsTable({
                             <VendorStatusToggle
                               catalogId={catalogId}
                               registroId={registroId}
+                              refreshAndWait={refreshAndWait}
                               estatus={Boolean(record["ESTATUS"])}
                               fechaBaja={
                                 record["FECHA_BAJA"]
@@ -631,12 +700,13 @@ export default function RecordsTable({
                           {showEdit && hasEstadoFields && showDelete && <RowMenuSeparator />}
 
                           {/* Con «conservar bajas» no se elimina: se da de baja. */}
-                          {showDelete && retains && <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="deactivate" />}
+                          {showDelete && retains && <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="deactivate" refreshAndWait={refreshAndWait} />}
 
                           {showDelete && !retains && (
                             <DeleteRecordButton
                               catalogId={catalogId}
                               registroId={registroId}
+                              refreshAndWait={refreshAndWait}
                               asMenuItem
                             />
                           )}

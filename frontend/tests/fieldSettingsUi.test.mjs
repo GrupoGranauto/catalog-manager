@@ -277,7 +277,10 @@ test("el boton de eliminar confirma, muestra «Eliminando campo...», bloquea el
   const success = button.match(/if \(result\.outcome === "deleted"\) \{[\s\S]*?return;\s*\}/)[0];
 
   assert.match(success, /setConfirmOpen\(false\)/);
-  assert.match(success, /router\.refresh\(\)/);
+  assert.match(success, /refreshAndWait\(\)/);
+  assert.match(success, /if \(!\(await refreshed\)\) \{\s+markVisibleDataPending\(staleKey\);/, "el turno no se suelta antes de la lectura nueva");
+  assert.match(source("lib/useGuardedAction.ts"), /startTransition\(\(\) => router\.refresh\(\)\)/);
+  assert.match(source("lib/useGuardedAction.ts"), /if \(!mounted\.current\) \{\s+router\.refresh\(\);\s+return Promise\.resolve\(true\);/, "una fila desmontada no retiene el turno");
   assert.match(success, /TABLE_CHANGED_EVENT/);
   assert.doesNotMatch(button.replace(success, ""), /TABLE_CHANGED_EVENT\)\)/, "el aviso de estructura solo tras el exito");
   assert.match(button, /setError\(result\.message\)/);
