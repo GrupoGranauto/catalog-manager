@@ -13,6 +13,8 @@ import {
   announceLogoChanged,
   bindLogoObjectUrl,
   clearOrganizationLogos,
+  rememberLogoState,
+  shouldRequestLogo,
   hasCachedLogo,
   invalidateOrganizationLogo,
   loadOrganizationLogo,
@@ -246,7 +248,7 @@ test("la URL de objeto se revoca al cambiar de organizacion o desmontar", () => 
   const hook = source("lib/useOrganizationLogo.ts");
 
   assert.match(hook, /return \(\) => \{\s*cancelled = true;\s*bound\?\.release\(\);\s*setLogo\(null\);/);
-  assert.match(hook, /\[organizationId, refresh\]/);
+  assert.match(hook, /\[organizationId, refresh, request\]/);
 });
 
 test("un fallo del logo cae al logo general: nunca bloquea la navegacion", () => {
@@ -324,4 +326,38 @@ test("previsualizacion del archivo elegido, con la URL de objeto revocada", () =
 
 test("no se toca el logo ni el diseno general fuera del Sidebar", () => {
   assert.match(source("components/ui/Wordmark.tsx"), /auto-insights-logo-white\.png/);
+});
+
+// --- tiene_logo ---------------------------------------------------------------------------------------------------------------------------
+
+test("tiene_logo: false no se pide, true se pide, ausente (API anterior) se pide y la lista sin llegar espera", () => {
+  assert.equal(shouldRequestLogo("A", false), false);
+  assert.equal(shouldRequestLogo("A", true), true);
+  assert.equal(shouldRequestLogo("A", undefined), true);
+  assert.equal(shouldRequestLogo("A"), true);
+  assert.equal(shouldRequestLogo("A", null), false);
+});
+
+test("tiene_logo: un alta o una baja en esta pestaña mandan sobre la lista ya leída y se olvidan al limpiar", () => {
+  rememberLogoState("A", true);
+  assert.equal(shouldRequestLogo("A", false), true);
+  assert.equal(shouldRequestLogo("B", false), false);
+
+  rememberLogoState("A", false);
+  assert.equal(shouldRequestLogo("A", true), false);
+
+  clearOrganizationLogos();
+  assert.equal(shouldRequestLogo("A", true), true);
+});
+
+test("tiene_logo: tarjetas, cabecera, menú y administración lo reciben, y el alta y la baja lo recuerdan", () => {
+  assert.match(source("components/OrganizationsGrid.tsx"), /hasLogo=\{organization\.tiene_logo\}/);
+  assert.equal(source("app/organizations/[organizationId]/page.tsx").match(/hasLogo=\{organization\??\.tiene_logo\}/g).length, 2);
+  assert.match(source("components/OrganizationSettings.tsx"), /listedLogo=\{organization\.tiene_logo\}/);
+  assert.match(source("components/shell/BrandLogo.tsx"), /organizationLogos === null \? null : organizationLogos\[organizationId\]/);
+
+  const manager = source("components/OrganizationLogoManager.tsx");
+
+  assert.match(manager, /rememberLogoState\(organizationId, true\);\s*announceLogoChanged/);
+  assert.match(manager, /rememberLogoState\(organizationId, false\);\s*announceLogoChanged/);
 });

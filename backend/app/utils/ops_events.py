@@ -37,6 +37,7 @@ class OpsEvent(str, Enum):
     STARTUP_REJECTED = "STARTUP_REJECTED"        # A-21: la configuracion no es valida y el servicio no arranca
     BACKUP_FAILED = "BACKUP_FAILED"              # RESERVADO (A-20): aun no hay job programado que lo emita
     BACKUP_MISSING = "BACKUP_MISSING"            # RESERVADO (A-20)
+    VALIDATION_REJECTED = "VALIDATION_REJECTED"  # DASH-02: 400 agregados por ventana (no es una alerta)
 
 
 class Severity(str, Enum):
@@ -76,6 +77,27 @@ FIELDS = {
 }
 
 
+def resource_id(value) -> str | None:
+    """Id de recurso apto para el log: solo un UUID, en minusculas. Llega de la URL, a veces sin autenticar."""
+
+    text = value.lower() if isinstance(value, str) else ""
+
+    return text if _UUID.fullmatch(text) else None
+
+
+# Campos que SOLO admite un evento concreto. DASH-02 (agregado de 400) lleva ids de recurso por decision del Owner (16-12);
+# los demas eventos siguen descartandolos.
+_VALIDATION_FIELDS = {
+    "error_code": lambda v: v if isinstance(v, str) and _UPPER.fullmatch(v) else None,
+    "catalog_id": resource_id,
+    "organization_id": resource_id,
+    "count": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None,
+    "window_seconds": lambda v: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None,
+}
+
+EVENT_FIELDS = {OpsEvent.VALIDATION_REJECTED: _VALIDATION_FIELDS}
+
+
 def _environment() -> str:
     try:
         from app.config import settings
@@ -104,7 +126,7 @@ def build_event(event: OpsEvent, severity: Severity, environment: str | None = N
             pass
 
     for name, value in fields.items():
-        validator = FIELDS.get(name)
+        validator = FIELDS.get(name) or EVENT_FIELDS.get(OpsEvent(event), {}).get(name)
 
         if validator is None or value is None:
             continue

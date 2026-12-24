@@ -34,7 +34,7 @@ Script: `scripts/migrate_user_profile.py` (solo `CREATE TABLE IF NOT EXISTS`). L
 | A7 | Cambiar de cuenta en el mismo navegador | No aparece la foto ni el filtro de la cuenta anterior |
 | A8 | Filtro: recuperarlo en otro navegador antes y después de 1 h, y «Restablecer» | Se recupera / predeterminado / solo ese catálogo |
 | A9 | Regresión: catálogos, registros, importación y exportación | Sin cambios |
-| A10 | Alta sin cada dato obligatorio y sin teléfono | No permite / permite |
+| A10 | Alta sin cada dato obligatorio; sin teléfono; sin fotografía | No permite / permite / permite (la foto se agrega después) |
 | A11 | Exportación rápida con predeterminado fijado y filtro personal distinto; como VIEWER | Excel con el predeterminado; sin historial |
 | A12 | ADMIN sobre EDITOR, VIEWER, SUPER_ADMIN y sí mismo, por pantalla y API | Solo EDITOR y VIEWER / 403 |
 | A13 | Desactivar con una sesión abierta | La siguiente petición se rechaza en todas sus organizaciones |

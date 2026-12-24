@@ -22,6 +22,7 @@ from app.services.auth_service import auth_service
 from app.utils.cache import user_cache
 from app.services.email_login import UsernameLogin
 from app.services.identity_gateway import IdentityGateway, validate_password
+from app.services.email_domains import email_domain_service
 from app.services.job_titles import JobTitleService
 from app.services.private_photo_storage import PrivatePhotoStorage, UnsafePhotoReference, new_reference, organization_segment, parts_of
 from app.services.user_profile import UserProfileService, process_photo, utc_now, validate_name, validate_phone, validate_username
@@ -151,6 +152,12 @@ class Audited(unittest.TestCase):
     def setUp(self):
         patcher = mock.patch.object(audit_mod.audit_service, "event")
         self.events = patcher.start()
+        self.addCleanup(patcher.stop)
+
+        # Dominios de organizaciones: ninguno activo. Sin esto, los dominios que no estan en la lista global consultaban BigQuery y las pruebas que lo
+        # necesitan solo pasaban si otro modulo habia dejado un doble instalado (dependencia del orden de ejecucion).
+        patcher = mock.patch.object(email_domain_service.repo, "is_active_domain", return_value=False)
+        patcher.start()
         self.addCleanup(patcher.stop)
 
     def patch_settings(self, **values):
@@ -330,6 +337,30 @@ class Photos(Audited):
 
         return self.repo.rows["u1"]["foto"]
 
+    def test_sin_organizacion_y_ruta_invalida_tienen_avisos_distintos(self):
+        for organizations, text in (([], "organización asignada para"),
+                                    ([{"organizacion_id": "o1", "nombre": "Demo", "ruta_ftp_base": "DemoDev"}], "ruta de imágenes válida")):
+            self.service.repo.organizations["u1"] = organizations
+            with self.assertRaises(HTTPException) as error:
+                self.service.set_photo(person(), "u1", data_url())
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertIn(text, error.exception.detail)
+
+    def test_un_super_admin_sin_organizaciones_guarda_en_la_carpeta_fija(self):
+        self.repo.organizations = {}
+
+        with mock.patch.object(settings, "super_admin_emails", "uno@grupogranauto.mx"):
+            self.service.set_photo(person(), "u1", data_url())
+            self.assertTrue(self.repo.rows["u1"]["foto"].startswith("Granauto/Usuarios/u1/"))
+            self.service.set_photo(person(usuario_id="otra"), "u2", data_url(), email="Uno@grupogranauto.mx")
+            self.assertTrue(self.repo.rows["u2"]["foto"].startswith("Granauto/Usuarios/u2/"))
+
+            # La excepcion es de la persona de la foto, no de quien la sube.
+            with self.assertRaises(HTTPException) as error:
+                self.service.set_photo(person(), "u3", data_url(), email="otra@grupogranauto.mx")
+
+            self.assertEqual(error.exception.status_code, 409)
+
     def test_se_guarda_en_la_primera_organizacion_y_solo_quedan_actual_y_anterior(self):
         first, second, third = self.upload(), self.upload(), self.upload()
 
@@ -441,6 +472,13 @@ class EmailChange(Audited):
 
     def request(self, email="nuevo@grupogranauto.mx", taken=False, user=None):
         return self.service.request_email_change(user or person(), lambda: "uid-1", email, taken=lambda _: taken)
+
+    def test_con_una_eliminacion_pendiente_el_correo_no_cambia(self):
+        self.request()
+        self.service.repo.rows["u1"]["borrado_solicitado_por"] = "sa"
+        self.assertFalse(self.service.apply_email_change("uid-1", "nuevo@grupogranauto.mx"))
+        self.assertEqual(self.service.repo.emails_updated, [])
+        self.assertEqual(self.service.repo.rows["u1"]["cambio_correo_uid"], "uid-1")
 
     def test_solo_se_aplica_con_el_mismo_uid_una_vez_y_dentro_del_plazo(self):
         self.request()
@@ -610,16 +648,23 @@ class Registration(Audited):
         return {"nombre": "Nueva", "nombre_usuario": "nueva", "puesto_id": "p1", "foto": data_url(), "password": CLAVE,
                 "accesos": [{"organizacion_id": ORG_A, "rol": "ADMIN"}], **extra}
 
-    def test_todo_es_obligatorio_salvo_el_telefono(self):
+    def test_son_obligatorios_nombre_usuario_puesto_contrasena_y_acceso_pero_no_telefono_ni_foto(self):
         self.patch_settings(auth_sign_in_providers="google.com,password", firebase_web_api_key="clave-publica")
 
-        for field in ("nombre", "nombre_usuario", "puesto_id", "foto", "password", "accesos"):
+        for field in ("nombre", "nombre_usuario", "puesto_id", "password", "accesos"):
             with self.subTest(field), self.assertRaises(HTTPException) as caught:
                 self.service.create_full_user(SUPER, "nueva@grupogranauto.mx", **self.full(**{field: None}))
 
             self.assertEqual(caught.exception.detail["code"], "FIELDS_REQUIRED")
 
         self.assertNotIn("u-nueva", self.repo.users)
+
+    def test_la_fotografia_es_opcional_en_el_alta(self):
+        result = self.service.create_full_user(SUPER, "nueva@grupogranauto.mx", **self.full(foto=None))
+
+        self.assertEqual((result["created"], result["avisos"]), (True, []))
+        self.assertIsNone(self.profiles.repo.rows["u-nueva"].get("foto"))
+        self.assertEqual(self.profiles.storage.files, {})
 
     def test_alta_completa(self):
         result = self.service.create_full_user(

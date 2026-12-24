@@ -1,6 +1,7 @@
 "use client";
 
 import { signOut } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
@@ -84,7 +85,7 @@ export default function RequireAuth({
 
           <button
             type="button"
-            onClick={() => void signOut(auth)}
+            onClick={() => void signOutSafely(() => signOut(auth))}
             className="rounded-md border border-line-strong px-4 py-2 text-sm font-medium text-ink"
           >
             Cerrar sesión

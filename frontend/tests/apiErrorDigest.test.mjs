@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { apiErrorDigest, apiErrorStatus } from "../src/lib/apiErrorDigest.ts";
+import { apiErrorDigest, apiErrorStatus, recordsReadState } from "../src/lib/apiErrorDigest.ts";
 
 const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const OCULTO = "An error occurred in the Server Components render. The specific message is omitted in production builds.";
@@ -30,4 +30,20 @@ test("apiGet marca el error y las pantallas de error usan el digest y vuelven a 
     assert.match(read(path), /onClick=\{retry\}/, path);
     assert.doesNotMatch(read(path), /onClick=\{reset\}/, path);
   }
+});
+
+const fallo = (status) => Object.assign(new Error(`Error API: ${status} X`), { digest: apiErrorDigest(status, "a1b2c3d4") });
+
+test("registros: solo el 404 es «tabla sin crear» y solo el 409 es «vista desactualizada»", () => {
+  assert.equal(recordsReadState(fallo(404)), "tableMissing");
+  assert.equal(recordsReadState(fallo(409)), "viewStale");
+});
+
+test("registros: un 403, un 429, un 500 o un corte de red no ofrecen crear la tabla", () => {
+  for (const status of [400, 403, 429, 500, 502, 503]) {
+    assert.equal(recordsReadState(fallo(status)), null);
+  }
+
+  assert.equal(recordsReadState(new TypeError("fetch failed")), null);
+  assert.equal(recordsReadState("algo"), null);
 });

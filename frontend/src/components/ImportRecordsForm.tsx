@@ -14,6 +14,7 @@ import SectionCard from "@/components/ui/SectionCard";
 import StatCard from "@/components/ui/StatCard";
 import Stepper from "@/components/ui/Stepper";
 import UploadZone from "@/components/ui/UploadZone";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
@@ -25,6 +26,7 @@ import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 
 interface KeyOption {
@@ -109,6 +111,8 @@ export default function ImportRecordsForm({
 
   // El nombre fisico de la columna solo lo ven ADMIN y SUPER_ADMIN; EDITOR trabaja con etiquetas (el backend acepta ambas en el archivo).
   const seesTechnical = canViewCatalogAdminMetadata(useRole(organizationId));
+  // D1: un archivo ya leido (con su asignacion y su revision) se pierde al salir; importando no se puede salir sin ver el resultado.
+  const unsaved = useUnsavedChanges({ dirty: !result && (analyzing || analysis !== null), busy: saving });
   const calculatedNames = new Set(calculatedFields.map((field) => field.nombre_campo));
   const selectableKeys = keyOptions.filter((option) => !calculatedNames.has(option.nombre_campo));
 
@@ -412,6 +416,7 @@ export default function ImportRecordsForm({
 
   return (
     <div className="rounded-lg border border-line bg-surface" data-work-surface="import">
+      <UnsavedChangesDialog {...unsaved.dialog} />
       <ConfirmDialog
         open={pendingFile !== null && review !== null}
         title="Confirmar importación"
@@ -683,7 +688,7 @@ export default function ImportRecordsForm({
             <FormActions card>
               <button
                 type="button"
-                onClick={backToCatalog}
+                onClick={() => unsaved.request(backToCatalog)}
                 className={btnSecondary}
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />

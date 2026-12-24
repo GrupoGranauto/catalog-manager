@@ -53,11 +53,13 @@ test("desactivar y eliminar solo se ofrecen segun los permisos que devuelve el b
   assert.match(source("components/access/AccessManager.tsx"), /<UserLifecycleActions user=\{user\} onDone=\{onDone\} asMenuItem/);
 });
 
-test("alta: todo obligatorio salvo el telefono", () => {
+test("alta: obligatorios salvo telefono y fotografia (la foto se agrega despues)", () => {
   const dialog = source("components/access/AddUserDialog.tsx");
 
-  assert.match(dialog, /const missing = \[[\s\S]*?"nombre de usuario"[\s\S]*?"puesto"[\s\S]*?"fotografía"[\s\S]*?"organización"/);
+  assert.match(dialog, /const missing = \[[\s\S]*?"nombre de usuario"[\s\S]*?"puesto"[\s\S]*?"organización"/);
+  assert.doesNotMatch(dialog.slice(dialog.indexOf("const missing"), dialog.indexOf("async function handleSubmit")), /fotografía/);
   assert.doesNotMatch(dialog.slice(dialog.indexOf("const missing"), dialog.indexOf("async function handleSubmit")), /telefono/);
+  assert.match(dialog, /\["Fotografía", foto \? "Incluida" : "Sin registrar"\]/);
   assert.match(dialog, /disabled=\{!email\.trim\(\) \|\| missing\.length > 0/);
 });
 

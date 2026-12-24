@@ -190,8 +190,25 @@ TRANSACTION_MARKS = (
 MISSING_CONTROL_PATTERN = re.compile(r"Not found: Table \S*?[.:]ref_ctl_[co]_[0-9a-f]{32}(?![0-9A-Za-z_])")
 
 
+CONTROL_NAME_PATTERN = re.compile(r"ref_ctl_[co]_[0-9a-f]{32}(?![0-9A-Za-z_])")
+
+
 class ReferenceKeyRejection(HTTPException):
     """Rechazo estable: `detail = {code, message, **extra}` (conteos, ejemplos acotados). Sin datos de otros catalogos."""
+
+    # CL-M3: contexto interno para la auditoria de REFERENCE_CONTROL_MISSING. Nunca forma parte de la respuesta.
+    audited = False                          # su evento ya quedo registrado (una fila por rechazo)
+    control_names: tuple = ()                # controles de la escritura rechazada (o solo el ausente, si BigQuery lo nombro)
+    control_catalog_id: str | None = None    # catalogo que se estaba escribiendo
+
+    def about(self, sql: str = "", *, catalog_id: str | None = None, cause: str = ""):
+        """Anota que se estaba escribiendo. Del SQL y del error solo se toman NOMBRES de control: nunca valores."""
+
+        missing = MISSING_CONTROL_PATTERN.search(cause)
+        self.control_names = tuple(dict.fromkeys(CONTROL_NAME_PATTERN.findall(missing.group(0) if missing else sql)))
+        self.control_catalog_id = catalog_id
+
+        return self
 
     def __init__(self, code: str, message: str | None = None, **extra):
         detail = {"code": code, "message": message or MESSAGES.get(code, code)}

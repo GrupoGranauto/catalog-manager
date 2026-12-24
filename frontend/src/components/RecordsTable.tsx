@@ -1,6 +1,6 @@
 "use client";
 
-import { History, Pencil, SearchX } from "lucide-react";
+import { History, Pencil, SearchX, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -563,17 +563,20 @@ export default function RecordsTable({
                 <td colSpan={fields.length + (showState ? 1 : 0) + (showActions ? 1 : 0)} className="px-4 py-12">
                   <div className="flex flex-col items-center text-center">
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary">
-                      <SearchX className="h-6 w-6" aria-hidden="true" />
+                      {error ? <TriangleAlert className="h-6 w-6" aria-hidden="true" /> : <SearchX className="h-6 w-6" aria-hidden="true" />}
                     </span>
 
+                    {/* Tres casos distintos: la consulta falló (el detalle va arriba), la búsqueda o los filtros no dejan nada, o la vista no tiene registros. */}
                     <p className="mt-3 text-sm font-semibold text-ink">
-                      Sin resultados
+                      {error ? "No se pudieron cargar los registros" : hasView ? "Sin resultados" : "No hay registros en esta vista"}
                     </p>
 
-                    <p className="mt-1 text-sm text-muted">
-                      No hay registros que cumplan la búsqueda y los filtros
-                      elegidos.
-                    </p>
+                    {!error && hasView && (
+                      <p className="mt-1 text-sm text-muted">
+                        No hay registros que cumplan la búsqueda y los filtros
+                        elegidos.
+                      </p>
+                    )}
 
                     {hasView && (
                       <button

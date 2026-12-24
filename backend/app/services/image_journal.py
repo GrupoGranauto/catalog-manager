@@ -40,12 +40,14 @@ LOCK_ID = "__lock__"
 CREATE, REPLACE, RENAME = "CREATE", "REPLACE", "RENAME"
 
 RESERVED = "RESERVED"                        # intencion anotada: puede haber un temporal o el archivo final
+RECEIVED = "RECEIVED"                        # E3.2: recepcion persistente (datos y foto temporal verificada); cualquier instancia la termina. Sin dueno vivo = espera relevo
 ABORTING = "ABORTING"                        # abandonada: ya no puede confirmar; falta retirar lo que escribio
 CLEANUP_FAILED = "CLEANUP_FAILED"            # la retirada fallo demasiadas veces: solo la limpieza manual
 CLEANUP_PENDING = "CLEANUP_PENDING"          # CONFIRMADA; falta mandar a la papelera la foto anterior
 COMMITTED = "COMMITTED"
 ABORTED = "ABORTED"
-HOLDS_NAME = (RESERVED, ABORTING, CLEANUP_FAILED)
+HOLDS_NAME = (RESERVED, RECEIVED, ABORTING, CLEANUP_FAILED)
+SUPERSEDED = "SUPERSEDED"                    # `error_code` de la sustituida: solo se retiran sus temporales, nunca el archivo final, que la nueva puede estar usando
 CONFIRMED = (COMMITTED, CLEANUP_PENDING)
 
 LEASE_SECONDS = 180
@@ -53,11 +55,13 @@ MAX_BATCH = 10
 MAX_ATTEMPTS = 8                             # E0: un aborto se resuelve con espera creciente (base 1 s)
 MAX_CLEANUP_ATTEMPTS = 5
 QUEUE_WAIT_SECONDS = 60
+RECEIVE_GATHER_SECONDS = 1.0
 RESERVE_GATHER_SECONDS = 1.0                 # lo mas que un grupo espera a quienes ya se anunciaron
 CONFIRM_GATHER_SECONDS = 2.0
 
 CHECK_FENCE = "cm_img_fence"                # la operacion ya no es de esta ejecucion (o ya termino)
 CHECK_RECORD = "cm_img_record"              # el registro cambio o ya no existe
+CHECK_SUPERSEDED = "cm_img_superseded"      # la operacion que se iba a sustituir ya no esta recibida, no es de esta persona o vencio
 
 COLUMNS = (
     ("operacion_id", "STRING"), ("tipo", "STRING"), ("organizacion_id", "STRING"), ("catalogo_id", "STRING"), ("usuario_id", "STRING"), ("registro_id", "STRING"),
@@ -107,9 +111,10 @@ class Operation:
     error_code: str | None = None
     intentos: int = 0
     lease_vencida: bool = False
+    reemplaza: str | None = None                 # E3.2: operacion que esta sustituye; solo cuenta en la reserva (no es columna): su nombre no la bloquea
 
     def struct(self):
-        return bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(name, kind, getattr(self, name)) for name, kind in COLUMNS])
+        return bigquery.StructQueryParameter(None, *[bigquery.ScalarQueryParameter(name, kind, getattr(self, name)) for name, kind in COLUMNS], bigquery.ScalarQueryParameter("reemplaza", "STRING", self.reemplaza))
 
 
 @dataclass(frozen=True)
@@ -252,13 +257,13 @@ def _from_row(row) -> Operation:
     return Operation(**values, lease_vencida=bool(row["lease_vencida"]))
 
 
-def _select(where: str, params: list, suffix: str = "") -> list[Operation]:
+def _select(where: str, params: list, suffix: str = "", extra: str = "", rows_out: bool = False) -> list:
     names = ", ".join(name for name, _ in COLUMNS)
     rows = bigquery_service.client.query(
-        f"SELECT {names}, lease_hasta < CURRENT_TIMESTAMP() AS lease_vencida FROM `{table()}` WHERE operacion_id != '{LOCK_ID}' AND ({where}) {suffix}", job_config=_config(params, "read"),
+        f"SELECT {names}, lease_hasta < CURRENT_TIMESTAMP() AS lease_vencida{extra} FROM `{table()}` WHERE operacion_id != '{LOCK_ID}' AND ({where}) {suffix}", job_config=_config(params, "read"),
     ).result()
 
-    return [_from_row(row) for row in rows]
+    return [(_from_row(row), row) if rows_out else _from_row(row) for row in rows]
 
 
 def get(operacion_id: str) -> Operation | None:
@@ -302,7 +307,7 @@ USING (
   SELECT {', '.join('c.' + name for name in names)} FROM UNNEST(@operaciones) c
   WHERE EXISTS (SELECT 1 FROM {ref} l WHERE l.operacion_id = '{LOCK_ID}')
     AND NOT EXISTS (SELECT 1 FROM {ref} o WHERE o.operacion_id = c.operacion_id)
-    AND NOT EXISTS (SELECT 1 FROM {ref} o WHERE o.estado IN ({_states(HOLDS_NAME)}) AND o.carpeta = c.carpeta AND LOWER(o.archivo) = LOWER(c.archivo))
+    AND NOT EXISTS (SELECT 1 FROM {ref} o WHERE o.estado IN ({_states(HOLDS_NAME)}) AND o.carpeta = c.carpeta AND LOWER(o.archivo) = LOWER(c.archivo) AND (c.reemplaza IS NULL OR o.operacion_id != c.reemplaza))
 ) S
 ON T.operacion_id = S.operacion_id
 WHEN MATCHED AND S.operacion_id = '{LOCK_ID}' THEN UPDATE SET fence = T.fence + 1, actualizado = CURRENT_TIMESTAMP()
@@ -373,12 +378,13 @@ def _read_reservations(candidates: list[Operation], failure) -> dict:
         return {item.operacion_id: failure or error for item in candidates}
 
     by_id = {row.operacion_id: row for row in rows}
-    by_name = {(row.carpeta, row.archivo.lower()): row for row in rows if row.estado in HOLDS_NAME}
+    holders = [row for row in rows if row.estado in HOLDS_NAME]
     found = {}
 
     for item in candidates:
         row = by_id.get(item.operacion_id)
-        other = by_name.get((item.carpeta, item.archivo.lower()))
+        # La que esta sustituye no le bloquea el nombre: quien lo tiene es otra (p. ej. una sustituida anterior aun sin limpiar).
+        other = next((held for held in holders if (held.carpeta, held.archivo.lower()) == (item.carpeta, item.archivo.lower()) and held.operacion_id != item.reemplaza), None)
 
         if row is not None:
             found[item.operacion_id] = Reservation("new" if row.token == item.token else "existing", row)
@@ -401,6 +407,7 @@ class Commit:
     write: dict
     audit: dict | None = None
     state: str = COMMITTED
+    deferred: bool = False                       # E3.2: la operacion esta RECEIVED y debe seguir vigente; su `datos` se vacia al cerrar
 
 
 _PARAMETER = re.compile(r"(?<!@)@([A-Za-z_]\w*)")
@@ -441,6 +448,15 @@ def _finish_sql(commits: list[Commit]) -> tuple[str, list]:
     """Cierra las operaciones en el registro y exige que TODAS sigan siendo de esta ejecucion."""
 
     rows = [bigquery.StructQueryParameter(None, _p("id", item.operation.operacion_id), _p("fence", item.operation.fence, "INT64"), _p("estado", item.state)) for item in commits]
+
+    if commits[0].deferred:
+        assert all(item.deferred for item in commits), "un lote no mezcla altas diferidas con las demas"
+
+        return (
+            f"UPDATE `{table()}` T SET estado = S.estado, error_code = NULL, datos = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP() FROM UNNEST(@img_fin) S"
+            f" WHERE T.operacion_id = S.id AND T.fence = S.fence AND T.estado = '{RECEIVED}' AND T.vence_en > CURRENT_TIMESTAMP();\n{_check_rows(len(commits), CHECK_FENCE)}",
+            [bigquery.ArrayQueryParameter("img_fin", "STRUCT", rows)],
+        )
 
     return (
         f"UPDATE `{table()}` T SET estado = S.estado, error_code = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP() FROM UNNEST(@img_fin) S"
@@ -536,14 +552,16 @@ def _confirm_batch(commits: list[Commit]) -> list:
     plain = [item for item in commits if item.write.get("guarded") is None]
     results = {}
 
-    if len(plain) > 1:
-        sql, params = confirm_script(plain)
+    # Las diferidas y las de siempre cierran con otra sentencia: cada clase en su propia transaccion.
+    for group in ([item for item in plain if item.deferred], [item for item in plain if not item.deferred]):
+        if len(group) > 1:
+            sql, params = confirm_script(group)
 
-        try:
-            _run(sql, lambda: _config(params))
-            results = {id(item): True for item in plain}
-        except GoogleAPICallError:
-            logger.info("image_journal_batch_split size=%s", len(plain))       # una no pudo: cada una decide por su cuenta
+            try:
+                _run(sql, lambda: _config(params))                     # noqa: B023
+                results.update({id(item): True for item in group})
+            except GoogleAPICallError:
+                logger.info("image_journal_batch_split size=%s", len(group))       # una no pudo: cada una decide por su cuenta
 
     return [results.get(id(item)) or _confirm_one(item) for item in commits]
 
@@ -629,3 +647,207 @@ def release(operation: Operation, error_code: str) -> None:
         move(operation, operation.estado, error_code)
     except (GoogleAPICallError, QueueBusy):
         logger.warning("image_journal_release_failed")
+
+
+# --- E3.2: recepcion persistente ---------------------------------------------------------------------------------------------------
+#
+# `RECEIVED` = la fila ya guarda los datos del registro (`datos`) y la foto temporal quedo verificada en el almacenamiento. Desde ahi cualquier instancia termina la operacion: no hace falta la memoria
+# del proceso que la recibio. La vigencia (`vence_en`) la fija el reloj de BigQuery una sola vez y la confirmacion la exige; `datos` se vacia en la misma sentencia que cierra la operacion.
+
+
+class SupersedeRejected(Exception):
+    """La operacion que se iba a sustituir ya no se puede sustituir (se confirmo, se cancelo, vencio o no es de esta persona). No se escribio nada."""
+
+
+@dataclass(frozen=True)
+class Received:
+    datos: str | None
+    vencida: bool
+    vence_en: object                   # datetime guardado, sin recalcular: la sustitucion exige que sea identico
+
+
+@dataclass(frozen=True)
+class Pending:
+    operation: Operation
+    lease_en: int                      # segundos hasta que venza el plazo de quien la tiene (0 si ya vencio)
+    vencida: bool                      # ya paso su vigencia
+    datos: str | None = None
+
+
+def _receive_batch(items: list) -> list:
+    """items: (operacion, datos, vigencia en segundos). Un UPDATE para todas; solo cuentan las filas que seguian RESERVED con su `fence`."""
+
+    rows = [bigquery.StructQueryParameter(None, _p("id", op.operacion_id), _p("fence", op.fence, "INT64"), _p("datos", datos)) for op, datos, _ in items]
+    sql = (
+        f"UPDATE `{table()}` T SET estado = '{RECEIVED}', datos = S.datos, vence_en = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL @vigencia SECOND), error_code = NULL, actualizado = CURRENT_TIMESTAMP(),"
+        f" lease_hasta = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL {LEASE_SECONDS} SECOND) FROM UNNEST(@rec) S"
+        f" WHERE T.operacion_id = S.id AND T.fence = S.fence AND T.estado = '{RESERVED}'"
+    )
+
+    try:
+        job = _run(sql, lambda: _config([bigquery.ArrayQueryParameter("rec", "STRUCT", rows), _p("vigencia", items[0][2], "INT64")]))
+
+        if job.num_dml_affected_rows == len(items):
+            return [True] * len(items)
+    except GoogleAPICallError:
+        pass                                                       # pudo escribirse: decide la lectura
+
+    results: list = []
+
+    for op, _, _ in items:
+        try:
+            current = get(op.operacion_id)
+        except GoogleAPICallError:
+            results.append(Unconfirmed())
+            continue
+
+        results.append(current is not None and current.estado == RECEIVED and current.fence == op.fence)
+
+    return results
+
+
+@dataclass(frozen=True)
+class Supersede:
+    operation: Operation               # la nueva, RESERVED
+    datos: str
+    old_id: str
+    old_vence: object                  # datetime: la vigencia de la anterior, que se conserva
+
+
+def _supersede_one(item: Supersede) -> bool:
+    """UNA transaccion: la nueva queda RECEIVED con la vigencia de la anterior Y la anterior pasa a ABORTING, o no cambia nada. Si la anterior se confirmo antes, esta transaccion falla."""
+
+    op, ref = item.operation, f"`{table()}`"
+    sql = (
+        f"BEGIN TRANSACTION;\n"
+        f"UPDATE {ref} SET estado = '{RECEIVED}', datos = @datos, vence_en = @vence, error_code = NULL, actualizado = CURRENT_TIMESTAMP(),"
+        f" lease_hasta = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL {LEASE_SECONDS} SECOND) WHERE operacion_id = @id AND fence = @fence AND estado = '{RESERVED}';\n"
+        f"{_check_rows(1, CHECK_FENCE)}\n"
+        f"UPDATE {ref} SET estado = '{ABORTING}', fence = fence + 1, token = @token_viejo, error_code = '{SUPERSEDED}', datos = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP()"
+        f" WHERE operacion_id = @viejo AND estado = '{RECEIVED}' AND usuario_id = @usuario AND organizacion_id = @org AND catalogo_id = @cat AND vence_en = @vence AND vence_en > CURRENT_TIMESTAMP();\n"
+        f"{_check_rows(1, CHECK_SUPERSEDED)}\n"
+        f"COMMIT TRANSACTION;"
+    )
+    params = [_p("datos", item.datos), bigquery.ScalarQueryParameter("vence", "TIMESTAMP", item.old_vence), _p("id", op.operacion_id), _p("fence", op.fence, "INT64"), _p("token_viejo", uuid.uuid4().hex),
+              _p("viejo", item.old_id), _p("usuario", op.usuario_id), _p("org", op.organizacion_id), _p("cat", op.catalogo_id)]
+
+    try:
+        _run(sql, lambda: _config(params))
+
+        return True
+    except GoogleAPICallError as error:
+        text = str(error)
+
+        if CHECK_SUPERSEDED in text:
+            raise SupersedeRejected() from None
+
+        if CHECK_FENCE in text:
+            raise FenceLost() from None
+
+        try:
+            current = get(op.operacion_id)
+        except GoogleAPICallError:
+            raise Unconfirmed() from None
+
+        if current is not None and current.estado == RECEIVED and current.fence == op.fence:
+            return True
+
+        raise Unconfirmed() from None
+
+
+_receptions = GroupQueue(lambda batch: _receive_batch(batch), _turn, RECEIVE_GATHER_SECONDS)
+_supersedes = GroupQueue(lambda batch: [_one(_supersede_one, item) for item in batch], _turn)
+
+
+def _one(function, item):
+    try:
+        return function(item)
+    except BaseException as error:  # noqa: BLE001 - cada espera recibe su propio fallo
+        return error
+
+
+def expect_reception() -> Seat:
+    return Seat(_receptions)
+
+
+def receive(operation: Operation, datos: str, vigencia_seconds: int, seat: Seat | None = None) -> None:
+    """RESERVED a RECEIVED con la vigencia fijada por BigQuery. FenceLost: otra ejecucion la tiene; Unconfirmed: se lee la operacion."""
+
+    if not _receptions.submit((operation, datos, vigencia_seconds), seat):
+        raise FenceLost()
+
+    operation.estado = RECEIVED
+
+
+def receive_superseding(operation: Operation, datos: str, old: Operation, old_vence) -> None:
+    """Como `receive`, y en la MISMA transaccion la operacion anterior se cancela. SupersedeRejected: nada cambio."""
+
+    _supersedes.submit(Supersede(operation, datos, old.operacion_id, old_vence))
+    operation.estado = RECEIVED
+
+
+def cancel_unowned(operacion_id: str, code: str, usuario_id: str | None = None, only_expired: bool = False) -> bool:
+    """Cancelacion definitiva de una RECEIVED por quien NO la tiene (permiso retirado, vencida, sustituida...). Sube el `fence` (quien la tuviera ya no puede confirmar), vacia `datos` y deja el plazo
+    vencido para que la limpieza la tome. False: ya no estaba RECEIVED (o no es de esa persona, o aun no vence)."""
+
+    sql = (
+        f"UPDATE `{table()}` SET estado = '{ABORTING}', fence = fence + 1, token = @token, error_code = @codigo, datos = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP()"
+        f" WHERE operacion_id = @id AND estado = '{RECEIVED}'" + (" AND usuario_id = @usuario" if usuario_id else "") + (" AND vence_en <= CURRENT_TIMESTAMP()" if only_expired else "")
+    )
+    params = [_p("token", uuid.uuid4().hex), _p("codigo", code), _p("id", operacion_id)] + ([_p("usuario", usuario_id)] if usuario_id else [])
+
+    return bool(_updates.submit((sql, params)))
+
+
+def save_data(operation: Operation, datos: str) -> bool:
+    """Reescribe `datos` (ventana de reintentos, reanudaciones). Solo quien tiene la operacion."""
+
+    sql = f"UPDATE `{table()}` SET datos = @datos, actualizado = CURRENT_TIMESTAMP() WHERE operacion_id = @id AND fence = @fence AND estado = '{RECEIVED}'"
+    params = [_p("datos", datos), _p("id", operation.operacion_id), _p("fence", operation.fence, "INT64")]
+
+    return bool(_updates.submit((sql, params)))
+
+
+@dataclass(frozen=True)
+class Replaceable:
+    operation: Operation
+    vencida: bool
+    vence_en: object
+
+
+def load_replaceable(operacion_id: str) -> Replaceable | None:
+    """La operacion y su vigencia en UNA lectura, sin traer `datos`. La transaccion de la sustitucion vuelve a comprobarlo todo."""
+
+    found = _select("operacion_id = @id", [_p("id", operacion_id)], extra=", vence_en, vence_en < CURRENT_TIMESTAMP() AS vencida", rows_out=True)
+
+    return Replaceable(found[0][0], bool(found[0][1]["vencida"]), found[0][1]["vence_en"]) if found else None
+
+
+def load_received(operacion_id: str) -> Received | None:
+    rows = list(bigquery_service.client.query(
+        f"SELECT datos, vence_en < CURRENT_TIMESTAMP() AS vencida, vence_en FROM `{table()}` WHERE operacion_id = @id AND estado = '{RECEIVED}'",
+        job_config=_config([_p("id", operacion_id)], "read"),
+    ).result())
+
+    return Received(rows[0]["datos"], bool(rows[0]["vencida"]), rows[0]["vence_en"]) if rows else None
+
+
+_PENDING_EXTRA = ", GREATEST(TIMESTAMP_DIFF(lease_hasta, CURRENT_TIMESTAMP(), SECOND), 0) AS lease_en, vence_en < CURRENT_TIMESTAMP() AS vencida, datos"
+
+
+def pending_received(limit: int) -> list[Pending]:
+    """Las recibidas sin terminar y las sustituidas con la limpieza pendiente, las mas proximas a vencer primero. UNA lectura: quien arranca decide con ella, sin consultas periodicas."""
+
+    where = f"estado = '{RECEIVED}' OR (estado = '{ABORTING}' AND error_code = '{SUPERSEDED}')"
+    found = _select(where, [], f"ORDER BY vence_en LIMIT {int(limit)}", extra=_PENDING_EXTRA, rows_out=True)
+
+    return [Pending(op, int(row["lease_en"] or 0), bool(row["vencida"])) for op, row in found]
+
+
+def user_received(usuario_id: str, catalogo_id: str, limit: int = 10) -> list[Pending]:
+    """Las recibidas de UNA persona en UN catalogo (entre dispositivos). Incluye `datos` para devolver su clave."""
+
+    found = _select(f"estado = '{RECEIVED}' AND tipo = '{CREATE}' AND usuario_id = @usuario AND catalogo_id = @catalogo", [_p("usuario", usuario_id), _p("catalogo", catalogo_id)],
+                    f"ORDER BY vence_en LIMIT {int(limit)}", extra=_PENDING_EXTRA, rows_out=True)
+
+    return [Pending(op, int(row["lease_en"] or 0), bool(row["vencida"]), row["datos"]) for op, row in found]

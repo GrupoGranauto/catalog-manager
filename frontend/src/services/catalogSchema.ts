@@ -37,7 +37,7 @@ export interface CatalogSchemaResponse {
   fields: CatalogField[];
 
   // Solo llega con la funcion encendida en el backend y para el alta normal; sin ella no se envia Idempotency-Key.
-  capabilities?: { idempotent_create?: boolean; reference_keys?: boolean };
+  capabilities?: { idempotent_create?: boolean; reference_keys?: boolean; image_create?: boolean; image_create_deferred?: boolean };
 }
 
 export async function getCatalogSchema(

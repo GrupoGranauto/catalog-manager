@@ -323,7 +323,7 @@ test("senal visual: candado y «Protegido» con el motivo; el aviso muestra el t
 
   assert.match(badge, /lucide-lock/);
   assert.match(badge, />Protegido</);
-  assert.match(badge, /title="Es el único campo de imagen/);
+  assert.match(badge, /data-tooltip="Es el único campo de imagen/);
   assert.match(notice, /role="note"/);
   assert.match(notice, /Campo protegido: no se puede eliminar\./);
   assert.match(notice, /Tipo requerido: Imagen/);

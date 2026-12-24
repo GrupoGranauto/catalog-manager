@@ -6,10 +6,11 @@ export default function CatalogTypeBadge({ catalog }: { catalog: { tipo_catalogo
   const type = catalogTypeOf(catalog);
 
   return (
-    <span title={MSG_TYPE_IMMUTABLE} data-catalog-type={type} className="inline-flex align-middle">
+    <span tabIndex={0} data-tooltip={MSG_TYPE_IMMUTABLE} data-catalog-type={type} className="inline-flex rounded-full align-middle">
       <Badge tone={type === "objetivos" ? "info" : "neutral"}>
         <span className="sr-only">Tipo de catálogo: </span>
         {CATALOG_TYPE_LABELS[type]}
+        <span className="sr-only">. {MSG_TYPE_IMMUTABLE}</span>
       </Badge>
     </span>
   );
