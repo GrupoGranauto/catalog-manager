@@ -9,6 +9,8 @@ import { tabClass, tabsRowClass, tabsScrollClass } from "@/components/ui/tabs";
 const TABS = [
   { id: "catalogs", label: "Catálogos" },
   { id: "general", label: "Datos generales" },
+  // Solo se dibuja cuando el Provider recibe `plans` (función activada y al menos un plan visible).
+  { id: "plans", label: "Planes" },
 ] as const;
 
 export type OrganizationTabId = (typeof TABS)[number]["id"];
@@ -16,6 +18,7 @@ export type OrganizationTabId = (typeof TABS)[number]["id"];
 interface TabsState {
   active: OrganizationTabId;
   setActive: (id: OrganizationTabId) => void;
+  tabs: ReadonlyArray<(typeof TABS)[number]>;
 }
 
 const TabsContext = createContext<TabsState | null>(null);
@@ -31,14 +34,16 @@ function useTabs(): TabsState {
 }
 
 // Comparte la pestaña activa entre la lista (en el PageHeader) y los paneles. No dibuja nada propio: sus hijos siguen siendo hijos directos del contenedor de la página.
-export function OrganizationTabsProvider({ children }: { children: ReactNode }) {
+export function OrganizationTabsProvider({ children, plans = false }: { children: ReactNode; plans?: boolean }) {
   const [active, setActive] = useState<OrganizationTabId>("catalogs");
 
-  return <TabsContext.Provider value={{ active, setActive }}>{children}</TabsContext.Provider>;
+  const tabs = TABS.filter((tab) => plans || tab.id !== "plans");
+
+  return <TabsContext.Provider value={{ active, setActive, tabs }}>{children}</TabsContext.Provider>;
 }
 
 export function OrganizationTabList() {
-  const { active, setActive } = useTabs();
+  const { active, setActive, tabs } = useTabs();
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
@@ -47,7 +52,7 @@ export function OrganizationTabList() {
 
     event.preventDefault();
 
-    const next = TABS[(index + (event.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
 
     setActive(next.id);
     document.getElementById(`org-tab-${next.id}`)?.focus();
@@ -56,7 +61,7 @@ export function OrganizationTabList() {
   return (
     <div className={tabsScrollClass}>
       <div role="tablist" aria-label="Secciones de la organización" className={tabsRowClass}>
-        {TABS.map((tab, index) => {
+        {tabs.map((tab, index) => {
           const selected = active === tab.id;
 
           return (

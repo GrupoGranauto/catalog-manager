@@ -46,6 +46,7 @@ import {
   type VigenciaMode,
 } from "@/lib/catalogVigencia";
 import { clampInput } from "@/lib/fieldLimits";
+import { plansUiEnabled } from "@/lib/objectivePlans";
 import { canImport, columnSample, columnsPayload, columnsProblem, initColumns, type ImportColumn, type ImportValidation, type Sample } from "@/lib/importPreview";
 import { parseStructureFailure } from "@/lib/structureErrors";
 import { useCatalogDatasets } from "@/lib/useCatalogDatasets";
@@ -582,6 +583,19 @@ export default function NewCatalogForm({
               <p data-catalog-type-help className={HELP}>
                 {CATALOG_TYPE_HELP[effectiveType]}
               </p>
+
+              {/* D06: modalidad del tipo Objetivos; se elige al crear. «Simple» es este formulario; «Plan» tiene su propia pantalla. */}
+              {plansUiEnabled() && effectiveType === "objetivos" && (
+                <SegmentedControl<"simple" | "plan">
+                  ariaLabel="Modalidad de objetivos"
+                  value="simple"
+                  onChange={(modality) => {
+                    if (modality === "plan") unsaved.request(() => router.push(`/organizations/${organizationId}/objective-plans/new`));
+                  }}
+                  disabled={saving}
+                  options={[{ value: "simple", label: "Simple" }, { value: "plan", label: "Plan de objetivos" }]}
+                />
+              )}
 
               {objectivesBlockedReason && (
                 <p data-historic-no-objectives role="note" className={HELP}>

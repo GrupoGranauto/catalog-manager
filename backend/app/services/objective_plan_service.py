@@ -1,0 +1,513 @@
+"""CAT-OBJETIVOS (RF-15, RF-17, S12): orquestacion de los planes. Autoriza, valida el destino, aplica el modelo puro y persiste con reintento; las reglas viven en `objective_plan`.
+
+Con OBJECTIVE_PLANS_ENABLED apagado todo responde 404 y no se consulta nada. Un plan de una organizacion donde el usuario no tiene rol responde igual que uno inexistente.
+"""
+
+import itertools
+import unicodedata
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from fastapi import HTTPException
+
+from app.config import settings
+from app.environments import is_plan_destination
+from app.services import objective_plan as op
+from app.services import objective_plan_access as access
+from app.services import objective_plan_codec as codec
+from app.services import objective_plan_members
+from app.services import objective_plan_repository as repository
+from app.services.audit_service import AuditAction, Outcome, audit_service
+from app.services.catalog_service import catalog_service
+from app.utils.authorization import Permission, can, role_for
+
+MAX_ATTEMPTS = 4
+MAX_REQUIRED_CELLS = 5000
+
+
+def fail(status: int, code: str, message: str, **detail) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message, **detail})
+
+
+def _public(value):
+    if isinstance(value, op.CellKey):
+        return codec.key_to(value)
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _public(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_public(item) for item in value]
+    return value
+
+
+def clean_name(name: str) -> tuple[str, str]:
+    """(nombre a mostrar, clave de unicidad): NFKC, espacios colapsados y sin distinguir mayusculas. Los acentos si distinguen."""
+
+    shown = " ".join(unicodedata.normalize("NFKC", name).split())
+
+    return shown, shown.casefold()
+
+
+def _approvers_used(before: op.Plan, after: op.Plan) -> frozenset:
+    """Aprobadores en los que se apoya la escritura: deben seguir teniendo acceso al confirmarla."""
+
+    used = {batch.approved_by for batch in after.batches[len(before.batches):]}
+    used |= {event.get("approved_by") for event in after.events[len(before.events):]}
+
+    return frozenset(item for item in used if item)
+
+
+class ObjectivePlanService:
+    def __init__(self, repo=repository, members=objective_plan_members.lookup_members, clock=lambda: datetime.now(timezone.utc)):
+        self._repo, self._members, self._now = repo, members, clock
+
+    # --- autorizacion ----------------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _require_enabled() -> None:
+        if not settings.objective_plans_enabled:
+            raise fail(404, "OBJECTIVE_PLANS_DISABLED", "Los planes de objetivos no están habilitados.")
+
+    def _role(self, user: dict, organization_id: str) -> str:
+        role = role_for(user, organization_id)
+
+        if role is None:
+            raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
+
+        return role
+
+    def _configurer(self, user: dict, organization_id: str) -> None:
+        self._require_enabled()
+
+        if not can(self._role(user, organization_id), Permission.MANAGE_CATALOG):
+            self._rejected(user, organization_id, None, "PLAN_FORBIDDEN")
+            raise fail(403, "PLAN_FORBIDDEN", "No tienes permiso para configurar planes en esta organización.")
+
+    def organization_of(self, plan_id: str) -> str:
+        """Organizacion REAL del plan, resuelta en el servidor, para la autorizacion central de la ruta (A-17)."""
+
+        self._require_enabled()
+        header = self._repo.header(plan_id)
+
+        if header is None:
+            raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
+
+        return header["organizacion_id"]
+
+    def _context(self, user: dict, plan_id: str):
+        self._require_enabled()
+        header = self._repo.header(plan_id)
+
+        if header is None:
+            raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
+
+        organization_id = header["organizacion_id"]
+        self._role(user, organization_id)
+        control = self._repo.control_revision(organization_id)          # ANTES de leer aprobadores y concesiones
+        header = {**header, "control": control}
+        plan = self._repo.load(header)
+        granted = self._repo.grants(organization_id, plan_id, str(user["usuario_id"]))
+        actor = op.Actor(str(user["usuario_id"]), access.capabilities(user, organization_id, granted, op.effective_approvers(plan)))
+
+        return header, plan, actor
+
+    def _rejected(self, user: dict, organization_id: str, plan_id: str | None, code: str) -> None:
+        audit_service.event(user, AuditAction.OBJECTIVE_PLAN_REJECTED, outcome=Outcome.REJECTED, organization_id=organization_id, resource_type="objective_plan",
+                            resource_id=plan_id, metadata={"codigo": code})
+
+    def _audit(self, user: dict, action: AuditAction, organization_id: str, plan_id: str | None, **metadata) -> None:
+        audit_service.event(user, action, organization_id=organization_id, resource_type="objective_plan", resource_id=plan_id, metadata=metadata)
+
+    def _http(self, error: op.PlanError, user: dict, organization_id: str, plan_id: str | None) -> HTTPException:
+        if error.status == 403:
+            self._rejected(user, organization_id, plan_id, error.code)
+
+        return fail(error.status, error.code, error.message, **_public(error.detail))
+
+    def _no_self_grant(self, user: dict, organization_id: str, plan_id: str | None, before: frozenset, after: frozenset) -> None:
+        """S12: nadie se concede facultades a si mismo; otro administrador de la organizacion tiene que hacerlo. Y solo se designa a quien tiene acceso a ella."""
+
+        added = after - before
+
+        if str(user["usuario_id"]) in added:
+            raise op.PlanError("PLAN_SELF_GRANT", "Otro administrador debe concederte ese permiso.", 403)
+
+        if any(self._repo.member(organization_id, item) is None for item in added):
+            raise op.PlanError("PLAN_PERMISSION_INVALID", "El usuario no tiene acceso activo a la organización.", 400)
+
+    def _approval_guard(self, plan: op.Plan, updated: op.Plan) -> dict:
+        used = {approver: self._repo.member(plan.organization_id, approver) for approver in _approvers_used(plan, updated)}
+
+        if any(found is None for found in used.values()):
+            raise op.PlanError("PLAN_APPROVAL_STALE", "Quien aprobó ya no tiene acceso; se necesita una nueva revisión.")
+
+        return {approver: found["super_admin"] for approver, found in used.items()}
+
+    def _publisher_guard(self, plan: op.Plan, updated: op.Plan) -> dict | None:
+        """S12: solo cuando la escritura confirma un lote (publicar o anular). Las concesiones exigidas son las que la operacion uso."""
+
+        added = updated.batches[len(plan.batches):]
+
+        if not added:
+            return None
+
+        user_id = added[0].published_by
+        found = self._repo.member(plan.organization_id, user_id)
+
+        if found is None:
+            raise op.PlanError(repository.PUBLISHER_REVOKED, "Ya no tienes permiso para publicar en este plan.", 403)
+
+        voids = updated.cells[len(plan.cells):]
+
+        if voids and all(cell.status == op.VOIDED for cell in voids):
+            capabilities = {op.VOID} | ({op.CORRECT_CLOSED} if added[0].approved_by else set())
+        else:
+            capabilities = {op.PUBLISH}
+
+        return {"usuario_id": user_id, "super_admin": found["super_admin"], "capabilities": frozenset(capabilities)}
+
+    def _mutate(self, user: dict, plan_id: str, operation, action: AuditAction, **metadata):
+        """Lee, decide y escribe; si otra escritura entro antes, vuelve a empezar para decidir con el estado nuevo."""
+
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                header, plan, actor = self._context(user, plan_id)
+            except op.PlanError as error:
+                raise fail(error.status, error.code, error.message) from None
+
+            try:
+                if not is_plan_destination(settings, plan.project, plan.dataset):
+                    raise op.PlanError("PLAN_DESTINATION_NOT_ALLOWED", "El destino del plan no está autorizado en este entorno.", 400)
+
+                updated, result = operation(plan, actor)
+                self._repo.save(plan, updated, header["revision"], actor.user_id, header["control"], self._approval_guard(plan, updated),
+                                self._publisher_guard(plan, updated))
+            except repository.ConcurrentUpdate:
+                continue
+            except op.PlanError as error:
+                raise self._http(error, user, header["organizacion_id"], plan_id) from None
+
+            if updated != plan:
+                self._audit(user, action, header["organizacion_id"], plan_id, **metadata)
+
+            return updated, result
+
+        raise fail(409, "PLAN_CONCURRENT_UPDATE", "Hay otros cambios en curso en este plan. Vuelve a intentarlo.")
+
+    # --- dimensiones -----------------------------------------------------------------------------------------------------------
+
+    def _check_catalogs(self, organization_id: str, configuration: op.Configuration) -> None:
+        for dimension in configuration.dimensions:
+            if catalog_service.get_catalog(dimension.catalog_id).get("organizacion_id") != organization_id:
+                raise op.PlanError("PLAN_CONFIGURATION_INVALID", "Cada dimensión debe usar un catálogo de la organización.", 400)
+
+    def _allowed_members(self, plan: op.Plan) -> list[frozenset]:
+        return [self._members(dimension, plan.organization_id) for dimension in plan.configuration.dimensions]
+
+    def _required(self, plan: op.Plan, period: str, block_key: str) -> list[op.CellKey]:
+        """Las celdas obligatorias las calcula el servidor; nunca llegan del cliente."""
+
+        block = next((item for item in plan.configuration.blocks if item.key == block_key), None)
+
+        if block is None:
+            raise op.PlanError("PLAN_BLOCK_UNKNOWN", "El bloque no existe en este plan.", 400)
+
+        members = self._allowed_members(plan)
+        total = len(block.indicators)
+
+        for values in members:
+            total *= len(values)
+
+        if total == 0 or total > MAX_REQUIRED_CELLS:
+            raise op.PlanError("PLAN_DIMENSIONS_UNAVAILABLE", "Las dimensiones no tienen llaves o son demasiadas para un bloque.", 409)
+
+        return [op.CellKey(period, block_key, combination, indicator)
+                for combination in itertools.product(*(sorted(values) for values in members)) for indicator in block.indicators]
+
+    # --- configuracion y accesos -----------------------------------------------------------------------------------------------
+
+    def _destinations(self, organization_id: str) -> list[tuple[str, str]]:
+        return [pair for pair in self._repo.destinations(organization_id) if is_plan_destination(settings, *pair)]
+
+    def destinations(self, user: dict, organization_id: str) -> list[dict]:
+        self._configurer(user, organization_id)
+        return [{"proyecto": project, "dataset": dataset} for project, dataset in self._destinations(organization_id)]
+
+    def people(self, user: dict, organization_id: str) -> list[dict]:
+        """Personas a quienes quien configura puede designar aprobadoras o conceder permisos."""
+
+        self._configurer(user, organization_id)
+        return [{"usuario_id": item["usuario_id"], "nombre": item["nombre"]} for item in self._repo.people(organization_id)]
+
+    def list_plans(self, user: dict, organization_id: str) -> list[dict]:
+        self._require_enabled()
+        configure = can(self._role(user, organization_id), Permission.MANAGE_CATALOG)
+        approver = str(user["usuario_id"]) in self._repo.approvers(organization_id)
+        visible = []
+
+        for header in self._repo.list_headers(organization_id):
+            if configure or approver or self._repo.grants(organization_id, header["plan_id"], str(user["usuario_id"])):
+                visible.append({"plan_id": header["plan_id"], "nombre": header["nombre"]})
+
+        return visible
+
+    def create(self, user: dict, organization_id: str, name: str, dataset: str, configuration: dict) -> dict:
+        self._configurer(user, organization_id)
+        name, normalized = clean_name(name)
+
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                plan = self._create_once(user, organization_id, name, normalized, dataset, configuration)
+                break
+            except repository.ConcurrentUpdate:
+                continue
+            except op.PlanError as error:
+                raise self._http(error, user, organization_id, None) from None
+        else:
+            raise fail(409, "PLAN_CONCURRENT_UPDATE", "Hay otros cambios en curso. Vuelve a intentarlo.")
+
+        self._audit(user, AuditAction.OBJECTIVE_PLAN_CREATED, organization_id, plan.plan_id, dataset=dataset)
+        return {"plan_id": plan.plan_id, "version": 1}
+
+    def _create_once(self, user: dict, organization_id: str, name: str, normalized: str, dataset: str, configuration: dict) -> op.Plan:
+        control = self._repo.control_revision(organization_id)
+
+        if not name:
+            raise op.PlanError("PLAN_CONFIGURATION_INVALID", "Indica el nombre del plan.", 400)
+
+        parsed = codec.configuration_from({**configuration, "version": 1})
+        self._check_catalogs(organization_id, parsed)
+        actor = op.Actor(str(user["usuario_id"]), frozenset({op.CONFIGURE}))
+        organization_approvers = self._repo.approvers(organization_id)
+        self._no_self_grant(user, organization_id, None, organization_approvers, parsed.approvers or organization_approvers)
+        plan = op.create_plan(str(uuid.uuid4()), organization_id, op.DESTINATION_PROJECT, dataset, self._destinations(organization_id), parsed, actor,
+                              organization_approvers)
+        self._repo.create(plan, name, normalized, actor.user_id, control)
+
+        return plan
+
+    def reconfigure(self, user: dict, plan_id: str, configuration: dict) -> dict:
+        def operation(plan, actor):
+            parsed = codec.configuration_from(configuration)
+            self._check_catalogs(plan.organization_id, parsed)
+            self._no_self_grant(user, plan.organization_id, plan_id, op.effective_approvers(plan), parsed.approvers or plan.organization_approvers)
+            return op.reconfigure(plan, parsed, actor, self._now()), parsed.version
+
+        _, version = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_CONFIGURED)
+        return {"version": version}
+
+    def set_approvers(self, user: dict, organization_id: str, users: list[str]) -> dict:
+        """Aprobadores de la organizacion. Las aprobaciones de quien salga dejan de valer al publicar o anular."""
+
+        self._configurer(user, organization_id)
+        selected = frozenset(item.strip() for item in users if item.strip())
+
+        def write(control):
+            self._no_self_grant(user, organization_id, None, self._repo.approvers(organization_id), selected)
+            self._repo.replace_approvers(organization_id, selected, str(user["usuario_id"]), control)
+
+        self._access_change(user, organization_id, None, write)
+        self._audit(user, AuditAction.OBJECTIVE_PLAN_ACCESS_CHANGED, organization_id, None, aprobadores=len(selected))
+        return {"aprobadores": sorted(selected)}
+
+    def set_permissions(self, user: dict, organization_id: str, target: str, plan_id: str | None, capabilities: list[str]) -> dict:
+        self._configurer(user, organization_id)
+        selected = frozenset(capabilities)
+
+        if not selected <= access.GRANTABLE or not target.strip():
+            raise fail(400, "PLAN_PERMISSION_INVALID", "Permiso no reconocido.")
+
+        if plan_id is not None:
+            header = self._repo.header(plan_id)
+
+            if header is None or header["organizacion_id"] != organization_id:
+                raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
+
+        target = target.strip()
+
+        def write(control):
+            member = self._repo.member(organization_id, target)
+
+            if selected:
+                if member is None:
+                    raise op.PlanError("PLAN_PERMISSION_INVALID", "El usuario no tiene acceso activo a la organización.", 400)
+
+                # Sobre uno mismo solo se puede QUITAR; y un administrador no toca los permisos de un SUPER_ADMIN.
+                if target == str(user["usuario_id"]) and not selected <= self._repo.grants_at(organization_id, plan_id, target):
+                    raise op.PlanError("PLAN_SELF_GRANT", "Otro administrador debe concederte ese permiso.", 403)
+
+            if member is not None and member["super_admin"] and not user.get("is_super_admin"):
+                raise op.PlanError("PLAN_FORBIDDEN", "Solo un superadministrador cambia los permisos de otro.", 403)
+
+            self._repo.replace_grants(organization_id, plan_id, target, selected, str(user["usuario_id"]), control)
+
+        self._access_change(user, organization_id, plan_id, write)
+        self._audit(user, AuditAction.OBJECTIVE_PLAN_ACCESS_CHANGED, organization_id, plan_id, usuario=target, capacidades=sorted(selected))
+        return {"capacidades": sorted(selected)}
+
+    def _access_change(self, user: dict, organization_id: str, plan_id: str | None, write) -> None:
+        """Comprueba y escribe contra la misma revision del control: si otro cambio entro antes, vuelve a comprobar."""
+
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                return write(self._repo.control_revision(organization_id))
+            except repository.ConcurrentUpdate:
+                continue
+            except op.PlanError as error:
+                raise self._http(error, user, organization_id, plan_id) from None
+
+        raise fail(409, "PLAN_CONCURRENT_UPDATE", "Hay otros cambios en curso. Vuelve a intentarlo.")
+
+    # --- lecturas --------------------------------------------------------------------------------------------------------------
+
+    def _reader(self, user: dict, plan_id: str):
+        header, plan, actor = self._context(user, plan_id)
+
+        try:
+            actor.require(op.VIEW)
+        except op.PlanError as error:
+            raise self._http(error, user, plan.organization_id, plan_id) from None
+
+        return header, plan, actor
+
+    def detail(self, user: dict, plan_id: str) -> dict:
+        header, plan, actor = self._reader(user, plan_id)
+        now = self._now()
+        configuration = codec.configuration_to(plan.configuration)
+
+        for item, period in zip(configuration["periods"], plan.configuration.periods):
+            item["closed"] = op.period_closed(plan, period, now)
+
+        return {"plan_id": plan_id, "nombre": header["nombre"], "organizacion_id": plan.organization_id, "destino": {"proyecto": plan.project, "dataset": plan.dataset},
+                "configuracion": configuration, "aprobadores": sorted(op.effective_approvers(plan)), "capacidades": sorted(actor.capabilities)}
+
+    def block(self, user: dict, plan_id: str, period: str, block_key: str) -> dict:
+        _, plan, _ = self._reader(user, plan_id)
+        draft = plan.drafts.get((period, block_key), op.Draft(period, block_key))
+        published = [{"key": codec.key_to(key), "value": str(cell.value), "version": cell.version}
+                     for key, cell in op.current(plan).items() if (key.period, key.block) == (period, block_key)]
+
+        return {"draft_version": draft.version, "digest": op.draft_digest(plan, draft), "approved_by": draft.approved_by, "capturers": sorted(draft.capturers),
+                "correction_reason": draft.correction_reason, "reasons": dict(draft.reasons),
+                "values": [{"key": codec.key_to(key), "value": str(value)} for key, value in draft.values], "published": published}
+
+    def checks(self, user: dict, plan_id: str, period: str, block_key: str) -> list[dict]:
+        _, plan, _ = self._reader(user, plan_id)
+
+        try:
+            draft = plan.drafts.get((period, block_key), op.Draft(period, block_key))
+            return _public(op.check_publication(plan, draft, self._required(plan, period, block_key)))
+        except op.PlanError as error:
+            raise self._http(error, user, plan.organization_id, plan_id) from None
+
+    def pending(self, user: dict, plan_id: str) -> list[dict]:
+        _, plan, actor = self._context(user, plan_id)
+
+        try:
+            return op.pending_approvals(plan, actor)
+        except op.PlanError as error:
+            raise self._http(error, user, plan.organization_id, plan_id) from None
+
+    def history(self, user: dict, plan_id: str, period: str | None, block_key: str | None, as_of: datetime | None, limit: int, offset: int) -> dict:
+        """Versiones anteriores: solo quien puede ver historicos (ADMIN y SUPER_ADMIN)."""
+
+        _, plan, _ = self._reader(user, plan_id)
+
+        if not can(role_for(user, plan.organization_id), Permission.VIEW_HISTORY):
+            self._rejected(user, plan.organization_id, plan_id, "PLAN_FORBIDDEN")
+            raise fail(403, "PLAN_FORBIDDEN", "No tienes permiso para consultar el historial.")
+
+        if as_of is not None and as_of.tzinfo is None:
+            raise fail(400, "PLAN_TIME_WITHOUT_ZONE", "La fecha de la consulta no indica zona horaria.")
+
+        published_at = {batch.batch_id: batch for batch in plan.batches}
+        rows = [codec.cell_to_row(cell, published_at[cell.batch_id]) for cell in plan.cells
+                if (period is None or cell.key.period == period) and (block_key is None or cell.key.block == block_key)
+                and (as_of is None or published_at[cell.batch_id].published_at <= as_of)]
+        rows.sort(key=lambda row: row["fecha_publicacion"], reverse=True)
+
+        return {"total": len(rows), "versiones": rows[offset:offset + limit]}
+
+    # --- captura, aprobacion, publicacion -------------------------------------------------------------------------------------
+
+    def save_draft(self, user: dict, plan_id: str, period: str, block_key: str, base_version: int, changes: list[dict], correction_reason: str | None,
+                   reasons: dict | None) -> dict:
+        def operation(plan, actor):
+            values = {op.CellKey(period, block_key, tuple(item["members"]), item["indicator"]): item.get("value") for item in changes}
+            written = [key for key, value in values.items() if value is not None and str(value).strip() != ""]
+
+            if written:
+                allowed = self._allowed_members(plan)
+
+                if any(len(key.members) != len(allowed) or any(member not in options for member, options in zip(key.members, allowed)) for key in written):
+                    raise op.PlanError("PLAN_CELL_INVALID", "La celda usa una llave que no está vigente.", 400)
+
+            updated = op.save_draft(plan, period, block_key, values, base_version, actor, correction_reason, reasons, now=self._now())
+            return updated, updated.drafts[(period, block_key)].version
+
+        _, version = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_DRAFT_SAVED, periodo=period, bloque=block_key)
+        return {"draft_version": version}
+
+    def approve(self, user: dict, plan_id: str, period: str, block_key: str, draft_version: int, digest: str) -> dict:
+        def operation(plan, actor):
+            return op.approve(plan, period, block_key, draft_version, actor, self._now(), digest), None
+
+        self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_APPROVED, periodo=period, bloque=block_key, version=draft_version)
+        return {"draft_version": draft_version, "aprobado": True}
+
+    def _publication_open(self) -> None:
+        self._require_enabled()
+
+        if not settings.objective_plans_publication_enabled:
+            raise fail(409, "PLAN_PUBLICATION_BLOCKED", "La publicación de planes está bloqueada hasta validar la concurrencia real.")
+
+    def publish(self, user: dict, plan_id: str, period: str, block_key: str, idempotency_key: str) -> dict:
+        self._publication_open()
+
+        def operation(plan, actor):
+            known = next((item for item in plan.configuration.periods if item.key == period), None)
+
+            if known is None:
+                raise op.PlanError("PLAN_PERIOD_UNKNOWN", "El periodo no existe en el calendario del plan.", 400)
+
+            return op.publish(plan, known, block_key, idempotency_key, self._required(plan, period, block_key), actor, self._now())
+
+        _, batch = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_PUBLISHED, periodo=period, bloque=block_key)
+        return {"lote_id": batch.batch_id, "celdas": batch.cells, "version_bloque": batch.block_version}
+
+    # --- anulacion y reapertura ------------------------------------------------------------------------------------------------
+
+    def approve_void(self, user: dict, plan_id: str, key: dict, reason: str) -> dict:
+        def operation(plan, actor):
+            return op.approve_void(plan, codec.key_from(key), reason, actor, self._now()), None
+
+        self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_APPROVED, anulacion=True)
+        return {"aprobado": True}
+
+    def void(self, user: dict, plan_id: str, key: dict, reason: str, idempotency_key: str) -> dict:
+        self._publication_open()
+
+        def operation(plan, actor):
+            return op.void_cell(plan, codec.key_from(key), reason, idempotency_key, actor, self._now()), None
+
+        self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_VOIDED, motivo=reason)
+        return {"anulada": True}
+
+    def approve_reopen(self, user: dict, plan_id: str, period: str, reason: str) -> dict:
+        def operation(plan, actor):
+            return op.approve_reopen(plan, period, reason, actor, self._now()), None
+
+        self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_APPROVED, periodo=period, reapertura=True)
+        return {"aprobado": True}
+
+    def reopen(self, user: dict, plan_id: str, period: str, reason: str) -> dict:
+        def operation(plan, actor):
+            return op.reopen_period(plan, period, reason, actor, self._now()), None
+
+        self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_PERIOD_REOPENED, periodo=period, motivo=reason)
+        return {"reabierto": True}
+
+
+objective_plan_service = ObjectivePlanService()

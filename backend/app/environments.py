@@ -65,11 +65,15 @@ PROD_CATALOG_DESTINATIONS = frozenset(
     )
 )
 
+# CAT-OBJETIVOS (decision del Owner, 23-12-2026): destino inicial de los planes, solo GranAuto. DEV usa uno propio y exclusivo (el dataset todavia no se ha creado).
+PROD_PLAN_DESTINATIONS = frozenset({("base-maestra-gn", "int_objetivos")})
+
 # DEV comparte hoy el proyecto de GCP (no existe uno dedicado: separacion parcial, ver docs/entornos-dev-prod.md)
 # pero usa datasets propios, con datos sinteticos.
 DEV_GCP_PROJECT = "base-maestra-gn"
 DEV_CONTROL_DATASET = "catalog_manager_dev"
 DEV_CATALOG_DESTINATIONS = frozenset({("base-maestra-gn", "raw_catalogos_dev")})
+DEV_PLAN_DESTINATIONS = frozenset({("base-maestra-gn", "int_objetivos_dev")})
 
 # Proyecto de Firebase Auth. PROD usa el suyo; DEV admite hoy ese mismo (solo identidades simuladas o la cuenta propia) y, para probar la autenticacion real,
 # un proyecto EXCLUSIVO de QA sin personas productivas, con nombre `catalog-manager-qa[-sufijo]`. Production nunca admite uno de QA.
@@ -131,14 +135,15 @@ class Profile:
     gcp_projects: frozenset
     control_datasets: frozenset
     catalog_destinations: frozenset
+    plan_destinations: frozenset = frozenset()     # CAT-OBJETIVOS: lista EXCLUSIVA de planes; nunca habilita un catalogo normal
 
 
 PROFILES = {
     Environment.PRODUCTION: Profile(
-        frozenset({PROD_GCP_PROJECT}), frozenset({PROD_CONTROL_DATASET}), PROD_CATALOG_DESTINATIONS,
+        frozenset({PROD_GCP_PROJECT}), frozenset({PROD_CONTROL_DATASET}), PROD_CATALOG_DESTINATIONS, PROD_PLAN_DESTINATIONS,
     ),
     Environment.DEVELOPMENT: Profile(
-        frozenset({DEV_GCP_PROJECT}), frozenset({DEV_CONTROL_DATASET}), DEV_CATALOG_DESTINATIONS,
+        frozenset({DEV_GCP_PROJECT}), frozenset({DEV_CONTROL_DATASET}), DEV_CATALOG_DESTINATIONS, DEV_PLAN_DESTINATIONS,
     ),
 }
 
@@ -177,6 +182,14 @@ def is_catalog_destination(settings, project: str, dataset: str) -> bool:
     es accesible para el servicio, pero NO es destino."""
 
     return catalog_barrier(_env(settings)).admits(project, dataset)
+
+
+def is_plan_destination(settings, project: str, dataset: str) -> bool:
+    """True solo si (proyecto, dataset) es un destino de Plan de objetivos en el entorno activo."""
+
+    env = _env(settings)
+
+    return env is not Environment.TEST and (project, dataset) in PROFILES[env].plan_destinations
 
 
 def check_dataset_ref(settings, project: str, dataset: str) -> None:
@@ -266,7 +279,8 @@ def _allowed_pair(settings, project: str, dataset: str) -> bool:
     profile = PROFILES[env]
 
     return ((project, dataset) == (settings.google_cloud_project, settings.catalog_manager_dataset)
-            or (project, dataset) in profile.catalog_destinations)
+            or (project, dataset) in profile.catalog_destinations
+            or (project, dataset) in profile.plan_destinations)
 
 
 def check_table_ref(settings, ref: str) -> None:

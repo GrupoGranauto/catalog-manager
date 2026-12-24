@@ -1,0 +1,273 @@
+{
+  "destinations": {
+    "method": "GET",
+    "path": "/objective-plans/destinations?organizacion_id=orgA",
+    "headers": {},
+    "body": null
+  },
+  "catalogs": {
+    "method": "GET",
+    "path": "/catalogs?organization_id=orgA",
+    "headers": {},
+    "body": null
+  },
+  "catalogFields": {
+    "method": "GET",
+    "path": "/catalogs/c1/schema",
+    "headers": {},
+    "body": null
+  },
+  "people": {
+    "method": "GET",
+    "path": "/objective-plans/people?organizacion_id=orgA",
+    "headers": {},
+    "body": null
+  },
+  "create": {
+    "method": "POST",
+    "path": "/objective-plans",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "organizacion_id": "orgA",
+      "nombre": "Plan nuevo",
+      "dataset": "catalog_manager_objetivos_qa",
+      "configuracion": {
+        "version": 1,
+        "calendar_version": "natural-1",
+        "calendar_timezone": "America/Hermosillo",
+        "approvers": [],
+        "reconciliations": [],
+        "variation_warning": "0.5",
+        "dimensions": [
+          {
+            "key": "sucursal",
+            "label": "Sucursal demo",
+            "catalog_id": "c1",
+            "label_field_id": "campo-nombre"
+          }
+        ],
+        "indicators": [
+          {
+            "key": "unidades",
+            "label": "Unidades",
+            "value_type": "entero",
+            "minimum": "0",
+            "maximum": null
+          }
+        ],
+        "blocks": [
+          {
+            "key": "sucursal",
+            "label": "Por sucursal",
+            "indicators": [
+              "unidades"
+            ]
+          }
+        ],
+        "periods": [
+          {
+            "key": "2030-01",
+            "start": "2030-01-01",
+            "end": "2030-01-31",
+            "calendar_version": "natural-1"
+          }
+        ]
+      }
+    }
+  },
+  "detail": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN",
+    "headers": {},
+    "body": null
+  },
+  "reconfigure": {
+    "method": "PUT",
+    "path": "/objective-plans/PLAN/configuration",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "version": 2,
+      "calendar_version": "natural-1",
+      "calendar_timezone": "America/Hermosillo",
+      "approvers": [],
+      "reconciliations": [],
+      "variation_warning": "0.5",
+      "dimensions": [
+        {
+          "key": "sucursal",
+          "label": "Sucursal demo",
+          "catalog_id": "c1",
+          "label_field_id": "campo-nombre"
+        }
+      ],
+      "indicators": [
+        {
+          "key": "unidades",
+          "label": "Unidades",
+          "value_type": "entero",
+          "minimum": "0",
+          "maximum": null
+        }
+      ],
+      "blocks": [
+        {
+          "key": "sucursal",
+          "label": "Por sucursal",
+          "indicators": [
+            "unidades"
+          ]
+        }
+      ],
+      "periods": [
+        {
+          "key": "2030-01",
+          "start": "2030-01-01",
+          "end": "2030-01-31",
+          "calendar_version": "natural-1"
+        }
+      ]
+    }
+  },
+  "setPermissions": {
+    "method": "PUT",
+    "path": "/objective-plans/permissions",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "organizacion_id": "orgA",
+      "usuario_id": "u-editor",
+      "plan_id": "PLAN",
+      "capacidades": [
+        "capturar",
+        "publicar",
+        "anular"
+      ]
+    }
+  },
+  "block": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal",
+    "headers": {},
+    "body": null
+  },
+  "checks": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/checks",
+    "headers": {},
+    "body": null
+  },
+  "pending": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/pending-approvals",
+    "headers": {},
+    "body": null
+  },
+  "history": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/history?periodo=2030-01&bloque=sucursal&limit=500",
+    "headers": {},
+    "body": null
+  },
+  "saveDraft": {
+    "method": "PUT",
+    "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/draft",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "base_version": 0,
+      "changes": [
+        {
+          "members": [
+            "centro"
+          ],
+          "indicator": "unidades",
+          "value": "12"
+        }
+      ],
+      "correction_reason": null,
+      "reasons": null
+    }
+  },
+  "approve": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/approval",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "draft_version": 1,
+      "digest": "DIGEST0000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "publish": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/publish",
+    "headers": {
+      "Idempotency-Key": "clave-1"
+    },
+    "body": null
+  },
+  "approveReopen": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/periods/2030-01/reopen-approval",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "reason": "motivo de reapertura"
+    }
+  },
+  "reopen": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/periods/2030-01/reopen",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "reason": "motivo de reapertura"
+    }
+  },
+  "approveVoid": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/void-approvals",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "cell": {
+        "period": "2030-01",
+        "block": "sucursal",
+        "members": [
+          "centro"
+        ],
+        "indicator": "unidades"
+      },
+      "reason": "motivo de anulacion"
+    }
+  },
+  "voidCell": {
+    "method": "POST",
+    "path": "/objective-plans/PLAN/voids",
+    "headers": {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "clave-2"
+    },
+    "body": {
+      "cell": {
+        "period": "2030-01",
+        "block": "sucursal",
+        "members": [
+          "centro"
+        ],
+        "indicator": "unidades"
+      },
+      "reason": "motivo de anulacion"
+    }
+  }
+}

@@ -179,6 +179,11 @@ GENERIC_JSON = {"nombre": "n", "codigo": "c", "proyecto_bigquery": "p", "dataset
 def body_for(kind, organization=ORG_A):
     if kind == "json":
         return [("content-type", "application/json")], json.dumps(GENERIC_JSON).encode()
+    if kind == "objective":          # CAT-OBJETIVOS: un cuerpo que satisface a cualquiera de sus modelos (las claves sobrantes se ignoran)
+        return [("content-type", "application/json")], json.dumps({
+            "organizacion_id": organization, "nombre": "n", "dataset": "d", "configuracion": {}, "usuarios": [], "usuario_id": "u", "capacidades": [],
+            "base_version": 0, "changes": [], "draft_version": 1, "digest": "0" * 64, "reason": "r",
+            "cell": {"period": "p", "block": "b", "members": ["m"], "indicator": "i"}}).encode()
     if kind == "create_catalog":
         return [("content-type", "application/json")], json.dumps(
             {"organizacion_id": organization, "nombre": "n", "tabla_bigquery": "t"}).encode()
