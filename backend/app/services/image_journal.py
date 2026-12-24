@@ -47,6 +47,7 @@ CLEANUP_PENDING = "CLEANUP_PENDING"          # CONFIRMADA; falta mandar a la pap
 COMMITTED = "COMMITTED"
 ABORTED = "ABORTED"
 HOLDS_NAME = (RESERVED, RECEIVED, ABORTING, CLEANUP_FAILED)
+SUPERSEDED = "SUPERSEDED"                    # `error_code` de la sustituida: solo se retiran sus temporales, nunca el archivo final, que la nueva puede estar usando
 CONFIRMED = (COMMITTED, CLEANUP_PENDING)
 
 LEASE_SECONDS = 180
@@ -377,12 +378,13 @@ def _read_reservations(candidates: list[Operation], failure) -> dict:
         return {item.operacion_id: failure or error for item in candidates}
 
     by_id = {row.operacion_id: row for row in rows}
-    by_name = {(row.carpeta, row.archivo.lower()): row for row in rows if row.estado in HOLDS_NAME}
+    holders = [row for row in rows if row.estado in HOLDS_NAME]
     found = {}
 
     for item in candidates:
         row = by_id.get(item.operacion_id)
-        other = by_name.get((item.carpeta, item.archivo.lower()))
+        # La que esta sustituye no le bloquea el nombre: quien lo tiene es otra (p. ej. una sustituida anterior aun sin limpiar).
+        other = next((held for held in holders if (held.carpeta, held.archivo.lower()) == (item.carpeta, item.archivo.lower()) and held.operacion_id != item.reemplaza), None)
 
         if row is not None:
             found[item.operacion_id] = Reservation("new" if row.token == item.token else "existing", row)
@@ -721,7 +723,7 @@ def _supersede_one(item: Supersede) -> bool:
         f"UPDATE {ref} SET estado = '{RECEIVED}', datos = @datos, vence_en = @vence, error_code = NULL, actualizado = CURRENT_TIMESTAMP(),"
         f" lease_hasta = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL {LEASE_SECONDS} SECOND) WHERE operacion_id = @id AND fence = @fence AND estado = '{RESERVED}';\n"
         f"{_check_rows(1, CHECK_FENCE)}\n"
-        f"UPDATE {ref} SET estado = '{ABORTING}', fence = fence + 1, token = @token_viejo, error_code = 'SUPERSEDED', datos = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP()"
+        f"UPDATE {ref} SET estado = '{ABORTING}', fence = fence + 1, token = @token_viejo, error_code = '{SUPERSEDED}', datos = NULL, actualizado = CURRENT_TIMESTAMP(), lease_hasta = CURRENT_TIMESTAMP()"
         f" WHERE operacion_id = @viejo AND estado = '{RECEIVED}' AND usuario_id = @usuario AND organizacion_id = @org AND catalogo_id = @cat AND vence_en = @vence AND vence_en > CURRENT_TIMESTAMP();\n"
         f"{_check_rows(1, CHECK_SUPERSEDED)}\n"
         f"COMMIT TRANSACTION;"
@@ -806,6 +808,21 @@ def save_data(operation: Operation, datos: str) -> bool:
     return bool(_updates.submit((sql, params)))
 
 
+@dataclass(frozen=True)
+class Replaceable:
+    operation: Operation
+    vencida: bool
+    vence_en: object
+
+
+def load_replaceable(operacion_id: str) -> Replaceable | None:
+    """La operacion y su vigencia en UNA lectura, sin traer `datos`. La transaccion de la sustitucion vuelve a comprobarlo todo."""
+
+    found = _select("operacion_id = @id", [_p("id", operacion_id)], extra=", vence_en, vence_en < CURRENT_TIMESTAMP() AS vencida", rows_out=True)
+
+    return Replaceable(found[0][0], bool(found[0][1]["vencida"]), found[0][1]["vence_en"]) if found else None
+
+
 def load_received(operacion_id: str) -> Received | None:
     rows = list(bigquery_service.client.query(
         f"SELECT datos, vence_en < CURRENT_TIMESTAMP() AS vencida, vence_en FROM `{table()}` WHERE operacion_id = @id AND estado = '{RECEIVED}'",
@@ -819,9 +836,10 @@ _PENDING_EXTRA = ", GREATEST(TIMESTAMP_DIFF(lease_hasta, CURRENT_TIMESTAMP(), SE
 
 
 def pending_received(limit: int) -> list[Pending]:
-    """Las recibidas sin terminar, las mas proximas a vencer primero. UNA lectura: quien arranca decide con ella, sin consultas periodicas."""
+    """Las recibidas sin terminar y las sustituidas con la limpieza pendiente, las mas proximas a vencer primero. UNA lectura: quien arranca decide con ella, sin consultas periodicas."""
 
-    found = _select(f"estado = '{RECEIVED}'", [], f"ORDER BY vence_en LIMIT {int(limit)}", extra=_PENDING_EXTRA, rows_out=True)
+    where = f"estado = '{RECEIVED}' OR (estado = '{ABORTING}' AND error_code = '{SUPERSEDED}')"
+    found = _select(where, [], f"ORDER BY vence_en LIMIT {int(limit)}", extra=_PENDING_EXTRA, rows_out=True)
 
     return [Pending(op, int(row["lease_en"] or 0), bool(row["vencida"])) for op, row in found]
 

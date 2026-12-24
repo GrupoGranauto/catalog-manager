@@ -267,6 +267,9 @@ class BigQuery:
                 return op["operacion_id"] in params["ids"] or holds and op["carpeta"] + op["archivo"].lower() in params["nombres"]
 
             if "estado = 'RECEIVED'" in sql:
+                if "error_code = 'SUPERSEDED'" in sql and op["estado"] == "ABORTING" and op.get("error_code") == "SUPERSEDED":
+                    return True
+
                 return op["estado"] == "RECEIVED" and ("@usuario" not in sql or (op["usuario_id"], op["catalogo_id"], op["tipo"]) == (params["usuario"], params["catalogo"], "CREATE"))
 
             if "@carpeta" in sql:
@@ -279,7 +282,7 @@ class BigQuery:
         if "estado = 'RECEIVED'" in sql:
             found.sort(key=lambda op: op.get("vence_en", 0))
 
-        return Job([{**op, "lease_vencida": op["lease_hasta"] < self.now, "lease_en": max(int(op["lease_hasta"] - self.now), 0), "vencida": op.get("vence_en", 0) < self.now, "datos": op.get("datos")}
+        return Job([{**op, "vence_en": _moment(op.get("vence_en", 0)), "lease_vencida": op["lease_hasta"] < self.now, "lease_en": max(int(op["lease_hasta"] - self.now), 0), "vencida": op.get("vence_en", 0) < self.now, "datos": op.get("datos")}
                     for op in found])
 
     def get_table(self, ref, **_):

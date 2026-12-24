@@ -1370,11 +1370,15 @@ async def create_catalog_record_with_image(
 ):
     """E3: crea el registro y guarda su foto en UNA operacion. O quedan los dos, o no queda ninguno; repetir con la misma clave nunca crea otro registro."""
 
+    stages = image_deferred.Stages()      # tramos para diagnosticar la recepcion en frio; solo se registran si el alta es diferida
+
     # En otro hilo: autorizar puede consultar BigQuery y esta ruta no debe detener a las demas peticiones.
     catalog = await run_in_threadpool(lambda: authorize_catalog(current_user, catalog_id, Permission.WRITE_RECORDS, load_catalog=True).catalog)
     await run_in_threadpool(lambda: authorize_catalog(current_user, catalog_id, Permission.UPLOAD_IMAGE))
     organization_id = catalog["organizacion_id"]
+    stages.mark("authorize")
     fields = await run_in_threadpool(catalog_service.get_catalog_fields, catalog_id)
+    stages.mark("fields")
 
     if not (image_operations.honors() and image_operations.compatible(catalog, fields)):
         raise image_operations.Rejection(409, "IMAGE_CREATE_UNAVAILABLE", image_operations.MSG_NOT_COMPATIBLE)
@@ -1393,6 +1397,7 @@ async def create_catalog_record_with_image(
     async with processing_slots:
         processed = await run_in_threadpool(process_uploaded_image, raw, extension, getattr(file, "content_type", None))
 
+    stages.mark("image")
     deferred = image_deferred.accepts_new()
 
     def run():
@@ -1403,7 +1408,7 @@ async def create_catalog_record_with_image(
             validate_image_name_value(catalog, real)
 
             if deferred:
-                return image_deferred.receive(catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key, replaces_key)
+                return image_deferred.receive(catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key, replaces_key, stages)
 
             return image_operations.create(
                 catalog, fields, real, hashlib.sha256(raw).hexdigest(), processed.data, extension, current_user, idempotency_key,

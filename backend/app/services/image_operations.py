@@ -645,7 +645,7 @@ def recover(operation: Operation) -> str:
             if renaming and not journal.move(owned, journal.ABORTING, "NOT_WANTED"):
                 return "skipped"
 
-            _undo(owned)
+            _undo(owned, published=owned.error_code != journal.SUPERSEDED)
 
             if journal.move(owned, journal.ABORTED, owned.error_code or "ABANDONED"):
                 return "undone"
@@ -655,7 +655,7 @@ def recover(operation: Operation) -> str:
     exhausted = owned.intentos >= journal.MAX_CLEANUP_ATTEMPTS and owned.estado == journal.ABORTING
 
     try:
-        journal.move(owned, journal.CLEANUP_FAILED if exhausted else owned.estado, "CLEANUP")
+        journal.move(owned, journal.CLEANUP_FAILED if exhausted else owned.estado, journal.SUPERSEDED if owned.error_code == journal.SUPERSEDED else "CLEANUP")     # la marca no se pierde
     except Exception as error:  # noqa: BLE001
         logger.warning("image_operation_recover_failed error=%s", type(error).__name__)
 
