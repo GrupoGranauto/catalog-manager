@@ -248,6 +248,13 @@ class Reactivation(Base):
         self.service.reactivate(ADMIN_A, "u-ana")
         self.assertTrue(self.active("u-ana"))
 
+    def test_sin_la_tabla_del_perfil_se_puede_reactivar(self):
+        self.service.deactivate(ADMIN_A, "u-ana")
+        self.profiles.repo.missing = True
+        self.service.reactivate(ADMIN_A, "u-ana")
+        self.assertTrue(self.active("u-ana"))
+        self.assertEqual(self.audited()[-1], AuditAction.USER_REACTIVATED)
+
 
 SECOND = {**SUPER, "usuario_id": "u-super-2", "email": "segunda@grupogranauto.mx"}
 PHOTO = "Granauto/Usuarios/u-ana/" + "a" * 32 + ".png"

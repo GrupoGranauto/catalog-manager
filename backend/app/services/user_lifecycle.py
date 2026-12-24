@@ -223,7 +223,14 @@ class UserLifecycleService:
     def reactivate(self, actor: dict, usuario_id: str) -> dict:
         user, assignments = self._authorized_target(actor, usuario_id, "puede_reactivar")
 
-        if self._request_row(usuario_id).get("borrado_solicitado_por"):
+        # Sin la tabla del perfil no puede existir ninguna solicitud de eliminacion, asi que reactivar no depende de ella. El resto de
+        # acciones que la leen o la escriben siguen respondiendo 503.
+        try:
+            requested = self.access.profiles.repo.get(usuario_id, ("borrado_solicitado_por",)).get("borrado_solicitado_por")
+        except NotFound:
+            requested = None
+
+        if requested:
             raise fail(409, "DELETION_PENDING", "Hay una eliminación pendiente: un SUPER_ADMIN debe resolverla antes de reactivar.")
 
         self.repo.set_active(usuario_id)
