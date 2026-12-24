@@ -18,6 +18,7 @@ DESTINATION_PROJECT = "base-maestra-gn"            # decision del Owner: destino
 # Propuesto, sin confirmar su compatibilidad ni autorizar su creacion: el destino real sale siempre de la allowlist de la organizacion.
 PROPOSED_DATASET = "int_objetivos"
 MAX_DIMENSION_LEVELS = 2                           # RF-03
+NUMERIC_INTEGER_DIGITS, NUMERIC_SCALE = 29, 9      # capacidad de NUMERIC en BigQuery
 DEFAULT_TIMEZONE = "America/Hermosillo"            # decision del Owner: zona por omision del calendario, configurable por plan
 
 INTEGER, DECIMAL, PERCENT, AMOUNT = "entero", "decimal", "porcentaje", "importe"
@@ -26,7 +27,7 @@ VALUE_TYPES = (INTEGER, DECIMAL, PERCENT, AMOUNT)
 PUBLISHED, VOIDED = "PUBLICADA", "ANULADA"
 
 # RF-17: capacidades por organizacion y plan.
-CONFIGURE, CAPTURE, APPROVE, VOID, CORRECT_CLOSED, VIEW = "configurar", "capturar", "aprobar", "anular", "corregir_cerrado", "ver"
+CONFIGURE, CAPTURE, PUBLISH, APPROVE, VOID, CORRECT_CLOSED, VIEW = "configurar", "capturar", "publicar", "aprobar", "anular", "corregir_cerrado", "ver"
 
 
 class PlanError(Exception):
@@ -56,6 +57,7 @@ class Dimension:
     key: str
     label: str
     catalog_id: str                                # referencia por llave a un catalogo (CAT-LOOKUP)
+    label_field_id: str = ""                       # campo de presentacion del origen; sin el no se pueden leer sus llaves
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,16 @@ class VoidApproval:
 
 
 @dataclass(frozen=True)
+class ReopenApproval:
+    """Aprobacion independiente para reabrir un periodo cerrado: vale solo para ese motivo y esa configuracion."""
+
+    period: str
+    reason: str
+    config_version: int
+    approved_by: str
+
+
+@dataclass(frozen=True)
 class Batch:
     batch_id: str
     idempotency_key: str
@@ -190,6 +202,7 @@ class Plan:
     void_approvals: tuple[VoidApproval, ...] = ()
     closed_periods: frozenset = frozenset()            # periodos que ya estaban cerrados al reconfigurar: solo `reopen_period` los quita
     retired_periods: Mapping = field(default_factory=dict)   # clave -> (Period, zona) de los quitados del calendario: reponerlos despues de su fin no los reabre
+    reopen_approvals: tuple[ReopenApproval, ...] = ()
 
 
 def create_plan(plan_id: str, organization_id: str, project: str, dataset: str, allowed: Iterable[tuple[str, str]], configuration: Configuration, actor: Actor,
@@ -218,7 +231,7 @@ def set_organization_approvers(plan: Plan, approvers: Iterable[str], actor: Acto
 
 def _without_approvals(plan: Plan) -> Plan:
     drafts = {key: replace(draft, approved_by="", approved_digest="") for key, draft in plan.drafts.items()}
-    return replace(plan, drafts=drafts, void_approvals=())
+    return replace(plan, drafts=drafts, void_approvals=(), reopen_approvals=())
 
 
 def _require_approver(plan: Plan, actor: Actor) -> None:
@@ -243,6 +256,11 @@ def _ended(period: Period, zone: str, moment: datetime) -> bool:
 def is_closed(plan: Plan, period: Period, moment: datetime) -> bool:
     """RF-04: el periodo se cierra solo al terminar su ultimo dia segun el calendario; no hay dias de gracia ni accion manual."""
     return business_date(plan, moment) > period.end
+
+
+def period_closed(plan: Plan, period: Period, moment: datetime) -> bool:
+    """Estado que muestra una lectura: el mismo criterio que aplican las escrituras."""
+    return _closed(plan, period, moment)
 
 
 def _period(plan: Plan, period: Period) -> Period:
@@ -270,6 +288,10 @@ def _closed_key(plan: Plan, period: str, moment: datetime) -> bool:
     return _closed(plan, known, moment)
 
 
+def _overlap(first: Period, second: Period) -> bool:
+    return first.start <= second.end and second.start <= first.end
+
+
 def validate_configuration(configuration: Configuration) -> None:
     def unique(items, what):
         keys = [item.key for item in items]
@@ -292,6 +314,11 @@ def validate_configuration(configuration: Configuration) -> None:
     if len({item.key for item in configuration.periods}) != len(configuration.periods) or any(item.start > item.end for item in configuration.periods):
         _reject("PLAN_CONFIGURATION_INVALID", "Los periodos no pueden repetirse ni terminar antes de empezar.", 400)
 
+    ordered = sorted(configuration.periods, key=lambda item: item.start)
+
+    if any(_overlap(first, second) for first, second in zip(ordered, ordered[1:])):
+        _reject("PLAN_PERIOD_OVERLAP", "Los periodos de un plan no pueden compartir fechas.", 400)
+
     indicators = unique(configuration.indicators, "indicador")
     blocks = unique(configuration.blocks, "bloque")
 
@@ -302,6 +329,12 @@ def validate_configuration(configuration: Configuration) -> None:
 
     if any(not used or not used <= indicators for used in by_key.values()):
         _reject("PLAN_CONFIGURATION_INVALID", "Cada bloque necesita indicadores definidos.", 400)
+
+    if any(item.minimum is not None and item.maximum is not None and item.minimum > item.maximum for item in configuration.indicators):
+        _reject("PLAN_CONFIGURATION_INVALID", "El mínimo de un indicador no puede superar su máximo.", 400)
+
+    if configuration.variation_warning < 0 or any(rule.tolerance < 0 for rule in configuration.reconciliations):
+        _reject("PLAN_CONFIGURATION_INVALID", "La tolerancia y el aviso de variación no pueden ser negativos.", 400)
 
     for rule in configuration.reconciliations:
         if not {rule.block, rule.against_block} <= blocks or rule.indicator not in by_key.get(rule.block, set()) & by_key.get(rule.against_block, set()):
@@ -317,6 +350,11 @@ def reconfigure(plan: Plan, configuration: Configuration, actor: Actor, now: dat
         _reject("PLAN_CONFIGURATION_CONFLICT", "La configuración cambió; vuelve a cargarla.")
 
     business_date(plan, now)
+    published = {cell.period for cell in plan.cells}          # lo publicado tambien ocupa sus fechas, aunque ya no este en el calendario
+
+    if any(item.key != old.key and _overlap(item, old) for item in configuration.periods for old in published):
+        _reject("PLAN_PERIOD_OVERLAP", "Un periodo nuevo comparte fechas con otro que ya tiene publicaciones.", 400)
+
     zone = plan.configuration.calendar_timezone
     closed = (plan.closed_periods | {item.key for item in plan.configuration.periods if _closed(plan, item, now)}
               | {key for key, (item, old_zone) in plan.retired_periods.items() if _ended(item, old_zone, now)})
@@ -325,12 +363,7 @@ def reconfigure(plan: Plan, configuration: Configuration, actor: Actor, now: dat
     return _event(_without_approvals(replace(plan, configuration=configuration, closed_periods=closed, retired_periods=retired)), "plan_reconfigured", actor, version=configuration.version)
 
 
-def reopen_period(plan: Plan, period: str, reason: str, actor: Actor, now: datetime) -> Plan:
-    """Reapertura EXPLICITA (decision del Owner, 22-12-2026): solo un periodo sin publicaciones, con el permiso de corregir periodos cerrados y con motivo.
-
-    No fija fechas: el calendario vigente ya debe cubrir `now` (lo amplia quien configura) y el periodo vuelve a cerrarse solo al terminar."""
-    actor.require(CORRECT_CLOSED)
-
+def _reopenable(plan: Plan, period: str, reason: str, now: datetime) -> Period:
     if not reason.strip():
         _reject("PLAN_REASON_REQUIRED", "Indica el motivo de la reapertura.", 400)
 
@@ -348,9 +381,43 @@ def reopen_period(plan: Plan, period: str, reason: str, actor: Actor, now: datet
     if period not in plan.closed_periods:
         _reject("PLAN_PERIOD_OPEN", "El periodo ya está abierto.")
 
+    return current_period
+
+
+def _period_capturers(plan: Plan, period: str) -> frozenset:
+    return frozenset().union(*(draft.capturers for key, draft in plan.drafts.items() if key[0] == period))
+
+
+def approve_reopen(plan: Plan, period: str, reason: str, actor: Actor, now: datetime) -> Plan:
+    """S12: aprobacion independiente de una reapertura, ligada al motivo y a la configuracion vigente."""
+    _require_approver(plan, actor)
+    _reopenable(plan, period, reason, now)
+
+    if actor.user_id in _period_capturers(plan, period):
+        _reject("PLAN_APPROVER_IS_CAPTURER", "Quien capturó en el periodo no puede aprobar su reapertura.", 403)
+
+    approval = ReopenApproval(period, reason.strip(), plan.configuration.version, actor.user_id)
+    others = tuple(item for item in plan.reopen_approvals if item.period != period)
+    return _event(replace(plan, reopen_approvals=others + (approval,)), "reopen_approved", actor, period=period, reason=reason.strip())
+
+
+def reopen_period(plan: Plan, period: str, reason: str, actor: Actor, now: datetime) -> Plan:
+    """Reapertura EXPLICITA (decision del Owner, 22-12-2026): solo un periodo sin publicaciones, con el permiso de corregir periodos cerrados y con motivo.
+
+    No fija fechas: el calendario vigente ya debe cubrir `now` (lo amplia quien configura) y el periodo vuelve a cerrarse solo al terminar."""
+    actor.require(CORRECT_CLOSED)
+    current_period = _reopenable(plan, period, reason, now)
+    expected = (period, reason.strip(), plan.configuration.version)
+    approval = next((item for item in plan.reopen_approvals if (item.period, item.reason, item.config_version) == expected), None)
+
+    if approval is None or approval.approved_by == actor.user_id or approval.approved_by not in effective_approvers(plan):
+        _reject("PLAN_NOT_APPROVED", "Reabrir un periodo necesita la aprobación de otra persona.")
+
     drafts = {key: replace(draft, approved_by="", approved_digest="", approved_after_close=False) if key[0] == period else draft for key, draft in plan.drafts.items()}
-    return _event(replace(plan, drafts=drafts, closed_periods=plan.closed_periods - {period}), "period_reopened", actor, organization_id=plan.organization_id, period=period,
-                  end=current_period.end.isoformat(), reason=reason.strip(), configuration_version=plan.configuration.version)
+    remaining = tuple(item for item in plan.reopen_approvals if item.period != period)
+    return _event(replace(plan, drafts=drafts, closed_periods=plan.closed_periods - {period}, reopen_approvals=remaining), "period_reopened", actor,
+                  organization_id=plan.organization_id, period=period, end=current_period.end.isoformat(), reason=reason.strip(),
+                  approved_by=approval.approved_by, configuration_version=plan.configuration.version)
 
 
 def parse_value(indicator: Indicator, raw) -> Decimal:
@@ -362,16 +429,50 @@ def parse_value(indicator: Indicator, raw) -> Decimal:
     if not value.is_finite() or (indicator.value_type == INTEGER and value != value.to_integral_value()):
         _reject("PLAN_VALUE_INVALID", f"«{indicator.label}» debe ser un número {'entero' if indicator.value_type == INTEGER else 'válido'}.", 400, indicator=indicator.key)
 
+    if not _fits_numeric(value):
+        _reject("PLAN_VALUE_INVALID", f"«{indicator.label}» admite hasta {NUMERIC_INTEGER_DIGITS} enteros y {NUMERIC_SCALE} decimales.", 400, indicator=indicator.key)
+
     if (indicator.minimum is not None and value < indicator.minimum) or (indicator.maximum is not None and value > indicator.maximum):
         _reject("PLAN_VALUE_OUT_OF_RANGE", f"«{indicator.label}» está fuera del rango permitido.", 400, indicator=indicator.key)
 
     return value
 
 
+def _fits_numeric(value: Decimal) -> bool:
+    """La bitacora guarda NUMERIC: un valor que se redondearia al guardar no coincidiria con lo aprobado."""
+    _, digits, exponent = value.as_tuple()
+    significant = "".join(map(str, digits)).rstrip("0")
+
+    if not significant:
+        return True
+
+    exponent += len(digits) - len(significant)
+    return exponent >= -NUMERIC_SCALE and len(significant) + exponent <= NUMERIC_INTEGER_DIGITS
+
+
+def _still_valid(plan: Plan, draft: Draft, key: CellKey, value: Decimal) -> bool:
+    """Un borrador sobrevive a una reconfiguracion: cada celda se revalida contra la configuracion VIGENTE, no solo contra la que habia al guardarla."""
+    block = next((item for item in plan.configuration.blocks if item.key == draft.block), None)
+    indicator = next((item for item in plan.configuration.indicators if item.key == key.indicator), None)
+
+    if block is None or indicator is None or key.indicator not in block.indicators or len(key.members) != len(plan.configuration.dimensions):
+        return False
+
+    try:
+        parse_value(indicator, value)
+    except PlanError:
+        return False
+
+    return True
+
+
 def save_draft(plan: Plan, period: str, block_key: str, changes: Mapping[CellKey, object], base_version: int, actor: Actor, correction_reason: str | None = None,
-               reasons: Mapping[str, str] | None = None) -> Plan:
+               reasons: Mapping[str, str] | None = None, *, now: datetime) -> Plan:
     """RF-07 / CA-09: quien guarda declara la version que leyo; si otra sesion guardo antes, 409. Cualquier cambio invalida la aprobacion (RF-12)."""
     actor.require(CAPTURE)
+    if _closed_key(plan, period, now):   # decision del Owner (23-12): en un periodo cerrado, tambien capturar o retirar es corregir
+        actor.require(CORRECT_CLOSED)
+
     block = _block(plan, block_key)
     draft = plan.drafts.get((period, block_key), Draft(period, block_key))
 
@@ -382,6 +483,10 @@ def save_draft(plan: Plan, period: str, block_key: str, changes: Mapping[CellKey
     values = dict(draft.values)
 
     for key, raw in changes.items():
+        if (raw is None or str(raw).strip() == "") and key in values:      # retirar siempre se puede, aunque la configuracion ya no admita la celda
+            del values[key]
+            continue
+
         if key.period != period or key.block != block_key or key.indicator not in block.indicators or len(key.members) != len(plan.configuration.dimensions):
             _reject("PLAN_CELL_INVALID", "La celda no pertenece a este bloque y periodo.", 400)
 
@@ -404,7 +509,7 @@ def draft_digest(plan: Plan, draft: Draft) -> str:
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def approve(plan: Plan, period: str, block_key: str, draft_version: int, actor: Actor, now: datetime) -> Plan:
+def approve(plan: Plan, period: str, block_key: str, draft_version: int, actor: Actor, now: datetime, digest: str | None = None) -> Plan:
     """RF-12 / CA-10: aprueba alguien configurado, SIEMPRE distinto de cualquier capturista del borrador (decision del Owner: no se configura), y aprueba una version exacta."""
     _require_approver(plan, actor)
     draft = plan.drafts.get((period, block_key))
@@ -415,8 +520,26 @@ def approve(plan: Plan, period: str, block_key: str, draft_version: int, actor: 
     if actor.user_id in draft.capturers:
         _reject("PLAN_APPROVER_IS_CAPTURER", "Quien captura no puede aprobar el mismo lote.", 403)
 
+    if digest is not None and digest != draft_digest(plan, draft):     # lo revisado incluye configuracion y bloques publicados
+        _reject("PLAN_APPROVAL_STALE", "Lo que revisaste cambió; vuelve a cargar el borrador.")
+
+    invalid = [key for key, value in draft.values if not _still_valid(plan, draft, key, value)]
+
+    if invalid:
+        _reject("PLAN_CHECKS_FAILED", "El borrador tiene celdas que ya no cumplen la configuración vigente.", 409,
+                issues=[{"code": "INVALID_CELL", "blocking": True, "cell": key} for key in invalid])
+
     approved = replace(draft, approved_by=actor.user_id, approved_digest=draft_digest(plan, draft), approved_after_close=_closed_key(plan, period, now))
     return _event(replace(plan, drafts={**plan.drafts, (period, block_key): approved}), "draft_approved", actor, period=period, block=block_key, version=draft_version)
+
+
+def pending_approvals(plan: Plan, actor: Actor) -> list[dict]:
+    """Borradores sin aprobar que este aprobador puede revisar, con la version y la huella exactas. Sustituye a un aviso de «enviar a aprobacion»."""
+    _require_approver(plan, actor)
+
+    return [{"period": draft.period, "block": draft.block, "draft_version": draft.version, "digest": draft_digest(plan, draft), "capturers": sorted(draft.capturers)}
+            for _, draft in sorted(plan.drafts.items())
+            if draft.values and not draft.approved_by and actor.user_id not in draft.capturers]
 
 
 def current(plan: Plan, as_of: datetime | None = None) -> dict[CellKey, CellVersion]:
@@ -435,20 +558,26 @@ def current(plan: Plan, as_of: datetime | None = None) -> dict[CellKey, CellVers
 
 
 def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> list[dict]:
-    """RF-06, lista «Antes de publicar»: cada punto tiene `blocking`. Completitud y cuadre bloquean (el cuadre se desbloquea con motivo); la variacion solo avisa."""
+    """RF-06, lista «Antes de publicar»: cada punto tiene `blocking`. Celdas que ya no cumplen la configuracion, completitud y cuadre bloquean (el cuadre se desbloquea con motivo); la variacion solo avisa."""
     values, reasons = dict(draft.values), dict(draft.reasons)
     published = current(plan)
     merged = {key: cell.value for key, cell in published.items() if key.period == draft.period}
     merged.update(values)
     issues = [{"code": "MISSING", "blocking": True, "cell": key} for key in required if key not in merged]
+    issues += [{"code": "INVALID_CELL", "blocking": True, "cell": key} for key, value in draft.values if not _still_valid(plan, draft, key, value)]
 
     for rule in plan.configuration.reconciliations:
         if draft.block not in (rule.block, rule.against_block):
             continue
 
-        totals = {name: sum((value for key, value in merged.items() if key.block == name and key.indicator == rule.indicator), Decimal(0))
-                  for name in (rule.block, rule.against_block)}
-        difference = totals[rule.block] - totals[rule.against_block]
+        sides = {name: [value for key, value in merged.items() if key.block == name and key.indicator == rule.indicator]
+                 for name in (rule.block, rule.against_block)}
+
+        if not all(sides.values()):               # falta un bloque: no es un cero, no hay comparacion ni motivo que pedir
+            issues.append({"code": "RECONCILIATION_PENDING", "blocking": False, "indicator": rule.indicator})
+            continue
+
+        difference = sum(sides[rule.block], Decimal(0)) - sum(sides[rule.against_block], Decimal(0))
 
         if abs(difference) > rule.tolerance:
             issues.append({"code": "RECONCILIATION", "blocking": not str(reasons.get(rule.indicator, "")).strip(), "indicator": rule.indicator, "difference": difference})
@@ -465,7 +594,7 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
 def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, required: Iterable[CellKey], actor: Actor,
             now: datetime) -> tuple[Plan, Batch]:
     """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada."""
-    actor.require(CAPTURE)
+    actor.require(PUBLISH)                        # RF-17: capturar no concede publicar
     draft = plan.drafts.get((period.key, block_key))
     fingerprint = f"{period.key}|{block_key}|{draft.approved_digest if draft else ''}"
 
@@ -483,6 +612,9 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
     if draft.approved_digest != draft_digest(plan, draft):   # cambio el borrador, la configuracion o un bloque del que depende
         _reject("PLAN_APPROVAL_STALE", "Lo aprobado cambió; se necesita una nueva revisión.")
+
+    if draft.approved_by not in effective_approvers(plan):   # la lista de la organizacion puede cambiar sin pasar por este plan
+        _reject("PLAN_APPROVAL_STALE", "Quien aprobó ya no es aprobador; se necesita una nueva revisión.")
 
     closed = _closed(plan, _period(plan, period), now)
 
@@ -573,7 +705,7 @@ def void_cell(plan: Plan, key: CellKey, reason: str, idempotency_key: str, actor
         expected = (key, cell.version, reason.strip(), plan.configuration.version)
         match = next((item for item in plan.void_approvals if (item.key, item.version, item.reason, item.config_version) == expected), None)
 
-        if match is None or match.approved_by == actor.user_id or not match.approved_after_close:
+        if match is None or match.approved_by == actor.user_id or match.approved_by not in effective_approvers(plan) or not match.approved_after_close:
             _reject("PLAN_NOT_APPROVED", "Anular en un periodo cerrado necesita la aprobación de otra persona.")
 
         approved_by = match.approved_by

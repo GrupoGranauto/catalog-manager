@@ -54,6 +54,10 @@ Ninguno está integrado en la aplicación. Escenarios para revisión: `?escenari
 - Destino **propuesto** `base-maestra-gn.int_objetivos`: falta confirmar su compatibilidad y autorizar su creación.
 - Objetivos Simple no se modifica.
 
+## Actualización 23-12-2026
+
+Aprobadas por el Owner: destino `base-maestra-gn.int_objetivos` para GranAuto, «Pendiente de cuadre», periodos sin traslapes, enteros salvo indicador decimal, aviso de variación mayor a 50 % configurable y reapertura con aprobación independiente. «Enviar a aprobación» se retiró. Hay persistencia, rutas y script de migración en local, sin ejecutar; contrato en `cat-objetivos-contrato-api.md`. Falta la aprobación visual.
+
 ## Decisiones que faltan
 
 1. Aprobación visual de los controles.

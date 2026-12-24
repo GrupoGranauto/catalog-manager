@@ -118,6 +118,12 @@ class Settings(BaseSettings):
     # La region es FIJA: debe coincidir con la de cada dataset o el alta con clave se rechaza sin escribir.
     idempotent_create: str = "off"
     idempotent_create_location: str = "US"
+
+    # CAT-OBJETIVOS (app/routes/objective_plans.py). Apagado por defecto: todas las rutas responden 404 y no se consulta nada.
+    # Encenderlo exige la migracion (scripts/migrate_objective_plans.py) y una fila de destino por organizacion.
+    objective_plans_enabled: bool = False
+    # Bloqueo EXPLICITO de publicar y anular planes. La separacion entre revocacion y publicacion solo esta probada con dobles: no se enciende sin validar en DEV la concurrencia real.
+    objective_plans_publication_enabled: bool = False
     # Identidad FIJA de BigQuery (correo de la cuenta) que crea los jobs de alta, sello y auditoria. Obligatoria con drain u on: sin ella o distinta no se escribe ni se cierra.
     idempotent_create_identity: str = ""
     # E2: conciliacion de CREATE_RECORD de las altas con clave (app/services/keyed_audit.py). "off" (por defecto) = no corre nada; "hourly" = una corrida por hora entre todas las instancias.

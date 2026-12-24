@@ -1,0 +1,468 @@
+"use client";
+
+import { Plus, Save, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
+import Alert from "@/components/ui/Alert";
+import FormField, { inputClass } from "@/components/ui/FormField";
+import LoadingButton from "@/components/ui/LoadingButton";
+import SectionCard from "@/components/ui/SectionCard";
+import SegmentedControl from "@/components/ui/SegmentedControl";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
+import { btnRowDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import type { Destination, ObjectivePlansPort, Option } from "@/lib/objectivePlanApi";
+import {
+  GRANTABLE,
+  MAX_DIMENSIONS,
+  VALUE_TYPE_LABELS,
+  configurationProblems,
+  emptyConfiguration,
+  fromPercent,
+  generatePeriods,
+  nextKey,
+  toPercent,
+  type Capability,
+  type Configuration,
+  type Periodicity,
+  type PlanDetail,
+  type ValueType,
+} from "@/lib/objectivePlans";
+import { registerLeaveGuard } from "@/lib/unsavedChanges";
+
+interface PlanConfigFormProps {
+  port: ObjectivePlansPort;
+  organizationId: string;
+  // Persona autenticada: nunca se concede facultades a si misma (S12).
+  userId: string;
+  // Sin plan = alta.
+  plan?: PlanDetail | null;
+  onSaved: (planId: string) => void;
+}
+
+const BOX = "space-y-6 rounded-lg border border-line bg-surface p-4 sm:p-6";
+const ITEM = "grid gap-3 rounded-lg border border-line p-3 md:grid-cols-2 lg:grid-cols-4";
+const CHECK = "flex min-h-8 items-center gap-2 text-sm text-ink";
+
+const message = (error: unknown) => (error instanceof Error ? error.message : "Ocurrió un error inesperado.");
+
+// Lista editable: cambiar o quitar el elemento `index`.
+const patch = <T,>(list: T[], index: number, change: Partial<T>): T[] => list.map((item, at) => (at === index ? { ...item, ...change } : item));
+const without = <T,>(list: T[], index: number): T[] => list.filter((_, at) => at !== index);
+
+const initialConfiguration = (plan: PlanDetail | null): Configuration =>
+  plan
+    ? { ...plan.configuracion, periods: plan.configuracion.periods.map(({ key, start, end, calendar_version }) => ({ key, start, end, calendar_version })) }
+    : emptyConfiguration();
+
+function Remove({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className={`${btnRowDanger} justify-self-start self-end`} aria-label={label} onClick={onClick}>
+      <Trash2 className="h-4 w-4" aria-hidden="true" />
+      <span className="hidden lg:inline">Quitar</span>
+    </button>
+  );
+}
+
+function Add({ children, onClick }: { children: string; onClick: () => void }) {
+  return (
+    <button type="button" className={`${btnSecondary} ${btnSmall}`} onClick={onClick}>
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      {children}
+    </button>
+  );
+}
+
+export default function PlanConfigForm({ port, organizationId, userId, plan = null, onSaved }: PlanConfigFormProps) {
+  const [name, setName] = useState(plan?.nombre ?? "");
+  const [dataset, setDataset] = useState(plan?.destino.dataset ?? "");
+  const [config, setConfig] = useState<Configuration>(() => initialConfiguration(plan));
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [catalogs, setCatalogs] = useState<Option[]>([]);
+  const [fields, setFields] = useState<Record<string, Option[]>>({});
+  const [people, setPeople] = useState<Option[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [periodicity, setPeriodicity] = useState<Periodicity>(plan ? "personalizada" : "mensual");
+  const [from, setFrom] = useState("");
+  const [count, setCount] = useState("12");
+  const [member, setMember] = useState("");
+  const [grants, setGrants] = useState<Capability[]>([]);
+  const [grantNotice, setGrantNotice] = useState<string | null>(null);
+
+  // Permisos marcados tal como se guardaron por ultima vez para la persona elegida.
+  const [savedGrants, setSavedGrants] = useState("[]");
+  const [leaving, setLeaving] = useState<{ run: () => void } | null>(null);
+
+  const set = (change: Partial<Configuration>) => setConfig((current) => ({ ...current, ...change }));
+
+  const dirty =
+    name !== (plan?.nombre ?? "") ||
+    dataset !== (plan?.destino.dataset ?? "") ||
+    JSON.stringify(config) !== JSON.stringify(initialConfiguration(plan)) ||
+    JSON.stringify([...grants].sort()) !== savedGrants;
+  const leaveState = useRef({ dirty, saving });
+
+  useEffect(() => {
+    leaveState.current = { dirty, saving };
+  }, [dirty, saving]);
+
+  // Quien cierre o cambie esta vista pregunta antes con `requestLeave`. Guardando no se sale: su resultado debe verse.
+  useEffect(
+    () =>
+      registerLeaveGuard({
+        active: () => leaveState.current.dirty || leaveState.current.saving,
+        request: (action) => {
+          if (!leaveState.current.saving) setLeaving({ run: action });
+        },
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    let live = true;
+
+    Promise.all([plan ? Promise.resolve([plan.destino]) : port.destinations(organizationId), port.catalogs(organizationId), port.people(organizationId)]).then(
+      ([nextDestinations, nextCatalogs, nextPeople]) => {
+        if (!live) return;
+        setDestinations(nextDestinations);
+        setCatalogs(nextCatalogs);
+        setPeople(nextPeople);
+      },
+      (failure) => live && setLoadError(message(failure)),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [port, organizationId, plan]);
+
+  const catalogIds = config.dimensions.map((item) => item.catalog_id).join("|");
+
+  useEffect(() => {
+    for (const id of catalogIds.split("|").filter(Boolean)) {
+      port.catalogFields(id).then(
+        (options) => setFields((current) => ({ ...current, [id]: options })),
+        (failure) => setLoadError(message(failure)),
+      );
+    }
+  }, [port, catalogIds]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const next = plan ? { ...config, version: plan.configuracion.version + 1 } : config;
+    const found = configurationProblems(name, dataset, next);
+
+    setProblems(found);
+    setError(null);
+
+    if (found.length) return;
+
+    setSaving(true);
+
+    try {
+      if (plan) {
+        await port.reconfigure(plan.plan_id, next);
+        onSaved(plan.plan_id);
+      } else {
+        onSaved((await port.create(organizationId, name, dataset, next)).plan_id);
+      }
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function generate() {
+    if (periodicity === "personalizada") return;
+    set({ periods: generatePeriods(periodicity, from, Number(count), config.calendar_version) });
+  }
+
+  async function saveGrants() {
+    if (!plan || !member) return;
+    setGrantNotice(null);
+    setError(null);
+
+    try {
+      await port.setPermissions(organizationId, member, plan.plan_id, grants);
+      setSavedGrants(JSON.stringify([...grants].sort()));
+      setGrantNotice("Permisos guardados.");
+    } catch (failure) {
+      setError(message(failure));
+    }
+  }
+
+  // S12: nadie se anade a si mismo; quien ya estaba puede quitarse.
+  const approverOptions = people.filter((person) => person.id !== userId || config.approvers.includes(userId));
+
+  return (
+    <form className={BOX} onSubmit={submit} noValidate>
+      {loadError && <Alert tone="danger">{loadError}</Alert>}
+      {plan && <Alert tone="info">Guardar crea la versión {plan.configuracion.version + 1}. Los borradores pendientes pierden su aprobación y lo publicado no cambia.</Alert>}
+
+      <SectionCard title="Plan" layout="stack">
+        <div className="grid gap-4 md:grid-cols-2">
+          <FormField label="Nombre" htmlFor="plan-name" required>
+            <input id="plan-name" className={inputClass} value={name} maxLength={120} disabled={Boolean(plan)} onChange={(event) => setName(event.target.value)} />
+          </FormField>
+          <FormField label="Destino autorizado" htmlFor="plan-dataset" required hint="Solo los destinos de planes de la organización.">
+            <select id="plan-dataset" className={inputClass} value={dataset} disabled={Boolean(plan)} onChange={(event) => setDataset(event.target.value)}>
+              <option value="">Elige un destino</option>
+              {destinations.map((item) => (
+                <option key={item.dataset} value={item.dataset}>{`${item.proyecto} · ${item.dataset}`}</option>
+              ))}
+            </select>
+          </FormField>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Dimensiones" description="Una o dos, con llaves tomadas de un catálogo." layout="stack">
+        <div className="space-y-3">
+          {config.dimensions.map((item, index) => (
+            <div key={item.key} className={ITEM}>
+              <FormField label="Nombre" htmlFor={`dim-label-${index}`} required>
+                <input id={`dim-label-${index}`} className={inputClass} value={item.label} onChange={(event) => set({ dimensions: patch(config.dimensions, index, { label: event.target.value }) })} />
+              </FormField>
+              <FormField label="Catálogo" htmlFor={`dim-catalog-${index}`} required>
+                <select id={`dim-catalog-${index}`} className={inputClass} value={item.catalog_id} onChange={(event) => set({ dimensions: patch(config.dimensions, index, { catalog_id: event.target.value, label_field_id: "" }) })}>
+                  <option value="">Elige un catálogo</option>
+                  {catalogs.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField label="Campo de presentación" htmlFor={`dim-field-${index}`} required>
+                <select id={`dim-field-${index}`} className={inputClass} value={item.label_field_id} disabled={!item.catalog_id} onChange={(event) => set({ dimensions: patch(config.dimensions, index, { label_field_id: event.target.value }) })}>
+                  <option value="">Elige un campo</option>
+                  {(fields[item.catalog_id] ?? []).map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+              </FormField>
+              {config.dimensions.length > 1 && <Remove label={`Quitar dimensión ${index + 1}`} onClick={() => set({ dimensions: without(config.dimensions, index) })} />}
+            </div>
+          ))}
+          {config.dimensions.length < MAX_DIMENSIONS && (
+            <Add onClick={() => set({ dimensions: [...config.dimensions, { key: nextKey("dim", config.dimensions.map((item) => item.key)), label: "", catalog_id: "", label_field_id: "" }] })}>Añadir dimensión</Add>
+          )}
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Indicadores" description="Tipo de valor y rango permitido. Sin mínimo se admiten negativos." layout="stack">
+        <div className="space-y-3">
+          {config.indicators.map((item, index) => (
+            <div key={item.key} className={ITEM}>
+              <FormField label="Nombre" htmlFor={`ind-label-${index}`} required>
+                <input id={`ind-label-${index}`} className={inputClass} value={item.label} onChange={(event) => set({ indicators: patch(config.indicators, index, { label: event.target.value }) })} />
+              </FormField>
+              <FormField label="Tipo de valor" htmlFor={`ind-type-${index}`}>
+                <select id={`ind-type-${index}`} className={inputClass} value={item.value_type} onChange={(event) => set({ indicators: patch(config.indicators, index, { value_type: event.target.value as ValueType }) })}>
+                  {Object.entries(VALUE_TYPE_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField label="Mínimo" htmlFor={`ind-min-${index}`}>
+                <input id={`ind-min-${index}`} className={inputClass} inputMode="decimal" value={item.minimum ?? ""} onChange={(event) => set({ indicators: patch(config.indicators, index, { minimum: event.target.value.trim() || null }) })} />
+              </FormField>
+              <FormField label="Máximo" htmlFor={`ind-max-${index}`}>
+                <input id={`ind-max-${index}`} className={inputClass} inputMode="decimal" value={item.maximum ?? ""} onChange={(event) => set({ indicators: patch(config.indicators, index, { maximum: event.target.value.trim() || null }) })} />
+              </FormField>
+              {config.indicators.length > 1 && <Remove label={`Quitar indicador ${index + 1}`} onClick={() => set({ indicators: without(config.indicators, index) })} />}
+            </div>
+          ))}
+          <Add onClick={() => set({ indicators: [...config.indicators, { key: nextKey("ind", config.indicators.map((item) => item.key)), label: "", value_type: "entero", minimum: "0", maximum: null }] })}>Añadir indicador</Add>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Bloques" description="Cada bloque se captura, aprueba y publica por separado." layout="stack">
+        <div className="space-y-3">
+          {config.blocks.map((item, index) => (
+            <div key={item.key} className={ITEM}>
+              <FormField label="Nombre" htmlFor={`block-label-${index}`} required>
+                <input id={`block-label-${index}`} className={inputClass} value={item.label} onChange={(event) => set({ blocks: patch(config.blocks, index, { label: event.target.value }) })} />
+              </FormField>
+              <fieldset className="lg:col-span-2">
+                <legend className="mb-1 text-[13px] font-medium text-secondary">Indicadores del bloque</legend>
+                <div className="flex flex-wrap gap-x-4">
+                  {config.indicators.map((indicator, position) => (
+                    <label key={indicator.key} className={CHECK}>
+                      <input
+                        type="checkbox"
+                        checked={item.indicators.includes(indicator.key)}
+                        onChange={(event) => set({ blocks: patch(config.blocks, index, { indicators: event.target.checked ? [...item.indicators, indicator.key] : item.indicators.filter((key) => key !== indicator.key) }) })}
+                      />
+                      {indicator.label || `Indicador ${position + 1}`}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {config.blocks.length > 1 && <Remove label={`Quitar bloque ${index + 1}`} onClick={() => set({ blocks: without(config.blocks, index) })} />}
+            </div>
+          ))}
+          <Add onClick={() => set({ blocks: [...config.blocks, { key: nextKey("bloque", config.blocks.map((item) => item.key)), label: "", indicators: [] }] })}>Añadir bloque</Add>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Calendario y cierre" description="Cada periodo se cierra solo al terminar su último día en la zona horaria del plan; no hay días de gracia." layout="stack">
+        <div className="space-y-3">
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormField label="Zona horaria" htmlFor="plan-zone" required>
+              <input id="plan-zone" className={inputClass} value={config.calendar_timezone} onChange={(event) => set({ calendar_timezone: event.target.value })} />
+            </FormField>
+            <FormField label="Versión del calendario" htmlFor="plan-calendar" required>
+              <input id="plan-calendar" className={inputClass} value={config.calendar_version} onChange={(event) => set({ calendar_version: event.target.value })} />
+            </FormField>
+          </div>
+          <SegmentedControl<Periodicity>
+            ariaLabel="Periodicidad"
+            value={periodicity}
+            onChange={setPeriodicity}
+            options={[{ value: "mensual", label: "Mensual" }, { value: "trimestral", label: "Trimestral" }, { value: "personalizada", label: "Personalizada" }]}
+          />
+          {periodicity !== "personalizada" && (
+            <div className="grid items-end gap-3 md:grid-cols-3">
+              <FormField label="Primer mes" htmlFor="plan-from">
+                <input id="plan-from" type="month" className={inputClass} value={from} onChange={(event) => setFrom(event.target.value)} />
+              </FormField>
+              <FormField label="Número de periodos" htmlFor="plan-count">
+                <input id="plan-count" className={inputClass} inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
+              </FormField>
+              <button type="button" className={btnSecondary} onClick={generate} disabled={!from}>Generar periodos</button>
+            </div>
+          )}
+          {config.periods.map((item, index) => (
+            <div key={index} className={ITEM}>
+              <FormField label="Clave" htmlFor={`period-key-${index}`}>
+                <input id={`period-key-${index}`} className={inputClass} value={item.key} onChange={(event) => set({ periods: patch(config.periods, index, { key: event.target.value }) })} />
+              </FormField>
+              <FormField label="Desde" htmlFor={`period-start-${index}`}>
+                <input id={`period-start-${index}`} type="date" className={inputClass} value={item.start} onChange={(event) => set({ periods: patch(config.periods, index, { start: event.target.value }) })} />
+              </FormField>
+              <FormField label="Hasta" htmlFor={`period-end-${index}`}>
+                <input id={`period-end-${index}`} type="date" className={inputClass} value={item.end} onChange={(event) => set({ periods: patch(config.periods, index, { end: event.target.value }) })} />
+              </FormField>
+              <Remove label={`Quitar periodo ${index + 1}`} onClick={() => set({ periods: without(config.periods, index) })} />
+            </div>
+          ))}
+          <Add onClick={() => set({ periods: [...config.periods, { key: "", start: "", end: "", calendar_version: config.calendar_version }] })}>Añadir periodo</Add>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Reglas" description="Cuadre entre bloques y aviso de variación. El bloque de referencia es el que sirve de comparación." layout="stack">
+        <div className="space-y-3">
+          {config.reconciliations.map((rule, index) => (
+            <div key={index} className={ITEM}>
+              {([["block", "Bloque"], ["against_block", "Bloque de referencia"]] as const).map(([property, label]) => (
+                <FormField key={property} label={label} htmlFor={`rule-${property}-${index}`}>
+                  <select id={`rule-${property}-${index}`} className={inputClass} value={rule[property]} onChange={(event) => set({ reconciliations: patch(config.reconciliations, index, { [property]: event.target.value }) })}>
+                    <option value="">Elige un bloque</option>
+                    {config.blocks.map((block) => (
+                      <option key={block.key} value={block.key}>{block.label || block.key}</option>
+                    ))}
+                  </select>
+                </FormField>
+              ))}
+              <FormField label="Indicador" htmlFor={`rule-indicator-${index}`}>
+                <select id={`rule-indicator-${index}`} className={inputClass} value={rule.indicator} onChange={(event) => set({ reconciliations: patch(config.reconciliations, index, { indicator: event.target.value }) })}>
+                  <option value="">Elige un indicador</option>
+                  {config.indicators.map((indicator, position) => (
+                    <option key={indicator.key} value={indicator.key}>{indicator.label || `Indicador ${position + 1}`}</option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField label="Tolerancia" htmlFor={`rule-tolerance-${index}`}>
+                <input id={`rule-tolerance-${index}`} className={inputClass} inputMode="decimal" value={rule.tolerance} onChange={(event) => set({ reconciliations: patch(config.reconciliations, index, { tolerance: event.target.value }) })} />
+              </FormField>
+              <Remove label={`Quitar cuadre ${index + 1}`} onClick={() => set({ reconciliations: without(config.reconciliations, index) })} />
+            </div>
+          ))}
+          <Add onClick={() => set({ reconciliations: [...config.reconciliations, { block: "", against_block: "", indicator: "", tolerance: "0" }] })}>Añadir cuadre</Add>
+          <FormField label="Avisar si un valor cambia más de (%)" htmlFor="plan-variation" hint="Advierte; no bloquea." className="max-w-xs">
+            <input id="plan-variation" className={inputClass} inputMode="decimal" value={toPercent(config.variation_warning)} onChange={(event) => set({ variation_warning: fromPercent(event.target.value) })} />
+          </FormField>
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Aprobadores y permisos" description="Quien captura nunca aprueba lo suyo. Sin aprobadores propios aplican los de la organización. Nadie se concede facultades." layout="stack">
+        <div className="space-y-4">
+          <fieldset>
+            <legend className="mb-1 text-[13px] font-medium text-secondary">Aprobadores de este plan</legend>
+            <div className="flex flex-wrap gap-x-4">
+              {approverOptions.map((person) => (
+                <label key={person.id} className={CHECK}>
+                  <input type="checkbox" checked={config.approvers.includes(person.id)} onChange={(event) => set({ approvers: event.target.checked ? [...config.approvers, person.id] : config.approvers.filter((id) => id !== person.id) })} />
+                  {person.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {plan ? (
+            <div className="space-y-3">
+              <FormField label="Permisos de una persona en este plan" htmlFor="grant-member" hint="Guardar reemplaza sus permisos en el plan; la API todavía no permite leer los vigentes." className="max-w-md">
+                <select
+                  id="grant-member"
+                  className={inputClass}
+                  value={member}
+                  onChange={(event) => {
+                    setMember(event.target.value);
+                    setGrants([]);
+                    setSavedGrants("[]");
+                    setGrantNotice(null);
+                  }}
+                >
+                  <option value="">Elige una persona</option>
+                  {people.filter((person) => person.id !== userId).map((person) => (
+                    <option key={person.id} value={person.id}>{person.label}</option>
+                  ))}
+                </select>
+              </FormField>
+              <div className="flex flex-wrap gap-x-4">
+                {GRANTABLE.map((grant) => (
+                  <label key={grant.key} className={CHECK}>
+                    <input type="checkbox" disabled={!member} checked={grants.includes(grant.key)} onChange={(event) => setGrants(event.target.checked ? [...grants, grant.key] : grants.filter((key) => key !== grant.key))} />
+                    {grant.label}
+                  </label>
+                ))}
+              </div>
+              <button type="button" className={btnSecondary} disabled={!member} onClick={saveGrants}>Guardar permisos</button>
+              {grantNotice && <Alert tone="success">{grantNotice}</Alert>}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Los permisos de captura, publicación y anulación se conceden después de crear el plan.</p>
+          )}
+        </div>
+      </SectionCard>
+
+      {problems.length > 0 && (
+        <Alert tone="danger" title="Revisa la configuración">
+          <ul className="list-disc pl-4">
+            {problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </Alert>
+      )}
+      {error && <Alert tone="danger">{error}</Alert>}
+
+      <div className="flex justify-end border-t border-line pt-4">
+        <LoadingButton type="submit" variant="primary" loading={saving} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
+          {plan ? "Guardar versión" : "Crear plan"}
+        </LoadingButton>
+      </div>
+
+      <UnsavedChangesDialog
+        open={leaving !== null}
+        busy={saving}
+        onLeave={() => {
+          setLeaving(null);
+          leaving?.run();
+        }}
+        onStay={() => setLeaving(null)}
+      />
+    </form>
+  );
+}

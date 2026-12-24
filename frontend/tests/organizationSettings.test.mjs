@@ -43,7 +43,7 @@ test("pestanas Catalogos / Datos generales: estado visual del cliente, Catalogos
   assert.match(tabs, /label: "Datos generales"/);
   assert.match(tabs, /hidden=\{active !== id\}/);                                                // el panel inactivo solo se oculta: no se vuelve a pedir nada
   assert.doesNotMatch(tabs, /useRouter|usePathname|useSearchParams|router\.|fetch\(|authFetch/);
-  assert.match(page, /<OrganizationTabsProvider>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>[\s\S]*<OrganizationTabPanel id="general">\{generalPanel\}<\/OrganizationTabPanel>/);
+  assert.match(page, /<OrganizationTabsProvider plans=\{plans\.length > 0\}>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>[\s\S]*<OrganizationTabPanel id="general">\{generalPanel\}<\/OrganizationTabPanel>/);
 });
 
 test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, sin dominios ni formularios", () => {

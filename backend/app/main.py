@@ -19,6 +19,7 @@ from app.routes.images import router as images_router
 from app.routes.catalogs import router as catalogs_router
 from app.routes.users import router as users_router
 from app.routes.me import router as me_router
+from app.routes.objective_plans import router as objective_plans_router
 from app.services.ftp_service import (
     MSG_FILENAME as MSG_FTP_FILENAME,
     MSG_PATH as MSG_FTP_PATH,
@@ -229,6 +230,7 @@ app.include_router(users_router, dependencies=RATE_LIMITED)
 app.include_router(admin_router, dependencies=RATE_LIMITED)
 app.include_router(access_router, dependencies=RATE_LIMITED)
 app.include_router(me_router, dependencies=RATE_LIMITED)
+app.include_router(objective_plans_router, dependencies=RATE_LIMITED)   # apagado: 404 tras autenticar
 
 
 @app.get("/")

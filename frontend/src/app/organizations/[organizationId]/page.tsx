@@ -16,6 +16,7 @@ import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
 import { OrganizationTabList, OrganizationTabPanel, OrganizationTabsProvider } from "@/components/OrganizationTabs";
 import FavoriteStar from "@/components/dashboard/FavoriteStar";
+import PlanList from "@/components/objectives/PlanList";
 import { SidebarCatalogsSync } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -38,7 +39,9 @@ import {
   thClass,
   trClass,
 } from "@/components/ui/table";
+import { plansUiEnabled } from "@/lib/objectivePlans";
 import { getCatalogs } from "@/services/catalogs";
+import { getObjectivePlans } from "@/services/objectivePlans";
 import { newRecordHref } from "@/lib/returnTo";
 import { getFavorites } from "@/services/dashboard";
 import { getOrganizations } from "@/services/organizations";
@@ -75,7 +78,7 @@ export default async function OrganizationPage({
 
   // Catálogos y datos de la organización (endpoint existente, solo para la
   // cabecera) se piden a la vez; cada resultado se evalúa por separado.
-  const [catalogsResult, organizationsResult, favoritesResult] = await Promise.all([
+  const [catalogsResult, organizationsResult, favoritesResult, plans] = await Promise.all([
     getCatalogs(organizationId, true, true).then(
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null as CatalogsResponse | null, error })
@@ -89,6 +92,8 @@ export default async function OrganizationPage({
       (data) => ({ data, error: null as unknown }),
       (error: unknown) => ({ data: null, error })
     ),
+    // Planes de objetivos (función apagada por omisión). Un fallo solo oculta la pestaña.
+    plansUiEnabled() ? getObjectivePlans(organizationId).catch(() => []) : [],
   ]);
 
   if (catalogsResult.error !== null) {
@@ -435,7 +440,7 @@ export default async function OrganizationPage({
         catalogs={response.data.map(({ catalogo_id, nombre }) => ({ catalogo_id, nombre }))}
       />
 
-      <OrganizationTabsProvider>
+      <OrganizationTabsProvider plans={plans.length > 0}>
         <PageHeader
           title={organizationName}
           description="Administración de la organización y sus catálogos."
@@ -484,6 +489,12 @@ export default async function OrganizationPage({
         <OrganizationTabPanel id="catalogs">{catalogsPanel}</OrganizationTabPanel>
 
         <OrganizationTabPanel id="general">{generalPanel}</OrganizationTabPanel>
+
+        {plans.length > 0 && (
+          <OrganizationTabPanel id="plans">
+            <PlanList organizationId={organizationId} plans={plans} />
+          </OrganizationTabPanel>
+        )}
       </OrganizationTabsProvider>
     </PageContainer>
   );

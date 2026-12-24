@@ -123,7 +123,8 @@ test("NewCatalogForm: ningun control funcional nuevo", () => {
   const form = source("components/NewCatalogForm.tsx");
   const count = (pattern) => (form.match(pattern) ?? []).length;
 
-  assert.equal(count(/<SegmentedControl</g), 2);
+  // El tercero es la modalidad Simple / Plan de objetivos (D06, aprobada por el Owner; apagada por omisión).
+  assert.equal(count(/<SegmentedControl</g), 3);
   assert.equal(count(/<UploadZone\b/g), 1);
   // Gestion de registros (autorizado por el Owner): casilla «Conservar registros dados de baja» y los dos nombres de campo del historico automatico.
   assert.equal(count(/<input\b/g), 8, "nombre, tabla, permite_imagenes, campo_nombre_imagen, carpeta, conserva_bajas, campo_fecha_inicio y campo_disparador");

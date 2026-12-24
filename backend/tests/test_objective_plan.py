@@ -3,11 +3,12 @@
 import unittest
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 from app.services import objective_plan as op
 from app.services import objective_plan_schema as schema
 
-ALL = frozenset({op.CONFIGURE, op.CAPTURE, op.APPROVE, op.VOID, op.CORRECT_CLOSED, op.VIEW})
+ALL = frozenset({op.CONFIGURE, op.CAPTURE, op.PUBLISH, op.APPROVE, op.VOID, op.CORRECT_CLOSED, op.VIEW})
 ana, beto, carla = op.Actor("ana", ALL), op.Actor("beto", ALL), op.Actor("carla", ALL)
 ALLOWED = [(op.DESTINATION_PROJECT, op.PROPOSED_DATASET)]
 JANUARY = op.Period("2030-01", date(2030, 1, 1), date(2030, 1, 31), "natural-1")
@@ -28,7 +29,7 @@ def plan(**kwargs):
 
 def drafted(state, value="10", reason=None, actor=ana):
     version = state.drafts[("2030-01", "sucursal")].version if ("2030-01", "sucursal") in state.drafts else 0
-    return op.save_draft(state, "2030-01", "sucursal", {KEY: value}, version, actor, reason)
+    return op.save_draft(state, "2030-01", "sucursal", {KEY: value}, version, actor, reason, now=OPEN)
 
 
 def approved(state, actor=beto, moment=OPEN):
@@ -103,6 +104,18 @@ class Closing(Rejections):
         state, _ = publish(state, CLOSED)
 
         self.assertEqual(op.current(state)[KEY].reason, "ajuste demo")
+
+    def test_capturar_en_periodo_cerrado_exige_el_permiso_de_correccion(self):
+        without = op.Actor("ana", ALL - {op.CORRECT_CLOSED})
+        state = drafted(plan(), actor=without)   # abierto: capturar basta
+
+        for changes in ({KEY: "12"}, {KEY: None}):
+            self.assertCode("PLAN_FORBIDDEN", op.save_draft, state, "2030-01", "sucursal", changes, 1, without, now=CLOSED)
+
+        saved = op.save_draft(state, "2030-01", "sucursal", {KEY: "12"}, 1, ana, "ajuste demo", now=CLOSED)
+
+        self.assertEqual(saved.drafts[("2030-01", "sucursal")].version, 2)
+        self.assertCode("PLAN_PERIOD_UNKNOWN", op.save_draft, state, "2031-01", "sucursal", {}, 0, ana, now=OPEN)
 
     def test_lo_aprobado_antes_del_cierre_no_autoriza_la_correccion(self):
         state = approved(drafted(plan(), reason="ajuste demo"))
@@ -224,7 +237,8 @@ class Reopening(Rejections):
 
     def test_la_reapertura_deja_rastro_anula_aprobaciones_y_vuelve_a_cerrar(self):
         state, longer = moved(drafted(plan()), self.LATER)
-        state = op.reopen_period(approved(state, moment=self.LATER), "2030-01", " captura tardía demo ", ana, self.LATER)
+        state = op.approve_reopen(approved(state, moment=self.LATER), "2030-01", "captura tardía demo", beto, self.LATER)
+        state = op.reopen_period(state, "2030-01", " captura tardía demo ", ana, self.LATER)
 
         self.assertEqual({key: state.events[-1][key] for key in ("action", "actor", "plan_id", "organization_id", "period", "reason")},
                          {"action": "period_reopened", "actor": "ana", "plan_id": "p1", "organization_id": "org-demo", "period": "2030-01", "reason": "captura tardía demo"})
@@ -300,7 +314,7 @@ class Bypasses(Rejections):
 
     def test_el_motivo_del_descuadre_se_aprueba_con_el_borrador(self):
         state = approved(drafted(plan()))
-        changed = op.save_draft(state, "2030-01", "sucursal", {}, 1, ana, reasons={"unidades": "demo"})
+        changed = op.save_draft(state, "2030-01", "sucursal", {}, 1, ana, reasons={"unidades": "demo"}, now=OPEN)
 
         self.assertCode("PLAN_NOT_APPROVED", publish, changed)
         self.assertEqual(publish(approved(changed))[1].reasons, (("unidades", "demo"),))
@@ -315,6 +329,96 @@ class Schema(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             schema.statements("x`; DROP")
+
+
+class RulesOf2312(Rejections):
+    """Reglas aprobadas el 23-12-2026."""
+
+    TOTAL = op.CellKey("2030-01", "canal", ("centro",), "unidades")
+
+    def two_blocks(self, tolerance="0"):
+        config = replace(configuration(), blocks=(op.Block("sucursal", "Por sucursal", ("unidades",)), op.Block("canal", "Por canal", ("unidades",))),
+                         reconciliations=(op.Reconciliation("unidades", "sucursal", "canal", Decimal(tolerance)),))
+        return op.create_plan("p2", "org-demo", op.DESTINATION_PROJECT, op.PROPOSED_DATASET, ALLOWED, config, ana, organization_approvers={"beto"})
+
+    def codes(self, state, required=(KEY,)):
+        return {(item["code"], item["blocking"]) for item in op.check_publication(state, state.drafts[("2030-01", "sucursal")], list(required))}
+
+    def channel(self, state, value):
+        state = op.save_draft(state, "2030-01", "canal", {self.TOTAL: value}, 0, ana, now=OPEN)
+        state = op.approve(state, "2030-01", "canal", 1, beto, OPEN)
+        return op.publish(state, JANUARY, "canal", "canal", [self.TOTAL], ana, OPEN)[0]
+
+    def test_sin_bloque_de_referencia_queda_pendiente_de_cuadre_y_no_pide_motivo(self):
+        state = drafted(self.two_blocks())
+
+        self.assertEqual(self.codes(state), {("RECONCILIATION_PENDING", False)})
+        self.assertEqual(publish(approved(state))[1].cells, 1)
+
+    def test_un_cero_real_si_se_compara(self):
+        state = drafted(self.channel(self.two_blocks(), "0"))
+
+        self.assertEqual(self.codes(state), {("RECONCILIATION", True)})
+        explained = op.save_draft(state, "2030-01", "sucursal", {KEY: "10"}, 1, ana, reasons={"unidades": "motivo demo"}, now=OPEN)
+        self.assertEqual(self.codes(explained), {("RECONCILIATION", False)})
+
+    def test_dentro_de_la_tolerancia_no_hay_aviso(self):
+        self.assertEqual(self.codes(drafted(self.channel(self.two_blocks("2"), "8"))), set())
+
+    def test_periodos_del_mismo_plan_no_se_solapan(self):
+        overlapping = op.Period("2030-01b", date(2030, 1, 31), date(2030, 2, 28), "natural-1")
+
+        self.assertCode("PLAN_PERIOD_OVERLAP", op.create_plan, "p3", "org-demo", op.DESTINATION_PROJECT, op.PROPOSED_DATASET, ALLOWED,
+                        replace(configuration(), periods=(JANUARY, overlapping)), ana)
+        self.assertCode("PLAN_PERIOD_OVERLAP", op.reconfigure, plan(), replace(configuration(2), periods=(JANUARY, overlapping)), ana, OPEN)
+        self.assertEqual(plan().configuration.periods, (JANUARY,))          # otro plan puede usar las mismas fechas
+
+    def test_la_variacion_mayor_al_umbral_avisa_sin_bloquear(self):
+        state = publish(approved(drafted(plan())))[0]
+
+        self.assertEqual(self.codes(drafted(state, "15")), set())                       # 50 % exacto no avisa
+        self.assertEqual(self.codes(drafted(state, "16")), {("VARIATION", False)})
+
+    def test_enteros_y_sin_negativos_salvo_configuracion(self):
+        for value in ("1.5", "-1", "1" * 30, "0.0000000001"):
+            with self.subTest(value=value):
+                self.assertRaises(op.PlanError, drafted, plan(), value)
+
+        decimal = replace(configuration(), indicators=(op.Indicator("unidades", "Unidades", op.DECIMAL),))
+        state = op.create_plan("p4", "org-demo", op.DESTINATION_PROJECT, op.PROPOSED_DATASET, ALLOWED, decimal, ana, organization_approvers={"beto"})
+        self.assertEqual(drafted(state, "1.5").drafts[("2030-01", "sucursal")].values[0][1], Decimal("1.5"))
+
+    def test_una_configuracion_nueva_revalida_el_borrador_y_permite_vaciar_lo_invalido(self):
+        state = approved(drafted(plan(), "10"))
+        narrow = replace(configuration(2), indicators=(op.Indicator("unidades", "Unidades", op.INTEGER, maximum=Decimal(5)),))
+        state = op.reconfigure(state, narrow, ana, OPEN)
+
+        self.assertEqual(state.drafts[("2030-01", "sucursal")].approved_by, "")
+        self.assertIn(("INVALID_CELL", True), self.codes(state))
+        self.assertCode("PLAN_CHECKS_FAILED", approved, state)
+        self.assertEqual(drafted(state, "").drafts[("2030-01", "sucursal")].values, ())
+
+    def test_se_aprueba_solo_el_contenido_revisado(self):
+        state = drafted(plan())
+        digest = op.pending_approvals(state, beto)[0]["digest"]
+        other = drafted(state, "11")
+
+        self.assertCode("PLAN_APPROVAL_STALE", op.approve, other, "2030-01", "sucursal", 2, beto, OPEN, digest)
+        self.assertEqual(op.approve(state, "2030-01", "sucursal", 1, beto, OPEN, digest).drafts[("2030-01", "sucursal")].approved_by, "beto")
+
+    def test_pendientes_solo_para_quien_puede_aprobar_y_no_capturo(self):
+        self.assertEqual(op.pending_approvals(drafted(plan(), actor=beto), beto), [])
+        self.assertCode("PLAN_APPROVER_NOT_CONFIGURED", op.pending_approvals, drafted(plan()), carla)
+
+    def test_reabrir_un_cerrado_exige_la_aprobacion_de_otra_persona(self):
+        extended = replace(configuration(2), periods=(replace(JANUARY, end=date(2030, 2, 15)),))
+        state = op.reconfigure(plan(), extended, ana, CLOSED)
+
+        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, state, "2030-01", "motivo demo", ana, CLOSED)
+        approved_state = op.approve_reopen(state, "2030-01", "motivo demo", beto, CLOSED)
+        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, approved_state, "2030-01", "motivo demo", beto, CLOSED)
+        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, approved_state, "2030-01", "otro motivo", ana, CLOSED)
+        self.assertNotIn("2030-01", op.reopen_period(approved_state, "2030-01", "motivo demo", ana, CLOSED).closed_periods)
 
 
 if __name__ == "__main__":

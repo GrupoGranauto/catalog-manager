@@ -35,6 +35,7 @@ label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
 ul{margin:0;padding-left:18px}dialog{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);width:min(420px,92vw)}
 dialog form{display:grid;gap:8px}
 [hidden]{display:none!important}
+input[type="checkbox"]{min-height:0;width:16px;height:16px}.check{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)}fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:8px 12px}legend{font-size:12px;color:var(--muted)}
 @media (max-width:560px){main{padding:8px}.card{padding:12px}table{min-width:0;font-size:12px}th,td{padding:4px 3px}td input{width:52px;padding:4px}td .row{flex-direction:column;align-items:stretch;gap:4px}td button{padding:4px 6px}}
 </style>
 </head>
@@ -62,16 +63,24 @@ dialog form{display:grid;gap:8px}
       <label>Indicadores<input value="Unidades (entero)"></label>
       <label>Bloques<input value="Por sucursal, Por canal"></label>
       <label>Calendario<select><option>Natural, mensual</option></select></label>
-      <label>Aprobadores de la organización<input value="Beto, Carla" readonly></label>
-      <label>Aprobadores de este plan<input value="Beto" readonly></label>
+      <label>Tipo y rango de «Unidades»<select><option>Entero, sin negativos</option><option>Decimal, sin negativos</option></select></label>
+      <label>Aviso de variación mayor a (%)<input id="threshold" inputmode="numeric" value="50"></label>
+      <fieldset><legend>Aprobadores de la organización</legend><label class="check"><input type="checkbox" checked>Beto</label><label class="check"><input type="checkbox" checked>Carla</label></fieldset>
+      <fieldset><legend>Aprobadores de este plan</legend><label class="check"><input type="checkbox" checked>Beto</label><label class="check"><input type="checkbox">Carla</label></fieldset>
     </div>
+    <p class="muted">Los periodos de un plan no pueden compartir fechas. Cambiar la configuración quita las aprobaciones pendientes.</p>
     <p class="muted">El periodo se cierra solo al terminar su último día. Los aprobadores del plan sustituyen a los de la organización y nunca aprueban lo que capturaron.</p>
   </details>
+
+  <section class="card" id="pending">
+    <h2>Pendientes de tu aprobación</h2>
+    <ul id="pending-list"></ul>
+  </section>
 
   <section class="card">
     <div class="row between">
       <div class="row">
-        <label>Periodo<select id="period"><option value="open">Enero 2030</option><option value="closed">Diciembre 2029</option></select></label>
+        <label>Periodo<select id="period"><option value="open">Enero 2030</option><option value="closed">Diciembre 2029</option><option value="reopen">Noviembre 2029 (sin publicaciones)</option></select></label>
         <span class="badge info" id="period-state"></span>
       </div>
       <div class="row"><span class="badge" id="state"></span><button type="button" id="other">Simular guardado de otra sesión</button></div>
@@ -89,10 +98,20 @@ dialog form{display:grid;gap:8px}
     <label id="correction" hidden>Motivo de la corrección (periodo cerrado)<textarea id="fix-reason" rows="2"></textarea></label>
   </section>
 
+  <section class="card" id="reopen-card" hidden>
+    <h2>Reapertura de un periodo cerrado sin publicaciones</h2>
+    <p class="muted">El calendario ya se amplió. Falta la aprobación de otra persona.</p>
+    <label>Motivo de la reapertura<textarea id="reopen-reason" rows="2"></textarea></label>
+    <div class="row"><button type="button" id="reopen-approve">Aprobar reapertura</button><button type="button" id="reopen">Reabrir periodo</button></div>
+  </section>
+
   <section class="card">
-    <h2>Cuadre con «Por canal»</h2>
-    <p id="recon"></p>
-    <label>Motivo de la diferencia<textarea id="reason" rows="2"></textarea></label>
+    <div class="row between">
+      <h2>Cuadre con «Por canal»</h2>
+      <label>Escenario de revisión<select id="channel"><option value="ready">«Por canal» con datos</option><option value="missing">«Por canal» sin datos</option></select></label>
+    </div>
+    <p><span class="badge" id="recon-state"></span> <span id="recon"></span></p>
+    <label id="reason-box">Motivo de la diferencia<textarea id="reason" rows="2"></textarea></label>
   </section>
 
   <section class="card">
@@ -100,7 +119,6 @@ dialog form{display:grid;gap:8px}
     <ul id="checks"></ul>
     <div class="row">
       <button type="button" id="save">Guardar borrador</button>
-      <button type="button" id="send">Enviar a aprobación</button>
       <button type="button" id="approve">Aprobar</button>
       <button type="button" id="publish" class="primary">Publicar bloque</button>
     </div>
@@ -134,7 +152,8 @@ const rows = DATA.map(([branch, model, published]) => ({ branch, model, publishe
 const CHANNEL_TOTAL = 110;
 let version = 1, seen = 1, capturers = new Set(), approved = false, voidApproval = null, target = -1;
 const $ = (id) => document.getElementById(id);
-const closed = () => $("period").value === "closed";
+let reopenApproval = null, reopened = false;
+const closed = () => $("period").value === "closed" || ($("period").value === "reopen" && !reopened);
 const valid = (v) => v === null || (Number.isInteger(v) && v >= 0);
 const log = (text) => { const li = document.createElement("li"); li.textContent = text; $("history").prepend(li); };
 const cellName = (row) => row.branch + " · " + row.model;
@@ -182,26 +201,51 @@ function draw() {
   $("t0").textContent = sum(rows, "published");
   $("t1").textContent = sum(rows, "value");
 
-  const difference = sum(rows, "value") - CHANNEL_TOTAL;
-  $("recon").textContent = difference === 0 ? "Cuadra: ambos bloques suman " + CHANNEL_TOTAL + "." : "Diferencia de " + difference + " frente a " + CHANNEL_TOTAL + " unidades por canal.";
+  const pending = $("channel").value === "missing";
+  const difference = pending ? 0 : sum(rows, "value") - CHANNEL_TOTAL;
+  $("recon-state").textContent = pending ? "Pendiente de cuadre" : difference === 0 ? "Cuadrado" : "Con diferencia";
+  $("recon-state").className = "badge " + (pending ? "info" : difference === 0 ? "" : "warn");
+  $("recon").textContent = pending ? "«Por canal» todavía no tiene datos: no hay comparación ni se pide motivo."
+    : difference === 0 ? "Ambos bloques suman " + CHANNEL_TOTAL + "." : "Diferencia de " + difference + " frente a " + CHANNEL_TOTAL + " unidades por canal.";
+  $("reason-box").hidden = difference === 0;
+  const limit = Number($("threshold").value) / 100;
+  const jumps = rows.filter((row) => valid(row.value) && row.value !== null && row.published && Math.abs(row.value - row.published) / row.published > limit);
   const changed = rows.filter((row) => row.value !== row.published).length;
   const checks = [
     ["Valores válidos", rows.every((row) => valid(row.value))],
     ["Sin celdas vacías", rows.every((row) => row.value !== null || row.published === null)],
     ["Cuadre o motivo", difference === 0 || $("reason").value.trim() !== ""],
     [changed + " celda(s) cambiada(s)", changed > 0],
-    ...(closed() ? [["Motivo de la corrección", $("fix-reason").value.trim() !== ""]] : []),
+    ...($("period").value === "closed" ? [["Motivo de la corrección", $("fix-reason").value.trim() !== ""]] : []),
+    ...($("period").value === "reopen" ? [["Periodo reabierto", reopened]] : []),
   ];
   const ready = checks.every(([, ok]) => ok);
   checks.push(["Aprobado por alguien que no capturó", approved]);
-  $("checks").replaceChildren(...checks.map(([text, ok]) => Object.assign(document.createElement("li"), { textContent: (ok ? "Listo: " : "Pendiente: ") + text })));
+  const items = checks.map(([text, ok]) => (ok ? "Listo: " : "Pendiente: ") + text);
+  if (jumps.length) items.push("Aviso (no bloquea): " + jumps.length + " celda(s) cambian más de " + $("threshold").value + " %");
+  if (pending) items.push("Aviso (no bloquea): pendiente de cuadre");
+  $("checks").replaceChildren(...items.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
   const who = $("who").value;
   $("approve").disabled = who !== "beto" || capturers.has("beto") || approved || !ready;
   $("publish").disabled = !ready || !approved;
   $("state").textContent = "Borrador compartido · v" + version + (approved ? " · aprobado" : "");
-  $("period-state").textContent = closed() ? "Cerrado automáticamente · 31/12/2029" : "En curso · 01/01 a 31/01";
-  $("closed-note").hidden = !closed();
-  $("correction").hidden = !closed();
+  const period = $("period").value;
+  $("period-state").textContent = period === "closed" ? "Cerrado automáticamente · 31/12/2029" : period === "open" ? "En curso · 01/01 a 31/01"
+    : reopened ? "Reabierto · hasta 15/02/2030" : "Cerrado · calendario ampliado hasta 15/02/2030";
+  $("reopen-card").hidden = period !== "reopen" || reopened;
+  const reopenReason = $("reopen-reason").value.trim();
+  $("reopen-approve").disabled = who !== "beto" || !reopenReason || reopenApproval === reopenReason;
+  $("reopen").disabled = who !== "ana" || !reopenReason || reopenApproval !== reopenReason;
+
+  const waiting = who === "beto" && capturers.size > 0 && !capturers.has("beto") && !approved;
+  const entry = document.createElement("li");
+  if (waiting) {
+    entry.textContent = "«Por sucursal» · " + $("period").selectedOptions[0].textContent + " · versión " + version + " · capturó Ana ";
+    entry.append(action("Revisar", "Revisar la versión " + version, false, () => $("rows").scrollIntoView({ block: "start" })));
+  } else entry.textContent = who === "beto" ? "No hay borradores pendientes." : "Solo lo ven los aprobadores.";
+  $("pending-list").replaceChildren(entry);
+  $("closed-note").hidden = !closed() || period === "reopen";
+  $("correction").hidden = period !== "closed";
 }
 
 function openVoid(index) {
@@ -222,7 +266,10 @@ $("save").onclick = () => {
 };
 $("other").onclick = () => { version++; approved = false; draw(); };
 $("reload").onclick = () => { seen = version; $("conflict").hidden = true; };
-$("send").onclick = () => { $("status").textContent = "Enviado a aprobación de Beto."; };
+$("reopen-approve").onclick = () => { reopenApproval = $("reopen-reason").value.trim(); $("status").textContent = "Reapertura aprobada por Beto."; draw(); };
+$("reopen").onclick = () => { reopened = true; approved = false; log("Periodo reabierto, aprobado por Beto: " + reopenApproval); draw(); };
+$("channel").onchange = $("threshold").oninput = () => { approved = false; draw(); };
+$("reopen-reason").oninput = () => draw();
 $("approve").onclick = () => { approved = true; $("status").textContent = "Aprobada la versión " + version + ". Un cambio posterior la invalida."; draw(); };
 $("publish").onclick = () => {
   const changed = rows.filter((row) => row.value !== row.published);

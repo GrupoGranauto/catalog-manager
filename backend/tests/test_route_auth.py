@@ -32,6 +32,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from fastapi import APIRouter, HTTPException
 
     from app.main import app
+    from app.routes import objective_plans as objective_routes
     from app.routes import organizations as organizations_routes
     from app.services import auth_service as auth_mod
     from app.utils import authorization as az
@@ -39,7 +40,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.utils.auth import get_current_user
 
 from test_authorization import (
-    ACTORS, EXPECTED, GENERIC_JSON, ORG_A, ORG_B, AuthzBase, arequest, body_for, rejection_events,
+    ACTORS, EXPECTED, GENERIC_JSON, ORG_A, ORG_B, AuthzBase, GuardedCatalogService, arequest, body_for, rejection_events,
 )
 from test_rate_limit import api_routes
 
@@ -47,6 +48,8 @@ ORIGIN = "http://localhost:3000"
 PUBLIC, AUTHENTICATED, SUPER_ADMIN, ACCESS_ADMIN = "PUBLIC", "AUTHENTICATED", "SUPER_ADMIN", "ACCESS_ADMIN"
 
 # (metodo, plantilla) -> (clase, query de ejemplo, tipo de cuerpo)
+PLAN_QUERY = f"organizacion_id={ORG_A}"
+
 ROUTE_SECURITY = {
     ("GET", "/"): (PUBLIC, "", None),
     ("GET", "/health"): (PUBLIC, "", None),
@@ -158,6 +161,26 @@ ROUTE_SECURITY = {
     ("DELETE", "/catalogs/{catalog_id}"): ("MANAGE_CATALOG", "", None),
     ("POST", "/catalogs/{catalog_id}/reactivate"): ("MANAGE_CATALOG", "", None),
     ("POST", "/catalogs/{catalog_id}/request-deletion"): ("MANAGE_CATALOG", "", None),
+    # CAT-OBJETIVOS: autorizacion central por rol en la organizacion REAL del plan; el servicio exige ademas concesion o ser aprobador (test_objective_plan_security.py). Apagadas: 404.
+    ("GET", "/objective-plans"): ("READ", PLAN_QUERY, None),
+    ("POST", "/objective-plans"): ("MANAGE_CATALOG", "", "objective"),
+    ("GET", "/objective-plans/destinations"): ("MANAGE_CATALOG", PLAN_QUERY, None),
+    ("GET", "/objective-plans/people"): ("MANAGE_CATALOG", PLAN_QUERY, None),
+    ("PUT", "/objective-plans/approvers"): ("MANAGE_CATALOG", "", "objective"),
+    ("PUT", "/objective-plans/permissions"): ("MANAGE_CATALOG", "", "objective"),
+    ("GET", "/objective-plans/{plan_id}"): ("READ", "", None),
+    ("PUT", "/objective-plans/{plan_id}/configuration"): ("MANAGE_CATALOG", "", "objective"),
+    ("GET", "/objective-plans/{plan_id}/pending-approvals"): ("READ", "", None),
+    ("GET", "/objective-plans/{plan_id}/history"): ("VIEW_HISTORY", "", None),
+    ("GET", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}"): ("READ", "", None),
+    ("PUT", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/draft"): ("READ", "", "objective"),
+    ("GET", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/checks"): ("READ", "", None),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/approval"): ("READ", "", "objective"),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/publish"): ("READ", "", None),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen-approval"): ("READ", "", "objective"),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen"): ("READ", "", "objective"),
+    ("POST", "/objective-plans/{plan_id}/void-approvals"): ("READ", "", "objective"),
+    ("POST", "/objective-plans/{plan_id}/voids"): ("READ", "", "objective"),
 }
 
 # Rutas que FastAPI/Starlette agregan solas (documentacion interactiva; no existen en produccion).
@@ -230,7 +253,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 110)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 129)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -433,6 +456,13 @@ class Authentication(AuthzBase):
 class RoleMatrixAllRoutes(AuthzBase):
     def setUp(self):
         super().setUp()
+        double = GuardedCatalogService()
+        double.work = self.service.work
+        double.organization_of = lambda plan_id: ORG_A          # CAT-OBJETIVOS: todo plan de la matriz es de A
+        plans = mock.patch.object(objective_routes, "service", double)
+        plans.start()
+        self.addCleanup(plans.stop)
+        app.dependency_overrides[objective_routes.idempotency_key] = lambda: "k"
         patcher = mock.patch.object(organizations_routes.bigquery_service, "query_to_list", return_value=[])
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -486,7 +516,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 33, "EDITOR": 49, "ADMIN": 74, "SUPER_ADMIN": 91})
+        self.assertEqual(allowed_by_role, {"VIEWER": 45, "EDITOR": 61, "ADMIN": 93, "SUPER_ADMIN": 110})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
