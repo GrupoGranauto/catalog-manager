@@ -3,7 +3,7 @@
 import "./globals.css";
 
 // Último recurso: error en el propio layout raíz (reemplaza al layout, por eso lleva <html>).
-export default function GlobalError({ reset }: { reset: () => void }) {
+export default function GlobalError({ retry }: { retry: () => void }) {
   return (
     <html lang="es">
       <body className="flex min-h-screen items-center justify-center bg-gray-50 p-6">
@@ -14,7 +14,7 @@ export default function GlobalError({ reset }: { reset: () => void }) {
           </p>
           <button
             type="button"
-            onClick={reset}
+            onClick={retry}
             className="mt-4 rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white"
           >
             Reintentar

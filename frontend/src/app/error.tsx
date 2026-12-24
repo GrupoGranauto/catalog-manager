@@ -7,21 +7,22 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import { btnPrimary } from "@/components/ui/buttons";
+import { apiErrorStatus } from "@/lib/apiErrorDigest";
 
 // Pantalla de error de toda la aplicación (antes salía la genérica de Next, en inglés).
 // En producción Next oculta el mensaje real del servidor, así que el texto es genérico.
 export default function AppError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
-  const status = error.message.match(/Error API: (\d+)/)?.[1] ?? null;
+  const status = apiErrorStatus(error);
   const isForbidden = status === "403";
   const isTooManyRequests = status === "429";
 
@@ -45,7 +46,7 @@ export default function AppError({
                 : "Ocurrió un error en el servidor. Intenta de nuevo."
           }
           action={
-            <button type="button" onClick={reset} className={btnPrimary}>
+            <button type="button" onClick={retry} className={btnPrimary}>
               Reintentar
             </button>
           }

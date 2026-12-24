@@ -84,10 +84,11 @@ class FakeClient:
         self.updated.append((ds, fields))
 
 
-def run(client, *argv):
+def run(client, *argv, identity=lambda: "token-sintetico"):
     out = io.StringIO()
 
     with mock.patch.object(sys, "argv", ["grant", "--service-account", SA, *argv]), mock.patch.object(gba.bigquery, "Client", return_value=client), \
+            mock.patch.object(gba, "token", identity), \
             mock.patch.object(gba, "save_backup", lambda ref, ds, stamp: Path(f"{ref}.json")), redirect_stdout(out):
         try:
             code = gba.main()
@@ -95,6 +96,27 @@ def run(client, *argv):
             code = exit_.code if exit_.code is not None else 0
 
     return code, out.getvalue()
+
+
+class Identity(unittest.TestCase):
+    """OPS-01: la identidad se comprueba antes de escribir; la simulacion no la pide."""
+
+    def test_apply_sin_identidad_no_escribe(self):
+        client = FakeClient([(P, "raw_catalogos")])
+
+        def sin_sesion():
+            raise SystemExit("sin sesion")
+
+        code, _ = run(client, "--apply", "--environment", "production", identity=sin_sesion)
+
+        self.assertEqual(code, "sin sesion")
+        self.assertEqual(client.updated, [])
+
+    def test_la_simulacion_no_pide_token(self):
+        identity = mock.Mock()
+        run(FakeClient([(P, "raw_catalogos")]), identity=identity)
+
+        identity.assert_not_called()
 
 
 class Targets(unittest.TestCase):

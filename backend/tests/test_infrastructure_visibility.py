@@ -43,7 +43,7 @@ FORBIDDEN_KEYS = ("proyecto_bigquery", "dataset_catalogos", "dataset_bigquery", 
 
 
 def raw_organization(org=A, name="Huerpel"):
-    return {"organizacion_id": org, "nombre": name, "codigo": name.upper(), "activo": True, "color_icono_fondo": "#EEEDF7", "color_icono_texto": "#4F46A5",
+    return {"organizacion_id": org, "nombre": name, "codigo": name.upper(), "activo": True, "color_icono_fondo": "#EEEDF7", "color_icono_texto": "#4F46A5", "tiene_logo": True,
             "proyecto_bigquery": "base-maestra-huerpel", "dataset_catalogos": "raw_catalogos",
             "ruta_ftp_base": "/public_html/Fotos/Huerpel/", "url_publica_base": "https://svgs422.serverneubox.com.mx/Fotos",
             "logo_ruta": "_branding/logo.png", "storage_config": {"host": "ftp.interno"}, "columna_nueva_sin_clasificar": "catalog_manager.interno"}
@@ -273,6 +273,21 @@ class ViewerAndEditorPayloads(HttpCase):
             # Ni el codigo ni el estado (activa/inactiva) son del VIEWER/EDITOR: las claves estan AUSENTES (no son null).
             self.assertNotIn("codigo", payload["data"][0])
             self.assertNotIn("activo", payload["data"][0])
+
+    def test_organizaciones_anuncia_si_hay_logo_sin_exponer_la_referencia(self):
+        # La fila trae logo_ruta: la respuesta solo dice que hay logo.
+        for actor in (VIEWER, ADMIN_A, SUPER):
+            _, _, payload = self.get("/organizations", actor)
+
+            self.assertIs(payload["data"][0]["tiene_logo"], True)
+            self.assertNotIn("logo_ruta", json.dumps(payload))
+            self.assertNotIn("_branding", json.dumps(payload))
+
+    def test_alta_y_baja_de_logo_vacian_la_lista_cacheada(self):
+        from app.main import writes_metadata
+
+        for method in ("PUT", "DELETE"):
+            self.assertTrue(writes_metadata(method, "/organizations/orgA/logo"))
 
     def test_catalogos_solo_trae_metadata_funcional_y_solo_los_asignados(self):
         for actor in (VIEWER, EDITOR):
