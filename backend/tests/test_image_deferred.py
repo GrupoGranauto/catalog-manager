@@ -353,9 +353,10 @@ class Recovery(Deferred):
         status, _ = self.request("POST", "/catalogs/c1/records/with-image", {"data": json.dumps({"NOMBRE": "ANITA"})}, ("x.png", picture("blue")), new) if False else (None, None)
         raw = self.replacing(new, old, "ANITA")
         self.assertEqual(raw[0], 202, raw)
-        self.assertEqual((self.operation(old)["estado"], self.operation(old)["error_code"], self.operation(old).get("datos")), ("ABORTED", "SUPERSEDED", None))
+        self.assertEqual((self.operation(old)["estado"], self.operation(old)["error_code"], self.operation(old).get("datos")), ("ABORTING", "SUPERSEDED", None))     # invalidada; limpieza pendiente
         self.assertEqual((self.operation(new)["estado"], self.operation(new)["vence_en"]), ("RECEIVED", before))      # conserva la vigencia original
         self.run_finishes()
+        self.assertEqual(self.operation(old)["estado"], "ABORTED")
         self.assertEqual((len(self.bq.records), len(self.bq.audit)), (1, 1))
         self.assertEqual([r["NOMBRE"] for r in self.bq.records.values()], ["ANITA"])
 
