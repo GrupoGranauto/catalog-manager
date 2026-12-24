@@ -247,6 +247,86 @@ def publish(operation: Operation, content: bytes, deadline: float, opened: Sessi
         _discard_temporaries(remote, operation, left)           # de intentos anteriores de esta misma operacion
 
 
+# --- E3.2: recepcion persistente. La foto queda con un nombre temporal ESTABLE (no lleva el `fence`): quien retome la operacion la encuentra aunque sea otra instancia. -------------------------
+
+
+class StagedMissing(Exception):
+    """La foto recibida ya no esta en el almacenamiento."""
+
+
+def staged_name(operation: Operation) -> str:
+    return safe_filename(f"{temporary_prefix(operation)}recibida{os.path.splitext(operation.archivo)[1]}")
+
+
+def stage(operation: Operation, content: bytes, deadline: float, opened: Session | None = None) -> None:
+    """Sube la foto recibida con su nombre temporal y comprueba el tamano. Repetirlo la reescribe (el nombre es de la operacion). No toca el nombre final."""
+
+    with session(folder_of(operation), opened) as remote:
+        _check_time(deadline)
+        remote.upload(staged_name(operation), content)
+
+
+def read_staged(operation: Operation) -> bytes:
+    """La foto recibida, para devolversela a su autora. StagedMissing si ya no esta."""
+
+    with session(folder_of(operation)) as remote:
+        remote.ftp.cwd(remote.folder.path)
+        content = retrieve(remote.ftp, staged_name(operation), MAX_READ_BYTES)
+
+    if content is None:
+        raise StagedMissing()
+
+    return content
+
+
+def finalize(operation: Operation, deadline: float, before_final=None) -> None:
+    """Da a la foto recibida su nombre final. Repetirlo reconoce lo ya hecho por la propia operacion. `before_final`: ultima comprobacion antes del renombrado; si lanza, solo queda el temporal."""
+
+    final, staged = safe_filename(operation.archivo), staged_name(operation)
+
+    with session(folder_of(operation)) as remote:
+        names = remote.names()
+        found = remote.find(final, names)
+
+        if found is not None:
+            # Con el temporal ya renombrado, lo que hay es de la operacion si tiene su contenido (se cayo entre renombrar y confirmar). Con el temporal aun presente, el nombre es de otro.
+            if staged not in names and found == final and remote.sha(found) == operation.sha256:
+                return
+
+            raise NameTaken()
+
+        if staged not in names:
+            raise StagedMissing()
+
+        remote.ftp.cwd(remote.folder.path)
+
+        try:
+            size = remote.ftp.size(staged)
+        except error_perm:
+            size = None
+
+        if size is not None and operation.bytes is not None and size != operation.bytes:
+            raise IncompleteUpload()
+
+        _check_time(deadline)
+
+        if before_final is not None:
+            before_final()
+
+        _check_time(deadline)
+
+        if remote.find(final) is not None:               # RNTO puede sobrescribir: se comprueba justo antes
+            raise NameTaken()
+
+        remote.rename(staged, final)
+        left = remote.names()
+
+        if final not in left:
+            raise IncompleteUpload()
+
+        _discard_temporaries(remote, operation, left)
+
+
 def _discard_temporaries(remote: Session, operation: Operation, names: list[str]) -> None:
     for name in names:
         if name.startswith(temporary_prefix(operation)):

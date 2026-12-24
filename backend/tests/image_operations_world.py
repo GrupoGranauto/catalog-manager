@@ -4,10 +4,11 @@ misma semantica que el FTPS (un renombrado que sobrescribe hace fallar la prueba
 import ftplib
 import re
 import threading
+from datetime import datetime, timezone
 
 from google.api_core.exceptions import BadRequest, NotFound, ServiceUnavailable
 
-HOLDS = ("RESERVED", "ABORTING", "CLEANUP_FAILED")
+HOLDS = ("RESERVED", "RECEIVED", "ABORTING", "CLEANUP_FAILED")
 
 
 class Boom(ConnectionError):
@@ -48,6 +49,12 @@ class Job:
 
     def result(self, **_):
         return iter(self.rows)
+
+
+def _moment(seconds):
+    """El reloj simulado como lo entrega BigQuery (TIMESTAMP con microsegundos)."""
+
+    return datetime.fromtimestamp(seconds, timezone.utc)
 
 
 def _values(config):
@@ -93,22 +100,30 @@ class BigQuery:
         if text.startswith("MERGE") and journal:
             return "reserve"
         if text.startswith("BEGIN TRANSACTION"):
-            return "confirm"
+            return "supersede" if "cm_img_superseded" in text else "confirm"
         if text.startswith("UPDATE") and journal:
+            if "UNNEST(@rec)" in text:
+                return "receive"
+            if "fence = fence + 1" in text:
+                return "cancel"
+            if "SET datos = @datos, actualizado" in text:
+                return "savedata"
             return "takeover" if "@siguiente" in text else "move"
+        if text.startswith("SELECT datos, vence_en") and journal:
+            return "loadrec"
         if text.startswith("SELECT") and journal:
             return "select"
 
         raise AssertionError(f"consulta no prevista: {text[:120]}")
 
-    def _holder(self, carpeta, archivo):
-        return next((op for op in self.operations.values() if op["estado"] in HOLDS and op["carpeta"] == carpeta and op["archivo"].lower() == archivo.lower()), None)
+    def _holder(self, carpeta, archivo, replaces=None):
+        return next((op for op in self.operations.values() if op["estado"] in HOLDS and op["carpeta"] == carpeta and op["archivo"].lower() == archivo.lower() and op["operacion_id"] != replaces), None)
 
     def _reserve(self, sql, params):
         if not self.lock_row:
             return Job(affected=0)
 
-        new = [op for op in params["operaciones"] if op["operacion_id"] not in self.operations and self._holder(op["carpeta"], op["archivo"]) is None]
+        new = [op for op in params["operaciones"] if op["operacion_id"] not in self.operations and self._holder(op["carpeta"], op["archivo"], op.get("reemplaza")) is None]
 
         for op in new:
             self.operations[op["operacion_id"]] = {**op, "lease_hasta": self.now + 180, "actualizado": self.now}
@@ -121,7 +136,10 @@ class BigQuery:
         finish = params["img_fin"]
         rows = [self.operations.get(item["id"]) for item in finish]
 
-        if any(row is None or row["fence"] != item["fence"] or row["estado"] != "RESERVED" for row, item in zip(rows, finish, strict=True)):
+        deferred = "T.estado = 'RECEIVED'" in sql
+        wanted = "RECEIVED" if deferred else "RESERVED"
+
+        if any(row is None or row["fence"] != item["fence"] or row["estado"] != wanted or (deferred and row.get("vence_en", 0) <= self.now) for row, item in zip(rows, finish, strict=True)):
             raise BadRequest("Assertion failed: cm_img_fence")
 
         records, audit = {key: dict(value) for key, value in self.records.items()}, list(self.audit)
@@ -153,9 +171,67 @@ class BigQuery:
         for row, item in zip(rows, finish, strict=True):
             row.update(estado=item["estado"], error_code=None, lease_hasta=self.now, actualizado=self.now)
 
+            if deferred:
+                row["datos"] = None
+
         self.records, self.audit = records, audit
 
         return Job(affected=1)
+
+    def _receive(self, sql, params):
+        done = 0
+
+        for item in params["rec"]:
+            row = self.operations.get(item["id"])
+
+            if row is not None and row["fence"] == item["fence"] and row["estado"] == "RESERVED":
+                row.update(estado="RECEIVED", datos=item["datos"], vence_en=self.now + params["vigencia"], error_code=None, actualizado=self.now, lease_hasta=self.now + 180)
+                done += 1
+
+        return Job(affected=done)
+
+    def _supersede(self, sql, params):
+        new, old = self.operations.get(params["id"]), self.operations.get(params["viejo"])
+
+        if new is None or new["fence"] != params["fence"] or new["estado"] != "RESERVED":
+            raise BadRequest("Assertion failed: cm_img_fence")
+
+        if (old is None or old["estado"] != "RECEIVED" or (old["usuario_id"], old["organizacion_id"], old["catalogo_id"]) != (params["usuario"], params["org"], params["cat"])
+                or old.get("vence_en", 0) <= self.now or ("vence_en = @vence" in sql and _moment(old["vence_en"]) != params["vence"])):
+            raise BadRequest("Assertion failed: cm_img_superseded")
+
+        new.update(estado="RECEIVED", datos=params["datos"], vence_en=old["vence_en"], error_code=None, actualizado=self.now, lease_hasta=self.now + 180)
+        old.update(estado="ABORTING", fence=old["fence"] + 1, token=params["token_viejo"], error_code="SUPERSEDED", datos=None, actualizado=self.now, lease_hasta=self.now)
+
+        return Job(affected=1)
+
+    def _cancel(self, sql, params):
+        row = self.operations.get(params["id"])
+
+        if row is None or row["estado"] != "RECEIVED" or ("@usuario" in sql and row["usuario_id"] != params["usuario"]) or ("vence_en <=" in sql and row.get("vence_en", 0) > self.now):
+            return Job(affected=0)
+
+        row.update(estado="ABORTING", fence=row["fence"] + 1, token=params["token"], error_code=params["codigo"], datos=None, actualizado=self.now, lease_hasta=self.now)
+
+        return Job(affected=1)
+
+    def _savedata(self, sql, params):
+        row = self.operations.get(params["id"])
+
+        if row is None or row["fence"] != params["fence"] or row["estado"] != "RECEIVED":
+            return Job(affected=0)
+
+        row["datos"] = params["datos"]
+
+        return Job(affected=1)
+
+    def _loadrec(self, sql, params):
+        row = self.operations.get(params["id"])
+
+        if row is None or row["estado"] != "RECEIVED":
+            return Job([])
+
+        return Job([{"datos": row.get("datos"), "vencida": row.get("vence_en", 0) < self.now, "vence_en": _moment(row.get("vence_en", 0))}])
 
     def _takeover(self, sql, params):
         row = self.operations.get(params["id"])
@@ -190,12 +266,21 @@ class BigQuery:
             if "@nombres" in sql:
                 return op["operacion_id"] in params["ids"] or holds and op["carpeta"] + op["archivo"].lower() in params["nombres"]
 
+            if "estado = 'RECEIVED'" in sql:
+                return op["estado"] == "RECEIVED" and ("@usuario" not in sql or (op["usuario_id"], op["catalogo_id"], op["tipo"]) == (params["usuario"], params["catalogo"], "CREATE"))
+
             if "@carpeta" in sql:
                 return holds and op["carpeta"] == params["carpeta"] and op["archivo"].lower() == params["archivo"].lower()
 
             return op["operacion_id"] == params["id"]
 
-        return Job([{**op, "lease_vencida": op["lease_hasta"] < self.now} for op in list(self.operations.values()) if match(op)])
+        found = [op for op in list(self.operations.values()) if match(op)]
+
+        if "estado = 'RECEIVED'" in sql:
+            found.sort(key=lambda op: op.get("vence_en", 0))
+
+        return Job([{**op, "lease_vencida": op["lease_hasta"] < self.now, "lease_en": max(int(op["lease_hasta"] - self.now), 0), "vencida": op.get("vence_en", 0) < self.now, "datos": op.get("datos")}
+                    for op in found])
 
     def get_table(self, ref, **_):
         raise NotFound(str(ref))
