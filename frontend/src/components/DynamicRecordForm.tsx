@@ -64,6 +64,8 @@ import type { CatalogField } from "@/services/catalogSchema";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
+import { ImageCreateKeys, MSG_STILL_SAVING, fingerprint, submitDeferred } from "@/lib/imageCreate";
+import { getImageOperation, sendImageCreate } from "@/services/imageOperations";
 
 interface FieldProblem {
   name: string;
@@ -88,6 +90,9 @@ interface DynamicRecordFormProps {
 
   // El backend anuncia la idempotencia del alta normal (`capabilities.idempotent_create`). Sin ella el alta es la de siempre.
   idempotentCreate?: boolean;
+
+  // E3.2: el backend anuncia el guardado diferido del alta con foto (`capabilities.image_create_deferred`). Sin el anuncio la foto se sube despues, como siempre.
+  imageDeferred?: boolean;
 
   // Captura (solo alta). `onSaved`: quedo guardado por completo; `another` = se pidio «Guardar y agregar otro». Sin `onSaved` el formulario vuelve a la lista, como siempre.
   onSaved?: (another: boolean) => void;
@@ -118,6 +123,7 @@ export default function DynamicRecordForm({
   historic = false,
   autoStartField = null,
   idempotentCreate = false,
+  imageDeferred = false,
   onSaved,
   onDismiss,
   onBusyChange,
@@ -142,6 +148,9 @@ export default function DynamicRecordForm({
   // Alta normal sin confirmacion (red caida, 5xx o respuesta ilegible): el registro pudo crearse y el servidor no admite una clave de idempotencia, asi que no se reenvia.
   const [unconfirmed, setUnconfirmed] = useState(false);
   // Lo que YA quedo guardado en este formulario; vive fuera del render porque decide que se vuelve a enviar en un reintento.
+  const imageKeys = useRef(new ImageCreateKeys());
+  // E3.2: el envio quedo recibido y el servidor lo sigue guardando. Se informa (no es un error) y salir no pierde nada mientras no se cambie otra cosa.
+  const [stillSaving, setStillSaving] = useState(false);
   const progress = useRef({
     createdId: undefined as string | undefined,
     unconfirmed: false,
@@ -236,7 +245,7 @@ export default function DynamicRecordForm({
   const unresolved = operation.activity === null && ["pending", "mismatch", "failed", "review"].includes(outcome.kind);
 
   // Un envio sin confirmar ya salio (y se conserva): salir no pierde nada de lo capturado.
-  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty && !operation.locked && !unresolved && !unconfirmed && !savedBefore, busy: saving });
+  const unsaved = useUnsavedChanges({ dirty: formDirty.dirty && !operation.locked && !unresolved && !unconfirmed && !savedBefore && !stillSaving, busy: saving });
 
   // Con los campos ya habilitados otra vez, el foco va al primero con error.
   useEffect(() => {
@@ -252,6 +261,20 @@ export default function DynamicRecordForm({
     if (error !== null && (document.activeElement === null || document.activeElement === document.body)) {
       errorRef.current?.focus();
     }
+
+    if (error === null) {
+      return;
+    }
+
+    // La barra fija de acciones puede taparlo aunque el navegador lo de por visible: se lleva al centro.
+    const reveal = () => errorRef.current?.scrollIntoView({ block: "center" });
+    // Si deja de haber algo que proteger, la guarda de «Atras» retrocede una entrada y el navegador devuelve la pagina arriba: se repite despues.
+    const again = () => window.setTimeout(reveal, 50);
+
+    reveal();
+    window.addEventListener("popstate", again, { once: true });
+
+    return () => window.removeEventListener("popstate", again);
   }, [error]);
 
   const problemOf = (name: string) => problems.find((item) => item.name === name)?.message ?? null;
@@ -268,6 +291,11 @@ export default function DynamicRecordForm({
 
   // Cualquier cambio del formulario, nativo o del selector de referencia.
   function handleChange(name: string) {
+    if (stillSaving) {
+      setStillSaving(false);
+      setError(null);
+    }
+
     clearProblem(name);
     formDirty.check();
   }
@@ -336,6 +364,7 @@ export default function DynamicRecordForm({
 
     setSaving(true);
     setSavingAnother(another);
+    setStillSaving(false);
     setError(null);
     setProblems([]);
 
@@ -541,6 +570,50 @@ export default function DynamicRecordForm({
         if (gate.kind !== "idle") {
           return;
         }
+      }
+
+      // E3.2: alta con UNA foto y guardado diferido. Se envia todo junto; el registro se confirma cuando el servidor termina de guardarlo.
+      if (!updating && !historic && imageDeferred && imageFiles.length === 1 && !progress.current.uploaded.has(imageFiles[0].key)) {
+        const image = imageFiles[0];
+        const { key, replaces } = imageKeys.current.next(fingerprint(payload, image.file));
+        setUploading(true);
+
+        const outcome = await submitDeferred(
+          {
+            send: (sendKey, sendReplaces) => sendImageCreate(catalogId, sendKey, sendReplaces, payload, image.file),
+            status: (statusKey) => getImageOperation(catalogId, statusKey),
+            sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            now: () => performance.now(),
+          },
+          key,
+          replaces
+        );
+
+        if (outcome.kind !== "saved") {
+          // Nada mas se envia: el aviso explica el estado. Con datos incompletos o recuperables la persona corrige y vuelve a guardar (clave nueva).
+          setError(outcome.message);
+          setStillSaving(outcome.kind === "pending" && outcome.message === MSG_STILL_SAVING);
+          return;
+        }
+
+        imageKeys.current.clear();
+        progress.current.uploaded.add(image.key);
+        progress.current.createdId = outcome.registroId || "saved";
+        progress.current.completed = true;
+        operationRef.current?.complete();
+
+        unsaved.leave(() => {
+          if (onSaved) {
+            onSaved(another);
+            return;
+          }
+
+          announceSaved(catalogId, "Cambios guardados.");
+          router.push(returnTo ?? `/organizations/${organizationId}/catalogs/${catalogId}`);
+          router.refresh();
+        });
+
+        return;
       }
 
       if (!updating && idempotent) {
@@ -1099,8 +1172,8 @@ export default function DynamicRecordForm({
       {!savedBefore && operationAlert}
 
       {error && (
-        <div ref={errorRef} tabIndex={-1} className="rounded-lg">
-          <Alert tone="danger">
+        <div ref={errorRef} tabIndex={-1} className="rounded-lg" data-form-message>
+          <Alert tone={stillSaving ? "info" : "danger"}>
             {error}
           </Alert>
         </div>
