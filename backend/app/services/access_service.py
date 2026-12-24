@@ -553,9 +553,9 @@ class AccessService:
 
         grants = self._plan_grants(actor, accesos or [])
 
-        # Obligatorios salvo el telefono, cuando la persona es nueva y el perfil ya esta migrado (sin sus tablas no hay donde guardarlos).
+        # Obligatorios salvo el telefono y la fotografia (opcional: se agrega despues), cuando la persona es nueva y el perfil ya esta migrado (sin sus tablas no hay donde guardarlos).
         if self.profiles.available() and self.repo.find_user_by_email(str(email or "").strip().lower()) is None:
-            required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "fotografía": foto, "organización": grants}
+            required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "organización": grants}
 
             if "password" in settings.sign_in_providers and settings.firebase_web_api_key:
                 required["contraseña inicial"] = password
@@ -598,7 +598,7 @@ class AccessService:
 
         # La carpeta de la fotografia es la de la primera organizacion asignada: por eso va despues de los accesos.
         if created and foto:
-            self._attempt(warnings, "No se guardó la fotografía", lambda: self.profiles.set_photo(actor, usuario_id, foto))
+            self._attempt(warnings, "No se guardó la fotografía", lambda: self.profiles.set_photo(actor, usuario_id, foto, email=result["email"]))
 
         if created and password:
             self._attempt(warnings, "No se asignó la contraseña inicial", lambda: self.identities.create_account(result["email"], password))
@@ -656,7 +656,7 @@ class AccessService:
             self.profiles.rename(usuario_id, name)
 
         if foto:
-            self.profiles.set_photo(actor, usuario_id, foto)
+            self.profiles.set_photo(actor, usuario_id, foto, email=user["email"])
             changed.append("foto")
 
         if changed:

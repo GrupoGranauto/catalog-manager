@@ -1,6 +1,7 @@
 "use client";
 
 import { onIdTokenChanged, signOut, type User } from "firebase/auth";
+import { signOutSafely } from "@/lib/signOut";
 import {
   createContext,
   useCallback,
@@ -34,17 +35,26 @@ interface AppUser {
 
 async function syncSessionCookie(user: User | null) {
   if (!user) {
-    await fetch("/api/session", { method: "DELETE" });
+    // La cookie sigue viva 1 h si el borrado falla: un reintento (keepalive sobrevive a una navegacion) y nunca un rechazo sin capturar.
+    const remove = () => fetch("/api/session", { method: "DELETE", keepalive: true }).then((r) => r.ok, () => false);
+    if (!(await remove()) && !(await remove())) {
+      console.warn("No se pudo borrar la cookie de sesion");
+    }
     return;
   }
 
   const token = await user.getIdToken();
 
-  await fetch("/api/session", {
+  const response = await fetch("/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
   });
+
+  // Sin cookie las paginas del servidor no ven la sesion: un rechazo (403 de origen u otro) no puede pasar en silencio.
+  if (!response.ok) {
+    throw new Error("No se pudo crear la sesion");
+  }
 }
 
 interface AuthContextValue {
@@ -103,7 +113,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       // La cookie de sesion (la usan las paginas del servidor) se publica antes de la primera consulta.
-      await syncSessionCookie(current);
+      // En una renovacion silenciosa un fallo de la cookie no desmonta la aplicacion (se perderia lo capturado): decide /auth/me.
+      await syncSessionCookie(current).catch((error) => {
+        if (!silent) {
+          throw error;
+        }
+      });
 
       const token = await current.getIdToken();
 
@@ -130,7 +145,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // para volver a pedir autenticación. signOut dispara onIdTokenChanged(null), que limpia la cookie y
         // no vuelve a llamar a /auth/me, así que no hay bucle de refresco.
         setBootstrap("checking");
-        await signOut(auth);
+
+        // Si el navegador no deja cerrar la sesion, se muestra el estado de error (con «Reintentar») en vez de quedarse verificando.
+        if (!(await signOutSafely(() => signOut(auth)))) {
+          setBootstrap("error");
+        }
+
         return;
       }
 
@@ -139,7 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Firebase (esto también borra la cookie) y el usuario queda en /login con el mensaje.
         setAccessDenied(true);
         setBootstrap("denied");
-        await signOut(auth);
+        await signOutSafely(() => signOut(auth));
         return;
       }
 
@@ -178,7 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAppUser(null);
       setAccessDenied(true);
       setBootstrap("denied");
-      void signOut(auth);
+      void signOutSafely(() => signOut(auth));
     }
 
     window.addEventListener(ACCESS_DENIED_EVENT, handleDenied);

@@ -12,7 +12,8 @@ from test_user_profile import FakeRepo, FakeStorage, FakeTitles, data_url
 from app.config import settings
 from app.services import saved_filters
 from app.services.access_service import AccessService
-from app.services.audit_service import AuditAction, audit_service
+from app.services.audit_service import AuditAction, Outcome, audit_service
+from app.services.identity_gateway import IdentityGateway
 from app.services.user_lifecycle import UserLifecycleService
 from app.services.user_profile import UserProfileService
 from app.utils.cache import TTLCache, user_cache
@@ -65,13 +66,19 @@ class Base(unittest.TestCase):
         self.users.insert_assignment("l-ana-b", "u-ana", B, "EDITOR")
         self.profiles = UserProfileService(FakeRepo(), FakeStorage(), FakeTitles())
         self.profiles.repo.organizations = {}
-        self.identities, self.order = mock.Mock(), []
-        self.identities.delete_account.side_effect = lambda email: self.order.append("identidad")
+        self.identities, self.order, self.account_emails = mock.Mock(), [], None
+        self.identities.delete_account.side_effect = self.delete_account
+        self.identities.account_ids.return_value = ["uid-ana"]
         self.access = AccessService(self.users, self.profiles, FakeTitles(), self.identities)
         self.service = UserLifecycleService(LifecycleRepo(self.users, self.profiles.repo, self.order), self.access)
         patcher = mock.patch.object(audit_service, "event")
         self.events = patcher.start()
         self.addCleanup(patcher.stop)
+
+    def delete_account(self, email, before_delete=None, uids=()):
+        self.searched = (email, list(uids))
+        before_delete(self.account_emails or [email])
+        self.order.append("identidad")
 
     def audited(self):
         return [call.args[1] for call in self.events.call_args_list]
@@ -241,14 +248,62 @@ class Reactivation(Base):
         self.service.reactivate(ADMIN_A, "u-ana")
         self.assertTrue(self.active("u-ana"))
 
+    def test_sin_la_tabla_del_perfil_se_puede_reactivar(self):
+        self.service.deactivate(ADMIN_A, "u-ana")
+        self.profiles.repo.missing = True
+        self.service.reactivate(ADMIN_A, "u-ana")
+        self.assertTrue(self.active("u-ana"))
+        self.assertEqual(self.audited()[-1], AuditAction.USER_REACTIVATED)
+
+
+SECOND = {**SUPER, "usuario_id": "u-super-2", "email": "segunda@grupogranauto.mx"}
+PHOTO = "Granauto/Usuarios/u-ana/" + "a" * 32 + ".png"
+
 
 class Deletion(Base):
+    def setUp(self):
+        super().setUp()
+        self.both = f"{SUPER['email']},{SECOND['email']}"
+        self.settings(super_admin_emails=self.both)
+        for who in (SUPER, SECOND):
+            self.users.users[who["usuario_id"]] = {"usuario_id": who["usuario_id"], "email": who["email"], "nombre": who["usuario_id"], "activo": True}
+        self.order_of(self.profiles, "erase_photos", "fotografias")
+        self.order_of(self.users, "purge_assignments", "accesos")
+
+    def order_of(self, target, name, label):
+        real = getattr(target, name)
+
+        def wrapped(*args):
+            self.order.append(label)
+
+            return real(*args)
+
+        setattr(target, name, wrapped)
+
+    def requested(self, by=SUPER):
+        self.service.request_deletion(by, "u-ana")
+        self.profiles.repo.rows["u-ana"]["foto"] = PHOTO
+        self.profiles.storage.files[PHOTO] = b"x"
+        self.events.reset_mock()
+
+    def failures(self):
+        return [(c.kwargs["outcome"], c.kwargs["metadata"]["etapa"], c.kwargs["metadata"]["tipo_error"])
+                for c in self.events.call_args_list if c.args[1] is AuditAction.USER_DELETION_FAILED]
+
+    def stage(self):
+        return self.profiles.repo.rows.get("u-ana", {}).get("borrado_etapa")
+
+    def approve_ok(self):
+        self.service.approve_deletion(SECOND, "u-ana")
+        self.assertNotIn("u-ana", self.users.users)
+        self.assertEqual(self.profiles.storage.files, {})
+        self.assertIs(self.audited()[-1], AuditAction.USER_DELETED)
+
     def test_solicitar_desactiva_y_solo_un_super_admin_aprueba(self):
         self.service.request_deletion(ADMIN_A, "u-ana")
 
         row = {item["usuario_id"]: item for item in self.access.list_users(SUPER)["data"]}["u-ana"]
         self.assertEqual((row["eliminacion_pendiente"], row["puede_eliminar"], row["puede_desactivar"]), (True, False, False))
-
         self.assertFalse(self.active("u-ana"))
         self.assertEqual(self.service.list_requests()["total"], 1)
         self.assertEqual(code(self, 409, self.service.request_deletion, SUPER, "u-ana"), "DELETION_ALREADY_PENDING")
@@ -256,51 +311,202 @@ class Deletion(Base):
         for action in (self.service.approve_deletion, self.service.reject_deletion):
             self.assertEqual(code(self, 403, action, ADMIN_A, "u-ana"), "SUPER_ADMIN_REQUIRED")
 
-        self.profiles.repo.rows["u-ana"]["foto"] = reference = "Granauto/Usuarios/u-ana/" + "a" * 32 + ".png"
-        self.profiles.storage.files[reference] = b"x"
-        self.service.approve_deletion(SUPER, "u-ana")
-
-        self.assertNotIn("u-ana", self.users.users)
+    def test_identidad_antes_que_fotografias_y_el_resto_en_orden(self):
+        self.requested()
+        self.approve_ok()
+        self.assertEqual(self.order, ["identidad", "fotografias", "accesos", "preferencias", "usuario"])
         self.assertEqual([row for row in self.users.uo if row["usuario_id"] == "u-ana"], [])
-        self.assertEqual((self.profiles.storage.files, self.order), ({}, ["identidad", "preferencias", "usuario"]))
-        self.assertEqual(self.audited(), [AuditAction.USER_DELETION_REQUESTED, AuditAction.USER_DELETED])
 
-    def test_un_fallo_deja_la_solicitud_pendiente_y_se_puede_reintentar(self):
-        self.service.request_deletion(SUPER, "u-ana")
-        self.identities.delete_account.side_effect = HTTPException(status_code=503, detail="sin permiso")
+    def test_quien_solicita_no_aprueba_aunque_el_interruptor_de_catalogos_este_apagado(self):
+        for flag in (False, True):
+            self.settings(super_admin_emails=self.both, four_eyes_delete_approval_enabled=flag)
+            if not self.profiles.repo.rows.get("u-ana", {}).get("borrado_solicitado_por"):
+                self.requested()
+            self.assertEqual(code(self, 403, self.service.approve_deletion, SUPER, "u-ana"), "SELF_APPROVAL")
 
-        code(self, 503, self.service.approve_deletion, SUPER, "u-ana")
+        self.assertEqual(self.failures()[0], (Outcome.REJECTED, "autorizacion", "SELF_APPROVAL"))
+        self.assertEqual((self.order, self.profiles.storage.files), ([], {PHOTO: b"x"}))
 
-        self.assertFalse(self.active("u-ana"))
-        self.assertEqual(self.service.list_requests()["total"], 1)
+    def test_con_un_solo_super_admin_no_hay_excepcion(self):
+        self.settings(super_admin_emails=SUPER["email"])
+        self.requested()
+        self.assertEqual(code(self, 403, self.service.approve_deletion, SUPER, "u-ana"), "SELF_APPROVAL")
+        self.assertIn("u-ana", self.users.users)
+
+    def test_quien_aprueba_debe_conservar_sus_permisos(self):
+        self.requested()
+
+        # La identidad de la peticion aun dice SUPER_ADMIN; la cuenta o la lista ya no.
+        self.users.users["u-super-2"]["activo"] = False
+        self.assertEqual(code(self, 403, self.service.approve_deletion, SECOND, "u-ana"), "SUPER_ADMIN_REQUIRED")
+        self.users.users["u-super-2"]["activo"] = True
+        self.settings(super_admin_emails=SUPER["email"])
+        self.assertEqual(code(self, 403, self.service.approve_deletion, SECOND, "u-ana"), "SUPER_ADMIN_REQUIRED")
         self.assertEqual(self.order, [])
-        self.identities.delete_account.side_effect = None
-        self.service.approve_deletion(SUPER, "u-ana")
-        self.assertNotIn("u-ana", self.users.users)
+
+    def test_permiso_revocado_entre_la_aprobacion_y_el_borrado_de_la_identidad(self):
+        self.requested()
+        real = self.service.repo.set_inactive
+
+        def revoke(usuario_id):
+            real(usuario_id)
+            self.users.users["u-super-2"]["activo"] = False
+
+        self.service.repo.set_inactive = revoke
+        self.assertEqual(code(self, 403, self.service.approve_deletion, SECOND, "u-ana"), "SUPER_ADMIN_REQUIRED")
+        self.assertEqual((self.order, self.stage()), ([], None))
+        self.assertEqual(self.failures(), [(Outcome.REJECTED, "identidad", "SUPER_ADMIN_REQUIRED")])
+
+    def test_correo_configurado_como_super_admin(self):
+        self.requested()
+        self.users.users["u-ana"]["email"] = "jefa@grupogranauto.mx"
+        self.settings(super_admin_emails=self.both + ",jefa@grupogranauto.mx")
+        self.assertEqual(code(self, 409, self.service.approve_deletion, SECOND, "u-ana"), "SUPER_ADMIN_CONFIGURED")
+
+    def test_un_fallo_en_cada_etapa_se_audita_y_se_reintenta(self):
+        cases = (
+            ("desactivar", lambda: self.service.repo, "set_inactive", False),
+            ("fotografias", lambda: self.profiles, "erase_photos", True),
+            ("accesos", lambda: self.users, "purge_assignments", True),
+            ("preferencias", lambda: self.service.repo, "purge_preferences", True),
+            ("datos", lambda: self.service.repo, "delete_identity_rows", True),
+        )
+
+        for stage, target, name, started in cases:
+            with self.subTest(stage):
+                self.setUp()
+                self.requested()
+
+                with mock.patch.object(target(), name, side_effect=RuntimeError("secreto de proveedor")):
+                    with self.assertRaises(RuntimeError):
+                        self.service.approve_deletion(SECOND, "u-ana")
+
+                self.assertFalse(self.active("u-ana"))
+                self.assertEqual(self.service.list_requests()["total"], 1)
+                self.assertEqual(self.failures(), [(Outcome.FAILURE, stage, "RuntimeError")])
+                self.assertNotIn("secreto", str(self.events.call_args_list))
+
+                if started:
+                    self.assertEqual(code(self, 409, self.service.reject_deletion, SECOND, "u-ana"), "DELETION_IN_PROGRESS")
+
+                self.approve_ok()
+
+    def test_si_no_se_pudo_consultar_la_cuenta_aun_se_puede_rechazar(self):
+        self.requested()
+        self.identities.delete_account.side_effect = HTTPException(status_code=503, detail="sin permiso")
+        code(self, 503, self.service.approve_deletion, SECOND, "u-ana")
+        self.assertEqual((self.stage(), self.order), (None, []))
+        self.assertEqual(self.failures(), [(Outcome.FAILURE, "identidad", "HTTP_503")])
+        self.service.reject_deletion(SECOND, "u-ana")
+        self.assertEqual(self.service.list_requests()["total"], 0)
+
+    def test_fallo_al_borrar_la_identidad_ya_no_se_puede_rechazar(self):
+        self.requested()
+
+        def partial(email, before_delete=None, uids=()):
+            before_delete([email])
+            raise HTTPException(status_code=503, detail="fallo al borrar")
+
+        self.identities.delete_account.side_effect = partial
+        code(self, 503, self.service.approve_deletion, SECOND, "u-ana")
+        self.assertEqual(self.stage(), "identidad")
+        self.assertEqual(self.profiles.storage.files, {PHOTO: b"x"})
+        self.assertEqual(code(self, 409, self.service.reject_deletion, SECOND, "u-ana"), "DELETION_IN_PROGRESS")
+        self.identities.delete_account.side_effect = self.delete_account
+        self.approve_ok()
+
+    def test_la_identidad_se_busca_por_correo_y_por_los_identificadores_anotados(self):
+        self.requested()
+        self.assertEqual(self.profiles.repo.rows["u-ana"]["borrado_uid"], "uid-ana")
+        self.profiles.repo.rows["u-ana"]["cambio_correo_uid"] = "uid-previo"
+        self.approve_ok()
+        self.assertEqual(self.searched[1], ["uid-ana", "uid-previo"])
+
+    def test_sin_poder_consultar_al_solicitar_la_solicitud_sigue(self):
+        self.identities.account_ids.side_effect = HTTPException(status_code=503, detail="x")
+        self.requested()
+        self.assertEqual(self.service.list_requests()["total"], 1)
+        self.approve_ok()
+        self.assertEqual(self.searched[1], [])
+
+    def test_una_cuenta_con_el_correo_de_otra_persona_no_se_borra(self):
+        self.requested()
+        self.account_emails = [self.users.users["u-super-2"]["email"]]
+        self.assertEqual(code(self, 409, self.service.approve_deletion, SECOND, "u-ana"), "IDENTITY_CONFLICT")
+        self.assertEqual((self.stage(), self.order, self.profiles.storage.files), (None, [], {PHOTO: b"x"}))
+        self.assertEqual(self.failures(), [(Outcome.REJECTED, "identidad", "IDENTITY_CONFLICT")])
+        self.service.reject_deletion(SECOND, "u-ana")
+        self.assertIsNone(self.profiles.repo.rows["u-ana"]["borrado_uid"])
+
+    def test_la_segunda_aprobacion_de_algo_ya_eliminado_no_repite_nada(self):
+        self.requested()
+        self.approve_ok()
+        done = list(self.order)
+        self.assertEqual(code(self, 404, self.service.approve_deletion, SECOND, "u-ana"), "DELETION_NOT_PENDING")
+        self.assertEqual(self.order, done)
 
     def test_rechazar_conserva_a_la_persona_desactivada(self):
         self.service.request_deletion(SUPER, "u-ana")
-
         self.service.reject_deletion(SUPER, "u-ana")
-
         self.assertFalse(self.active("u-ana"))
         self.assertEqual(self.service.list_requests()["total"], 0)
-        self.assertEqual(code(self, 404, self.service.approve_deletion, SUPER, "u-ana"), "DELETION_NOT_PENDING")
-
-    def test_cuatro_ojos_y_super_admin_configurado(self):
-        self.service.request_deletion(SUPER, "u-ana")
-        self.settings(four_eyes_delete_approval_enabled=True)
-        self.assertEqual(code(self, 403, self.service.approve_deletion, SUPER, "u-ana"), "SELF_APPROVAL")
-        self.users.users["u-ana"]["email"] = "jefa@grupogranauto.mx"
-        self.settings(super_admin_emails="jefa@grupogranauto.mx,otra@grupogranauto.mx")
-        self.assertEqual(code(self, 409, self.service.approve_deletion, {**SUPER, "usuario_id": "otra"}, "u-ana"), "SUPER_ADMIN_CONFIGURED")
-        self.assertIn("u-ana", self.users.users)
+        self.assertEqual(code(self, 404, self.service.approve_deletion, SECOND, "u-ana"), "DELETION_NOT_PENDING")
 
     def test_sin_la_tabla_del_perfil_no_se_toca_nada(self):
         self.profiles.repo.missing = True
-
         self.assertEqual(code(self, 503, self.service.request_deletion, SUPER, "u-ana"), "PROFILE_UNAVAILABLE")
         self.assertTrue(self.active("u-ana"))
+
+
+class Gateway(unittest.TestCase):
+    """`before_delete`: despues de saber que cuentas hay y antes de borrar la primera."""
+
+    def run_delete(self, *responses):
+        calls = []
+        gateway = IdentityGateway()
+        gateway._service_token = lambda: "t"
+        answers = iter(responses)
+
+        def post(url, **kwargs):
+            calls.append(url.rsplit(":", 1)[1])
+            status, body = next(answers)
+
+            return mock.Mock(status_code=status, json=lambda: body)
+
+        gateway._post = post
+
+        try:
+            gateway.delete_account("a@qa.invalid", before_delete=lambda emails: calls.append("marca"))
+        except HTTPException:
+            calls.append("503")
+
+        return calls
+
+    def test_orden_y_casos(self):
+        found = (200, {"users": [{"localId": "1"}]})
+        self.assertEqual(self.run_delete(found, (200, {})), ["lookup", "marca", "delete"])
+        self.assertEqual(self.run_delete(found, (500, {})), ["lookup", "marca", "delete", "503"])
+        self.assertEqual(self.run_delete((200, {})), ["lookup", "marca"])
+        self.assertEqual(self.run_delete((403, {})), ["lookup", "503"])
+
+    def test_cuentas_por_correo_y_por_identificador_sin_repetir(self):
+        one, two = {"localId": "1"}, {"localId": "2", "email": "Nuevo@QA.invalid"}
+        calls, seen = [], []
+        gateway = IdentityGateway()
+        gateway._service_token = lambda: "t"
+        answers = iter([(200, {"users": [one]}), (200, {"users": [one, two]}), (200, {}), (200, {})])
+
+        def post(url, **kwargs):
+            calls.append((url.rsplit(":", 1)[1], kwargs["json"]))
+            status, body = next(answers)
+
+            return mock.Mock(status_code=status, json=lambda: body)
+
+        gateway._post = post
+        gateway.delete_account("a@qa.invalid", before_delete=seen.extend, uids=["1", "2"])
+        self.assertEqual(seen, ["", "nuevo@qa.invalid"])
+        self.assertEqual(calls, [("lookup", {"email": ["a@qa.invalid"]}), ("lookup", {"localId": ["1", "2"]}),
+                                 ("delete", {"localId": "1"}), ("delete", {"localId": "2"})])
 
 
 class Sessions(PlatformFlow):

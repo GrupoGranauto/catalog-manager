@@ -928,6 +928,13 @@ class Sources(unittest.TestCase):
         self.assertEqual(AuditAction.ORG_LOGO_CHANGED.value, "ORG_LOGO_CHANGED")
         self.assertEqual(AuditAction.ORG_LOGO_REMOVED.value, "ORG_LOGO_REMOVED")
 
+    def test_el_listado_solo_pregunta_si_hay_logo(self):
+        from app.services.branding_service import HAS_LOGO_COLUMN
+
+        self.assertEqual(HAS_LOGO_COLUMN, "IFNULL(logo_ruta, '') != '' AS tiene_logo")
+        route = Path(__file__).resolve().parents[1] / "app" / "routes" / "organizations.py"
+        self.assertIn("{HAS_LOGO_COLUMN}", route.read_text(encoding="utf-8"))
+
     def test_solo_el_servicio_de_logo_lee_la_referencia(self):
         # La columna es INTERNAL_ONLY: solo la clasifica visibility.py y solo la usa branding_service.py.
         for path in (ROOT / "backend" / "app").rglob("*.py"):

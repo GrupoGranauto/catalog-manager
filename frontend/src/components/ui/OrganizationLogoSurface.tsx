@@ -3,11 +3,11 @@
 import Image from "next/image";
 import { useState, type ReactNode } from "react";
 
-import { logoNeedsWhiteVersion } from "@/lib/logoTransparency";
+import { logoTraits } from "@/lib/logoTransparency";
 
 // Superficie visual del logo de una organización (solo presentación), con object-fit: contain. El archivo nunca se modifica (el canal alfa de un PNG lo respeta el navegador).
 // Un logo con figura sobre fondo transparente se dibuja en blanco con un filtro CSS (lib/logoTransparency) sobre el menú oscuro y, en tema oscuro, también en tarjetas y vistas previas;
-// en los demás casos, tal cual.
+// en los demás casos, tal cual. Si además esa figura es clara, en tema claro las superficies claras usan debajo el fondo del menú (la imagen no cambia).
 //   - header / identidad / vista previa (fondos claros): superficie de la paleta (primary-soft).
 //   - sidebar (fondo oscuro propio): TRANSPARENTE, sin borde ni sombra; el logo se ve directamente sobre el fondo del menú.
 //   - menu-preview: el mismo dibujo que sidebar, para la vista previa de la administración (sobre una muestra del fondo del menú).
@@ -32,10 +32,15 @@ const SURFACES: Record<LogoSurfaceVariant, string> = {
   preview: PALETTE_SURFACE,
 };
 
+// Fondo para un logo claro: el del menú en tema claro; en tema oscuro la superficie de la paleta ya es oscura.
+const DARK_PALETTE_SURFACE = "border border-primary/20 bg-sidebar-gradient dark:bg-primary-soft dark:bg-none";
+
 const BASE = "flex items-center justify-center overflow-hidden";
 
-export function LogoSurface({ variant, children }: { variant: LogoSurfaceVariant; children: ReactNode }) {
-  return <span className={`${BASE} ${SURFACES[variant]} ${VARIANTS[variant]}`}>{children}</span>;
+export function LogoSurface({ variant, dark = false, children }: { variant: LogoSurfaceVariant; dark?: boolean; children: ReactNode }) {
+  const surface = dark && SURFACES[variant] ? DARK_PALETTE_SURFACE : SURFACES[variant];
+
+  return <span className={`${BASE} ${surface} ${VARIANTS[variant]}`}>{children}</span>;
 }
 
 export default function OrganizationLogoSurface({
@@ -49,12 +54,13 @@ export default function OrganizationLogoSurface({
   variant: LogoSurfaceVariant;
   onError?: () => void;
 }) {
-  // URL del logo que se decidió dibujar en blanco: al cambiar de logo la decisión anterior deja de valer.
+  // URL del logo que se decidió dibujar en blanco (y la del que pide fondo oscuro): al cambiar de logo la decisión anterior deja de valer.
   const [whiteSrc, setWhiteSrc] = useState<string | null>(null);
+  const [lightSrc, setLightSrc] = useState<string | null>(null);
   const onDarkMenu = variant === "sidebar" || variant === "menu-preview";
 
   return (
-    <LogoSurface variant={variant}>
+    <LogoSurface variant={variant} dark={lightSrc === src}>
       <Image
         src={src}
         alt={alt}
@@ -62,7 +68,12 @@ export default function OrganizationLogoSurface({
         height={56}
         unoptimized
         onError={onError}
-        onLoad={(event) => setWhiteSrc(logoNeedsWhiteVersion(event.currentTarget) ? src : null)}
+        onLoad={(event) => {
+          const traits = logoTraits(event.currentTarget);
+
+          setWhiteSrc(traits.white ? src : null);
+          setLightSrc(traits.darkSurface ? src : null);
+        }}
         className={`h-full object-contain ${variant === "menu-preview" || variant === "sidebar" ? "w-auto max-w-full" : "w-full"}${whiteSrc !== src ? "" : onDarkMenu ? " brightness-0 invert" : " dark:brightness-0 dark:invert"}`}
       />
     </LogoSurface>

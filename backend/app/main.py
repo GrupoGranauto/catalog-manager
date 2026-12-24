@@ -28,6 +28,7 @@ from app.services.ftp_service import (
     UnsafeFtpValue,
 )
 from app.services.branding_service import LOGO_MAX_REQUEST_SIZE
+from app.services import image_deferred
 from app.services.image_operations import log_startup_mode as log_image_operations_mode
 from app.services.image_service import MAX_UPLOAD_REQUEST_SIZE
 from app.services.keyed_audit import ReconcileScheduler
@@ -63,6 +64,7 @@ log_startup_mode()
 log_enforcement_mode()
 log_idempotency_mode()
 log_image_operations_mode()
+image_deferred.log_startup_mode()
 
 
 # En produccion no se publica la documentacion interactiva de la API.
@@ -78,6 +80,7 @@ docs_kwargs = (
 async def lifespan(_app):
     # E2: la conciliacion de auditoria solo arranca con AUDIT_RECONCILE=hourly (por defecto no se crea ningun hilo).
     scheduler = ReconcileScheduler()
+    image_deferred.start()
 
     if scheduler.start():
         logging.getLogger("app").info("audit_reconcile_scheduler_started")
