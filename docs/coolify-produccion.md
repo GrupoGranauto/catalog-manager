@@ -190,6 +190,8 @@ Por tanto:
 
 La clave existe actualmente en Coolify.
 
+> **Actualización (registro operativo, 18-12-2026):** el modo en producción es `observe` (eventos `observe/ok` en los registros de la API). `enforce` requiere una decisión aparte. El valor `off` del párrafo siguiente es el que se verificó el 2026-11-21.
+
 Su valor efectivo es `off` (**VERIFIED el 2026-11-21**): el aviso de arranque del contenedor desplegado («TOKEN_REVOCATION_CHECK=off en produccion…») solo se emite en producción con la revocación apagada. El valor no se lee de Coolify (la herramienta devuelve todas las variables). Valores válidos: `off`, `observe`, `enforce`.
 
 ## Firebase

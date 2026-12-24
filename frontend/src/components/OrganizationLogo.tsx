@@ -10,15 +10,17 @@ import { useOrganizationLogo } from "@/lib/useOrganizationLogo";
 export default function OrganizationLogo({
   organizationId,
   organizationName,
+  hasLogo,
   variant,
   fallback,
 }: {
   organizationId: string;
   organizationName?: string;
+  hasLogo?: boolean;
   variant: LogoSurfaceVariant;
   fallback: ReactNode;
 }) {
-  const brand = useOrganizationLogo(organizationId);
+  const brand = useOrganizationLogo(organizationId, hasLogo);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   if (brand.kind === "organization" && failedUrl !== brand.url) {

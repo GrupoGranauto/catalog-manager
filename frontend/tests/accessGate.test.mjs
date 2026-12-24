@@ -158,6 +158,20 @@ test("AuthContext distingue 401 y 403 de plataforma, y no cierra sesion por otro
   assert.match(code, /setBootstrap\("error"\)/);
 });
 
+test("un rechazo de /api/session no pasa en silencio: llega al estado de error, visible tambien en /login", () => {
+  const code = source("context/AuthContext.tsx");
+
+  assert.match(code, /if \(!response\.ok\) \{\s*throw new Error\("No se pudo crear la sesion"\)/);
+  assert.match(source("app/login/page.tsx"), /bootstrap === "error"[\s\S]{0,120}<Alert tone="danger"/);
+});
+
+test("el borrado de la sesion se comprueba y se reintenta una vez", () => {
+  const code = source("context/AuthContext.tsx");
+
+  assert.match(code, /method: "DELETE", keepalive: true/);
+  assert.match(code, /!\(await remove\(\)\) && !\(await remove\(\)\)/);
+});
+
 test("authFetch solo expulsa ante el 403 de plataforma: un 403 de recurso devuelve la respuesta sin cerrar sesion", () => {
   const code = source("lib/authFetch.ts");
 

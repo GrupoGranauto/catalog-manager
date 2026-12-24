@@ -140,7 +140,7 @@ export default function CatalogFieldList({
                   type="button"
                   onClick={() => onRemove(row.id)}
                   disabled={disabled}
-                  title="Quitar este campo de la lista"
+                  data-tooltip="Quitar este campo de la lista"
                   aria-label={`Quitar ${summary.title} de la lista`}
                   className="px-3 text-danger transition-colors duration-100 hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
                 >
