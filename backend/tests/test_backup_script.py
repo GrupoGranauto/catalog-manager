@@ -1929,5 +1929,239 @@ class RetentionOptions(unittest.TestCase):
         self.assertEqual({i["expires"] for i in pending}, {None})
 
 
+class ReviewFindings(unittest.TestCase):
+    """Hallazgos de la revision independiente del 22-12-2026."""
+
+    ORG = "11111111-2222-3333-4444-555555555555"
+    TABLE = "base-maestra-huerpel.raw_catalogos.catalogo_asesores"
+
+    def backup(self, client, **options):
+        return bk.Backups(client, now=NOW, **QUIET).backup("auto", **options)
+
+    def missing(self, events=0, declared=True, error=None):
+        """Respaldo con la tabla del catalogo ausente; `events` es lo que responde la auditoria."""
+
+        class Audit(FakeClient):
+            def query(self, sql, location=None):
+                if sql.startswith("SELECT COUNT(1) AS eventos"):
+                    self.queries.append(sql)
+
+                    if error:
+                        raise error
+
+                    return SimpleNamespace(result=lambda: [{"eventos": events}])
+
+                return super().query(sql, location)
+
+        client = Audit()
+        del client.tables[self.TABLE]
+
+        return client, self.backup(client, uninitialized=[CAT_ID] if declared else [])
+
+    def test_catalogo_declarado_y_sin_rastro_queda_exento(self):
+        client, manifest = self.missing()
+        entry = manifest["catalogs_skipped"][0]
+
+        self.assertEqual((entry["reason"], entry["catalogo_id"], entry["table_events"]), ("NOT_INITIALIZED", CAT_ID, 0))
+        self.assertEqual((manifest["problems"], manifest["exit_code"], manifest["uninitialized_declared"]), ([], 0, [CAT_ID]))
+        statement = next(q for q in client.queries if q.startswith("SELECT COUNT(1)"))
+        self.assertIn(f"catalogo_id = '{CAT_ID}'", statement)
+        self.assertIn("'IMPORT_CATALOG_FROM_FILE'", statement)
+
+        for action in ("ENTITY_CREATED", "VERSION_CREATED", "UPDATE_RECORD", "DELETE_CATALOG_TABLE_DELETED"):
+            self.assertIn(f"'{action}'", statement)
+
+        from app.services.audit_service import AuditAction
+
+        self.assertLessEqual(set(bk.TABLE_EVIDENCE_ACTIONS), {action.value for action in AuditAction})
+
+    def test_tabla_ausente_no_exenta_deja_el_respaldo_incompleto(self):
+        cases = {"sin declarar": ({"declared": False}, "UNDETERMINED"), "existio": ({"events": 2}, "EXPECTED"),
+                 "existio sin declarar": ({"events": 1, "declared": False}, "EXPECTED"), "auditoria sin permiso": ({"error": Forbidden("no")}, "UNDETERMINED"),
+                 "auditoria caida": ({"error": HttpError(500)}, "UNDETERMINED")}
+
+        for name, (options, reason) in cases.items():
+            with self.subTest(name=name):
+                _, manifest = self.missing(**options)
+
+                self.assertEqual(manifest["catalogs_skipped"][0]["reason"], reason)
+                self.assertEqual((manifest["problems"], manifest["complete"], manifest["exit_code"]), (["catalogos_sin_tabla"], False, 2))
+
+    def test_error_al_comprobar_la_tabla_no_cuenta_como_inexistencia(self):
+        client = FakeClient()
+        client.errors[self.TABLE] = Forbidden("no")
+        manifest = self.backup(client, uninitialized=[CAT_ID])
+
+        self.assertEqual(manifest["catalogs_skipped"], [])
+        self.assertEqual(manifest["catalog_errors"][0]["status"], "FORBIDDEN")
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_declaracion_invalida_aborta(self):
+        with self.assertRaises(bk.Abort):
+            self.backup(FakeClient(), uninitialized=["x' OR 1=1"])
+
+    def test_tabla_existente_sin_etiquetas_deja_el_respaldo_incompleto(self):
+        client = FakeClient()
+        client.tables[self.TABLE].labels = {}
+        manifest = self.backup(client)
+
+        self.assertEqual(manifest["catalogs_skipped"], [{"source": self.TABLE, "catalogo_id": CAT_ID, "reason": "UNMANAGED"}])
+        self.assertEqual(manifest["problems"], ["catalogos_sin_administrar"])
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_catalogo_protegido_exige_tambien_el_control_de_su_organizacion(self):
+        client = FakeClient(catalogs=[{"catalogo_id": CAT_ID, "proyecto_bigquery": "base-maestra-huerpel", "dataset_bigquery": "raw_catalogos",
+                                       "tabla_bigquery": "catalogo_asesores", "organizacion_id": self.ORG, "proteccion_estado": "PROTEGIDO"}])
+        add(client, CAT_CONTROL)
+        organization = f"ref_ctl_o_{self.ORG.replace('-', '')}"
+
+        self.assertEqual(self.backup(client)["missing_reference_controls"], [organization])
+
+        add(client, organization)
+        self.assertEqual(self.backup(client)["exit_code"], 0)
+
+    def test_sin_esquema_legible_de_catalogos_el_respaldo_no_es_completo(self):
+        client = FakeClient()
+        client.errors[ctl("catalogos")] = HttpError(500)
+        manifest = self.backup(client)
+
+        self.assertIn("catalogos (esquema)", [e["source"] for e in manifest["catalog_errors"]])
+        self.assertIn("catalogos_incompletos", manifest["problems"])
+        self.assertEqual(manifest["exit_code"], 2)
+
+    def test_un_snapshot_ya_existente_informa_sus_propias_filas(self):
+        client = FakeClient()
+        first = bk.Backups(client, apply=True, now=NOW, **QUIET).backup("manual")
+        snapshot = next(i["snapshot"] for i in first["items"] if i["source"] == self.TABLE)
+        client.tables[snapshot] = SimpleNamespace(num_rows=10, num_bytes=1, labels={}, expires=None)
+        client.tables[self.TABLE].num_rows = 99
+        lines = []
+        second = bk.Backups(client, apply=True, now=NOW, log=lines.append).backup("manual")
+        item = next(i for i in second["items"] if i["source"] == self.TABLE)
+
+        self.assertEqual((item["status"], item["rows"], item["snapshot_rows"]), ("SKIPPED_EXISTS", 99, 10))
+        self.assertTrue(any("NO se volvieron a copiar" in line for line in lines))
+
+    def test_un_corte_al_escribir_el_manifiesto_no_deja_un_archivo_truncado(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "manifiesto.json")
+            bk.write_manifest({"items": []}, path)
+
+            with mock.patch.object(bk.json, "dump", side_effect=OSError("disco lleno")), self.assertRaises(OSError):
+                bk.write_manifest({"items": [1]}, path)
+
+            self.assertEqual(bk.load_manifest(path), {"items": []})
+
+class Cut(BaseException):
+    """Corte del proceso: ni siquiera un `except Exception` lo atrapa."""
+
+
+class NotFoundDataset(Exception):
+    code = 404
+
+
+class InitClient:
+    """Solo datasets. `defaults=True` simula que el alta anadiera igualmente los accesos por defecto; `cut` corta en `create_before`, `create_after`, `update_before` o `update_after`."""
+
+    def __init__(self, dataset=None, defaults=False, cut=None):
+        self.dataset, self.defaults, self.cut, self.writes = dataset, defaults, cut, []
+
+    def _cut(self, point):
+        if self.cut == point:
+            self.cut = None
+            raise Cut(point)
+
+    def get_dataset(self, ref):
+        if self.dataset is None:
+            raise NotFoundDataset(ref)
+
+        return SimpleNamespace(access_entries=list(self.dataset.access_entries), labels=dict(self.dataset.labels))
+
+    def create_dataset(self, dataset):
+        self._cut("create_before")
+        entries = list(dataset.access_entries) + (list(PROJECT_DEFAULTS) if self.defaults else [])
+        self.dataset = SimpleNamespace(access_entries=entries, labels=dict(dataset.labels))
+        self.writes.append("create")
+        self._cut("create_after")
+
+        return self.get_dataset(None)
+
+    def update_dataset(self, dataset, fields):
+        self._cut("update_before")
+        assert fields == ["access_entries", "labels"]
+        self.dataset = SimpleNamespace(access_entries=list(dataset.access_entries), labels={k: v for k, v in dataset.labels.items() if v is not None})
+        self.writes.append("update")
+        self._cut("update_after")
+
+
+def access(role, kind, who):
+    return SimpleNamespace(role=role, entity_type=kind, entity_id=who)
+
+
+PROJECT_DEFAULTS = (access("WRITER", "specialGroup", "projectWriters"), access("READER", "specialGroup", "projectReaders"))
+FOREIGN = access("READER", "userByEmail", "auditor@example.test")
+
+
+class InitAccess(unittest.TestCase):
+    def init(self, client, apply=True):
+        bk.Backups(client, apply=apply, now=NOW, **QUIET).init()
+
+    def who(self, client):
+        return sorted(e.entity_id for e in client.dataset.access_entries)
+
+    def test_el_alta_ya_lleva_solo_los_accesos_definitivos(self):
+        client = InitClient()
+        self.init(client)
+
+        self.assertEqual(self.who(client), sorted(["projectOwners", bk.ACCOUNT]))
+        self.assertNotIn(bk.INIT_MARK, client.dataset.labels)
+
+    def test_un_corte_en_cada_limite_no_deja_lectores_tras_repetir(self):
+        for defaults in (False, True):
+            for point in ("create_before", "create_after", "update_before", "update_after"):
+                with self.subTest(point=point, defaults=defaults):
+                    client = InitClient(defaults=defaults, cut=point)
+
+                    with self.assertRaises(Cut):
+                        self.init(client)
+
+                    if not defaults and client.dataset is not None:
+                        self.assertEqual(self.who(client), sorted(["projectOwners", bk.ACCOUNT]))
+
+                    self.init(client)
+                    self.init(client)
+
+                    self.assertEqual(self.who(client), sorted(["projectOwners", bk.ACCOUNT]))
+                    self.assertNotIn(bk.INIT_MARK, client.dataset.labels)
+
+    def test_recuperar_conserva_los_accesos_ajenos(self):
+        client = InitClient(SimpleNamespace(access_entries=[*PROJECT_DEFAULTS, FOREIGN], labels={bk.INIT_MARK: "pending", "equipo": "bi"}))
+        self.init(client)
+
+        self.assertEqual(client.dataset.access_entries, [FOREIGN])
+        self.assertEqual(client.dataset.labels, {"equipo": "bi"})
+
+    def test_sin_marca_propia_no_se_modifica_y_se_avisa(self):
+        client = InitClient(SimpleNamespace(access_entries=[*PROJECT_DEFAULTS], labels={"managed_by": "catalog-manager-backups"}))
+
+        with self.assertRaises(bk.Abort):
+            self.init(client)
+
+        self.assertEqual(client.writes, [])
+
+    def test_dataset_sano_o_dry_run_no_escriben(self):
+        healthy = InitClient(SimpleNamespace(access_entries=[FOREIGN], labels={}))
+        pending = InitClient(SimpleNamespace(access_entries=[*PROJECT_DEFAULTS], labels={bk.INIT_MARK: "pending"}))
+        missing = InitClient()
+
+        for client in (healthy, pending, missing):
+            self.init(client, apply=client is healthy)
+            self.assertEqual(client.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
