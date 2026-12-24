@@ -48,6 +48,8 @@ EMAIL_CHANGE_WINDOW = timedelta(hours=24)
 MSG_UNAVAILABLE = "El perfil todavía no está disponible."
 MSG_INVALID_PHOTO = "La fotografía debe ser PNG de máximo 1024 KB."
 MSG_PHOTO_STORAGE = "No se pudo guardar o leer la fotografía. Inténtalo más tarde."
+# Un SUPER_ADMIN no necesita organizaciones para entrar: sin ninguna, su fotografia va a esta carpeta.
+SUPER_ADMIN_PHOTO_FOLDER = "Granauto"
 MSG_NO_ORGANIZATION = "Se necesita una organización asignada para guardar la fotografía."
 MSG_NO_PHOTO_FOLDER = "La organización asignada no tiene una ruta de imágenes válida para guardar la fotografía."
 MSG_PHONE_UNVERIFIED = "Verifica el teléfono por SMS antes de guardarlo."
@@ -455,17 +457,23 @@ class UserProfileService:
         audit_service.event(actor, AuditAction.USER_PROFILE_UPDATED, resource_type="usuario", resource_id=usuario_id, metadata={"campos": fields})
 
     # --- fotografia ----------------------------------------------------------------------------------------------------
-    def set_photo(self, actor: dict, usuario_id: str, data_url: str) -> None:
+    def set_photo(self, actor: dict, usuario_id: str, data_url: str, email: str | None = None) -> None:
+        """`email` es el de la persona de la foto; si es la propia, se toma de la sesion."""
         content = process_photo(data_url)
 
         with self._lock(usuario_id):
             row = self._row(usuario_id)
             organizations = self.repo.user_organizations(usuario_id)
 
-            if not organizations:
-                raise HTTPException(status_code=409, detail=MSG_NO_ORGANIZATION)
+            if organizations:
+                segment = organization_segment(organizations[0]["ruta_ftp_base"])
+            else:
+                owner = email or (actor.get("email") if actor.get("usuario_id") == usuario_id else None)
 
-            segment = organization_segment(organizations[0]["ruta_ftp_base"])
+                if str(owner or "").strip().lower() not in settings.super_admin_emails_list:
+                    raise HTTPException(status_code=409, detail=MSG_NO_ORGANIZATION)
+
+                segment = SUPER_ADMIN_PHOTO_FOLDER
 
             if segment is None:
                 raise HTTPException(status_code=409, detail=MSG_NO_PHOTO_FOLDER)
