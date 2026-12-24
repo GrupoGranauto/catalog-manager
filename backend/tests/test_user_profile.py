@@ -346,6 +346,21 @@ class Photos(Audited):
             self.assertEqual(error.exception.status_code, 409)
             self.assertIn(text, error.exception.detail)
 
+    def test_un_super_admin_sin_organizaciones_guarda_en_la_carpeta_fija(self):
+        self.repo.organizations = {}
+
+        with mock.patch.object(settings, "super_admin_emails", "uno@grupogranauto.mx"):
+            self.service.set_photo(person(), "u1", data_url())
+            self.assertTrue(self.repo.rows["u1"]["foto"].startswith("Granauto/Usuarios/u1/"))
+            self.service.set_photo(person(usuario_id="otra"), "u2", data_url(), email="Uno@grupogranauto.mx")
+            self.assertTrue(self.repo.rows["u2"]["foto"].startswith("Granauto/Usuarios/u2/"))
+
+            # La excepcion es de la persona de la foto, no de quien la sube.
+            with self.assertRaises(HTTPException) as error:
+                self.service.set_photo(person(), "u3", data_url(), email="otra@grupogranauto.mx")
+
+            self.assertEqual(error.exception.status_code, 409)
+
     def test_se_guarda_en_la_primera_organizacion_y_solo_quedan_actual_y_anterior(self):
         first, second, third = self.upload(), self.upload(), self.upload()
 

@@ -598,7 +598,7 @@ class AccessService:
 
         # La carpeta de la fotografia es la de la primera organizacion asignada: por eso va despues de los accesos.
         if created and foto:
-            self._attempt(warnings, "No se guardó la fotografía", lambda: self.profiles.set_photo(actor, usuario_id, foto))
+            self._attempt(warnings, "No se guardó la fotografía", lambda: self.profiles.set_photo(actor, usuario_id, foto, email=result["email"]))
 
         if created and password:
             self._attempt(warnings, "No se asignó la contraseña inicial", lambda: self.identities.create_account(result["email"], password))
@@ -656,7 +656,7 @@ class AccessService:
             self.profiles.rename(usuario_id, name)
 
         if foto:
-            self.profiles.set_photo(actor, usuario_id, foto)
+            self.profiles.set_photo(actor, usuario_id, foto, email=user["email"])
             changed.append("foto")
 
         if changed:
