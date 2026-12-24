@@ -1,7 +1,10 @@
 """Tareas de operacion de la imagen de la API. Sin red: FTPS en memoria y servicio simulado."""
 
 import importlib.util
+import io
+import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -61,6 +64,78 @@ class PurgePhotosTests(unittest.TestCase):
 
         service.purge_expired.assert_called_once_with(False)
         self.assertIn("dry-run", lines[0])
+
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+
+    with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+        spec.loader.exec_module(module)
+
+    return module
+
+
+class OperationScriptTests(unittest.TestCase):
+    """OPS-01: dry-run por omision y entorno explicito para escribir."""
+
+    def test_purga_con_apply_exige_entorno(self):
+        shim, runner = load_script("purge_expired_photos"), mock.Mock()
+
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            shim.cli(["purge", "--apply"], runner)
+
+        runner.assert_not_called()
+
+    def test_purga_en_simulacion_o_con_produccion_declarada(self):
+        shim, runner = load_script("purge_expired_photos"), mock.Mock()
+
+        with redirect_stdout(io.StringIO()):
+            bind = mock.Mock()
+            shim.cli(["purge"], runner, bind)
+            bind.assert_not_called()
+            shim.cli(["purge", "--apply", "--environment", "production"], runner, bind)
+
+        bind.assert_called_once_with()
+        self.assertEqual(runner.call_count, 2)
+
+    def test_purga_no_borra_con_otra_configuracion(self):
+        shim, runner = load_script("purge_expired_photos"), mock.Mock()
+
+        with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            shim.cli(["purge", "--apply", "--environment", "production"], runner)
+
+        self.assertIn("no es la de production", str(caught.exception))
+        runner.assert_not_called()
+
+    def test_purga_de_produccion_usa_la_cuenta_comprobada(self):
+        from app.services import gcp_credentials
+
+        shim = load_script("purge_expired_photos")
+        production = mock.Mock(is_production=True, google_cloud_project="base-maestra-gn", catalog_manager_dataset="catalog_manager")
+        token = mock.Mock(return_value="token-sintetico")
+
+        with mock.patch.object(gcp_credentials, "load_credentials"), mock.patch("app.config.settings", production), \
+                mock.patch.dict(sys.modules, {"migrate_image_cleanup_table": mock.Mock(token=token)}):
+            shim.bind_production()
+
+            self.assertEqual(gcp_credentials.load_credentials(()).token, "token-sintetico")
+
+        token.assert_called_once_with()
+
+    def test_migracion_de_operaciones_de_imagen(self):
+        migration, out = load_script("migrate_image_operations_table"), io.StringIO()
+
+        with mock.patch.object(sys, "argv", ["migrate"]), redirect_stdout(out):
+            migration.main()
+
+        self.assertIn("Dry-run", out.getvalue())
+
+        with mock.patch.object(sys, "argv", ["migrate", "--apply"]), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            migration.main()
 
 
 class AuthQaServerTests(unittest.TestCase):
