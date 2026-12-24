@@ -56,6 +56,10 @@ class LogoFile:
     etag: str
 
 
+# Columna para el listado de organizaciones: dice si hay logo sin traer la referencia (la web no pide un logo inexistente).
+HAS_LOGO_COLUMN = "IFNULL(logo_ruta, '') != '' AS tiene_logo"
+
+
 class LogoRepository:
     """Toda consulta es parametrizada. Solo organizaciones activas."""
 

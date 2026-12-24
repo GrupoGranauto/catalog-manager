@@ -553,9 +553,9 @@ class AccessService:
 
         grants = self._plan_grants(actor, accesos or [])
 
-        # Obligatorios salvo el telefono, cuando la persona es nueva y el perfil ya esta migrado (sin sus tablas no hay donde guardarlos).
+        # Obligatorios salvo el telefono y la fotografia (opcional: se agrega despues), cuando la persona es nueva y el perfil ya esta migrado (sin sus tablas no hay donde guardarlos).
         if self.profiles.available() and self.repo.find_user_by_email(str(email or "").strip().lower()) is None:
-            required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "fotografía": foto, "organización": grants}
+            required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "organización": grants}
 
             if "password" in settings.sign_in_providers and settings.firebase_web_api_key:
                 required["contraseña inicial"] = password

@@ -7,6 +7,7 @@ import { useState } from "react";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import SectionCard from "@/components/ui/SectionCard";
+import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { authFetch } from "@/lib/authFetch";
 import {
   MSG_CONFIG_IMMUTABLE,
@@ -19,6 +20,7 @@ import {
 } from "@/lib/catalogVigencia";
 import { readTemporalFailure } from "@/lib/temporalErrors";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
+import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
 
 interface VigenciaConfigPanelProps {
@@ -52,6 +54,8 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
   const current = { clave_negocio: keys, versionado: versioned };
   const problem = validateConfig(current, fields);
   const unchanged = sameConfig(current, saved);
+  // D1: casillas marcadas sin guardar.
+  const unsaved = useUnsavedChanges({ dirty: editable && !unchanged, busy: saving });
 
   function toggle(list: string[], setList: (next: string[]) => void, other: string[], setOther: (next: string[]) => void, name: string) {
     setNotice(null);
@@ -109,6 +113,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       title="Vigencia del catálogo"
       description="Define qué identifica a cada registro y qué campos generan una nueva vigencia cuando cambian."
     >
+      <UnsavedChangesDialog {...unsaved.dialog} />
       <LoadingOverlay active={saving} label="Guardando configuración…">
         <div className="space-y-4" data-vigencia-config data-editable={editable}>
           {tableExists ? (

@@ -87,6 +87,7 @@ const ACTION_LABELS: Record<string, string> = {
   USER_DELETION_REQUESTED: "Solicitar eliminación de usuario",
   USER_DELETION_REJECTED: "Rechazar eliminación de usuario",
   USER_DELETED: "Eliminar usuario",
+  USER_DELETION_FAILED: "Eliminación de usuario fallida",
   ORG_ROLE_GRANTED: "Conceder acceso a organización",
   ORG_ROLE_CHANGED: "Cambiar rol",
   ORG_ROLE_REVOKED: "Revocar acceso a organización",
@@ -301,9 +302,10 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
                     </td>
 
                     <td className={tdClass}>
-                      <span title={event.accion}>
+                      <span tabIndex={0} data-tooltip={event.accion} className="inline-flex rounded-full">
                         <Badge tone={actionTone(event.accion)}>
                           {actionLabel(event.accion)}
+                          <span className="sr-only"> ({event.accion})</span>
                         </Badge>
                       </span>
                     </td>
