@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const dockerfile = readFileSync(fileURLToPath(new URL("../Dockerfile", import.meta.url)), "utf8");
 
 // Toda variable NEXT_PUBLIC_* que el codigo lee y que el build necesita.
-const BUILD_VARIABLES = ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_APP_ENV", "NEXT_PUBLIC_CALCULATED_FIELDS_ENABLED"];
+const BUILD_VARIABLES = ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_APP_ENV", "NEXT_PUBLIC_CALCULATED_FIELDS_ENABLED", "NEXT_PUBLIC_AUTH_METHODS"];
 
 for (const name of BUILD_VARIABLES) {
   test(`el Dockerfile declara ARG ${name}`, () => {
