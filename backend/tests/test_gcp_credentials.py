@@ -32,6 +32,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent
 PROJECT = "base-maestra-gn"
 APPROVED = "autoinsights@base-maestra-gn.iam.gserviceaccount.com"
+DEDICATED = "catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com"
 KEY_MARKER = "BEGIN " + "PRIVATE KEY"
 
 
@@ -102,7 +103,7 @@ class Loading(unittest.TestCase):
             "otro proyecto": json.dumps(sa_info(project_id="otro-proyecto")),
             "token_uri distinto": json.dumps(sa_info(token_uri="https://evil.example/token")),
         }
-        for emails in ("catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com",
+        for emails in ("catalog-manager-railway@base-maestra-gn.iam.gserviceaccount.com", "catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com",
                        "573195873234-compute@developer.gserviceaccount.com", "base-maestra-gn@appspot.gserviceaccount.com", "AUTOINSIGHTS@base-maestra-gn.iam.gserviceaccount.com", "autoinsights@otro.iam.gserviceaccount.com", "otra@base-maestra-gn.iam.gserviceaccount.com", "", None):
             bad[f"cuenta {emails}"] = json.dumps(sa_info(client_email=emails))
 
@@ -126,8 +127,27 @@ class Loading(unittest.TestCase):
         config = settings_with(json.dumps(sa_info()))
 
         self.assertNotIn(KEY_MARKER, repr(config) + str(config) + str(config.model_dump()))
-    def test_la_lista_de_identidades_es_cerrada_y_con_una_sola_cuenta(self):
-        self.assertEqual(gc.ALLOWED_SERVICE_ACCOUNTS, {APPROVED: PROJECT})
+
+    def test_la_lista_de_identidades_es_cerrada(self):
+        self.assertEqual(gc.ALLOWED_SERVICE_ACCOUNTS, {APPROVED: PROJECT, DEDICATED: PROJECT})
+
+    def test_la_variable_de_la_cuenta_propia_tiene_prioridad(self):
+        config = gc.GcpCredentialSettings(google_service_account_json=json.dumps(sa_info()),
+                                          google_service_account_json_cm=json.dumps(sa_info(client_email=DEDICATED)))
+
+        self.assertEqual(gc.load_credentials(gc.BIGQUERY_SCOPES, config, PROD).service_account_email, DEDICATED)
+
+    def test_sin_la_variable_nueva_o_vacia_sigue_la_llave_anterior(self):
+        for new in (None, "", "   "):
+            config = gc.GcpCredentialSettings(google_service_account_json=json.dumps(sa_info()), google_service_account_json_cm=new)
+
+            self.assertEqual(gc.load_credentials(gc.BIGQUERY_SCOPES, config, PROD).service_account_email, APPROVED)
+
+    def test_una_variable_nueva_invalida_no_cae_a_la_anterior(self):
+        config = gc.GcpCredentialSettings(google_service_account_json=json.dumps(sa_info()), google_service_account_json_cm="{roto")
+
+        with self.assertRaises(gc.CredentialsError):
+            gc.load_credentials(gc.BIGQUERY_SCOPES, config, PROD)
 
     def test_el_proyecto_de_la_llave_es_el_de_su_cuenta_no_el_de_los_jobs(self):
         app = SimpleNamespace(is_production=True, google_cloud_project="otro-proyecto-de-jobs")
@@ -138,7 +158,7 @@ class Loading(unittest.TestCase):
 
     def test_solo_existe_el_nombre_canonico_de_la_variable(self):
         self.assertNotIn("GOOGLE_CREDENTIALS_JSON", Path(gc.__file__).read_text(encoding="utf-8"))
-        self.assertEqual(list(gc.GcpCredentialSettings.model_fields), ["google_service_account_json"])
+        self.assertEqual(list(gc.GcpCredentialSettings.model_fields), ["google_service_account_json", "google_service_account_json_cm"])
 
 
 class BigQueryClient(unittest.TestCase):
@@ -191,7 +211,7 @@ class StartupInProduction(unittest.TestCase):
     """Proceso real con ENVIRONMENT=production: sin la llave (o invalida) el backend NO arranca; con ella importa."""
 
     def run_import(self, raw):
-        env = {k: v for k, v in os.environ.items() if k not in ("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_APPLICATION_CREDENTIALS")}
+        env = {k: v for k, v in os.environ.items() if k not in ("GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_JSON_CM", "GOOGLE_APPLICATION_CREDENTIALS")}
         env.update(ENVIRONMENT="production", CATALOG_MANAGER_DATASET="catalog_manager", CORS_ORIGINS="https://web.example.com", FTP_HOST="ftp.example.com",
                    FTP_USER="u", FTP_PASSWORD="p", SUPER_ADMIN_EMAILS="a@grupogranauto.mx", ALLOWED_EMAIL_DOMAINS="grupogranauto.mx",
                    RATE_LIMIT_TRUSTED_PROXY_HOPS="1")
@@ -210,7 +230,7 @@ class StartupInProduction(unittest.TestCase):
         self.assertNotIn(KEY_MARKER, result.stdout + result.stderr)
 
     def test_llave_mal_formada_o_de_otra_cuenta_no_arranca_y_no_se_imprime(self):
-        for raw in ("{roto", json.dumps(sa_info(client_email="catalog-manager-api@base-maestra-gn.iam.gserviceaccount.com")), json.dumps(sa_info(project_id="x"))):
+        for raw in ("{roto", json.dumps(sa_info(client_email="catalog-manager-build@base-maestra-gn.iam.gserviceaccount.com")), json.dumps(sa_info(project_id="x"))):
             result = self.run_import(raw)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("IMPORT_OK", result.stdout)

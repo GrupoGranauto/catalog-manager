@@ -655,11 +655,12 @@ class BodyLimitOnRealApp(unittest.TestCase):
 
     def test_solo_aplica_a_la_subida_de_imagenes(self):
         # El limite de 5 MB es de la subida de imagenes. Las importaciones CSV/XLSX tienen su
-        # propio limite (10 MB, A-08: ver test_import_security.py).
+        # propio limite (10 MB, A-08: ver test_import_security.py) y el resto de las escrituras
+        # el limite general de 1 MB (PERF-4: ver test_request_limits.py), con su propio mensaje.
         for path in ("/images/catalogs/c1/records/r1/exists", "/auth/me"):
-            status, _, _, _ = call_asgi(app, path, headers=[("content-length", str(60 * 1024 * 1024))])
+            _, _, body, _ = call_asgi(app, path, headers=[("content-length", str(60 * 1024 * 1024))])
 
-            self.assertNotEqual(status, 413, path)
+            self.assertNotIn(MSG_TOO_LARGE.encode("utf-8"), body, path)
 
 
 class BodyLimitMiddlewareIsolated(unittest.TestCase):
@@ -783,6 +784,44 @@ class UploadRouteHardening(ApiBase):
 
         self.assertEqual(upload.reads, 0)
         self.assertNoFtp()
+
+    # ---- PERF-5: la subida no bloquea el event loop ---------------------
+    def test_la_subida_no_bloquea_a_las_demas_peticiones(self):
+        import time
+
+        self.ftp.files[:] = []
+        slow_record = self.record
+
+        def slow_get_record(catalog_id, registro_id):
+            time.sleep(0.3)                                  # consulta BigQuery lenta
+            return slow_record
+
+        async def scenario():
+            done = asyncio.Event()
+            ticks = 0
+
+            async def other_requests():
+                nonlocal ticks
+                while not done.is_set():
+                    ticks += 1
+                    await asyncio.sleep(0.01)
+
+            async def upload():
+                try:
+                    return await images_routes.upload_record_image(
+                        catalog_id="c1", registro_id="r1", field_name="FOTO",
+                        file=BytesUpload(png(), "foto.png", "image/png"), current_user=EDITOR_A)
+                finally:
+                    done.set()
+
+            result, _ = await asyncio.gather(upload(), other_requests())
+            return result, ticks
+
+        with mock.patch.object(images_routes.catalog_service, "get_record", slow_get_record):
+            result, ticks = asyncio.run(scenario())
+
+        self.assertEqual(result["status"], "ok")
+        self.assertGreaterEqual(ticks, 10, "el event loop siguio atendiendo mientras la consulta lenta corria")
 
     # ---- operaciones legitimas -----------------------------------------
     def test_subida_valida_de_jpeg_y_png_publica_una_imagen_recodificada(self):

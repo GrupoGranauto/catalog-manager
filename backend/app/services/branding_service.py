@@ -19,6 +19,7 @@ from app.services.audit_service import AuditAction, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.ftp_service import UnsafeFtpValue
 from app.services.image_service import MULTIPART_OVERHEAD
+from app.utils.cache import TTLCache
 from app.utils.ops_events import emit_error
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,12 @@ LOGO_MAX_BYTES = 2 * 1024 * 1024
 LOGO_MAX_REQUEST_SIZE = LOGO_MAX_BYTES + MULTIPART_OVERHEAD
 
 FORMAT_EXTENSION = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+
+# PERF-5: el logo se pedia en cada carga de pagina (una consulta BigQuery y una descarga FTPS, ~1-2 s, incluso para
+# responder 304). Se guarda en memoria por organizacion; subir o quitar el logo lo invalida en este proceso. El
+# vencimiento acota el desfase si la referencia cambia por fuera de la API (hay una sola instancia).
+LOGO_CACHE_SECONDS = 600
+LOGO_CACHE_MAX_ENTRIES = 32                    # hasta 2 MB cada uno: 64 MB en el peor caso
 
 MSG_NOT_FOUND_ORG = "Organización no encontrada"
 MSG_NOT_CONFIGURED = "La organización no tiene logo."
@@ -47,6 +54,10 @@ class LogoFile:
     data: bytes
     content_type: str
     etag: str
+
+
+# Columna para el listado de organizaciones: dice si hay logo sin traer la referencia (la web no pide un logo inexistente).
+HAS_LOGO_COLUMN = "IFNULL(logo_ruta, '') != '' AS tiene_logo"
 
 
 class LogoRepository:
@@ -84,6 +95,7 @@ class BrandingService:
         self.repo = repository or LogoRepository()
         self.storage = storage or storage_module
         self.ftp = ftp                                  # None = el ftp_service real (las pruebas inyectan uno falso)
+        self._logos = TTLCache(default_ttl=LOGO_CACHE_SECONDS, max_entries=LOGO_CACHE_MAX_ENTRIES)
 
     # --- helpers -----------------------------------------------------------------------------------
 
@@ -119,9 +131,26 @@ class BrandingService:
     # --- lectura -------------------------------------------------------------------------------------
 
     def read(self, organization_id: str) -> LogoFile:
+        hit, cached = self._logos.get(organization_id)
+
+        if hit:
+            if cached is None:
+                raise fail(404, "LOGO_NOT_CONFIGURED", MSG_NOT_CONFIGURED)
+
+            return cached
+
+        generation = self._logos.generation
+        logo = self._read_uncached(organization_id, generation)
+        self._logos.set_if_current(organization_id, logo, generation)
+
+        return logo
+
+    def _read_uncached(self, organization_id: str, generation: int) -> LogoFile:
         row = self._organization(organization_id)
 
         if not row.get("logo_ruta"):
+            self._logos.set_if_current(organization_id, None, generation)
+
             raise fail(404, "LOGO_NOT_CONFIGURED", MSG_NOT_CONFIGURED)
 
         filename = self._previous_filename(row)
@@ -180,6 +209,8 @@ class BrandingService:
             self._sweep(folder, keep=previous, organization_id=organization_id)
 
             raise fail(500, "LOGO_SAVE_FAILED", MSG_SAVE_FAILED)
+        finally:
+            self._logos.clear()                         # el archivo pudo cambiar aunque la referencia no
 
         self._sweep(folder, keep=filename, organization_id=organization_id)
 
@@ -207,6 +238,8 @@ class BrandingService:
             emit_error(route="/organizations/{organization_id}/logo", method="DELETE")
 
             raise fail(500, "LOGO_REMOVE_FAILED", MSG_REMOVE_FAILED)
+        finally:
+            self._logos.clear()
 
         # La referencia ya es NULL: la organizacion vuelve al logo general. Borrar el archivo es limpieza; si falla, el siguiente alta lo barre.
         if row.get("ruta_ftp_base"):

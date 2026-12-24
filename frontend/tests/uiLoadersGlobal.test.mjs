@@ -261,8 +261,8 @@ test("ningun componente deja un boton con solo un texto que cambia a «...» sin
         walk(full);
       } else if (full.endsWith(".tsx")) {
         readFileSync(full, "utf8").split("\n").forEach((line, index) => {
-          // Un `title`/aria-label cambiante o el texto junto a un loader (VendorStatusToggle: icono -> loader) no son el feedback visual; cualquier otro ternario de texto si.
-          if (/\{(saving|creating|deleting|submitting|busy|removing|downloading|downloadingTemplate|working)[A-Za-z]* \? "[^"]*(\.\.\.|…)"/.test(line) && !/title=|VendorStatusToggle/.test(line + full)) {
+          // Un tooltip (`data-tooltip`/`title`) o aria-label cambiante o el texto junto a un loader (VendorStatusToggle: icono -> loader) no son el feedback visual; cualquier otro ternario de texto si.
+          if (/\{(saving|creating|deleting|submitting|busy|removing|downloading|downloadingTemplate|working)[A-Za-z]* \? "[^"]*(\.\.\.|…)"/.test(line) && !/title=|data-tooltip=|VendorStatusToggle/.test(line + full)) {
             offenders.push(`${path.relative(SRC, full)}:${index + 1}`);
           }
         });

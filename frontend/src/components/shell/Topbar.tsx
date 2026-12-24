@@ -31,8 +31,9 @@ export default function Topbar({
   const toggleLabel = collapsed ? "Expandir menú lateral" : "Colapsar menú lateral";
 
   return (
-    <header className="group/topbar sticky top-0 z-30 flex h-(--ai-header-height) items-center justify-between gap-4 border-b border-line bg-surface px-4 lg:px-6">
-      <div className="flex min-w-0 flex-1 items-center gap-2 lg:gap-3">
+    <header className="group/topbar sticky top-0 z-30 flex h-(--ai-header-height) items-stretch border-b border-line bg-surface">
+      {/* Tres zonas (propuesta M6-A): control del menú, contexto de la página y usuario. */}
+      <div className="flex w-13 shrink-0 items-center justify-center border-r border-line lg:w-16">
         <button
           ref={menuButtonRef}
           type="button"
@@ -48,14 +49,16 @@ export default function Topbar({
           type="button"
           onClick={onToggleCollapsed}
           aria-label={toggleLabel}
-          title={toggleLabel}
+          data-tooltip={toggleLabel}
           aria-expanded={!collapsed}
           aria-controls="app-sidebar"
           className={`hidden lg:inline-flex ${iconButton}`}
         >
           <PanelLeft className="h-5 w-5" aria-hidden="true" />
         </button>
+      </div>
 
+      <div className="flex min-w-0 flex-1 items-center gap-2 pl-4 pr-3 lg:gap-3 lg:pl-8 lg:pr-10">
         <Link
           href="/"
           aria-label="Catalog Manager, ir al inicio"
@@ -64,12 +67,12 @@ export default function Topbar({
           <ThemedBrandMark className="w-8" />
         </Link>
 
-        <span aria-hidden="true" className="hidden h-8 w-px shrink-0 bg-line lg:group-has-[[data-page-title]]/topbar:block" />
-
         <div ref={setPageTitleSlot} className="min-w-0 flex-1" />
       </div>
 
-      <UserBadge />
+      <div className="flex shrink-0 items-center border-l border-line px-2.5 lg:pl-4 lg:pr-6">
+        <UserBadge />
+      </div>
     </header>
   );
 }

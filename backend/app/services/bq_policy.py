@@ -39,6 +39,7 @@ PROTOCOL_LABEL, PROTOCOL_VALUE = "cm_protocol", "lk2"
 _LABEL_RE = re.compile(r"[a-z0-9_-]{1,63}")
 
 MSG_BUDGET_EXCEEDED = "La consulta excede el límite permitido"
+MSG_QUERY_TIMEOUT = "La consulta tardó demasiado. Intenta de nuevo."
 
 
 class QueryLimits(BaseSettings):
@@ -63,6 +64,11 @@ class QueryLimits(BaseSettings):
     bq_export_max_bytes: int = Field(2 * GiB, gt=0, le=MAX_CONFIGURABLE_BYTES)
     # INSERT/UPDATE/DELETE por registro: BigQuery lee la tabla para localizar el registro.
     bq_dml_max_bytes: int = Field(2 * GiB, gt=0, le=MAX_CONFIGURABLE_BYTES)
+
+    # --- Tiempo -----------------------------------------------------------------------
+    # F18: tope EN BIGQUERY (job_timeout_ms) de una lectura de UNA sentencia SELECT. 0 = sin tope (comportamiento anterior).
+    # Nunca se aplica a DML, DDL, transacciones ni scripts: cortar una escritura dejaria su resultado sin conocer.
+    bq_read_job_timeout_seconds: int = Field(0, ge=0, le=600)
 
     # --- Volumen ---------------------------------------------------------------------
     default_page_size: int = Field(50, ge=1, le=1000)
@@ -205,6 +211,21 @@ def is_budget_error(error: Exception) -> bool:
                if isinstance(item, dict)]
 
     return "bytesBilledLimitExceeded" in reasons or "bytes billed" in str(error).lower()
+
+
+class QueryTimedOut(HTTPException):
+    """La lectura supero el tope de tiempo y BigQuery cancelo el trabajo (504, mensaje generico)."""
+
+    def __init__(self):
+        super().__init__(status_code=504, detail=MSG_QUERY_TIMEOUT)
+
+
+def is_job_timeout(error: Exception) -> bool:
+    # Con el tope apagado no se traduce nada: el error sigue como antes.
+    if not limits.bq_read_job_timeout_seconds or not isinstance(error, google_exceptions.GoogleAPICallError):
+        return False
+
+    return "job timed out" in str(error).lower()
 
 
 # --- Cliente con politica ----------------------------------------------------------------
@@ -490,6 +511,10 @@ class GovernedJob:
                                self._operation, error)
                 raise QueryBudgetExceeded() from error
 
+            if is_job_timeout(error):
+                logger.warning("Consulta cancelada por tiempo (operacion=%s)", self._operation)
+                raise QueryTimedOut() from error
+
             raise
 
     def __getattr__(self, name):
@@ -528,6 +553,10 @@ class GovernedSingleTripJob:
                 # El detalle (bytes, SQL, ids) solo va al log del servidor.
                 logger.warning("Consulta rechazada por presupuesto de bytes (operacion=%s): %s", self._operation, error)
                 raise QueryBudgetExceeded() from error
+
+            if is_job_timeout(error):
+                logger.warning("Consulta cancelada por tiempo (operacion=%s)", self._operation)
+                raise QueryTimedOut() from error
 
             raise
         except BaseException:
@@ -725,6 +754,11 @@ class GovernedClient:
 
         else:
             operation = operation or OP_DDL
+
+        # Fuera: trabajos con `job_id` propio (protocolo de idempotencia: cortarlos cambiaria lo que su id demuestra) y SELECT que escriben en una tabla destino.
+        if (limits.bq_read_job_timeout_seconds and config.job_timeout_ms is None and kind == "read" and not kwargs.get("job_id")
+                and config.destination is None and is_strict_single_select(query)):
+            config.job_timeout_ms = limits.bq_read_job_timeout_seconds * 1000
 
         for key, value in self._base_labels.items():
             labels.setdefault(key, value)

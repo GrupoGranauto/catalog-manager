@@ -5,6 +5,7 @@ import "./globals.css";
 
 import { AuthProvider } from "@/context/AuthContext";
 import RequireAuth from "@/components/RequireAuth";
+import SignOutNotice from "@/components/SignOutNotice";
 import { THEME_BOOTSTRAP_SCRIPT } from "@/lib/theme";
 
 const mavenPro = Maven_Pro({
@@ -45,6 +46,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <AuthProvider>
           <RequireAuth>{children}</RequireAuth>
+          <SignOutNotice />
         </AuthProvider>
       </body>
     </html>

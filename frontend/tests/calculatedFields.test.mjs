@@ -551,14 +551,15 @@ test("una formula incompleta nunca se envia: el formulario valida antes de manda
 test("QA visual: la vista desactualizada (409) no se presenta como catalogo sin inicializar y ofrece Actualizar tabla", () => {
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/page.tsx");
 
-  assert.match(page, /Error API: 409/);
-  assert.match(page, /viewStale = true/);
+  assert.match(page, /viewStale = state === "viewStale";/);
   assert.match(page, /Los campos calculados no están al día/);
   assert.match(page, /<CreateTableButton catalogId=\{catalogId\} tableExists \/>/);
   // Exportar vive en el PageHeader y solo se dibuja cuando la tabla de registros se muestra (nunca con la tabla sin crear, sin registros ni la vista desactualizada).
   assert.match(page, /const showTable = recordsResponse !== null && !viewStale && !emptyCatalog;/);
   assert.match(page, /actions=\{\s*showTable \? \(\s*<>\s*<ExportButton/);
-  assert.match(page, /viewStale = true;\s*\} else \{\s*tableMissing = true;/);
+  // La tabla sin crear es un estado distinto, y un fallo que no es ninguno de los dos se relanza (ver apiErrorDigest.test.mjs).
+  assert.match(page, /tableMissing = state === "tableMissing";/);
+  assert.match(page, /if \(state === null\) \{\s*throw error;/);
 });
 
 test("QA visual: cada select del editor de formulas tiene nombre accesible (partes de CONCAT incluidas)", () => {
