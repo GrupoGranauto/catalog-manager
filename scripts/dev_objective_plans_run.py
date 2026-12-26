@@ -293,6 +293,9 @@ def build_service(**kwargs):
         def _check_catalogs(self, organization_id, configuration):
             return None
 
+        def _snapshots(self, plan):
+            return None          # sin origen real: no hay llave que congelar ni controles de referencias que tomar
+
     return Service(members=SyntheticMembers(), **kwargs)
 
 

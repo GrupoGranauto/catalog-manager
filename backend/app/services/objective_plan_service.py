@@ -204,6 +204,18 @@ class ObjectivePlanService:
             if catalog_service.get_catalog(dimension.catalog_id).get("organizacion_id") != organization_id:
                 raise op.PlanError("PLAN_CONFIGURATION_INVALID", "Cada dimensión debe usar un catálogo de la organización.", 400)
 
+    def _check_labels(self, configuration: op.Configuration) -> None:
+        """La llave identifica y la presentacion se muestra: con el mismo campo para ambas el origen no se puede leer al capturar."""
+
+        for dimension in configuration.dimensions:
+            try:
+                contract = self._members.contract(dimension)
+            except op.PlanError:
+                continue          # aun sin llave declarada: se vuelve a comprobar al leer las llaves
+
+            if contract["campo_llave_id"] == contract["campo_presentacion_id"]:
+                raise op.PlanError("PLAN_CONFIGURATION_INVALID", "El campo de presentación debe ser distinto del campo llave.", 400)
+
     def _allowed_members(self, plan: op.Plan) -> list[frozenset]:
         return [self._members(dimension, plan.organization_id) for dimension in plan.configuration.dimensions]
 
@@ -294,6 +306,7 @@ class ObjectivePlanService:
 
         parsed = codec.configuration_from({**configuration, "version": 1})
         self._check_catalogs(organization_id, parsed)
+        self._check_labels(parsed)
         actor = op.Actor(str(user["usuario_id"]), frozenset({op.CONFIGURE}))
         organization_approvers = self._repo.approvers(organization_id)
         self._no_self_grant(user, organization_id, None, organization_approvers, parsed.approvers or organization_approvers)
@@ -307,6 +320,7 @@ class ObjectivePlanService:
         def operation(plan, actor):
             parsed = codec.configuration_from(configuration)
             self._check_catalogs(plan.organization_id, parsed)
+            self._check_labels(parsed)
             self._no_self_grant(user, plan.organization_id, plan_id, op.effective_approvers(plan), parsed.approvers or plan.organization_approvers)
             return op.reconfigure(plan, parsed, actor, self._now()), parsed.version
 
@@ -396,7 +410,8 @@ class ObjectivePlanService:
             item["closed"] = op.period_closed(plan, period, now)
 
         return {"plan_id": plan_id, "nombre": header["nombre"], "organizacion_id": plan.organization_id, "destino": {"proyecto": plan.project, "dataset": plan.dataset},
-                "configuracion": configuration, "aprobadores": sorted(op.effective_approvers(plan)), "capacidades": sorted(actor.capabilities)}
+                "configuracion": configuration, "aprobadores": sorted(op.effective_approvers(plan)), "capacidades": sorted(actor.capabilities),
+                "publicacion_habilitada": settings.objective_plans_publication_enabled}
 
     def members(self, user: dict, plan_id: str, dimension_key: str) -> list[dict]:
         """Llaves vigentes de una dimension del plan, con su presentacion. El catalogo sale del plan guardado, nunca de la peticion."""

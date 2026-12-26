@@ -41,6 +41,7 @@ export interface PlanDetail {
   destino: { proyecto: string; dataset: string };
   configuracion: Configuration;
   aprobadores: string[];
+  publicacion_habilitada?: boolean;          // interruptor del servidor; ausente = apagado
   capacidades: Capability[];
 }
 

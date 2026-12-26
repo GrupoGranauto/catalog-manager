@@ -27,6 +27,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services import objective_plan_members as members_mod
     from app.services import objective_plan_codec as codec
     from app.services import objective_plan_consumer as consumer_mod
+    from app.services import reference_control as rc
     from app.services import reference_dimensions
     from app.services import objective_plan_repository as repository
     from app.services import objective_plan_schema as schema
@@ -837,6 +838,69 @@ class Snapshots(Base):
 
         del row["instantanea_1"], row["instantanea_2"]
         self.assertEqual(codec.cell_from_row(row).snapshots, ())
+
+
+class SourceRace(unittest.TestCase):
+    """F33: publicar y retirar la llave del origen no pueden confirmar las dos."""
+
+    ORGANIZATION = "11111111-1111-4111-8111-111111111111"
+    SOURCE = "22222222-2222-4222-8222-222222222222"
+
+    def cell(self, status):
+        snapshot = json.dumps({"catalogo_id": self.SOURCE, "campo_llave_id": "campo-llave"})
+        return SimpleNamespace(status=status, snapshots=(snapshot, snapshot))
+
+    def test_solo_lo_que_se_publica_exige_la_llave(self):
+        self.assertEqual(repository._published_sources((self.cell(op.PUBLISHED),)), [(self.SOURCE, "campo-llave")])
+        self.assertEqual(repository._published_sources((self.cell(op.VOIDED),)), [])
+
+    def test_toma_los_controles_del_retiro_y_exige_la_llave_declarada(self):
+        script, parameters = repository._source_guard(self.ORGANIZATION, [(self.SOURCE, "campo-llave")])
+
+        for scope, identifier in ((rc.SCOPE_ORGANIZATION, self.ORGANIZATION), (rc.SCOPE_CATALOG, self.SOURCE)):
+            self.assertIn(rc.lock_step(rc.control_for(scope, identifier)), script)
+
+        self.assertIn("clave_referencia = TRUE", script)
+        self.assertIn(repository.SOURCE_CHANGED, script)
+        self.assertEqual([item.value for item in parameters], [self.SOURCE, "campo-llave"])
+
+    def test_la_llave_retirada_al_confirmar_no_publica(self):
+        client = mock.MagicMock()
+        client.query.side_effect = BadRequest(f"Query error: {repository.SOURCE_CHANGED}")
+
+        with mock.patch.object(repository, "bigquery_service", mock.MagicMock(client=client)), self.assertRaises(op.PlanError) as caught:
+            repository._write("SELECT 1", [], self.ORGANIZATION)
+
+        self.assertEqual(caught.exception.code, "PLAN_DIMENSIONS_UNAVAILABLE")
+
+
+class SameFieldAsLabel(Base):
+    def test_el_campo_llave_no_sirve_de_presentacion(self):
+        plan = self.repo.load(self.repo.header(self.approved_plan()))
+        contract = {"campo_llave_id": KEY_FIELD, "campo_presentacion_id": KEY_FIELD}
+
+        with mock.patch.object(Provider, "contract", lambda self, dimension: contract), self.assertRaises(op.PlanError) as caught:
+            self.service._check_labels(plan.configuration)
+
+        self.assertEqual(caught.exception.code, "PLAN_CONFIGURATION_INVALID")
+
+    def test_sin_llave_declarada_la_configuracion_se_guarda(self):
+        plan = self.repo.load(self.repo.header(self.approved_plan()))
+
+        def missing(self, dimension):
+            raise op.PlanError("PLAN_DIMENSIONS_UNAVAILABLE", "sin llave")
+
+        with mock.patch.object(Provider, "contract", missing):
+            self.service._check_labels(plan.configuration)
+
+
+class PublicationSwitch(Base):
+    def test_la_pantalla_lee_el_interruptor_del_servidor(self):
+        plan_id = self.approved_plan()
+
+        for value in (False, True):
+            with mock.patch.object(settings, "objective_plans_publication_enabled", value):
+                self.assertIs(self.service.detail(ADMIN, plan_id)["publicacion_habilitada"], value)
 
 
 class Consumer(unittest.TestCase):

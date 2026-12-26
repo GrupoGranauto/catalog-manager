@@ -1,7 +1,7 @@
 """CAT-OBJETIVOS (CL-F5): lo publicado por los planes es un consumidor de sus catalogos origen; mientras exista, no se retira su llave ni se elimina el catalogo.
 
-Se registra solo con OBJECTIVE_PLANS_ENABLED: apagado, no se consulta ninguna tabla de planes. El conteo va como SQL dentro de la transaccion de retiro. La carrera contra una
-publicacion simultanea (que no toma los controles de referencias) queda para F33, con la publicacion bloqueada entretanto.
+Se registra solo con OBJECTIVE_PLANS_ENABLED: apagado, no se consulta ninguna tabla de planes. El conteo va como SQL dentro de la transaccion de retiro. La publicacion toma los mismos
+controles de referencias (`objective_plan_repository._source_guard`), asi que no puede confirmar a la vez que el retiro.
 """
 
 from google.cloud import bigquery
