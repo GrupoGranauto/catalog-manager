@@ -18,6 +18,7 @@ from app.services import objective_plan_access as access
 from app.services import objective_plan_codec as codec
 from app.services import objective_plan_members
 from app.services import objective_plan_repository as repository
+from app.services import reference_dimensions
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_service import catalog_service
 from app.utils.authorization import Permission, can, role_for
@@ -225,6 +226,20 @@ class ObjectivePlanService:
 
         return [op.CellKey(period, block_key, combination, indicator)
                 for combination in itertools.product(*(sorted(values) for values in members)) for indicator in block.indicators]
+
+    def _snapshots(self, plan: op.Plan):
+        """CL-15: lo que se congela con cada celda publicada. Una llave que dejo de estar vigente no se publica."""
+
+        dimensions = [(self._members.contract(item), dict(self._members.options(item, plan.organization_id))) for item in plan.configuration.dimensions]
+
+        def snapshot(key: op.CellKey) -> tuple[str, ...]:
+            if len(key.members) != len(dimensions) or any(member not in labels for member, (_, labels) in zip(key.members, dimensions)):
+                raise op.PlanError("PLAN_CELL_INVALID", "La celda usa una llave que no está vigente.", 400)
+
+            return tuple(reference_dimensions.snapshot_cell(contract, member, {"presentacion": labels[member], "estado": "OK"}).to_json()
+                         for member, (contract, labels) in zip(key.members, dimensions))
+
+        return snapshot
 
     # --- configuracion y accesos -----------------------------------------------------------------------------------------------
 
@@ -489,7 +504,7 @@ class ObjectivePlanService:
             if known is None:
                 raise op.PlanError("PLAN_PERIOD_UNKNOWN", "El periodo no existe en el calendario del plan.", 400)
 
-            return op.publish(plan, known, block_key, idempotency_key, self._required(plan, period, block_key), actor, self._now())
+            return op.publish(plan, known, block_key, idempotency_key, self._required(plan, period, block_key), actor, self._now(), self._snapshots(plan))
 
         _, batch = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_PUBLISHED, periodo=period, bloque=block_key)
         return {"lote_id": batch.batch_id, "celdas": batch.cells, "version_bloque": batch.block_version}

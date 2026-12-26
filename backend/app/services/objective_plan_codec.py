@@ -117,6 +117,7 @@ def cell_to_row(cell: op.CellVersion, batch: op.Batch) -> dict:
         "version_calendario": cell.period.calendar_version, "zona_calendario": cell.timezone, "bloque": cell.key.block,
         "miembro_1": cell.key.members[0], "miembro_2": cell.key.members[1] if len(cell.key.members) > 1 else None, "indicador": cell.key.indicator,
         "version": cell.version, "estado": cell.status, "valor": _number(cell.value), "motivo": cell.reason,
+        "instantanea_1": cell.snapshots[0] if cell.snapshots else None, "instantanea_2": cell.snapshots[1] if len(cell.snapshots) > 1 else None,
         "publicado_por": batch.published_by, "aprobado_por": batch.approved_by or None, "fecha_publicacion": batch.published_at.isoformat(),
     }
 
@@ -126,4 +127,5 @@ def cell_from_row(row: dict) -> op.CellVersion:
     period = op.Period(row["periodo"], row["periodo_desde"], row["periodo_hasta"], row["version_calendario"])
     key = op.CellKey(row["periodo"], row["bloque"], members, row["indicador"])
 
-    return op.CellVersion(key, row["version"], row["estado"], _decimal(row["valor"]), row["lote_id"], period, row["motivo"] or "", row["zona_calendario"])
+    return op.CellVersion(key, row["version"], row["estado"], _decimal(row["valor"]), row["lote_id"], period, row["motivo"] or "", row["zona_calendario"],
+                          tuple(item for item in (row.get("instantanea_1"), row.get("instantanea_2")) if item))

@@ -300,11 +300,13 @@ def save(before: op.Plan, after: op.Plan, revision: int, user_id: str, control: 
     if cells:
         script += f"""
     INSERT INTO `{_ledger(after.project, after.dataset)}` (plan_id, organizacion_id, lote_id, periodo, periodo_desde, periodo_hasta, version_calendario, zona_calendario,
-      bloque, miembro_1, miembro_2, indicador, version, estado, valor, motivo, publicado_por, aprobado_por, fecha_publicacion)
+      bloque, miembro_1, miembro_2, indicador, version, estado, valor, motivo, publicado_por, aprobado_por, fecha_publicacion,
+      instantanea_1, instantanea_2)
     SELECT @plan, @organizacion, JSON_VALUE(c, '$.lote_id'), JSON_VALUE(c, '$.periodo'), CAST(JSON_VALUE(c, '$.periodo_desde') AS DATE), CAST(JSON_VALUE(c, '$.periodo_hasta') AS DATE),
       JSON_VALUE(c, '$.version_calendario'), JSON_VALUE(c, '$.zona_calendario'), JSON_VALUE(c, '$.bloque'), JSON_VALUE(c, '$.miembro_1'), JSON_VALUE(c, '$.miembro_2'),
       JSON_VALUE(c, '$.indicador'), CAST(JSON_VALUE(c, '$.version') AS INT64), JSON_VALUE(c, '$.estado'), CAST(JSON_VALUE(c, '$.valor') AS NUMERIC), JSON_VALUE(c, '$.motivo'),
-      JSON_VALUE(c, '$.publicado_por'), JSON_VALUE(c, '$.aprobado_por'), CAST(JSON_VALUE(c, '$.fecha_publicacion') AS TIMESTAMP)
+      JSON_VALUE(c, '$.publicado_por'), JSON_VALUE(c, '$.aprobado_por'), CAST(JSON_VALUE(c, '$.fecha_publicacion') AS TIMESTAMP),
+      JSON_VALUE(c, '$.instantanea_1'), JSON_VALUE(c, '$.instantanea_2')
     FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@celdas))) AS c;
     """
         parameters.append(_p("celdas", json.dumps(cells, ensure_ascii=False)))

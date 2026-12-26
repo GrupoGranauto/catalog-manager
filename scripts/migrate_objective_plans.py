@@ -4,7 +4,8 @@ Crea, solo si faltan:
   * en el dataset de control: las tablas `objective_plan_*` (cabeceras y borradores, configuraciones, eventos, permisos, aprobadores, destinos);
   * en el dataset de planes: la bitacora publicada y sus vistas `__historial`, `__vigente` y `__periodos`.
 
-Solo `CREATE ... IF NOT EXISTS`: nunca DROP, ALTER ni cambios de filas existentes. NO crea datasets, NO toca IAM y no concede ningun permiso de la aplicacion.
+Solo `CREATE ... IF NOT EXISTS`: nunca DROP, ALTER ni cambios de filas existentes. La unica excepcion es `--upgrade`, que agrega (`ADD COLUMN IF NOT EXISTS`) las
+columnas de instantanea a una bitacora creada antes de tenerlas. NO crea datasets, NO toca IAM y no concede ningun permiso de la aplicacion.
 Con `--organization <uuid>` agrega, si no existen, la fila que autoriza su destino de planes y la de control. Sin ellas ninguna organizacion puede crear planes.
 
 Cada entorno tiene SU pareja de datasets (`TARGETS`); antes de enviar nada se comprueba que todas las referencias pertenezcan a ella.
@@ -13,6 +14,7 @@ Dry-run por omision: imprime y no abre conexion. Usa UNICAMENTE bdccenter@grupog
     python scripts/migrate_objective_plans.py [--environment development]                               # dry-run
     python scripts/migrate_objective_plans.py --apply --environment development [--organization <uuid>]
     python scripts/migrate_objective_plans.py --apply --environment production [--organization <uuid>]
+    python scripts/migrate_objective_plans.py --upgrade [--apply] --environment development|production
 """
 
 import re
@@ -107,6 +109,16 @@ def apply_plan(client, environment: str, organization: str | None = None) -> Non
         client.query(statement, job_config=config).result()
 
 
+def upgrade(client, environment: str) -> None:
+    """Solo las columnas nuevas de una bitacora ya creada."""
+
+    statements = schema.upgrade_statements(TARGETS[environment].plans)
+    check_references(statements, environment)
+
+    for statement in statements:
+        client.query(statement).result()
+
+
 def organization_from_argv(argv) -> str | None:
     if "--organization" not in argv:
         return None
@@ -133,7 +145,8 @@ def main() -> None:
     apply = "--apply" in sys.argv
     environment = environment_for(sys.argv, apply)
     organization = organization_from_argv(sys.argv)
-    statements = plan(environment) + (seeds(environment) if organization else [])
+    upgrading = "--upgrade" in sys.argv
+    statements = schema.upgrade_statements(TARGETS[environment].plans) if upgrading else plan(environment) + (seeds(environment) if organization else [])
     check_references(statements, environment)
 
     print(f"Entorno: {environment} -> {DESTINATION_PROJECT} ({', '.join(TARGETS[environment])})")
@@ -148,7 +161,13 @@ def main() -> None:
     from google.cloud import bigquery
     from google.oauth2.credentials import Credentials
 
-    apply_plan(bigquery.Client(project=DESTINATION_PROJECT, credentials=Credentials(token())), environment, organization)
+    client = bigquery.Client(project=DESTINATION_PROJECT, credentials=Credentials(token()))
+
+    if upgrading:
+        upgrade(client, environment)
+    else:
+        apply_plan(client, environment, organization)
+
     print("Hecho. Verificar tablas, vistas y la fila de destino antes de encender OBJECTIVE_PLANS_ENABLED.")
 
 

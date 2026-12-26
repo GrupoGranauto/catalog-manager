@@ -29,7 +29,8 @@ METADATA_TABLES = {
 
 LEDGER_COLUMNS = ("plan_id STRING NOT NULL, organizacion_id STRING NOT NULL, lote_id STRING NOT NULL, periodo STRING NOT NULL, periodo_desde DATE NOT NULL, periodo_hasta DATE NOT NULL, "
                   "version_calendario STRING NOT NULL, zona_calendario STRING NOT NULL, bloque STRING NOT NULL, miembro_1 STRING NOT NULL, miembro_2 STRING, indicador STRING NOT NULL, "
-                  "version INT64 NOT NULL, estado STRING NOT NULL, valor NUMERIC, motivo STRING, publicado_por STRING NOT NULL, aprobado_por STRING, fecha_publicacion TIMESTAMP NOT NULL")
+                  "version INT64 NOT NULL, estado STRING NOT NULL, valor NUMERIC, motivo STRING, publicado_por STRING NOT NULL, aprobado_por STRING, fecha_publicacion TIMESTAMP NOT NULL, "
+                  "instantanea_1 STRING, instantanea_2 STRING")
 
 _CELL = "plan_id, periodo, bloque, miembro_1, miembro_2, indicador"
 
@@ -60,3 +61,10 @@ def statements(dataset: str = PROPOSED_DATASET) -> list[str]:
         view("vigente", f"SELECT * FROM (SELECT * FROM {ledger} QUALIFY ROW_NUMBER() OVER (PARTITION BY {_CELL} ORDER BY version DESC) = 1) WHERE estado = 'PUBLICADA'"),
         view("periodos", f"SELECT DISTINCT organizacion_id, plan_id, periodo, periodo_desde, periodo_hasta, version_calendario FROM {ledger}"),
     ]
+
+
+def upgrade_statements(dataset: str) -> list[str]:
+    """CL-15: aditivo, solo para una bitacora creada antes de las instantaneas. Una nueva ya las trae."""
+
+    _checked(dataset)
+    return [f"ALTER TABLE `{DESTINATION_PROJECT}.{dataset}.{LEDGER}` ADD COLUMN IF NOT EXISTS instantanea_1 STRING, ADD COLUMN IF NOT EXISTS instantanea_2 STRING"]

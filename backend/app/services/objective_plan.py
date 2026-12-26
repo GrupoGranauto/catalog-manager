@@ -8,7 +8,7 @@ una transaccion: aqui no hay atomicidad real entre procesos.
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -130,6 +130,7 @@ class CellVersion:
     period: Period
     reason: str = ""
     timezone: str = DEFAULT_TIMEZONE               # zona del calendario al publicar: cambiarla despues no reabre el periodo
+    snapshots: tuple[str, ...] = ()                # CL-15: instantanea de cada dimension al publicar (JSON), en el orden de `key.members`
 
 
 @dataclass(frozen=True)
@@ -592,7 +593,7 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
 
 
 def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, required: Iterable[CellKey], actor: Actor,
-            now: datetime) -> tuple[Plan, Batch]:
+            now: datetime, snapshot: Callable[[CellKey], tuple[str, ...]] | None = None) -> tuple[Plan, Batch]:
     """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada."""
     actor.require(PUBLISH)                        # RF-17: capturar no concede publicar
     draft = plan.drafts.get((period.key, block_key))
@@ -647,7 +648,8 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
     block_version = plan.block_versions.get((period.key, block_key), 0) + 1
     batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, draft.approved_by, len(changed), draft.capturers, draft.reasons)
     reason = draft.correction_reason if closed else ""
-    cells = tuple(CellVersion(key, highest.get(key, 0) + 1, PUBLISHED, value, batch_id, period, reason, plan.configuration.calendar_timezone) for key, value in changed)
+    cells = tuple(CellVersion(key, highest.get(key, 0) + 1, PUBLISHED, value, batch_id, period, reason, plan.configuration.calendar_timezone,
+                              snapshot(key) if snapshot else ()) for key, value in changed)
     # La version del borrador no vuelve a empezar: una pantalla vieja no puede aprobar ni guardar sobre el siguiente.
     drafts = {**plan.drafts, (period.key, block_key): Draft(period.key, block_key, draft.version)}
     updated = replace(plan, cells=plan.cells + cells, batches=plan.batches + (batch,), drafts=drafts,
@@ -713,7 +715,7 @@ def void_cell(plan: Plan, key: CellKey, reason: str, idempotency_key: str, actor
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((key.period, key.block), 0) + 1
     batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, approved_by, 1)
-    voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone)
+    voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone, cell.snapshots)
     updated = replace(plan, cells=plan.cells + (voided,), batches=plan.batches + (batch,), block_versions={**plan.block_versions, (key.period, key.block): block_version},
                       void_approvals=tuple(item for item in plan.void_approvals if item.key != key))
     return _event(updated, "cell_voided", actor, period=key.period, block=key.block, batch_id=batch_id)
