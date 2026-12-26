@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import AlternativeSignIn from "@/components/AlternativeSignIn";
+import InitialPasswordForm from "@/components/InitialPasswordForm";
 import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { ACCESS_DENIED_MESSAGE, shouldLeaveLogin } from "@/lib/accessGate";
@@ -63,7 +64,7 @@ function readDeniedFromUrl() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, initialized, bootstrap, accessDenied, clearAccessDenied } = useAuth();
+  const { user, initialized, bootstrap, accessDenied, clearAccessDenied, retry } = useAuth();
 
   const deniedByServer = useSyncExternalStore(subscribeNothing, readDeniedFromUrl, () => false);
 
@@ -160,29 +161,35 @@ export default function LoginPage() {
             Bienvenido
           </h1>
 
-          <p className="mt-2 text-sm text-muted">
-            {AUTH_METHODS.microsoft || AUTH_METHODS.password || AUTH_METHODS.phone
-              ? "Inicia sesión para continuar. Google es el método principal."
-              : "Inicia sesión con tu cuenta de Google para continuar."}
-          </p>
+          {user !== null && bootstrap === "password" ? (
+            <InitialPasswordForm user={user} onChanged={retry} />
+          ) : (
+            <>
+            <p className="mt-2 text-sm text-muted">
+              {AUTH_METHODS.microsoft || AUTH_METHODS.password || AUTH_METHODS.phone
+                ? "Inicia sesión para continuar. Google es el método principal."
+                : "Inicia sesión con tu cuenta de Google para continuar."}
+            </p>
 
-          <button
-            type="button"
-            onClick={handleLogin}
-            disabled={signingIn || checking}
-            className="mt-8 flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <GoogleMark />
-            {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
-          </button>
+            <button
+              type="button"
+              onClick={handleLogin}
+              disabled={signingIn || checking}
+              className="mt-8 flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <GoogleMark />
+              {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
+            </button>
 
-          <AlternativeSignIn
-            disabled={signingIn || checking}
-            onStart={() => {
-              setError(null);
-              clearAccessDenied();
-            }}
-          />
+            <AlternativeSignIn
+              disabled={signingIn || checking}
+              onStart={() => {
+                setError(null);
+                clearAccessDenied();
+              }}
+            />
+            </>
+          )}
 
           {denied && !error && (
             <Alert tone="danger" className="mt-4">
