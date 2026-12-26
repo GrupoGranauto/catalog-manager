@@ -3,11 +3,14 @@
 * `verify_password`: comprueba una contrasena con la API publica (clave web). Sirve para el inicio por nombre de usuario sin revelar correos.
 * `create_account`: alta de la contrasena inicial por administracion, con la identidad de servicio (requiere permiso sobre Firebase Auth). SOLO crea cuentas
   nuevas y sin correo verificado: nunca cambia la contrasena de una cuenta existente, y nadie entra con ella hasta que el dueno del correo lo verifique.
+* `password_is_initial`: la contrasena inicial es temporal. La cuenta creada aqui lleva un prefijo en su identificador y, mientras Firebase no registre un cambio de
+  contrasena posterior al alta, el backend no la deja pasar. No requiere tablas nuevas ni permisos distintos de leer cuentas.
 
 Nunca se registran contrasenas, tokens ni respuestas del proveedor.
 """
 
 import logging
+import uuid
 
 import requests
 from fastapi import HTTPException
@@ -21,6 +24,9 @@ TIMEOUT = 10
 MIN_PASSWORD, MAX_PASSWORD = 8, 128
 MSG_PASSWORD = "La contraseña debe tener de 8 a 128 caracteres, con letras y números."
 MSG_UNAVAILABLE = "El inicio de sesión con contraseña no está disponible."
+# Identificador de las cuentas creadas con contrasena inicial. Firebase fija createdAt y passwordUpdatedAt en la misma operacion; el margen cubre su redondeo.
+INITIAL_UID_PREFIX = "cm-inicial-"
+INITIAL_MARGIN_MS = 5_000
 
 
 def validate_password(password: str) -> str:
@@ -36,6 +42,7 @@ class IdentityGateway:
     def __init__(self, session=None, token_provider=None):
         self.session = session or requests.Session()
         self._token_provider = token_provider
+        self._changed: set[str] = set()          # cuentas que ya cambiaron la inicial: no se vuelve a preguntar (en memoria, por proceso)
 
     @staticmethod
     def require_password_enabled() -> None:
@@ -97,7 +104,7 @@ class IdentityGateway:
         response = self._post(
             f"{identity_toolkit_url(settings)}/projects/{firebase_project(settings)}/accounts",
             headers={"Authorization": f"Bearer {token}", **identity_admin_headers(settings)},
-            json={"email": email, "password": password, "emailVerified": False},
+            json={"localId": f"{INITIAL_UID_PREFIX}{uuid.uuid4().hex}", "email": email, "password": password, "emailVerified": False},
         )
 
         if response.status_code == 200:
@@ -117,6 +124,41 @@ class IdentityGateway:
 
         raise HTTPException(status_code=503, detail="El servicio no puede asignar contraseñas todavía.")
 
+    def password_is_initial(self, uid: str) -> bool:
+        """True mientras la cuenta siga con la contrasena que le asigno la administracion. 503 si no se puede consultar (falla cerrada)."""
+
+        if not str(uid or "").startswith(INITIAL_UID_PREFIX) or uid in self._changed:
+            return False
+
+        unavailable = HTTPException(status_code=503, detail="Servicio de autenticacion no disponible")
+
+        try:
+            token = self._service_token()
+        except Exception:
+            logger.warning("No hay credencial de servicio para consultar cuentas de Firebase", exc_info=True)
+            raise unavailable
+
+        response = self._post(
+            f"{identity_toolkit_url(settings)}/projects/{firebase_project(settings)}/accounts:lookup",
+            headers={"Authorization": f"Bearer {token}", **identity_admin_headers(settings)},
+            json={"localId": [uid]},
+        )
+
+        if response.status_code != 200:
+            logger.warning("Identity Toolkit respondio %s al consultar una cuenta", response.status_code)
+            raise unavailable
+
+        account = (response.json().get("users") or [None])[0]
+
+        try:
+            changed = float(account["passwordUpdatedAt"]) - float(account["createdAt"]) > INITIAL_MARGIN_MS
+        except (KeyError, TypeError, ValueError):
+            return True
+
+        if changed:
+            self._changed.add(uid)
+
+        return not changed
 
     def account_ids(self, email: str) -> list[str]:
         """Identificadores de las cuentas que HOY tienen ese correo. 503 si no se puede consultar."""

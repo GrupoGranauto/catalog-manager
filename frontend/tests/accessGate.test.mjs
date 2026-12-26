@@ -258,3 +258,10 @@ test("authFetch ante un 403 de catalogo no cierra la sesion (solo el de platafor
   assert.equal((code.match(/ACCESS_DENIED_EVENT/g) ?? []).length, 2);     // import + un unico dispatch
   assert.equal((code.match(/signOut\(auth\)/g) ?? []).length, 1);          // solo el 401
 });
+// --- Contraseña inicial -----------------------------------------------------------------------------
+test("con la contraseña inicial no se monta la aplicación ni se sale de /login", () => {
+  const pending = state(true, true, "password");
+
+  assert.equal(authView(pending), "login");
+  assert.equal(shouldLeaveLogin(pending), false);
+});

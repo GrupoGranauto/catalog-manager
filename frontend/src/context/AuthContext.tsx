@@ -15,6 +15,7 @@ import {
 import {
   ACCESS_DENIED_EVENT,
   isAccessNotAuthorizedResponse,
+  isPasswordChangeRequired,
   type Bootstrap,
 } from "@/lib/accessGate";
 import { auth } from "@/lib/firebase";
@@ -103,11 +104,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const lastCheckedAt = useRef(0);
 
+  // Mientras se pide la contrasena propia, renovar el token no desmonta el formulario.
+  const changingPassword = useRef(false);
+
   // `periodic`: comprobacion de fondo; un fallo pasajero (red, 503) no expulsa a nadie. Un 401 o la falta de acceso se aplican siempre.
   const verifyAccess = useCallback(async (current: User, silent: boolean, periodic = false) => {
     lastCheckedAt.current = Date.now();
 
-    if (!silent) {
+    if (!silent && !changingPassword.current) {
       setBootstrap("checking");
     }
 
@@ -127,6 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (response.ok) {
+        changingPassword.current = false;
         authorizedUid.current = current.uid;
         setAppUser(await response.json());
         setBootstrap("authorized");
@@ -139,6 +144,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       authorizedUid.current = null;
       setAppUser(null);
+
+      changingPassword.current = await isPasswordChangeRequired(response);
+
+      if (changingPassword.current) {
+        setBootstrap("password");
+        return;
+      }
 
       if (response.status === 401) {
         // El backend rechazó el token (vencido, revocado o cuenta deshabilitada): se cierra la sesión local
@@ -181,6 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setInitialized(true);
 
       if (!current) {
+        changingPassword.current = false;
         authorizedUid.current = null;
         setAppUser(null);
         void syncSessionCookie(null);
