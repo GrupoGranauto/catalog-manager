@@ -22,6 +22,7 @@ Estado: **implementado en local, sin ejecutar** (`app/routes/objective_plans.py`
 | `GET ?organizacion_id=` · `POST` | ver · configurar | nombre, dataset, configuración |
 | `GET /{plan}` | ver | — |
 | `PUT /{plan}/configuration` | configurar | configuración con `version` = vigente + 1 |
+| `GET /{plan}/dimensions/{dimension}/members` | ver | — (llaves vigentes y su presentación; sin lista completa, 409) |
 | `GET /{plan}/pending-approvals` | aprobador | — |
 | `GET /{plan}/history` | ver y ADMIN o SUPER_ADMIN | periodo, bloque, `as_of`, página |
 | `GET /{plan}/periods/{p}/blocks/{b}` · `.../checks` | ver | — |

@@ -383,6 +383,23 @@ class ObjectivePlanService:
         return {"plan_id": plan_id, "nombre": header["nombre"], "organizacion_id": plan.organization_id, "destino": {"proyecto": plan.project, "dataset": plan.dataset},
                 "configuracion": configuration, "aprobadores": sorted(op.effective_approvers(plan)), "capacidades": sorted(actor.capabilities)}
 
+    def members(self, user: dict, plan_id: str, dimension_key: str) -> list[dict]:
+        """Llaves vigentes de una dimension del plan, con su presentacion. El catalogo sale del plan guardado, nunca de la peticion."""
+
+        _, plan, _ = self._reader(user, plan_id)
+        dimension = next((item for item in plan.configuration.dimensions if item.key == dimension_key), None)
+
+        if dimension is None:
+            raise fail(404, "PLAN_DIMENSION_UNKNOWN", "La dimensión no existe en este plan.")
+
+        try:
+            self._check_catalogs(plan.organization_id, plan.configuration)
+            found = self._members.options(dimension, plan.organization_id)
+        except op.PlanError as error:
+            raise self._http(error, user, plan.organization_id, plan_id) from None
+
+        return [{"key": key, "label": label} for key, label in found]
+
     def block(self, user: dict, plan_id: str, period: str, block_key: str) -> dict:
         _, plan, _ = self._reader(user, plan_id)
         draft = plan.drafts.get((period, block_key), op.Draft(period, block_key))

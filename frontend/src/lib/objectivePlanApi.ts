@@ -108,10 +108,7 @@ export const objectivePlansApi: ObjectivePlansPort = {
       id: item.usuario_id,
       label: item.nombre || item.usuario_id,
     })),
-  // DEPENDENCIA: el contrato no tiene todavia una ruta que entregue las llaves de una dimension. Falla cerrada: sin lista completa no hay cuadricula.
-  members: async () => {
-    throw new PlanApiError("PLAN_DIMENSIONS_UNAVAILABLE", "Todavía no se pueden leer las llaves vigentes de las dimensiones.", 409);
-  },
+  members: (planId, dimension) => call(`${plan(planId)}/dimensions/${part(dimension.key)}/members`),
   create: (organizationId, name, dataset, configuration) => call("/objective-plans", "POST", { organizacion_id: organizationId, nombre: name, dataset, configuracion: configuration }),
   detail: (planId) => call(plan(planId)),
   reconfigure: (planId, configuration) => call(`${plan(planId)}/configuration`, "PUT", configuration),

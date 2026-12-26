@@ -157,11 +157,11 @@ class Provider:
     def available(self):
         return self._available
 
-    def keys(self, dimension, organization_id):
+    def options(self, dimension, organization_id):
         if self._error:
             raise self._error
 
-        return self._keys
+        return [(key, f"Nombre {key}") for key in self._keys]
 
 
 def configuration(version=1, approvers=()):

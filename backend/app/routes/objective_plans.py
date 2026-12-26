@@ -133,6 +133,12 @@ def pending_approvals(plan_id: str, user: dict = User):
     return service.pending(user, plan_id)
 
 
+@router.get("/{plan_id}/dimensions/{dimension}/members")
+def dimension_members(plan_id: str, dimension: str, user: dict = User):
+    authorize_organization(user, service.organization_of(plan_id), Permission.READ)
+    return service.members(user, plan_id, dimension)
+
+
 @router.get("/{plan_id}/history")
 def history(plan_id: str, periodo: str | None = None, bloque: str | None = None, as_of: datetime | None = None,
             limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: dict = User):
