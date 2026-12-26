@@ -20,7 +20,8 @@ export const LOGIN_DENIED_PATH = "/login?acceso=denegado";
 
 export type ForbiddenKind = "platform" | "catalog" | "resource" | null;
 
-export type Bootstrap = "checking" | "authorized" | "denied" | "error";
+// "password": sigue con la contrasena inicial; se queda en /login hasta cambiarla.
+export type Bootstrap = "checking" | "authorized" | "denied" | "error" | "password";
 export type AuthView = "loading" | "login" | "app" | "error";
 
 export interface AuthState {
@@ -85,6 +86,25 @@ export async function isAccessNotAuthorizedResponse(response: {
   }
 }
 
+export const PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED";
+
+export async function isPasswordChangeRequired(response: {
+  status: number;
+  clone: () => { json: () => Promise<unknown> };
+}): Promise<boolean> {
+  if (response.status !== 403) {
+    return false;
+  }
+
+  try {
+    const body = (await response.clone().json()) as { detail?: { code?: unknown } } | null;
+
+    return body?.detail?.code === PASSWORD_CHANGE_REQUIRED;
+  } catch {
+    return false;
+  }
+}
+
 // Que debe verse. La aplicacion interna es "app" y solo "app"; un usuario de Firebase rechazado ve "login".
 export function authView(state: AuthState): AuthView {
   if (!state.initialized) {
@@ -99,6 +119,7 @@ export function authView(state: AuthState): AuthView {
     case "authorized":
       return "app";
     case "denied":
+    case "password":
       return "login";
     case "error":
       return "error";

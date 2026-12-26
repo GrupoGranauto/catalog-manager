@@ -3,11 +3,13 @@
 // Operaciones de cuenta contra Firebase Auth desde el navegador. El backend vuelve a verificar identidad, correo y telefono en cada peticion.
 
 import {
+  EmailAuthProvider,
   OAuthProvider,
   PhoneAuthProvider,
   RecaptchaVerifier,
   linkWithPhoneNumber,
   linkWithPopup,
+  reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -66,6 +68,21 @@ export async function signInWithPassword(identifier: string, password: string): 
 export const sendPasswordLink = (email: string) => sendPasswordResetEmail(auth, email.trim());
 
 export const changePassword = (user: User, password: string) => updatePassword(user, password);
+
+// Primer acceso: sustituye la contrasena inicial. Si la nueva abre la cuenta es que es la misma, y no se admite.
+export async function replaceInitialPassword(user: User, password: string) {
+  const same = await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email ?? "", password)).then(
+    () => true,
+    () => false,
+  );
+
+  if (same) {
+    throw new Error("La contraseña nueva debe ser distinta de la inicial.");
+  }
+
+  await updatePassword(user, password);
+  await user.getIdToken(true);
+}
 
 let verifier: RecaptchaVerifier | null = null;
 

@@ -57,6 +57,9 @@ MSG_FORBIDDEN = "Tu cuenta no tiene acceso autorizado a Catalog Manager."
 ACCESS_NOT_AUTHORIZED = "ACCESS_NOT_AUTHORIZED"
 FORBIDDEN_DETAIL = {"code": ACCESS_NOT_AUTHORIZED, "message": MSG_FORBIDDEN}
 MSG_AUTH_UNAVAILABLE = "Servicio de autenticacion no disponible"
+# Cuenta con la contrasena inicial: identidad valida, pero no entra hasta que la persona la cambie.
+PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"
+MSG_PASSWORD_CHANGE = "Cambia tu contraseña inicial para continuar."
 
 # Certificados publicos de Firebase: google-auth los descarga en cada
 # verificacion salvo que la peticion use una sesion con cache HTTP. CacheControl
@@ -188,6 +191,17 @@ class AuthService:
             raise unauthorized()
         except RevocationUnavailable:
             raise HTTPException(status_code=503, detail=MSG_AUTH_UNAVAILABLE)
+
+    def require_own_password(self, claims: dict) -> None:
+        """403 mientras una sesion por contrasena siga usando la inicial que asigno la administracion. Google u otros metodos no se ven afectados."""
+
+        if (claims.get("firebase") or {}).get("sign_in_provider") != "password":
+            return
+
+        from app.services.identity_gateway import identity_gateway
+
+        if identity_gateway.password_is_initial(claims.get("sub")):
+            raise HTTPException(status_code=403, detail={"code": PASSWORD_CHANGE_REQUIRED, "message": MSG_PASSWORD_CHANGE})
 
     def get_registered_user(self, email: str) -> dict | None:
         """Usuario ya registrado (por un administrador) o None. Nunca crea."""
@@ -453,6 +467,7 @@ class AuthService:
 
         email = self.validate_identity(claims)
         self.check_revocation(claims)
+        self.require_own_password(claims)
 
         name = claims.get("name")
         nombre = name.strip() if isinstance(name, str) and name.strip() else email

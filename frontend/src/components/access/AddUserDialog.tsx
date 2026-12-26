@@ -200,7 +200,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
           </FormField>
 
           {AUTH_METHODS.password && (
-            <FormField label="Contraseña inicial" htmlFor="new_user_password" required hint="Mínimo 8 caracteres con letras y números; la persona puede cambiarla con un enlace.">
+            <FormField label="Contraseña inicial" htmlFor="new_user_password" required hint="Mínimo 8 caracteres con letras y números; la persona deberá cambiarla en su primer acceso.">
               <input id="new_user_password" type="password" autoComplete="new-password" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} className={inputClass} />
             </FormField>
           )}
