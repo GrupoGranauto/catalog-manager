@@ -16,7 +16,8 @@ from app.services import objective_plan_codec as codec
 from app.services import objective_plan_schema as schema
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import OP_DML, OP_METADATA, build_job_config
-from app.services.reference_control import is_serialization_abort
+from app.services import reference_control as rc
+from app.services import reference_keys as rk
 from app.utils.authorization import Role
 from app.utils.sql_identifiers import table_ref
 
@@ -24,6 +25,7 @@ CONCURRENT = "PLAN_CONCURRENT_UPDATE"
 DUPLICATE = "PLAN_NAME_DUPLICATE"
 REVOKED = "PLAN_APPROVER_REVOKED"
 PUBLISHER_REVOKED = "PLAN_PUBLISHER_REVOKED"
+SOURCE_CHANGED = "PLAN_SOURCE_CHANGED"
 
 
 class ConcurrentUpdate(Exception):
@@ -63,7 +65,10 @@ def _write(script: str, parameters: list, organization_id: str) -> None:
         if REVOKED in str(error):
             raise op.PlanError("PLAN_APPROVAL_STALE", "Quien aprobó ya no tiene acceso; se necesita una nueva revisión.") from error
 
-        if CONCURRENT in str(error) or is_serialization_abort(error):
+        if SOURCE_CHANGED in str(error) or rk.REFERENCE_CONTROL_MISSING in str(error):
+            raise op.PlanError("PLAN_DIMENSIONS_UNAVAILABLE", "No se pudieron leer las llaves vigentes de las dimensiones.") from error
+
+        if CONCURRENT in str(error) or rc.is_serialization_abort(error):
             raise ConcurrentUpdate from error
 
         raise
@@ -127,6 +132,39 @@ def _publisher_guard(publisher: dict, plan_id: str) -> tuple[str, list]:
         parameters.append(_p(f"capacidad_{index}", capability))
 
     return script, parameters
+
+
+def _source_guard(organization_id: str, sources: list[tuple[str, str]]) -> tuple[str, list]:
+    """Publicar frente a retirar la llave del origen: se toman los mismos controles de referencias que el retiro (solo una de las dos transacciones confirma) y se exige, ya bajo
+    ellos, que la llave con la que se congelo cada dimension siga declarada."""
+
+    script = rc.lock_steps(rc.control_for(rc.SCOPE_ORGANIZATION, organization_id), [rc.control_for(rc.SCOPE_CATALOG, catalog) for catalog, _ in sources])
+    parameters = []
+
+    for index, (catalog, field) in enumerate(sources):
+        script += f"""
+    IF NOT EXISTS (SELECT 1 FROM `{rc.metadata_base()}.catalogos_campos` WHERE catalogo_id = @origen_{index} AND campo_id = @llave_{index}
+      AND clave_referencia = TRUE AND activo = TRUE) THEN
+      RAISE USING MESSAGE = '{SOURCE_CHANGED}';
+    END IF;
+    """
+        parameters += [_p(f"origen_{index}", catalog), _p(f"llave_{index}", field)]
+
+    return script, parameters
+
+
+def _published_sources(cells: tuple) -> list[tuple[str, str]]:
+    """(catalogo, campo llave) de las instantaneas que se publican ahora. Anular copia la instantanea anterior y no necesita la llave."""
+
+    found = set()
+
+    for cell in cells:
+        if cell.status == op.PUBLISHED:
+            for text in cell.snapshots:
+                snapshot = json.loads(text)
+                found.add((snapshot["catalogo_id"], snapshot["campo_llave_id"]))
+
+    return sorted(found)
 
 
 def control_revision(organization_id: str) -> int:
@@ -290,6 +328,13 @@ def save(before: op.Plan, after: op.Plan, revision: int, user_id: str, control: 
 
     if publisher is not None:
         guard, extra = _publisher_guard(publisher, after.plan_id)
+        script += guard
+        parameters += extra
+
+    sources = _published_sources(after.cells[len(before.cells):])
+
+    if sources:
+        guard, extra = _source_guard(after.organization_id, sources)
         script += guard
         parameters += extra
 

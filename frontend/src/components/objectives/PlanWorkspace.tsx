@@ -238,13 +238,15 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   const invalid = [...views.values()].some((view) => view.state === "invalida");
   // Un valor invalido no se suma ni cuadra: cuenta como hueco.
   const summable = (id: string) => (views.get(id)?.state === "invalida" ? undefined : effective(id));
+  // Lo decide el servidor; el puerto solo lo fuerza en pruebas.
+  const publicationEnabled = port.publicationEnabled || detail?.publicacion_habilitada === true;
   const actions = block
     ? blockActions({
         capabilities, userId, closed, block, unsaved: unsavedChanges, conflicted: stale !== null, invalid,
-        blockingIssues: issues.some((issue) => issue.blocking), publicationEnabled: port.publicationEnabled,
+        blockingIssues: issues.some((issue) => issue.blocking), publicationEnabled,
       })
     : null;
-  const voids = voidActions(capabilities, closed, port.publicationEnabled);
+  const voids = voidActions(capabilities, closed, publicationEnabled);
   const blockLabel = (key: string) => configuration.blocks.find((item) => item.key === key)?.label ?? key;
   const rowLabel = (members: string[]) => rows.find((row) => JSON.stringify(row.members) === JSON.stringify(members))?.labels.join(" · ") ?? members.join(" · ");
   const indicatorLabel = (key: string) => configuration.indicators.find((item) => item.key === key)?.label ?? key;
