@@ -269,5 +269,11 @@
       },
       "reason": "motivo de anulacion"
     }
+  },
+  "members": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/dimensions/sucursal/members",
+    "headers": {},
+    "body": null
   }
 }

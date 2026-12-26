@@ -27,7 +27,8 @@ class CatalogLookupProvider:
     def available(self) -> bool:
         return reference_read.enabled()
 
-    def keys(self, dimension: op.Dimension, organization_id: str) -> list[str]:
+    def options(self, dimension: op.Dimension, organization_id: str) -> list[tuple[str, str]]:
+        """(llave, presentacion) de todas las llaves vigentes; sin presentacion se muestra la llave."""
         organization = catalog_service.get_organization(organization_id)
         fields = {item["campo_id"]: item for item in reference_key_service._fields(dimension.catalog_id)}
         declared = [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
@@ -40,7 +41,7 @@ class CatalogLookupProvider:
         # Destino virtual: la configuracion de datos de la organizacion, con la que CAT-LOOKUP decide proyecto, allowlist y region del origen.
         destination = {"organizacion_id": organization_id, "proyecto_bigquery": organization["proyecto_bigquery"], "dataset_bigquery": organization["dataset_catalogos"]}
         spec = reference_read._resolve(destination, field)
-        found: list[str] = []
+        found: list[tuple[str, str]] = []
         after: tuple[str, str] | None = None
 
         while True:
@@ -53,7 +54,7 @@ class CatalogLookupProvider:
                 reference_read.options_sql(spec, search=False, after=after is not None),
                 build_job_config(OP_REFERENCE_OPTIONS, query_parameters=parameters, catalog_id=dimension.catalog_id),
             )]
-            found += [str(row["llave_texto"]) for row in rows]
+            found += [(str(row["llave_texto"]), str(row["llave_texto"] if row["presentacion"] is None else row["presentacion"])) for row in rows]
 
             if len(rows) < PAGE_SIZE:
                 return found
@@ -71,20 +72,25 @@ class Members:
         self.provider = provider
 
     def __call__(self, dimension: op.Dimension, organization_id: str) -> frozenset:
+        return frozenset(key for key, _ in self.options(dimension, organization_id))
+
+    def options(self, dimension: op.Dimension, organization_id: str) -> list[tuple[str, str]]:
+        """Lista completa en el orden del catalogo, o nada."""
+
         if self.provider is None:
             raise _unavailable()
 
         try:
-            keys = self.provider.keys(dimension, organization_id) if self.provider.available() else []
+            found = self.provider.options(dimension, organization_id) if self.provider.available() else []
         except op.PlanError:
             raise
         except Exception:          # noqa: BLE001 - el origen no cumple o no se pudo leer: nunca se sigue con una lista incompleta
             raise _unavailable() from None
 
-        if not keys or len(keys) > MAX_MEMBERS:
+        if not found or len(found) > MAX_MEMBERS:
             raise _unavailable()
 
-        return frozenset(keys)
+        return found
 
 
 lookup_members = Members(CatalogLookupProvider())

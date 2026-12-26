@@ -54,14 +54,14 @@ const CALLS = {
   reopen: ["PLAN", "2030-01", "motivo de reapertura"],
   approveVoid: ["PLAN", cell, "motivo de anulacion"],
   voidCell: ["PLAN", cell, "motivo de anulacion", "clave-2"],
+  members: ["PLAN", configuration.dimensions[0]],
 };
 
 test("el adaptador envia lo que dice el contrato compartido con el backend", async () => {
   const { objectivePlansApi } = await loadAdapter();
   const sent = {};
 
-  // `members` no tiene ruta todavia: falla cerrada sin pedir nada.
-  assert.deepEqual(Object.keys(CALLS).sort(), Object.keys(objectivePlansApi).filter((key) => typeof objectivePlansApi[key] === "function" && key !== "members").sort());
+  assert.deepEqual(Object.keys(CALLS).sort(), Object.keys(objectivePlansApi).filter((key) => typeof objectivePlansApi[key] === "function").sort());
 
   for (const [name, args] of Object.entries(CALLS)) {
     globalThis.__planFetch = async (url, init) => {
@@ -89,5 +89,6 @@ test("el mensaje del servicio llega a quien mira la pantalla; sin lista de llave
     await assert.rejects(objectivePlansApi.detail("PLAN"), (error) => error instanceof PlanApiError && error.status === status && error.code === code && error.message === `mensaje ${code}`);
   }
 
+  globalThis.__planFetch = async () => respond(409, { detail: { code: "PLAN_DIMENSIONS_UNAVAILABLE", message: "sin llaves" } });
   await assert.rejects(objectivePlansApi.members("PLAN", configuration.dimensions[0]), (error) => error.code === "PLAN_DIMENSIONS_UNAVAILABLE");
 });

@@ -205,7 +205,7 @@ class Roles(Contract):
             return set()
 
         capabilities, role = set(data["capacidades"]), {"SUPER_ADMIN": "SUPER_ADMIN", "ADMIN": "ADMIN"}.get(actor)
-        offered = {"detail", "block", "checks"}
+        offered = {"detail", "block", "checks", "members"}
         offered |= set(self.CONFIGURE) if "configurar" in capabilities else set()
         offered |= {"saveDraft"} if "capturar" in capabilities else set()
         offered |= {"publish"} if "publicar" in capabilities else set()
@@ -257,13 +257,30 @@ class Errors(Contract):
         self.assertProblem(self.send("voidCell", "EDITOR_CON_PERMISOS"), 409, "PLAN_PUBLICATION_BLOCKED")
 
 
+class Members(Contract):
+    """F30: la pantalla recibe las llaves de la dimension con su presentacion, solo quien puede ver el plan."""
+
+    def test_entrega_llaves_y_presentacion(self):
+        self.assertEqual(self.ok("members"), [{"key": "centro", "label": "Nombre centro"}])
+
+    def test_sin_acceso_al_plan_o_dimension_ajena_no_entrega_nada(self):
+        status, data = self.send("members", "VIEWER")
+        self.assertIn(status, (403, 404), data)
+        status, data = self.send("members", "ADMIN", replace=())
+        self.assertEqual(status, 200, data)
+        app.dependency_overrides[get_current_user] = lambda: ACTORS["ADMIN"]
+        rl.rate_limiter.reset()
+        status, _, raw = asyncio.run(arequest("GET", f"/objective-plans/{self.plan}/dimensions/ajena/members", headers=[], body=b""))
+        self.assertEqual((status, json.loads(raw)["detail"]["code"]), (404, "PLAN_DIMENSION_UNKNOWN"))
+
+
 class WithoutKeys(Contract):
     """V1.5: sin proveedor de llaves no se captura ni se revisa nada."""
 
     keys = False
 
     def test_falla_cerrada(self):
-        for name in ("saveDraft", "checks"):
+        for name in ("saveDraft", "checks", "members"):
             status, data = self.send(name, "EDITOR_CON_PERMISOS")
             self.assertEqual((status, data["detail"]["code"]), (409, "PLAN_DIMENSIONS_UNAVAILABLE"), data)
 

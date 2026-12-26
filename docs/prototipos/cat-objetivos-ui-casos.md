@@ -20,7 +20,7 @@ Estado: **Local** = implementado y visto con datos sintéticos · **Parcial** ·
 | F30 rangos, tolerancias, cuadre, variación | Local | `PlanConfigForm.tsx` | |
 | F30 aprobadores del plan | Local | `PlanConfigForm.tsx` | Aprobadores de la organización sin pantalla: la API no permite leerlos |
 | F30 permisos | Parcial | `PlanConfigForm.tsx` | La API no permite leer los permisos vigentes; guardar reemplaza |
-| F30 catálogos / CAT-LOOKUP | Parcial | `ObjectivePlansPort.members` | El contrato no entrega las llaves: el adaptador real falla cerrado. Solo el doble las tiene |
+| F30 catálogos / CAT-LOOKUP | Parcial | `ObjectivePlansPort.members` | La API entrega las llaves; sin CAT-LOOKUP encendido falla cerrada. Falta probarlo con llaves reales |
 | F32 captura por periodo, bloque, dimensión, indicador | Local | `PlanWorkspace.tsx` | Sin navegación con flechas ni pegado desde hoja de cálculo |
 | F32 estados de celda | Local | `cellView` | |
 | F32 totales y subtotales | Local | `total` | Subtotales con dos dimensiones; un porcentaje no se suma |
