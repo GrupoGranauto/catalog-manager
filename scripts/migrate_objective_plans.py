@@ -5,7 +5,7 @@ Crea, solo si faltan:
   * en el dataset de planes: la bitacora publicada y sus vistas `__historial`, `__vigente` y `__periodos`.
 
 Solo `CREATE ... IF NOT EXISTS`: nunca DROP, ALTER ni cambios de filas existentes. La unica excepcion es `--upgrade`, que agrega (`ADD COLUMN IF NOT EXISTS`) las
-columnas de instantanea a una bitacora creada antes de tenerlas. NO crea datasets, NO toca IAM y no concede ningun permiso de la aplicacion.
+columnas que le falten a una bitacora creada antes de tenerlas y rehace sus vistas. NO crea datasets, NO toca IAM y no concede ningun permiso de la aplicacion.
 Con `--organization <uuid>` agrega, si no existen, la fila que autoriza su destino de planes y la de control. Sin ellas ninguna organizacion puede crear planes.
 
 Cada entorno tiene SU pareja de datasets (`TARGETS`); antes de enviar nada se comprueba que todas las referencias pertenezcan a ella.
@@ -110,7 +110,7 @@ def apply_plan(client, environment: str, organization: str | None = None) -> Non
 
 
 def upgrade(client, environment: str) -> None:
-    """Solo las columnas nuevas de una bitacora ya creada."""
+    """Las columnas nuevas de una bitacora ya creada y sus vistas."""
 
     statements = schema.upgrade_statements(TARGETS[environment].plans)
     check_references(statements, environment)

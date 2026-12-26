@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.services import objective_plan as op
+from app.services import objective_plan_codec as codec
 from app.services import objective_plan_schema as schema
 
 ALL = frozenset({op.CONFIGURE, op.CAPTURE, op.PUBLISH, op.APPROVE, op.VOID, op.CORRECT_CLOSED, op.VIEW})
@@ -329,6 +330,39 @@ class Schema(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             schema.statements("x`; DROP")
+
+
+    def test_las_vistas_de_bi_exponen_el_nombre_de_cada_llave(self):
+        views = {sql.split("`")[1].rsplit("__", 1)[1]: sql for sql in schema.statements() if sql.startswith("CREATE VIEW")}
+
+        for name in ("historial", "vigente"):
+            for level in (1, 2):
+                self.assertIn(f"JSON_VALUE(instantanea_{level}, '$.presentacion') AS nombre_{level}", views[name])
+
+    def test_cada_publicacion_congela_el_nombre_del_bloque_y_del_indicador(self):
+        config = configuration()
+        state, batch = publish(approved(drafted(plan())))
+        cell = state.cells[-1]
+
+        self.assertEqual(cell.names, (config.blocks[0].label, config.indicators[0].label))
+        row = codec.cell_to_row(cell, batch)
+        self.assertEqual((row["bloque_nombre"], row["indicador_nombre"]), cell.names)
+        self.assertIsNone(codec.cell_to_row(replace(cell, names=()), batch)["bloque_nombre"])
+
+    def test_la_vista_nissan_solo_toma_lo_que_sigue_la_convencion(self):
+        view = schema.statements()[-1]
+
+        self.assertIn("__vigente_nissan", view)
+        self.assertIn(f"{schema.LEDGER}__vigente`", view)
+        self.assertIn("r'^20[0-9]{2}-(0[1-9]|1[0-2])", view)
+        self.assertIn("r'^(oficial|interno)'", view)
+
+    def test_actualizar_una_bitacora_agrega_columnas_y_rehace_las_vistas(self):
+        alter, *views = schema.upgrade_statements("int_objetivos_dev")
+
+        self.assertIn("ADD COLUMN IF NOT EXISTS bloque_nombre STRING", alter)
+        self.assertEqual(len(views), len(schema.statements()) - 1)
+        self.assertTrue(all(sql.startswith("CREATE OR REPLACE VIEW") for sql in views))
 
 
 class RulesOf2312(Rejections):
