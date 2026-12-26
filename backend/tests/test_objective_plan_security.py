@@ -25,6 +25,9 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.services import objective_plan as op
     from app.services import objective_plan_codec as codec
     from app.services import objective_plan_members as members_mod
+    from app.services import objective_plan_codec as codec
+    from app.services import objective_plan_consumer as consumer_mod
+    from app.services import reference_dimensions
     from app.services import objective_plan_repository as repository
     from app.services import objective_plan_schema as schema
     from app.services import objective_plan_service as service_mod
@@ -150,6 +153,9 @@ class MemoryRepo:
         self.permissions[(organization, plan_id, user_id)] = capabilities
 
 
+CATALOG, KEY_FIELD, LABEL_FIELD = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333")
+
+
 class Provider:
     def __init__(self, keys=("centro",), available=True, error=None):
         self._keys, self._available, self._error = list(keys), available, error
@@ -162,6 +168,9 @@ class Provider:
             raise self._error
 
         return [(key, f"Nombre {key}") for key in self._keys]
+
+    def contract(self, dimension):
+        return {"v": 1, "catalogo_id": CATALOG, "campo_llave_id": KEY_FIELD, "campo_presentacion_id": LABEL_FIELD}
 
 
 def configuration(version=1, approvers=()):
@@ -782,6 +791,86 @@ class Destinations(unittest.TestCase):
 
         with mock.patch.object(environments, "_env", lambda s: environments.Environment.PRODUCTION):
             self.assertFalse(environments.is_plan_destination(production, "base-maestra-gn", "int_objetivos_dev"))
+
+
+
+class Snapshots(Base):
+    """CL-15 / CL-F5 (F37): lo publicado congela la dimension y protege a su catalogo origen."""
+
+    def test_publicar_congela_la_dimension_y_un_cambio_posterior_no_la_altera(self):
+        plan_id = self.approved_plan()
+        self.publish(plan_id)
+        cell = self.cells(plan_id)[0]
+
+        self.assertEqual(json.loads(cell.snapshots[0]), {"v": 1, "catalogo_id": CATALOG, "campo_llave_id": KEY_FIELD, "campo_presentacion_id": LABEL_FIELD,
+                                                         "llave": "centro", "presentacion": "Nombre centro"})
+
+        with mock.patch.object(Provider, "options", lambda self, dimension, organization_id: [("centro", "Renombrado")]):
+            row = self.service.history(ADMIN, plan_id, None, None, None, 10, 0)["versiones"][0]
+
+        self.assertEqual(json.loads(row["instantanea_1"])["presentacion"], "Nombre centro")
+        self.assertIsNone(row["instantanea_2"])
+        self.assertEqual(codec.cell_from_row(row).snapshots, cell.snapshots)
+
+    def test_anular_conserva_la_instantanea(self):
+        plan_id = self.approved_plan()
+        self.publish(plan_id)
+        self.service.void(ANA, plan_id, CELL, "error de captura", "k2")
+        first, voided = self.cells(plan_id)
+
+        self.assertEqual(voided.snapshots, first.snapshots)
+
+    def test_una_llave_que_ya_no_esta_vigente_no_se_congela(self):
+        plan_id = self.approved_plan()
+        plan = self.repo.load(self.repo.header(plan_id))
+        snapshot = self.service._snapshots(plan)
+
+        with self.assertRaises(op.PlanError) as caught:
+            snapshot(op.CellKey("2030-01", "sucursal", ("norte",), "unidades"))
+
+        self.assertEqual(caught.exception.code, "PLAN_CELL_INVALID")
+
+    def test_una_bitacora_sin_instantaneas_se_sigue_leyendo(self):
+        plan_id = self.approved_plan()
+        self.publish(plan_id)
+        row = self.service.history(ADMIN, plan_id, None, None, None, 10, 0)["versiones"][0]
+
+        del row["instantanea_1"], row["instantanea_2"]
+        self.assertEqual(codec.cell_from_row(row).snapshots, ())
+
+
+class Consumer(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(reference_dimensions.unregister_consumer, consumer_mod.NAME)
+
+    def register(self, enabled, environment):
+        with mock.patch.object(settings, "objective_plans_enabled", enabled), mock.patch.object(settings, "environment", environment):
+            return consumer_mod.register()
+
+    def test_con_los_planes_apagados_no_se_registra_nada(self):
+        self.assertFalse(self.register(False, "production"))
+        self.assertNotIn(consumer_mod.NAME, reference_dimensions.consumers())
+
+    def test_encendido_cuenta_dentro_de_la_transaccion_sobre_la_bitacora_del_entorno(self):
+        for environment, dataset in (("production", "int_objetivos"), ("development", "int_objetivos_dev")):
+            self.assertTrue(self.register(True, environment))
+            sql = reference_dimensions.consumers()[consumer_mod.NAME].sql
+
+            self.assertIn(f"`base-maestra-gn.{dataset}.objetivos_plan_bitacora`", sql)
+            self.assertIn(sql, reference_dimensions.sql_terms())
+
+    def test_el_conteo_protege_y_un_fallo_bloquea(self):
+        self.register(True, "production")
+        client = mock.MagicMock()
+
+        with mock.patch.object(consumer_mod, "bigquery_service", mock.MagicMock(client=client)):
+            client.query.return_value.result.return_value = [{"n": 3}]
+            self.assertEqual(reference_dimensions.consumer_counts(CATALOG), {consumer_mod.NAME: 3})
+
+            client.query.side_effect = RuntimeError("sin tabla")
+
+            with self.assertRaises(reference_dimensions.rk.ReferenceKeyRejection):
+                reference_dimensions.consumer_counts(CATALOG)
 
 
 if __name__ == "__main__":

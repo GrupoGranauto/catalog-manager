@@ -27,16 +27,26 @@ class CatalogLookupProvider:
     def available(self) -> bool:
         return reference_read.enabled()
 
+    def contract(self, dimension: op.Dimension) -> dict:
+        """Contrato `referencia` v1 de la dimension: origen, llave declarada y presentacion."""
+        fields = {item["campo_id"]: item for item in reference_key_service._fields(dimension.catalog_id)}
+        declared = [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
+
+        if len(declared) != 1 or not dimension.label_field_id:
+            raise _unavailable()
+
+        return {"v": 1, "catalogo_id": dimension.catalog_id, "campo_llave_id": declared[0]["campo_id"], "campo_presentacion_id": dimension.label_field_id}
+
     def options(self, dimension: op.Dimension, organization_id: str) -> list[tuple[str, str]]:
         """(llave, presentacion) de todas las llaves vigentes; sin presentacion se muestra la llave."""
         organization = catalog_service.get_organization(organization_id)
         fields = {item["campo_id"]: item for item in reference_key_service._fields(dimension.catalog_id)}
         declared = [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
 
-        if organization is None or len(declared) != 1 or not dimension.label_field_id:
+        if organization is None:
             raise _unavailable()
 
-        contract = {"v": 1, "catalogo_id": dimension.catalog_id, "campo_llave_id": declared[0]["campo_id"], "campo_presentacion_id": dimension.label_field_id}
+        contract = self.contract(dimension)
         field = {"campo_id": dimension.key, "nombre_campo": dimension.key, "tipo": declared[0]["tipo"], "referencia": contract}
         # Destino virtual: la configuracion de datos de la organizacion, con la que CAT-LOOKUP decide proyecto, allowlist y region del origen.
         destination = {"organizacion_id": organization_id, "proyecto_bigquery": organization["proyecto_bigquery"], "dataset_bigquery": organization["dataset_catalogos"]}
@@ -73,6 +83,17 @@ class Members:
 
     def __call__(self, dimension: op.Dimension, organization_id: str) -> frozenset:
         return frozenset(key for key, _ in self.options(dimension, organization_id))
+
+    def contract(self, dimension: op.Dimension) -> dict:
+        if self.provider is None:
+            raise _unavailable()
+
+        try:
+            return self.provider.contract(dimension)
+        except op.PlanError:
+            raise
+        except Exception:          # noqa: BLE001 - mismo criterio que las opciones
+            raise _unavailable() from None
 
     def options(self, dimension: op.Dimension, organization_id: str) -> list[tuple[str, str]]:
         """Lista completa en el orden del catalogo, o nada."""

@@ -270,6 +270,20 @@ def _table(name: str) -> str:
     return f"`base-maestra-gn.catalog_manager_dev.{name}`"
 
 
+class SyntheticMembers:
+    """La unica llave sintetica de la ventana, con la forma que el servicio consume (llaves, opciones y contrato)."""
+
+    def __call__(self, dimension, organization_id):
+        return frozenset({MEMBER})
+
+    def options(self, dimension, organization_id):
+        return [(MEMBER, MEMBER)]
+
+    def contract(self, dimension):
+        return {"v": 1, "catalogo_id": "0b1ec710-0000-4000-8000-0000000000c1", "campo_llave_id": "0b1ec710-0000-4000-8000-0000000000c2",
+                "campo_presentacion_id": "0b1ec710-0000-4000-8000-0000000000c3"}
+
+
 def build_service(**kwargs):
     """El servicio de la aplicacion con las dos sustituciones de la ventana: llaves sinteticas y sin comprobacion de catalogo (K/F09 excluidos)."""
 
@@ -279,7 +293,7 @@ def build_service(**kwargs):
         def _check_catalogs(self, organization_id, configuration):
             return None
 
-    return Service(members=lambda dimension, organization_id: frozenset({MEMBER}), **kwargs)
+    return Service(members=SyntheticMembers(), **kwargs)
 
 
 class DevAccounts:
