@@ -450,8 +450,8 @@ class Migration(Base):
         self.client.datasets["base-maestra-gn.int_objetivos_dev"] = datetime.now(timezone.utc)
         migration.apply_plan(self.guard, "development", run_mod.ORGANIZATION)
 
-        self.assertEqual(len(self.client.sent), 13)
-        self.assertEqual(len(self.ledger.data["creados"]), 11)
+        self.assertEqual(len(self.client.sent), 14)
+        self.assertEqual(len(self.ledger.data["creados"]), 12)
         self.assertEqual(self.ledger.used(1, "M"), 40)
 
 
@@ -645,7 +645,7 @@ class Recovery(Sim):
 
     def test_una_limpieza_completa_y_la_segunda_no_hace_nada(self):
         self.assertEqual(self.close_window(), [])
-        self.assertEqual((len(self.deletes()), len(self.dropped())), (14, 12))
+        self.assertEqual((len(self.deletes()), len(self.dropped())), (14, 13))
         before, sent, calls = self.spent(), len(self.client.sent), len(self.client.calls)
 
         self.assertEqual(self.resume(), [])
@@ -726,7 +726,7 @@ class Recovery(Sim):
 
         self.assertEqual(len([item for item in pending if ":usuarios" in item]), 7)          # seis filas y su recuento
         self.assertEqual(len(pending), 7)
-        self.assertEqual(len(self.dropped()), 12)
+        self.assertEqual(len(self.dropped()), 13)
         self.assertEqual(len(self.ledger.data["recuperacion_manual"]), 7)
 
     def test_con_la_reserva_agotada_no_se_envia_nada_y_queda_la_receta_manual(self):
@@ -827,7 +827,7 @@ class Execution(Base):
         client, deleted, path, error = self.run_execute()
 
         self.assertIsInstance(error, Exception)             # el cliente ficticio no devuelve filas: los escenarios no pueden avanzar
-        self.assertEqual(len(deleted), 12)                  # 11 objetos y el dataset
+        self.assertEqual(len(deleted), 13)                  # 12 objetos y el dataset
         self.assertEqual(self.deletes(client), 14)
         self.assertIsNone(json.loads(path.read_text(encoding="utf-8"))["cierre"])         # un corte no habilita la ventana 2
         self.assertFalse(run_mod.closed_well(str(path)))
@@ -838,7 +838,7 @@ class Execution(Base):
 
         self.assertIsInstance(error, guard_mod.Stop)
         self.assertEqual(sum(len(guard_mod.segments(sql)) > 1 for sql, _, _ in client.sent), 1)      # solo la primera sonda
-        self.assertEqual((len(deleted), self.deletes(client)), (12, 14))
+        self.assertEqual((len(deleted), self.deletes(client)), (13, 14))
 
     def test_recuperacion_tras_un_corte_limpia_solo_lo_anotado(self):
         path = self.path.with_name("ventana.json")

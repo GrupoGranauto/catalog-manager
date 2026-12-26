@@ -131,6 +131,7 @@ class CellVersion:
     reason: str = ""
     timezone: str = DEFAULT_TIMEZONE               # zona del calendario al publicar: cambiarla despues no reabre el periodo
     snapshots: tuple[str, ...] = ()                # CL-15: instantanea de cada dimension al publicar (JSON), en el orden de `key.members`
+    names: tuple[str, ...] = ()                    # contrato BI (F34): nombre del bloque y del indicador al publicar
 
 
 @dataclass(frozen=True)
@@ -648,8 +649,11 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
     block_version = plan.block_versions.get((period.key, block_key), 0) + 1
     batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, draft.approved_by, len(changed), draft.capturers, draft.reasons)
     reason = draft.correction_reason if closed else ""
+    block_name = next((item.label for item in plan.configuration.blocks if item.key == block_key), "")
+    indicator_names = {item.key: item.label for item in plan.configuration.indicators}
     cells = tuple(CellVersion(key, highest.get(key, 0) + 1, PUBLISHED, value, batch_id, period, reason, plan.configuration.calendar_timezone,
-                              snapshot(key) if snapshot else ()) for key, value in changed)
+                              snapshot(key) if snapshot else (),
+                              (block_name, indicator_names.get(key.indicator, ""))) for key, value in changed)
     # La version del borrador no vuelve a empezar: una pantalla vieja no puede aprobar ni guardar sobre el siguiente.
     drafts = {**plan.drafts, (period.key, block_key): Draft(period.key, block_key, draft.version)}
     updated = replace(plan, cells=plan.cells + cells, batches=plan.batches + (batch,), drafts=drafts,
@@ -715,7 +719,7 @@ def void_cell(plan: Plan, key: CellKey, reason: str, idempotency_key: str, actor
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((key.period, key.block), 0) + 1
     batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, approved_by, 1)
-    voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone, cell.snapshots)
+    voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone, cell.snapshots, cell.names)
     updated = replace(plan, cells=plan.cells + (voided,), batches=plan.batches + (batch,), block_versions={**plan.block_versions, (key.period, key.block): block_version},
                       void_approvals=tuple(item for item in plan.void_approvals if item.key != key))
     return _event(updated, "cell_voided", actor, period=key.period, block=key.block, batch_id=batch_id)

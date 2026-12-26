@@ -118,6 +118,7 @@ def cell_to_row(cell: op.CellVersion, batch: op.Batch) -> dict:
         "miembro_1": cell.key.members[0], "miembro_2": cell.key.members[1] if len(cell.key.members) > 1 else None, "indicador": cell.key.indicator,
         "version": cell.version, "estado": cell.status, "valor": _number(cell.value), "motivo": cell.reason,
         "instantanea_1": cell.snapshots[0] if cell.snapshots else None, "instantanea_2": cell.snapshots[1] if len(cell.snapshots) > 1 else None,
+        "bloque_nombre": cell.names[0] if cell.names else None, "indicador_nombre": cell.names[1] if cell.names else None,
         "publicado_por": batch.published_by, "aprobado_por": batch.approved_by or None, "fecha_publicacion": batch.published_at.isoformat(),
     }
 
@@ -128,4 +129,5 @@ def cell_from_row(row: dict) -> op.CellVersion:
     key = op.CellKey(row["periodo"], row["bloque"], members, row["indicador"])
 
     return op.CellVersion(key, row["version"], row["estado"], _decimal(row["valor"]), row["lote_id"], period, row["motivo"] or "", row["zona_calendario"],
-                          tuple(item for item in (row.get("instantanea_1"), row.get("instantanea_2")) if item))
+                          tuple(item for item in (row.get("instantanea_1"), row.get("instantanea_2")) if item),
+                          (row["bloque_nombre"], row["indicador_nombre"]) if row.get("bloque_nombre") else ())
