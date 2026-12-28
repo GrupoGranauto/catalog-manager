@@ -339,6 +339,14 @@ class Schema(unittest.TestCase):
             for level in (1, 2):
                 self.assertIn(f"JSON_VALUE(instantanea_{level}, '$.presentacion') AS nombre_{level}", views[name])
 
+    def test_las_vistas_de_bi_muestran_organizacion_y_plan_sin_perder_filas(self):
+        for sql in schema.statements("int_objetivos_dev", "catalog_manager_dev")[1:3]:
+            self.assertIn("o.nombre AS organizacion_nombre, p.nombre AS plan_nombre", sql)
+            self.assertEqual(sql.count("LEFT JOIN"), 2)
+            self.assertIn(".catalog_manager_dev.organizaciones`", sql)
+            self.assertIn(f".catalog_manager_dev.{schema.METADATA_PREFIX}_headers`", sql)
+            self.assertNotIn(".catalog_manager.", sql)
+
     def test_cada_publicacion_congela_el_nombre_del_bloque_y_del_indicador(self):
         config = configuration()
         state, batch = publish(approved(drafted(plan())))

@@ -12,6 +12,8 @@ from app.services.objective_plan import DESTINATION_PROJECT, PROPOSED_DATASET
 
 METADATA_PREFIX = "objective_plan"
 LEDGER = "objetivos_plan_bitacora"
+# Dataset de la aplicacion en produccion: de ahi salen los nombres de organizacion y plan que muestran las vistas.
+CONTROL_DATASET = "catalog_manager"
 
 METADATA_TABLES = {
     # Una fila por organizacion. TODA escritura de planes, permisos y aprobadores la actualiza: asi BigQuery serializa las transacciones concurrentes (dos INSERT solos no chocan).
@@ -45,20 +47,27 @@ def metadata_statements(dataset: str) -> list[str]:
     return [f"CREATE TABLE IF NOT EXISTS `{DESTINATION_PROJECT}.{dataset}.{METADATA_PREFIX}_{table}` ({columns})" for table, columns in METADATA_TABLES.items()]
 
 
-def _views(dataset: str, create: str) -> list[str]:
+def _views(dataset: str, control: str, create: str) -> list[str]:
     """Contrato de BI (docs/contrato-objetivos-bi.md). El orden importa: `vigente_nissan` lee de `vigente`."""
 
     ledger = f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}`"
     # El nombre visible de cada llave, congelado al publicar, sale como columna.
     names = ", ".join(f"JSON_VALUE(instantanea_{level}, '$.presentacion') AS nombre_{level}" for level in (1, 2))
 
+    # Nombres actuales (no congelados). Una fila por llave para que el cruce nunca duplique ni quite filas de la bitacora.
+    app = f"{DESTINATION_PROJECT}.{control}"
+    named = (f"SELECT b.*, {names}, o.nombre AS organizacion_nombre, p.nombre AS plan_nombre FROM {{source}} AS b "
+             f"LEFT JOIN (SELECT organizacion_id, ANY_VALUE(nombre) AS nombre FROM `{app}.organizaciones` GROUP BY organizacion_id) AS o ON o.organizacion_id = b.organizacion_id "
+             f"LEFT JOIN (SELECT plan_id, ANY_VALUE(nombre) AS nombre FROM `{app}.{METADATA_PREFIX}_headers` GROUP BY plan_id) AS p ON p.plan_id = b.plan_id")
+    latest = f"(SELECT * FROM {ledger} QUALIFY ROW_NUMBER() OVER (PARTITION BY {_CELL} ORDER BY version DESC) = 1)"
+
     def view(suffix: str, select: str) -> str:
         return f"{create} `{DESTINATION_PROJECT}.{dataset}.{LEDGER}__{suffix}` AS {select}"
 
     return [
-        view("historial", f"SELECT *, {names} FROM {ledger}"),
+        view("historial", named.format(source=ledger)),
         # La version mas alta manda, sea cual sea su estado; despues se descarta la anulada (nunca reaparece una anterior).
-        view("vigente", f"SELECT *, {names} FROM (SELECT * FROM {ledger} QUALIFY ROW_NUMBER() OVER (PARTITION BY {_CELL} ORDER BY version DESC) = 1) WHERE estado = 'PUBLICADA'"),
+        view("vigente", named.format(source=latest) + " WHERE b.estado = 'PUBLICADA'"),
         view("periodos", f"SELECT DISTINCT organizacion_id, plan_id, periodo, periodo_desde, periodo_hasta, version_calendario FROM {ledger}"),
         view("vigente_nissan", _NISSAN.format(source=f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}__vigente`")),
     ]
@@ -80,19 +89,19 @@ _NISSAN = (
 )
 
 
-def statements(dataset: str = PROPOSED_DATASET) -> list[str]:
+def statements(dataset: str = PROPOSED_DATASET, control: str = CONTROL_DATASET) -> list[str]:
     """Destino: bitacora y vistas."""
 
-    _checked(dataset)
+    _checked(dataset, control)
     ledger = f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}`"
 
-    return [f"CREATE TABLE IF NOT EXISTS {ledger} ({LEDGER_COLUMNS})", *_views(dataset, "CREATE VIEW IF NOT EXISTS")]
+    return [f"CREATE TABLE IF NOT EXISTS {ledger} ({LEDGER_COLUMNS})", *_views(dataset, control, "CREATE VIEW IF NOT EXISTS")]
 
 
-def upgrade_statements(dataset: str) -> list[str]:
+def upgrade_statements(dataset: str, control: str = CONTROL_DATASET) -> list[str]:
     """Aditivo, para una bitacora ya creada: columnas que le falten (CL-15 y F34) y las vistas rehechas. Una nueva ya las trae."""
 
-    _checked(dataset)
+    _checked(dataset, control)
     columns = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} STRING" for name in ("instantanea_1", "instantanea_2", "bloque_nombre", "indicador_nombre"))
 
-    return [f"ALTER TABLE `{DESTINATION_PROJECT}.{dataset}.{LEDGER}` {columns}", *_views(dataset, "CREATE OR REPLACE VIEW")]
+    return [f"ALTER TABLE `{DESTINATION_PROJECT}.{dataset}.{LEDGER}` {columns}", *_views(dataset, control, "CREATE OR REPLACE VIEW")]
