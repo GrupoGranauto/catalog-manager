@@ -8,6 +8,7 @@ import { useEffect, type ReactNode } from "react";
 
 import AppShell from "@/components/shell/AppShell";
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
+import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import { authView, LOGIN_PATH } from "@/lib/accessGate";
 import { auth } from "@/lib/firebase";
@@ -78,7 +79,7 @@ export default function RequireAuth({
           <button
             type="button"
             onClick={retry}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-on-primary"
+            className={btnPrimary}
           >
             Reintentar
           </button>
@@ -86,7 +87,7 @@ export default function RequireAuth({
           <button
             type="button"
             onClick={() => void signOutSafely(() => signOut(auth))}
-            className="rounded-md border border-line-strong px-4 py-2 text-sm font-medium text-ink"
+            className={btnSecondary}
           >
             Cerrar sesión
           </button>

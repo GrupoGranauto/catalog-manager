@@ -10,6 +10,7 @@ import { requestLeave } from "@/lib/unsavedChanges";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import ButtonGroup from "@/components/ui/ButtonGroup";
+import { modalFooterClass } from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import MultiSelect from "@/components/ui/MultiSelect";
@@ -164,7 +165,7 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
 
   return (
     <form onSubmit={handleSubmit}>
-      <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1" inert={saving}>
+      <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1 [@media(max-height:44rem)]:max-h-none" inert={saving}>
         {/* Los datos siguen montados durante el resumen: «Volver» no los pierde. */}
         <div className={reviewing ? "hidden" : "space-y-4"}>
           <FormField label="Correo" htmlFor="new_user_email" required>
@@ -315,16 +316,18 @@ function AddUserForm({ onClose, onCreated, onBusy }: { onClose: () => void; onCr
         {error && <Alert tone="danger">{error}</Alert>}
       </div>
 
-      <ButtonGroup className="pt-4">
-        <button type="button" onClick={reviewing ? () => setReviewing(false) : () => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
-          <X className="h-4 w-4" aria-hidden="true" />
-          {reviewing ? "Volver" : "Cancelar"}
-        </button>
+      <div className={modalFooterClass}>
+        <ButtonGroup>
+          <button type="button" onClick={reviewing ? () => setReviewing(false) : () => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
+            <X className="h-4 w-4" aria-hidden="true" />
+            {reviewing ? "Volver" : "Cancelar"}
+          </button>
 
-        <LoadingButton type="submit" icon={<UserPlus className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Agregando..." disabled={!email.trim() || missing.length > 0 || Boolean(plan?.problem)}>
-          {reviewing ? "Confirmar alta" : "Revisar alta"}
-        </LoadingButton>
-      </ButtonGroup>
+          <LoadingButton type="submit" icon={<UserPlus className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Agregando..." disabled={!email.trim() || missing.length > 0 || Boolean(plan?.problem)}>
+            {reviewing ? "Confirmar alta" : "Revisar alta"}
+          </LoadingButton>
+        </ButtonGroup>
+      </div>
 
       <UnsavedChangesDialog {...unsaved.dialog} />
     </form>

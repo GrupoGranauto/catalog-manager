@@ -4,6 +4,7 @@ import { Save } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import Alert from "@/components/ui/Alert";
+import FormActions from "@/components/ui/FormActions";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import SectionCard from "@/components/ui/SectionCard";
@@ -60,7 +61,7 @@ export default function OrganizationCalendarTable({ organizationId, port = objec
   }
 
   return (
-    <form onSubmit={submit} noValidate>
+    <form onSubmit={submit} noValidate className="px-4 sm:px-6">
       <SectionCard title="Tabla de días" description="Calendario del que los planes de objetivos toman sus periodos.">
         <div className="space-y-3">
           <FormField label="Tabla" htmlFor="calendar-table" hint="proyecto.dataset.tabla, con las columnas mes_nissan, periodo, periodo_desde y periodo_hasta. Vacío = sin tabla.">
@@ -68,13 +69,13 @@ export default function OrganizationCalendarTable({ organizationId, port = objec
           </FormField>
           {error && <Alert tone="danger">{error}</Alert>}
           {notice && <Alert tone="success">{notice}</Alert>}
-          <div className="flex justify-end">
-            <LoadingButton type="submit" variant="primary" loading={busy} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />} disabled={table === saved}>
-              Guardar
-            </LoadingButton>
-          </div>
         </div>
       </SectionCard>
+      <FormActions sticky>
+        <LoadingButton type="submit" variant="primary" loading={busy} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />} disabled={table === saved}>
+          Guardar
+        </LoadingButton>
+      </FormActions>
       <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
   );

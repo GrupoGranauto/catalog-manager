@@ -4,6 +4,7 @@ import { Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import Alert from "@/components/ui/Alert";
+import FormActions from "@/components/ui/FormActions";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import SectionCard from "@/components/ui/SectionCard";
@@ -351,7 +352,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
             </FormField>
           </div>
           <SegmentedControl<Periodicity | "calendario">
-            ariaLabel="Periodicidad"
+            ariaLabel="Periodicidad" className="max-sm:grid max-sm:w-full max-sm:grid-cols-2"
             value={periodicity}
             onChange={setPeriodicity}
             options={[{ value: "mensual", label: "Mensual" }, { value: "trimestral", label: "Trimestral" }, ...(hasCalendar ? [{ value: "calendario" as const, label: "Calendario" }] : []), { value: "personalizada", label: "Personalizada" }]}
@@ -487,11 +488,11 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
       )}
       {error && <Alert tone="danger">{error}</Alert>}
 
-      <div className="flex justify-end border-t border-line pt-4">
+      <FormActions sticky>
         <LoadingButton type="submit" variant="primary" loading={saving} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
           {plan ? "Guardar versión" : "Crear plan"}
         </LoadingButton>
-      </div>
+      </FormActions>
 
       <UnsavedChangesDialog
         open={leaving !== null}

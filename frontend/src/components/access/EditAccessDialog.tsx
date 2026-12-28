@@ -6,6 +6,8 @@ import { useRef, useState } from "react";
 import CatalogPicker from "@/components/access/CatalogPicker";
 import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import ButtonGroup from "@/components/ui/ButtonGroup";
+import { modalFooterClass } from "@/components/ui/FormActions";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
@@ -269,16 +271,18 @@ export default function EditAccessDialog({ user, assignment, organizationCatalog
 
           {error && <Alert tone="danger">{error}</Alert>}
 
-          <div className="flex flex-wrap justify-end gap-3 border-t border-line pt-4">
-            {user.revocable !== false && (
-              <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>
-                Revocar acceso a la organización
-              </button>
-            )}
+          <div className={modalFooterClass}>
+            <ButtonGroup>
+              {user.revocable !== false && (
+                <button type="button" disabled={busy} onClick={() => setPending({ kind: "revokeOrganization" })} className={btnDanger}>
+                  Revocar acceso a la organización
+                </button>
+              )}
 
-            <button type="button" onClick={() => unsaved.request(onClose)} disabled={busy} className={btnSecondary}>
-              Cerrar
-            </button>
+              <button type="button" onClick={() => unsaved.request(onClose)} disabled={busy} className={btnSecondary}>
+                Cerrar
+              </button>
+            </ButtonGroup>
           </div>
         </div>
       </Modal>

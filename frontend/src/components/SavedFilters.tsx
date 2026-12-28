@@ -7,6 +7,7 @@ import { useRole } from "@/components/Can";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
@@ -421,7 +422,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
               </Alert>
             )}
 
-            <div className="flex flex-wrap justify-end gap-2">
+            <ButtonGroup>
               {canManage && (
                 <LoadingButton variant="secondary" className={btnSmall} loading={saving === "catalog"} loadingLabel="Guardando..." disabled={saving !== null} onClick={() => void save("catalog")}>
                   Fijar como predeterminado del catálogo
@@ -430,7 +431,7 @@ export default function SavedFilters({ organizationId, catalogId, fields, retain
               <LoadingButton type="submit" className={btnSmall} loading={saving === "personal"} loadingLabel="Guardando..." disabled={saving !== null || !name.trim()}>
                 Guardar
               </LoadingButton>
-            </div>
+            </ButtonGroup>
           </form>
         </div>
       </Modal>

@@ -113,7 +113,7 @@ function ConfigDialog({ section, onSection, onClose }: { section: ConfigSection;
         </nav>
 
         {/* Único contenedor con desplazamiento: crece solo con el contenido real. */}
-        <section aria-labelledby="config-section-title" className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-0.5 pb-1">
+        <section aria-labelledby="config-section-title" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain px-0.5">
           <h3 id="config-section-title" className="mb-4 text-base font-semibold text-ink">{current.label}</h3>
           {renderContent()}
         </section>
