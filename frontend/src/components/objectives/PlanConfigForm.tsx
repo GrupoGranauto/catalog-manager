@@ -387,7 +387,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
         </div>
       </SectionCard>
 
-      <SectionCard title="Aprobadores y permisos" description="Quien captura nunca aprueba lo suyo. Sin aprobadores propios aplican los de la organización. Nadie se concede facultades." layout="stack">
+      <SectionCard title="Aprobadores y permisos" description="Los administradores pueden aprobar siempre; aquí puedes añadir a otras personas. Quien captura nunca aprueba lo suyo. Nadie se concede facultades." layout="stack">
         <div className="space-y-4">
           <fieldset>
             <legend className="mb-1 text-[13px] font-medium text-secondary">Aprobadores de este plan</legend>

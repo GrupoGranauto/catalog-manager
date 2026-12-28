@@ -6,6 +6,7 @@ Con OBJECTIVE_PLANS_ENABLED apagado todo responde 404 y no se consulta nada. Un 
 import itertools
 import unicodedata
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -105,14 +106,24 @@ class ObjectivePlanService:
             raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
 
         organization_id = header["organizacion_id"]
-        self._role(user, organization_id)
+        role = self._role(user, organization_id)
         control = self._repo.control_revision(organization_id)          # ANTES de leer aprobadores y concesiones
         header = {**header, "control": control}
         plan = self._repo.load(header)
+        plan = replace(plan, administrators=self._administrators(plan, str(user["usuario_id"]), can(role, Permission.MANAGE_CATALOG)))
         granted = self._repo.grants(organization_id, plan_id, str(user["usuario_id"]))
         actor = op.Actor(str(user["usuario_id"]), access.capabilities(user, organization_id, granted, op.effective_approvers(plan)))
 
         return header, plan, actor
+
+    def _administrators(self, plan: op.Plan, user_id: str, is_admin: bool) -> frozenset:
+        """Administradores que cuentan como aprobadores: quien actua, por su rol, y quienes ya aprobaron sin estar designados (se consulta solo en ese caso)."""
+
+        approvals = [*plan.drafts.values(), *plan.void_approvals, *plan.reopen_approvals]
+        pending = {item.approved_by for item in approvals if item.approved_by} - op.designated_approvers(plan) - {user_id}
+        found = {item for item in pending if (self._repo.member(plan.organization_id, item) or {}).get("admin")}
+
+        return frozenset(found | ({user_id} if is_admin else set()))
 
     def _rejected(self, user: dict, organization_id: str, plan_id: str | None, code: str) -> None:
         audit_service.event(user, AuditAction.OBJECTIVE_PLAN_REJECTED, outcome=Outcome.REJECTED, organization_id=organization_id, resource_type="objective_plan",
@@ -321,7 +332,7 @@ class ObjectivePlanService:
             parsed = codec.configuration_from(configuration)
             self._check_catalogs(plan.organization_id, parsed)
             self._check_labels(parsed)
-            self._no_self_grant(user, plan.organization_id, plan_id, op.effective_approvers(plan), parsed.approvers or plan.organization_approvers)
+            self._no_self_grant(user, plan.organization_id, plan_id, op.designated_approvers(plan), parsed.approvers or plan.organization_approvers)
             return op.reconfigure(plan, parsed, actor, self._now()), parsed.version
 
         _, version = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_CONFIGURED)
@@ -410,7 +421,7 @@ class ObjectivePlanService:
             item["closed"] = op.period_closed(plan, period, now)
 
         return {"plan_id": plan_id, "nombre": header["nombre"], "organizacion_id": plan.organization_id, "destino": {"proyecto": plan.project, "dataset": plan.dataset},
-                "configuracion": configuration, "aprobadores": sorted(op.effective_approvers(plan)), "capacidades": sorted(actor.capabilities),
+                "configuracion": configuration, "aprobadores": sorted(op.designated_approvers(plan)), "capacidades": sorted(actor.capabilities),
                 "publicacion_habilitada": settings.objective_plans_publication_enabled}
 
     def members(self, user: dict, plan_id: str, dimension_key: str) -> list[dict]:

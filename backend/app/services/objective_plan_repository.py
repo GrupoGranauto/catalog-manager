@@ -85,12 +85,13 @@ def _lock() -> str:
     """
 
 
-def _approver_guard(index: int, user_id: str, super_admin: bool) -> tuple[str, list]:
+def _approver_guard(index: int, user_id: str, super_admin: bool, designated: bool) -> tuple[str, list]:
     """El aprobador sigue activo al CONFIRMAR. Es un UPDATE sin cambio de valor a proposito: al mutar las tablas de acceso, una revocacion concurrente y esta transaccion no pueden
     confirmar las dos. Una simulacion no acredita ese comportamiento en BigQuery: por eso publicar sigue bloqueado."""
 
     name = f"aprobador_{index}"
-    tables = [("usuarios", "")] + ([] if super_admin else [("usuario_organizacion", " AND organizacion_id = @organizacion")])
+    link = " AND organizacion_id = @organizacion" + ("" if designated else f" AND UPPER(rol) = '{Role.ADMIN.value}'")   # sin designacion aprueba por ser ADMIN: debe seguir siendolo
+    tables = [("usuarios", "")] + ([] if super_admin else [("usuario_organizacion", link)])
     script = "".join(f"""
     UPDATE `{table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, table)}` SET activo = activo WHERE usuario_id = @{name} AND activo = TRUE{scope};
     IF @@row_count < 1 THEN
@@ -188,12 +189,13 @@ def people(organization_id: str) -> list[dict]:
 
 
 def member(organization_id: str, user_id: str) -> dict | None:
-    """{"super_admin": bool} si el usuario esta activo y tiene acceso a la organizacion; si no, None."""
+    """{"super_admin": bool, "admin": bool} si el usuario esta activo y tiene acceso a la organizacion; si no, None."""
 
     users = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuarios")
     links = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuario_organizacion")
     rows = _read(
-        f"SELECT u.email, EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE) AS vinculado "
+        f"SELECT u.email, EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE) AS vinculado, "
+        f"EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE AND UPPER(o.rol) = '{Role.ADMIN.value}') AS es_admin "
         f"FROM `{users}` u WHERE u.usuario_id = @usuario AND u.activo = TRUE",
         [_p("organizacion", organization_id), _p("usuario", user_id)], organization_id)
 
@@ -202,7 +204,7 @@ def member(organization_id: str, user_id: str) -> dict | None:
 
     super_admin = str(rows[0]["email"] or "").strip().lower() in settings.super_admin_emails_list
 
-    return {"super_admin": super_admin} if super_admin or rows[0]["vinculado"] else None
+    return {"super_admin": super_admin, "admin": super_admin or bool(rows[0].get("es_admin"))} if super_admin or rows[0]["vinculado"] else None
 
 
 def grants_at(organization_id: str, plan_id: str | None, user_id: str) -> frozenset:
@@ -322,7 +324,7 @@ def save(before: op.Plan, after: op.Plan, revision: int, user_id: str, control: 
     """
 
     for index, (approver, super_admin) in enumerate(sorted((approvers or {}).items())):
-        guard, extra = _approver_guard(index, approver, super_admin)
+        guard, extra = _approver_guard(index, approver, super_admin, approver in op.designated_approvers(after))
         script += guard
         parameters += extra
 

@@ -36,7 +36,7 @@ Estado: **implementado en local, sin ejecutar** (`app/routes/objective_plans.py`
 
 «Enviar a aprobación» se retiró: el aprobador localiza la versión exacta en `pending-approvals`.
 
-Autorización en dos capas: la central por rol en la organización real del plan (`authorize_organization`: configurar exige MANAGE_CATALOG, historial VIEW_HISTORY, el resto READ; un plan de otra organización es 403) y, en el servicio, la concesión o ser aprobador. Capturar, anular y corregir periodos cerrados son concesiones explícitas; aprobar sale de la lista de aprobadores.
+Autorización en dos capas: la central por rol en la organización real del plan (`authorize_organization`: configurar exige MANAGE_CATALOG, historial VIEW_HISTORY, el resto READ; un plan de otra organización es 403) y, en el servicio, la concesión o ser aprobador. Capturar, anular y corregir periodos cerrados son concesiones explícitas; aprueban los administradores de la organización, los superadministradores y las personas de la lista de aprobadores.
 
 **Nadie se concede permisos.** No puedes añadirte capacidades ni entrar en la lista de aprobadores (ni al crear o reconfigurar un plan): lo hace otro administrador. Solo se designa a quien tiene acceso activo a la organización, y un ADMIN no cambia los permisos de un SUPER_ADMIN.
 
