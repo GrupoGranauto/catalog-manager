@@ -15,6 +15,7 @@ Dry-run por omision: imprime y no abre conexion. Usa UNICAMENTE bdccenter@grupog
     python scripts/migrate_objective_plans.py --apply --environment development [--organization <uuid>]
     python scripts/migrate_objective_plans.py --apply --environment production [--organization <uuid>]
     python scripts/migrate_objective_plans.py --upgrade [--apply] --environment development|production
+    (--project <p> crea o actualiza la bitacora en el proyecto de una organizacion que no es base-maestra-gn)
 """
 
 import re
@@ -54,9 +55,9 @@ def seeds(environment: str) -> list[str]:
     return [
         f"""
 INSERT INTO {destinations} (organizacion_id, proyecto, dataset, activo, fecha_creacion)
-SELECT @organizacion, '{DESTINATION_PROJECT}', '{plans}', TRUE, CURRENT_TIMESTAMP()
-FROM (SELECT 1)
-WHERE EXISTS ({organizations})
+SELECT organizacion_id, proyecto_bigquery, '{plans}', TRUE, CURRENT_TIMESTAMP()
+FROM `{prefix}.organizaciones`
+WHERE organizacion_id = @organizacion AND activo = TRUE
   AND NOT EXISTS (SELECT 1 FROM {destinations} WHERE organizacion_id = @organizacion AND dataset = '{plans}' AND activo = TRUE)
 """,
         f"""
@@ -69,31 +70,32 @@ WHERE EXISTS ({organizations})
     ]
 
 
-def check_references(statements: list[str], environment: str) -> None:
+def check_references(statements: list[str], environment: str, project: str = DESTINATION_PROJECT) -> None:
     """Bloqueo preventivo: toda referencia entre comillas invertidas es `proyecto.dataset.tabla` de la pareja del entorno."""
 
     target = TARGETS[environment]
 
     for statement in statements:
         found = _REFERENCE.findall(statement)
-        outside = [ref for ref in found if (ref.split(".")[:1], len(ref.split("."))) != ([DESTINATION_PROJECT], 3) or ref.split(".")[1] not in target]
+        allowed = {(DESTINATION_PROJECT, target.control), (DESTINATION_PROJECT, target.plans), (project, target.plans)}
+        outside = [ref for ref in found if len(ref.split(".")) != 3 or tuple(ref.split(".")[:2]) not in allowed]
 
         if outside or not found:
             sys.exit(f"Referencia fuera de los destinos autorizados de {environment}: {outside or statement[:60]}. No se hizo nada.")
 
 
-def plan(environment: str = "production") -> list[str]:
+def plan(environment: str = "production", project: str = DESTINATION_PROJECT) -> list[str]:
     control, plans = TARGETS[environment]
-    return schema.metadata_statements(control) + schema.statements(plans, control)
+    return schema.metadata_statements(control) + schema.statements(plans, project)
 
 
-def apply_plan(client, environment: str, organization: str | None = None) -> None:
+def apply_plan(client, environment: str, organization: str | None = None, project: str = DESTINATION_PROJECT) -> None:
     """Ejecuta contra `client`. No crea datasets: el de planes debe existir."""
 
-    statements = plan(environment)
+    statements = plan(environment, project)
     rows = seeds(environment) if organization else []
-    check_references(statements + rows, environment)
-    client.get_dataset(f"{DESTINATION_PROJECT}.{TARGETS[environment].plans}")
+    check_references(statements + rows, environment, project)
+    client.get_dataset(f"{project}.{TARGETS[environment].plans}")
 
     for statement in statements:
         client.query(statement).result()
@@ -109,12 +111,11 @@ def apply_plan(client, environment: str, organization: str | None = None) -> Non
         client.query(statement, job_config=config).result()
 
 
-def upgrade(client, environment: str) -> None:
+def upgrade(client, environment: str, project: str = DESTINATION_PROJECT) -> None:
     """Las columnas nuevas de una bitacora ya creada y sus vistas."""
 
-    control, plans = TARGETS[environment]
-    statements = schema.upgrade_statements(plans, control)
-    check_references(statements, environment)
+    statements = schema.upgrade_statements(TARGETS[environment].plans, project)
+    check_references(statements, environment, project)
 
     for statement in statements:
         client.query(statement).result()
@@ -146,9 +147,10 @@ def main() -> None:
     apply = "--apply" in sys.argv
     environment = environment_for(sys.argv, apply)
     organization = organization_from_argv(sys.argv)
+    project = sys.argv[sys.argv.index("--project") + 1] if "--project" in sys.argv else DESTINATION_PROJECT
     upgrading = "--upgrade" in sys.argv
-    statements = schema.upgrade_statements(TARGETS[environment].plans, TARGETS[environment].control) if upgrading else plan(environment) + (seeds(environment) if organization else [])
-    check_references(statements, environment)
+    statements = schema.upgrade_statements(TARGETS[environment].plans, project) if upgrading else plan(environment, project) + (seeds(environment) if organization else [])
+    check_references(statements, environment, project)
 
     print(f"Entorno: {environment} -> {DESTINATION_PROJECT} ({', '.join(TARGETS[environment])})")
 
@@ -165,9 +167,9 @@ def main() -> None:
     client = bigquery.Client(project=DESTINATION_PROJECT, credentials=Credentials(token()))
 
     if upgrading:
-        upgrade(client, environment)
+        upgrade(client, environment, project)
     else:
-        apply_plan(client, environment, organization)
+        apply_plan(client, environment, organization, project)
 
     print("Hecho. Verificar tablas, vistas y la fila de destino antes de encender OBJECTIVE_PLANS_ENABLED.")
 

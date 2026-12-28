@@ -321,7 +321,9 @@ class ObjectivePlanService:
         actor = op.Actor(str(user["usuario_id"]), frozenset({op.CONFIGURE}))
         organization_approvers = self._repo.approvers(organization_id)
         self._no_self_grant(user, organization_id, None, organization_approvers, parsed.approvers or organization_approvers)
-        plan = op.create_plan(str(uuid.uuid4()), organization_id, op.DESTINATION_PROJECT, dataset, self._destinations(organization_id), parsed, actor,
+        allowed = self._destinations(organization_id)
+        project = next((item for item, name in allowed if name == dataset), op.DESTINATION_PROJECT)          # el proyecto es el de la organizacion, no lo elige quien crea
+        plan = op.create_plan(str(uuid.uuid4()), organization_id, project, dataset, allowed, parsed, actor,
                               organization_approvers)
         self._repo.create(plan, name, normalized, actor.user_id, control)
 

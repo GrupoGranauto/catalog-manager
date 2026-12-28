@@ -7,7 +7,7 @@ controles de referencias (`objective_plan_repository._source_guard`), asi que no
 from google.cloud import bigquery
 
 from app.config import settings
-from app.environments import PROFILES, Environment
+from app.environments import PLAN_COUNTED_LEDGERS, PROFILES, Environment
 from app.services import objective_plan_schema as schema
 from app.services import reference_dimensions
 from app.services.bigquery_service import bigquery_service
@@ -16,13 +16,14 @@ from app.services.bq_policy import OP_METADATA, build_job_config
 NAME = "planes_de_objetivos"
 
 
-def count_sql(destinations) -> str:
-    """Conteo escalar sobre la bitacora del unico destino de planes del entorno; con mas de uno falla aqui, al arrancar, y no se protege a medias."""
+def count_sql(control: str, ledger: tuple[str, str]) -> str:
+    """Conteo escalar sin leer los proyectos de cada organizacion: cada publicacion anota sus catalogos en el evento (misma transaccion), mas la bitacora anterior a eso."""
 
-    (project, dataset), = destinations
+    project, dataset = ledger
 
-    return (f"(SELECT COUNT(*) FROM `{project}.{dataset}.{schema.LEDGER}` WHERE JSON_VALUE(instantanea_1, '$.catalogo_id') = @catalogo_id "
-            "OR JSON_VALUE(instantanea_2, '$.catalogo_id') = @catalogo_id)")
+    return (f"(SELECT COUNT(*) FROM (SELECT 1 FROM `{ledger[0]}.{control}.{schema.METADATA_PREFIX}_events` WHERE @catalogo_id IN UNNEST(JSON_VALUE_ARRAY(detalle, '$.catalogos')) "
+            f"UNION ALL SELECT 1 FROM `{project}.{dataset}.{schema.LEDGER}` WHERE JSON_VALUE(instantanea_1, '$.catalogo_id') = @catalogo_id "
+            "OR JSON_VALUE(instantanea_2, '$.catalogo_id') = @catalogo_id))")
 
 
 def register() -> bool:
@@ -31,7 +32,8 @@ def register() -> bool:
     if not settings.objective_plans_enabled or environment is Environment.TEST:
         return False
 
-    sql = count_sql(PROFILES[environment].plan_destinations)
+    (control,) = PROFILES[environment].control_datasets
+    sql = count_sql(control, PLAN_COUNTED_LEDGERS[environment])
 
     def counter(catalog_id: str) -> int:
         job = bigquery_service.client.query(f"SELECT {sql} AS n", job_config=build_job_config(

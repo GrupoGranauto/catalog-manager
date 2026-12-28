@@ -65,8 +65,9 @@ PROD_CATALOG_DESTINATIONS = frozenset(
     )
 )
 
-# CAT-OBJETIVOS (decision del Owner, 23-12-2026): destino inicial de los planes, solo GranAuto. DEV usa uno propio y exclusivo (el dataset todavia no se ha creado).
-PROD_PLAN_DESTINATIONS = frozenset({("base-maestra-gn", "int_objetivos")})
+# CAT-OBJETIVOS (decision del Owner, 28-12-2026): cada organizacion publica en `raw_objetivos` de su proyecto. `int_objetivos` queda solo para leer el plan de prueba publicado antes.
+PROD_PLAN_LEGACY_LEDGER = ("base-maestra-gn", "int_objetivos")
+PROD_PLAN_DESTINATIONS = frozenset((project, "raw_objetivos") for project, _ in PROD_CATALOG_DESTINATIONS) | {PROD_PLAN_LEGACY_LEDGER}
 
 # DEV comparte hoy el proyecto de GCP (no existe uno dedicado: separacion parcial, ver docs/entornos-dev-prod.md)
 # pero usa datasets propios, con datos sinteticos.
@@ -137,6 +138,9 @@ class Profile:
     catalog_destinations: frozenset
     plan_destinations: frozenset = frozenset()     # CAT-OBJETIVOS: lista EXCLUSIVA de planes; nunca habilita un catalogo normal
 
+
+# Bitacora que el consumidor de catalogos cuenta ademas de los eventos de publicacion (planes anteriores a anotar el catalogo en el evento; en DEV, su unica bitacora).
+PLAN_COUNTED_LEDGERS = {Environment.PRODUCTION: PROD_PLAN_LEGACY_LEDGER, Environment.DEVELOPMENT: ("base-maestra-gn", "int_objetivos_dev")}
 
 PROFILES = {
     Environment.PRODUCTION: Profile(
