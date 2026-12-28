@@ -5,11 +5,12 @@ import { useState } from "react";
 
 import AutoInsightsLoader from "@/components/ui/AutoInsightsLoader";
 import Alert from "@/components/ui/Alert";
+import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import Modal from "@/components/ui/Modal";
 import { RowMenuItem } from "@/components/ui/RowActionsMenu";
 import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
-import { btnRowDanger, btnRowSuccess, btnSmall } from "@/components/ui/buttons";
+import { btnRowDanger, btnRowSuccess, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { todayHermosillo } from "@/lib/catalogVigencia";
 import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
@@ -139,26 +140,25 @@ export default function VendorStatusToggle({
               />
             </label>
 
-            <div className="flex gap-2">
+            <ButtonGroup align="start">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                disabled={saving}
+                className={btnSecondary}
+              >
+                Cancelar
+              </button>
+
               <LoadingButton
                 variant="dangerSolid"
-                className={btnSmall}
                 loading={saving}
                 loadingLabel="Guardando..."
                 onClick={() => updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })}
               >
                 Confirmar
               </LoadingButton>
-
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                disabled={saving}
-                className="min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Cancelar
-              </button>
-            </div>
+            </ButtonGroup>
 
             {error && <Alert tone="danger">{error}</Alert>}
           </div>
@@ -226,26 +226,25 @@ export default function VendorStatusToggle({
         className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
       />
 
-      <div className="flex gap-2">
+      <ButtonGroup align="start">
+        <button
+          type="button"
+          onClick={() => setShowForm(false)}
+          disabled={saving}
+          className={btnSecondary}
+        >
+          Cancelar
+        </button>
+
         <LoadingButton
           variant="dangerSolid"
-          className={btnSmall}
           loading={saving}
           loadingLabel="Guardando..."
           onClick={() => updateStatus({ ESTATUS: false, FECHA_BAJA: fecha })}
         >
           Confirmar
         </LoadingButton>
-
-        <button
-          type="button"
-          onClick={() => setShowForm(false)}
-          disabled={saving}
-          className="min-h-8 rounded-md border border-line-strong px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Cancelar
-        </button>
-      </div>
+      </ButtonGroup>
 
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </div>

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import Alert from "@/components/ui/Alert";
+import FormActions from "@/components/ui/FormActions";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
@@ -134,7 +135,7 @@ export default function ProfileForm({ section, profile, userId, onClose, onBusy 
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="flex flex-1 flex-col gap-4">
       {!profile.available && <Alert tone="danger">El perfil todavía no está disponible.</Alert>}
 
       {isProfile ? (
@@ -314,7 +315,7 @@ export default function ProfileForm({ section, profile, userId, onClose, onBusy 
         </Alert>
       )}
 
-      <div className="flex justify-end gap-3 pt-2">
+      <FormActions dock="panel">
         <button type="button" onClick={() => unsaved.request(onClose)} disabled={busy !== null} className={btnSecondary}>
           Cancelar
         </button>
@@ -322,7 +323,7 @@ export default function ProfileForm({ section, profile, userId, onClose, onBusy 
         <LoadingButton type="submit" loading={busy === "save"} loadingLabel="Guardando..." disabled={disabled || (isProfile ? !nombre.trim() : !phoneChanged || needsCode)}>
           {isProfile ? "Guardar perfil" : "Guardar cambios"}
         </LoadingButton>
-      </div>
+      </FormActions>
 
       <UnsavedChangesDialog {...unsaved.dialog} />
     </form>

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import FormField, { inputClass } from "@/components/ui/FormField";
 import ButtonGroup from "@/components/ui/ButtonGroup";
+import { modalFooterClass } from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import Modal from "@/components/ui/Modal";
@@ -324,19 +325,21 @@ export default function EntityActionDialog({
             </Alert>
           )}
 
-          <ButtonGroup>
-            <button type="button" onClick={() => unsaved.request(onClose)} disabled={submitting} className={btnSecondary}>
-              <X className="h-4 w-4" aria-hidden="true" />
-              Cancelar
-            </button>
+          <div className={modalFooterClass}>
+            <ButtonGroup>
+              <button type="button" onClick={() => unsaved.request(onClose)} disabled={submitting} className={btnSecondary}>
+                <X className="h-4 w-4" aria-hidden="true" />
+                Cancelar
+              </button>
 
-            <LoadingButton
-              type="submit"
-              icon={kind === "close" ? <Archive className="h-4 w-4" aria-hidden="true" /> : kind === "version" ? <Plus className="h-4 w-4" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
-              variant={kind === "close" ? "dangerSolid" : "primary"} loading={submitting} loadingLabel={text.loading} disabled={touched && blockingProblem !== null}>
-              {text.submit}
-            </LoadingButton>
-          </ButtonGroup>
+              <LoadingButton
+                type="submit"
+                icon={kind === "close" ? <Archive className="h-4 w-4" aria-hidden="true" /> : kind === "version" ? <Plus className="h-4 w-4" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
+                variant={kind === "close" ? "dangerSolid" : "primary"} loading={submitting} loadingLabel={text.loading} disabled={touched && blockingProblem !== null}>
+                {text.submit}
+              </LoadingButton>
+            </ButtonGroup>
+          </div>
         </form>
       </LoadingOverlay>
 

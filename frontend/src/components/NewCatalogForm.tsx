@@ -890,7 +890,7 @@ export default function NewCatalogForm({
         </Alert>
       )}
 
-      <FormActions>
+      <FormActions sticky>
 
         <button
           type="button"

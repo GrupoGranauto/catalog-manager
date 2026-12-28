@@ -53,7 +53,7 @@ export default function QuickExportButton({ catalogId, catalogName }: { catalogI
         aria-busy={downloading}
         aria-label={`Exportar ${catalogName} a Excel`}
         data-tooltip="Exportar a Excel (filtros predeterminados)"
-        className={btnRowSuccess}
+        className={`${btnRowSuccess} lg:!px-1.5`}
         data-quick-export
       >
         {downloading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />}

@@ -9,6 +9,7 @@ import Modal from "@/components/ui/Modal";
 import MultiSelect from "@/components/ui/MultiSelect";
 import { btnSecondary } from "@/components/ui/buttons";
 import ButtonGroup from "@/components/ui/ButtonGroup";
+import { modalFooterClass } from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { ASSIGNABLE_ROLES, needsCatalogs, type AccessOptions, type AccessUser } from "@/lib/accessAdmin";
 import {
@@ -127,7 +128,7 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
         <p className="text-sm text-muted">Esta persona ya tiene acceso a todas las organizaciones que puedes administrar.</p>
       ) : (
         <form onSubmit={handleSubmit}>
-          <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1" inert={saving}>
+          <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1 [@media(max-height:44rem)]:max-h-none" inert={saving}>
             <FormField label="Organizaciones" htmlFor="grant_org" required error={touched && noOrganization ? MSG_SELECT_ORGANIZATION : null}>
               <MultiSelect
                 id="grant_org"
@@ -207,16 +208,18 @@ export default function GrantAccessDialog({ user, options, excludeOrganizationId
             )}
           </div>
 
-          <ButtonGroup className="pt-4">
-            <button type="button" onClick={() => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
-              <X className="h-4 w-4" aria-hidden="true" />
-              Cancelar
-            </button>
+          <div className={modalFooterClass}>
+            <ButtonGroup>
+              <button type="button" onClick={() => unsaved.request(onClose)} disabled={saving} className={btnSecondary}>
+                <X className="h-4 w-4" aria-hidden="true" />
+                Cancelar
+              </button>
 
-            <LoadingButton type="submit" icon={<Check className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Concediendo..." disabled={plan.problem !== null}>
-              Conceder acceso
-            </LoadingButton>
-          </ButtonGroup>
+              <LoadingButton type="submit" icon={<Check className="h-4 w-4" aria-hidden="true" />} loading={saving} loadingLabel="Concediendo..." disabled={plan.problem !== null}>
+                Conceder acceso
+              </LoadingButton>
+            </ButtonGroup>
+          </div>
         </form>
       )}
 
