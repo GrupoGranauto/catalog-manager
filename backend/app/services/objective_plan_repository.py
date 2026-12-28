@@ -254,11 +254,11 @@ def load(found: dict) -> op.Plan:
     return codec.plan_from(found, json.loads(found["estado"]), tuple(codec.cell_from_row(row) for row in rows), approvers(organization_id))
 
 
-def _events(plan: op.Plan, events: tuple, revision: int) -> str:
+def _events(plan: op.Plan, events: tuple, revision: int, extra: dict | None = None) -> str:
     rows = []
 
     for index, event in enumerate(events):
-        detail = {key: value for key, value in event.items() if key not in ("action", "actor", "plan_id")}
+        detail = {key: value for key, value in event.items() if key not in ("action", "actor", "plan_id")} | (extra or {})
         identifier = hashlib.sha256(f"{plan.plan_id}|{revision}|{index}".encode()).hexdigest()[:32]
         rows.append({"evento_id": identifier, "accion": event["action"], "usuario_id": event["actor"], "detalle": detail})
 
@@ -310,7 +310,8 @@ def save(before: op.Plan, after: op.Plan, revision: int, user_id: str, control: 
     cells = [codec.cell_to_row(cell, batches[cell.batch_id]) for cell in after.cells[len(before.cells):]]
     parameters = [
         _p("plan", after.plan_id), _p("organizacion", after.organization_id), _p("revision", revision + 1, "INT64"), _p("leida", revision, "INT64"), _p("control", control, "INT64"),
-        _p("estado", json.dumps(state, ensure_ascii=False)), _p("eventos", _events(after, after.events, revision + 1)),
+        _p("estado", json.dumps(state, ensure_ascii=False)), _p("eventos", _events(after, after.events, revision + 1,
+                              {"catalogos": sorted({catalog for catalog, _ in published})} if (published := _published_sources(after.cells[len(before.cells):])) else None)),
     ]
     script = f"""
     BEGIN TRANSACTION;
@@ -348,13 +349,15 @@ def save(before: op.Plan, after: op.Plan, revision: int, user_id: str, control: 
         script += f"""
     INSERT INTO `{_ledger(after.project, after.dataset)}` (plan_id, organizacion_id, lote_id, periodo, periodo_desde, periodo_hasta, version_calendario, zona_calendario,
       bloque, miembro_1, miembro_2, indicador, version, estado, valor, motivo, publicado_por, aprobado_por, fecha_publicacion,
-      instantanea_1, instantanea_2, bloque_nombre, indicador_nombre)
+      instantanea_1, instantanea_2, bloque_nombre, indicador_nombre, organizacion_nombre, plan_nombre)
     SELECT @plan, @organizacion, JSON_VALUE(c, '$.lote_id'), JSON_VALUE(c, '$.periodo'), CAST(JSON_VALUE(c, '$.periodo_desde') AS DATE), CAST(JSON_VALUE(c, '$.periodo_hasta') AS DATE),
       JSON_VALUE(c, '$.version_calendario'), JSON_VALUE(c, '$.zona_calendario'), JSON_VALUE(c, '$.bloque'), JSON_VALUE(c, '$.miembro_1'), JSON_VALUE(c, '$.miembro_2'),
       JSON_VALUE(c, '$.indicador'), CAST(JSON_VALUE(c, '$.version') AS INT64), JSON_VALUE(c, '$.estado'), CAST(JSON_VALUE(c, '$.valor') AS NUMERIC), JSON_VALUE(c, '$.motivo'),
       JSON_VALUE(c, '$.publicado_por'), JSON_VALUE(c, '$.aprobado_por'), CAST(JSON_VALUE(c, '$.fecha_publicacion') AS TIMESTAMP),
       JSON_VALUE(c, '$.instantanea_1'), JSON_VALUE(c, '$.instantanea_2'),
-      JSON_VALUE(c, '$.bloque_nombre'), JSON_VALUE(c, '$.indicador_nombre')
+      JSON_VALUE(c, '$.bloque_nombre'), JSON_VALUE(c, '$.indicador_nombre'),
+      (SELECT ANY_VALUE(nombre) FROM `{table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "organizaciones")}` WHERE organizacion_id = @organizacion),
+      (SELECT ANY_VALUE(nombre) FROM `{_meta('headers')}` WHERE plan_id = @plan)
     FROM UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@celdas))) AS c;
     """
         parameters.append(_p("celdas", json.dumps(cells, ensure_ascii=False)))

@@ -14,9 +14,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
-DESTINATION_PROJECT = "base-maestra-gn"            # decision del Owner: destino previsto de los planes
-# Propuesto, sin confirmar su compatibilidad ni autorizar su creacion: el destino real sale siempre de la allowlist de la organizacion.
-PROPOSED_DATASET = "int_objetivos"
+DESTINATION_PROJECT = "base-maestra-gn"            # proyecto de la aplicacion y de las organizaciones que comparten el suyo
+# Cada organizacion publica en este dataset de SU proyecto (decision del Owner, 28-12); el par real sale siempre de la allowlist de la organizacion.
+PROPOSED_DATASET = "raw_objetivos"
 MAX_DIMENSION_LEVELS = 2                           # RF-03
 NUMERIC_INTEGER_DIGITS, NUMERIC_SCALE = 29, 9      # capacidad de NUMERIC en BigQuery
 DEFAULT_TIMEZONE = "America/Hermosillo"            # decision del Owner: zona por omision del calendario, configurable por plan
@@ -210,10 +210,10 @@ class Plan:
 
 def create_plan(plan_id: str, organization_id: str, project: str, dataset: str, allowed: Iterable[tuple[str, str]], configuration: Configuration, actor: Actor,
                 organization_approvers: Iterable[str] = ()) -> Plan:
-    """RF-02 / CA-03: el destino sale de la allowlist de la organizacion; ademas debe ser el proyecto decidido."""
+    """RF-02 / CA-03: el destino sale de la allowlist de la organizacion."""
     actor.require(CONFIGURE)
 
-    if project != DESTINATION_PROJECT or (project, dataset) not in set(allowed):
+    if (project, dataset) not in set(allowed):
         _reject("PLAN_DESTINATION_NOT_ALLOWED", "El destino no está autorizado para esta organización.", 400)
 
     validate_configuration(configuration)

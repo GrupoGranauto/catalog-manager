@@ -6,7 +6,7 @@ Lo que BI puede leer de los planes de objetivos. Se define en `backend/app/servi
 
 ## Qué leer
 
-Todo está en el dataset de planes (`base-maestra-gn.int_objetivos`; en DEV `int_objetivos_dev`). Los borradores nunca llegan aquí. **BI lee las vistas, no la tabla.**
+Cada organización publica en el dataset `raw_objetivos` de su proyecto de BigQuery (en DEV, `int_objetivos_dev`). Los borradores nunca llegan aquí. **BI lee las vistas, no la tabla.**
 
 | Vista | Una fila es |
 | --- | --- |
@@ -20,7 +20,7 @@ Todo está en el dataset de planes (`base-maestra-gn.int_objetivos`; en DEV `int
 | Columna | Significado |
 | --- | --- |
 | `organizacion_id`, `plan_id` | de quién es el valor. **Filtrar siempre por plan** |
-| `organizacion_nombre`, `plan_nombre` | nombre **actual** (no el de publicación). Para mostrar; filtrar por los identificadores |
+| `organizacion_nombre`, `plan_nombre` | nombres al publicar. Para mostrar; filtrar por los identificadores |
 | `periodo`, `periodo_desde`, `periodo_hasta` | clave y fechas del periodo tal como estaban al publicar |
 | `version_calendario`, `zona_calendario` | calendario usado |
 | `bloque`, `indicador` | claves internas. No usarlas para filtrar |

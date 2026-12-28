@@ -7,13 +7,13 @@ Dos lugares, a proposito:
 Las columnas logicas de `__vigente` deben cotejarse con las vistas puente de panel-gran antes del corte (CA-12, pendiente). Nunca se escribe en tablas de panel-gran (CA-14).
 """
 
+import re
+
 from app.services.catalog_dataset_policy import DATASET_ID
 from app.services.objective_plan import DESTINATION_PROJECT, PROPOSED_DATASET
 
 METADATA_PREFIX = "objective_plan"
 LEDGER = "objetivos_plan_bitacora"
-# Dataset de la aplicacion en produccion: de ahi salen los nombres de organizacion y plan que muestran las vistas.
-CONTROL_DATASET = "catalog_manager"
 
 METADATA_TABLES = {
     # Una fila por organizacion. TODA escritura de planes, permisos y aprobadores la actualiza: asi BigQuery serializa las transacciones concurrentes (dos INSERT solos no chocan).
@@ -32,8 +32,10 @@ METADATA_TABLES = {
 LEDGER_COLUMNS = ("plan_id STRING NOT NULL, organizacion_id STRING NOT NULL, lote_id STRING NOT NULL, periodo STRING NOT NULL, periodo_desde DATE NOT NULL, periodo_hasta DATE NOT NULL, "
                   "version_calendario STRING NOT NULL, zona_calendario STRING NOT NULL, bloque STRING NOT NULL, miembro_1 STRING NOT NULL, miembro_2 STRING, indicador STRING NOT NULL, "
                   "version INT64 NOT NULL, estado STRING NOT NULL, valor NUMERIC, motivo STRING, publicado_por STRING NOT NULL, aprobado_por STRING, fecha_publicacion TIMESTAMP NOT NULL, "
-                  "instantanea_1 STRING, instantanea_2 STRING, bloque_nombre STRING, indicador_nombre STRING")
+                  "instantanea_1 STRING, instantanea_2 STRING, bloque_nombre STRING, indicador_nombre STRING, "
+                  "organizacion_nombre STRING, plan_nombre STRING")          # nombres al publicar: la vista no depende de otro proyecto
 
+_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _CELL = "plan_id, periodo, bloque, miembro_1, miembro_2, indicador"
 
 
@@ -47,29 +49,22 @@ def metadata_statements(dataset: str) -> list[str]:
     return [f"CREATE TABLE IF NOT EXISTS `{DESTINATION_PROJECT}.{dataset}.{METADATA_PREFIX}_{table}` ({columns})" for table, columns in METADATA_TABLES.items()]
 
 
-def _views(dataset: str, control: str, create: str) -> list[str]:
+def _views(dataset: str, project: str, create: str) -> list[str]:
     """Contrato de BI (docs/contrato-objetivos-bi.md). El orden importa: `vigente_nissan` lee de `vigente`."""
 
-    ledger = f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}`"
+    ledger = f"`{project}.{dataset}.{LEDGER}`"
     # El nombre visible de cada llave, congelado al publicar, sale como columna.
     names = ", ".join(f"JSON_VALUE(instantanea_{level}, '$.presentacion') AS nombre_{level}" for level in (1, 2))
 
-    # Nombres actuales (no congelados). Una fila por llave para que el cruce nunca duplique ni quite filas de la bitacora.
-    app = f"{DESTINATION_PROJECT}.{control}"
-    named = (f"SELECT b.*, {names}, o.nombre AS organizacion_nombre, p.nombre AS plan_nombre FROM {{source}} AS b "
-             f"LEFT JOIN (SELECT organizacion_id, ANY_VALUE(nombre) AS nombre FROM `{app}.organizaciones` GROUP BY organizacion_id) AS o ON o.organizacion_id = b.organizacion_id "
-             f"LEFT JOIN (SELECT plan_id, ANY_VALUE(nombre) AS nombre FROM `{app}.{METADATA_PREFIX}_headers` GROUP BY plan_id) AS p ON p.plan_id = b.plan_id")
-    latest = f"(SELECT * FROM {ledger} QUALIFY ROW_NUMBER() OVER (PARTITION BY {_CELL} ORDER BY version DESC) = 1)"
-
     def view(suffix: str, select: str) -> str:
-        return f"{create} `{DESTINATION_PROJECT}.{dataset}.{LEDGER}__{suffix}` AS {select}"
+        return f"{create} `{project}.{dataset}.{LEDGER}__{suffix}` AS {select}"
 
     return [
-        view("historial", named.format(source=ledger)),
+        view("historial", f"SELECT *, {names} FROM {ledger}"),
         # La version mas alta manda, sea cual sea su estado; despues se descarta la anulada (nunca reaparece una anterior).
-        view("vigente", named.format(source=latest) + " WHERE b.estado = 'PUBLICADA'"),
+        view("vigente", f"SELECT *, {names} FROM (SELECT * FROM {ledger} QUALIFY ROW_NUMBER() OVER (PARTITION BY {_CELL} ORDER BY version DESC) = 1) WHERE estado = 'PUBLICADA'"),
         view("periodos", f"SELECT DISTINCT organizacion_id, plan_id, periodo, periodo_desde, periodo_hasta, version_calendario FROM {ledger}"),
-        view("vigente_nissan", _NISSAN.format(source=f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}__vigente`")),
+        view("vigente_nissan", _NISSAN.format(source=f"`{project}.{dataset}.{LEDGER}__vigente`")),
     ]
 
 
@@ -89,19 +84,27 @@ _NISSAN = (
 )
 
 
-def statements(dataset: str = PROPOSED_DATASET, control: str = CONTROL_DATASET) -> list[str]:
+def _checked_project(project: str) -> None:
+    if not _PROJECT.fullmatch(project):
+        raise ValueError("Identificador no válido.")
+
+
+def statements(dataset: str = PROPOSED_DATASET, project: str = DESTINATION_PROJECT) -> list[str]:
     """Destino: bitacora y vistas."""
 
-    _checked(dataset, control)
-    ledger = f"`{DESTINATION_PROJECT}.{dataset}.{LEDGER}`"
+    _checked(dataset)
+    _checked_project(project)
+    ledger = f"`{project}.{dataset}.{LEDGER}`"
 
-    return [f"CREATE TABLE IF NOT EXISTS {ledger} ({LEDGER_COLUMNS})", *_views(dataset, control, "CREATE VIEW IF NOT EXISTS")]
+    return [f"CREATE TABLE IF NOT EXISTS {ledger} ({LEDGER_COLUMNS})", *_views(dataset, project, "CREATE VIEW IF NOT EXISTS")]
 
 
-def upgrade_statements(dataset: str, control: str = CONTROL_DATASET) -> list[str]:
-    """Aditivo, para una bitacora ya creada: columnas que le falten (CL-15 y F34) y las vistas rehechas. Una nueva ya las trae."""
+def upgrade_statements(dataset: str, project: str = DESTINATION_PROJECT) -> list[str]:
+    """Aditivo, para una bitacora ya creada: columnas que le falten (CL-15, F34 y los nombres) y las vistas rehechas. Una nueva ya las trae."""
 
-    _checked(dataset, control)
-    columns = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} STRING" for name in ("instantanea_1", "instantanea_2", "bloque_nombre", "indicador_nombre"))
+    _checked(dataset)
+    _checked_project(project)
+    added = ("instantanea_1", "instantanea_2", "bloque_nombre", "indicador_nombre", "organizacion_nombre", "plan_nombre")
+    columns = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} STRING" for name in added)
 
-    return [f"ALTER TABLE `{DESTINATION_PROJECT}.{dataset}.{LEDGER}` {columns}", *_views(dataset, control, "CREATE OR REPLACE VIEW")]
+    return [f"ALTER TABLE `{project}.{dataset}.{LEDGER}` {columns}", *_views(dataset, project, "CREATE OR REPLACE VIEW")]
