@@ -58,6 +58,7 @@ class MemoryRepo:
         self.members[(ORG, "root")] = {"super_admin": True}
         self.members[(OTHER, "otro")] = {"super_admin": False}
         self.plans, self.names, self.org_approvers, self.permissions = {}, {}, {}, {}
+        self.admins = {ORG: {"admin", "admin2", "root"}, OTHER: {"otro", "root"}}
         self.before_commit = None
         self.writes = 0
 
@@ -81,7 +82,8 @@ class MemoryRepo:
         return self.control[organization]
 
     def member(self, organization, user_id):
-        return self.members.get((organization, user_id))
+        found = self.members.get((organization, user_id))
+        return None if found is None else {**found, "admin": user_id in self.admins.get(organization, ())}
 
     def people(self, organization):
         return [{"usuario_id": user_id, "nombre": f"Nombre {user_id}", "email": f"{user_id}@demo.test"} for scope, user_id in self.members if scope == organization]
@@ -286,6 +288,46 @@ class SelfGrant(Base):
 
         self.assertHttp("PLAN_SELF_GRANT", self.service.set_approvers, ADMIN, ORG, ["admin", "beto"])
         self.assertEqual(self.repo.approvers(ORG), frozenset())
+
+
+class AdminApproves(Base):
+    def drafted_plan(self, capturer=ANA, grantor=ADMIN, approvers=()):
+        plan_id = self.new_plan(approvers=approvers)
+        self.service.set_permissions(grantor, ORG, capturer["usuario_id"], None, ["capturar", "publicar"])
+        self.service.save_draft(capturer, plan_id, "2030-01", "sucursal", 0, CHANGE, None, None)
+        return plan_id
+
+    def approve(self, user, plan_id):
+        digest = self.service.block(user, plan_id, "2030-01", "sucursal")["digest"]
+        return self.service.approve(user, plan_id, "2030-01", "sucursal", 1, digest)
+
+    def test_un_administrador_o_superadministrador_aprueba_sin_estar_designado(self):
+        for user in (ADMIN, ROOT):
+            with self.subTest(user=user["usuario_id"]):
+                self.setUp()
+                plan_id = self.drafted_plan(approvers=["beto"])          # ni siquiera una lista propia del plan los excluye
+
+                self.assertTrue(self.approve(user, plan_id)["aprobado"])
+                self.assertEqual(self.service.publish(ANA, plan_id, "2030-01", "sucursal", "k1")["celdas"], 1)
+
+    def test_quien_captura_sigue_sin_poder_aprobar_lo_suyo(self):
+        plan_id = self.drafted_plan(capturer=ADMIN, grantor=ADMIN2)
+
+        self.assertHttp("PLAN_APPROVER_IS_CAPTURER", self.approve, ADMIN, plan_id)
+        self.assertTrue(self.approve(ADMIN2, plan_id)["aprobado"])
+
+    def test_dejar_de_ser_administrador_invalida_lo_aprobado(self):
+        plan_id = self.drafted_plan()
+        self.approve(ADMIN2, plan_id)
+        self.repo.admins[ORG].discard("admin2")
+
+        self.assertHttp("PLAN_APPROVAL_STALE", self.service.publish, ANA, plan_id, "2030-01", "sucursal", "k1")
+        self.assertEqual(self.cells(plan_id), ())
+
+    def test_la_confirmacion_exige_seguir_siendo_admin_solo_a_quien_no_fue_designado(self):
+        for designated, super_admin, expected in ((False, False, True), (True, False, False), (False, True, False)):
+            script, _ = repository._approver_guard(0, "x", super_admin, designated)
+            self.assertEqual("UPPER(rol) = 'ADMIN'" in script, expected, (designated, super_admin))
 
 
 class UniqueNames(Base):

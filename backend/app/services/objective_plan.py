@@ -205,6 +205,7 @@ class Plan:
     closed_periods: frozenset = frozenset()            # periodos que ya estaban cerrados al reconfigurar: solo `reopen_period` los quita
     retired_periods: Mapping = field(default_factory=dict)   # clave -> (Period, zona) de los quitados del calendario: reponerlos despues de su fin no los reabre
     reopen_approvals: tuple[ReopenApproval, ...] = ()
+    administrators: frozenset = frozenset()            # ADMIN y SUPER_ADMIN que aprueban sin estar designados (quien actua y quienes ya aprobaron); no se guardan con el plan
 
 
 def create_plan(plan_id: str, organization_id: str, project: str, dataset: str, allowed: Iterable[tuple[str, str]], configuration: Configuration, actor: Actor,
@@ -220,9 +221,14 @@ def create_plan(plan_id: str, organization_id: str, project: str, dataset: str, 
     return _event(plan, "plan_created", actor, version=configuration.version)
 
 
-def effective_approvers(plan: Plan) -> frozenset:
+def designated_approvers(plan: Plan) -> frozenset:
     """Los del plan si tiene propios; si no, los de la organizacion."""
     return plan.configuration.approvers or plan.organization_approvers
+
+
+def effective_approvers(plan: Plan) -> frozenset:
+    """Quien puede aprobar: los designados mas los administradores (decision del Owner, 28-12). Quien captura sigue sin poder aprobar lo suyo."""
+    return designated_approvers(plan) | plan.administrators
 
 
 def set_organization_approvers(plan: Plan, approvers: Iterable[str], actor: Actor) -> Plan:
