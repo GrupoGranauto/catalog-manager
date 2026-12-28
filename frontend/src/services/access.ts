@@ -103,7 +103,7 @@ export const requestAccessUserDeletion = (usuarioId: string, confirmLastAdmin: b
 
 export const accessUserPhotoUrl = (usuarioId: string) => `${API_URL}/access/users/${encodeURIComponent(usuarioId)}/photo`;
 
-export const updateAccessUser = (usuarioId: string, data: { nombre?: string; nombre_usuario?: string; puesto_id?: string; foto?: string }) =>
+export const updateAccessUser = (usuarioId: string, data: { nombre?: string; nombre_usuario?: string; puesto_id?: string; foto?: string; telefono?: string; email?: string; password?: string }) =>
   request<{ changed: string[] }>(`/users/${encodeURIComponent(usuarioId)}`, json("PUT", data), "No se pudieron guardar los datos del usuario.");
 
 export interface NewUserData {

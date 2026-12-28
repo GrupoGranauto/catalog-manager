@@ -73,6 +73,9 @@ class UserData(Strict):
     foto: str | None = Field(default=None, max_length=1_500_000)
     nombre_usuario: str | None = Field(default=None, max_length=64)
     puesto_id: str | None = Field(default=None, max_length=64)
+    telefono: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+    password: str | None = Field(default=None, max_length=128, repr=False)
 
 
 class JobTitle(Strict):
@@ -118,7 +121,8 @@ def create_user(data: NewUser, current_user: dict = Depends(require_access_admin
 @router.put("/users/{usuario_id}")
 def update_user(usuario_id: str, data: UserData, current_user: dict = Depends(require_access_admin)):
     return access_service.update_user(
-        current_user, usuario_id, nombre=data.nombre, nombre_usuario=data.nombre_usuario, puesto_id=data.puesto_id, foto=data.foto
+        current_user, usuario_id, nombre=data.nombre, nombre_usuario=data.nombre_usuario, puesto_id=data.puesto_id, foto=data.foto,
+        telefono=data.telefono, email=data.email, password=data.password,
     )
 
 

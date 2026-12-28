@@ -91,6 +91,9 @@ export interface AccessUser {
   puesto_id?: string | null;
   editable?: boolean;
   datos_editables?: boolean;
+  telefono?: string | null;
+  correo_editable?: boolean;
+  password_editable?: boolean;
   puede_desactivar?: boolean;
   puede_reactivar?: boolean;
   revocable?: boolean;

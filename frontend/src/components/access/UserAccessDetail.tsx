@@ -183,7 +183,7 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
 
       {notice && <p role="status" className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
 
-      <UserDataCard key={`${user.usuario_id}:${user.nombre}:${user.nombre_usuario ?? ""}:${user.puesto_id ?? ""}`} user={user} photo={photo} onChanged={refresh} />
+      <UserDataCard key={`${user.usuario_id}:${user.nombre}:${user.nombre_usuario ?? ""}:${user.puesto_id ?? ""}:${user.email}:${user.telefono ?? ""}`} user={user} photo={photo} onChanged={refresh} />
 
       {options ? (
         <UserOrganizationAccessList user={user} options={options} onChanged={refresh} />
