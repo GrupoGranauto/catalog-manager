@@ -167,15 +167,16 @@ export default function AnalyticsView({ organizationId, initialPeriod = DEFAULT_
               </ChartCard>
 
               <ChartCard title="Errores operativos" description="Operaciones que terminaron con error.">
-                <div className="space-y-5">
-                  <ColumnChart caption="Errores operativos por día" series={ERROR_SERIES} days={admin.errores.por_dia.map((day) => ({ dia: day.dia, values: { total: day.total } }))} />
+                {/* Sin errores en todo el periodo no se dibuja una grafica vacia: basta el mensaje. */}
+                {admin.errores.por_accion.length === 0 && admin.errores.por_dia.every((day) => day.total === 0) ? (
+                  <p className="text-sm text-muted">No hubo errores en este periodo.</p>
+                ) : (
+                  <div className="space-y-5">
+                    <ColumnChart caption="Errores operativos por día" series={ERROR_SERIES} days={admin.errores.por_dia.map((day) => ({ dia: day.dia, values: { total: day.total } }))} />
 
-                  {admin.errores.por_accion.length === 0 ? (
-                    <p className="text-sm text-muted">No hubo errores en este periodo.</p>
-                  ) : (
                     <BarList tone="danger" caption="Errores por tipo de operación" items={admin.errores.por_accion.map((item) => ({ key: item.accion, label: actionLabel(item.accion), value: item.total }))} />
-                  )}
-                </div>
+                  </div>
+                )}
               </ChartCard>
             </>
           )}

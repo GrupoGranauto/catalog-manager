@@ -1,7 +1,7 @@
 import { barPercent, dayLabel, formatCount, niceMax } from "@/lib/dashboard";
 
 // Graficas de Analisis y estadisticas: SVG/HTML sin dependencias, con los tokens del Auto Insights Design System. Cada una lleva una tabla equivalente solo para lectores de pantalla
-// (la identidad nunca depende solo del color) y un total que no se pudo calcular se dice «No disponible» en lugar de dibujarse como cero.
+// (la identidad nunca depende solo del color). La tabla va DENTRO de un <div className="sr-only">: una tabla no se encoge a 1px y, oculta por si misma, alargaba la pagina y un total que no se pudo calcular se dice «No disponible» en lugar de dibujarse como cero.
 
 export type SeriesTone = "primary" | "info" | "accent" | "warning" | "muted" | "danger";
 
@@ -122,23 +122,25 @@ export function BarList({ items, caption, tone = "primary" }: { items: readonly 
         ))}
       </ul>
 
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Elemento</th>
-            <th scope="col">Valor</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.key}>
-              <th scope="row">{item.label}</th>
-              <td>{formatCount(item.value)}</td>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Elemento</th>
+              <th scope="col">Valor</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.key}>
+                <th scope="row">{item.label}</th>
+                <td>{formatCount(item.value)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -215,29 +217,31 @@ export function ColumnChart({ days, series, caption }: { days: readonly DayPoint
         })}
       </svg>
 
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Día</th>
-            {series.map((item) => (
-              <th key={item.key} scope="col">
-                {item.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((day) => (
-            <tr key={day.dia}>
-              <th scope="row">{dayLabel(day.dia)}</th>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Día</th>
               {series.map((item) => (
-                <td key={item.key}>{day.values[item.key] ?? 0}</td>
+                <th key={item.key} scope="col">
+                  {item.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((day) => (
+              <tr key={day.dia}>
+                <th scope="row">{dayLabel(day.dia)}</th>
+                {series.map((item) => (
+                  <td key={item.key}>{day.values[item.key] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -276,29 +280,31 @@ export function StackedBars({ rows, series, caption }: { rows: readonly StackedR
         ))}
       </ul>
 
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Elemento</th>
-            {series.map((item) => (
-              <th key={item.key} scope="col">
-                {item.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <th scope="row">{row.label}</th>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Elemento</th>
               {series.map((item) => (
-                <td key={item.key}>{row.values[item.key] ?? 0}</td>
+                <th key={item.key} scope="col">
+                  {item.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <th scope="row">{row.label}</th>
+                {series.map((item) => (
+                  <td key={item.key}>{row.values[item.key] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

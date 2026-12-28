@@ -511,7 +511,7 @@ export default function RecordsTable({
       <div
         ref={scrollRef}
         aria-busy={loading}
-        className={`max-h-[65vh] overflow-auto transition-opacity ${
+        className={`relative max-h-[65vh] overflow-auto transition-opacity ${
           loading ? "opacity-60" : ""
         }`}
       >
