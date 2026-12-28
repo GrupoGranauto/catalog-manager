@@ -12,8 +12,8 @@ interface ModalProps {
   description?: ReactNode;
   onClose: () => void;
   children: ReactNode;
-  // "lg": para formularios con varias secciones (p. ej. conceder acceso a varias organizaciones). "full": casi toda la ventana (captura ampliada). En móvil ocupa casi todo el ancho siempre.
-  size?: "md" | "lg" | "full";
+  // "lg": para formularios con varias secciones (p. ej. conceder acceso a varias organizaciones). "full": casi toda la ventana (captura ampliada). "panel": ventana con navegación propia (Configuración): alto fijo y el scroll lo pone el contenido. En móvil ocupa casi todo el ancho siempre.
+  size?: "md" | "lg" | "full" | "panel";
   // Acción propia de la cabecera, junto a «Cerrar» (p. ej. ampliar).
   headerAction?: ReactNode;
   // Con datos capturados un clic fuera o un Escape accidental no deben cerrar. «Cerrar» y las acciones del contenido siguen igual.
@@ -113,9 +113,11 @@ export default function Modal({ open, title, description, onClose, children, siz
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative w-full overflow-y-auto rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2 ${
-          size === "full" ? "h-[calc(100vh-2rem)] max-w-full" : `max-h-[calc(100vh-4rem)] ${size === "lg" ? "max-w-200" : "max-w-140"}`
-        }`}
+        className={`relative ${
+          size === "panel"
+            ? "flex h-[calc(100dvh-2rem)] w-full max-w-280 flex-col overflow-hidden sm:h-[min(48rem,calc(100dvh-4rem))]"
+            : `w-full overflow-y-auto ${size === "full" ? "h-[calc(100vh-2rem)] max-w-full" : `max-h-[calc(100vh-4rem)] ${size === "lg" ? "max-w-200" : "max-w-140"}`}`
+        } rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -141,7 +143,7 @@ export default function Modal({ open, title, description, onClose, children, siz
           </div>
         </div>
 
-        <div className="mt-4">{children}</div>
+        <div className={size === "panel" ? "mt-4 min-h-0 flex-1" : "mt-4"}>{children}</div>
       </div>
     </div>,
     document.body

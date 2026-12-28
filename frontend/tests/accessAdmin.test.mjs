@@ -33,6 +33,7 @@ const ACCESS_FILES = [
   "components/access/GrantAccessDialog.tsx",
   "components/access/UserAccessDetail.tsx",
   "components/access/UserOrganizationAccessList.tsx",
+  "components/access/AccessPanel.tsx",
 ];
 
 // --- menu: quien ve "Accesos" ----------------------------------------------------------------------------------------------
@@ -51,12 +52,13 @@ test("el menu solo acepta el booleano exacto del backend, nunca valores parecido
   }
 });
 
-test("el sidebar decide con canSeeAccessMenu y no con roles escritos en el frontend", () => {
-  const code = source("components/shell/Sidebar.tsx");
+test("Configuración decide Accesos con canSeeAccessMenu y no con roles escritos en el frontend", () => {
+  const code = source("components/shell/ConfigDialog.tsx");
 
-  assert.match(code, /canSeeAccessMenu\(appUser\)/);
-  assert.match(code, /href: "\/accesos"/);
-  assert.doesNotMatch(code.slice(code.indexOf("canSeeAccessMenu(appUser)"), code.indexOf("Vistas globales")), /ADMIN|VIEWER|EDITOR/);
+  assert.match(code, /canSeeAccessMenu\(appUser\) \? \[\{ id: "accesos"/);
+  assert.match(code, /canSeeDeletionRequests\(appUser\) \? \[\{ id: "solicitudes"/);
+  assert.doesNotMatch(code, /"ADMIN"|"VIEWER"|"EDITOR"|is_super_admin/);
+  assert.doesNotMatch(source("components/shell/Sidebar.tsx"), /href: "\/accesos"|href: "\/deletion-requests"/);   // la barra lateral ya no los lista
 });
 
 test("por URL manual un VIEWER/EDITOR ve acceso denegado sin llamar al backend", () => {

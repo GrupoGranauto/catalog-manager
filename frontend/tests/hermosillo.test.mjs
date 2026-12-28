@@ -80,7 +80,7 @@ test("las pantallas usan el modulo: la tabla, el historial, la auditoria y los d
   assert.match(audit, /formatInstantLocale\(event\.fecha_evento/);
   assert.doesNotMatch(audit, /getFullYear|getMonth|getDate\(|new Date\(event\.fecha_evento\)/);
 
-  for (const file of ["app/deletion-requests/page.tsx", "app/organizations/[organizationId]/catalogs/inactive/page.tsx"]) {
+  for (const file of ["components/access/DeletionRequestsList.tsx", "app/organizations/[organizationId]/catalogs/inactive/page.tsx"]) {
     assert.match(source(file), /instantDay\(/, file);
     assert.doesNotMatch(source(file), /fecha_actualizacion\.slice\(0, 10\)|solicitado_en\)\.slice\(0, 10\)/, file);
   }

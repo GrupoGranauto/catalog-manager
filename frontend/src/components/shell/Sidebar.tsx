@@ -7,37 +7,26 @@ import {
   ClipboardList,
   Columns3,
   Home,
-  KeyRound,
   LayoutDashboard,
   Library,
-  LogOut,
-  Settings,
   Table2,
-  Trash2,
   Upload,
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { signOut } from "firebase/auth";
-import { signOutSafely } from "@/lib/signOut";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import BrandLogo from "@/components/shell/BrandLogo";
 import { parseShellPath } from "@/components/shell/routes";
-import SettingsDialog from "@/components/shell/SettingsDialog";
 import { useShell } from "@/components/shell/ShellContext";
 import SidebarCatalogsMenu from "@/components/shell/SidebarCatalogsMenu";
 import SidebarUser from "@/components/shell/SidebarUser";
 import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
-import { canSeeAccessMenu } from "@/lib/accessAdmin";
 import { organizationAnalytics, organizationHome, toggleOrganization } from "@/lib/navigation";
-import { badgeAriaLabel, badgeText, canSeeDeletionRequests, navLabel, shouldShowBadge } from "@/lib/deletionRequestsBadge";
-import { auth } from "@/lib/firebase";
-import { requestLeave } from "@/lib/unsavedChanges";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
@@ -47,8 +36,6 @@ interface NavItem {
   active: boolean;
   // El grupo «Catálogos» se dibuja como submenú (misma ruta y misma visibilidad que antes).
   isCatalogs?: boolean;
-  // Pendientes (solo «Solicitudes de borrado»): con 0 o sin dato no se dibuja nada.
-  badge?: number | null;
 }
 
 interface NavSection {
@@ -60,38 +47,7 @@ interface NavSection {
   accordion?: string[];
 }
 
-// Acción del pie del menú (Ajustes, Cerrar sesión): como un elemento de navegación; contraído, solo el icono con tooltip y etiqueta accesible.
-function FooterButton({
-  icon: Icon,
-  label,
-  collapsed,
-  haspopup = false,
-  onClick,
-}: {
-  icon: LucideIcon;
-  label: string;
-  collapsed: boolean;
-  haspopup?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={collapsed ? label : undefined}
-      data-tooltip={collapsed ? label : undefined}
-      data-tooltip-side="right"
-      aria-haspopup={haspopup ? "dialog" : undefined}
-      className={`flex w-full items-center rounded-md py-2.5 text-sm font-medium text-sidebar-muted transition-colors duration-100 hover:bg-sidebar-hover hover:text-sidebar-fg ${
-        collapsed ? "justify-center" : "gap-3 px-3"
-      }`}
-    >
-      <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-      {!collapsed && <span className="truncate">{label}</span>}
-    </button>
-  );
-}
-
+// Administración (Accesos, Solicitudes de borrado) y los ajustes personales viven en Configuración, que se abre desde el perfil del pie.
 // El control de contraer/expandir vive en el Header (AI DS: botón del sidebar a la izquierda del header), no en el menú.
 export default function Sidebar({
   onNavigate,
@@ -103,9 +59,7 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const { appUser } = useAuth();
-  const { organizationNames, labels, catalogs, refreshCatalogs, deletionRequestsCount } = useShell();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  // Solicitudes de borrado pendientes: el contexto del shell las lee UNA vez (solo SUPER_ADMIN) y las comparten el menu fijo y el cajon; para el resto no hay llamada ni indicador.
+  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
 
@@ -156,27 +110,6 @@ export default function Sidebar({
       ],
     },
   ];
-
-  // Administracion global de accesos: ADMIN y SUPER_ADMIN (`can_manage_access` lo calcula el backend; VIEWER y EDITOR no lo ven).
-  if (canSeeAccessMenu(appUser)) {
-    sections[0].items.push({
-      label: "Accesos",
-      href: "/accesos",
-      icon: KeyRound,
-      active: pathname === "/accesos" || pathname.startsWith("/accesos/"),
-    });
-  }
-
-  // Vistas globales (entre organizaciones): solo SUPER_ADMIN, como en el backend.
-  if (canSeeDeletionRequests(appUser)) {
-    sections[0].items.push({
-      label: "Solicitudes de borrado",
-      href: "/deletion-requests",
-      icon: Trash2,
-      active: pathname === "/deletion-requests",
-      badge: deletionRequestsCount,
-    });
-  }
 
   function organizationItems(organizationId: string): NavItem[] {
     const orgBase = `/organizations/${organizationId}`;
@@ -318,18 +251,14 @@ export default function Sidebar({
       );
     }
 
-    // Con pendientes, el nombre accesible dice cuantas hay (no depende del color ni del numero dibujado, que es solo visual).
-    const hasBadge = shouldShowBadge(item.badge);
-    const accessibleName = navLabel(item.label, item.badge);
-
     return (
       <li key={item.href}>
         <Link
           href={item.href}
           onClick={onNavigate}
           aria-current={item.active ? "page" : undefined}
-          aria-label={collapsed || hasBadge ? accessibleName : undefined}
-          data-tooltip={collapsed || hasBadge ? accessibleName : undefined}
+          aria-label={collapsed ? item.label : undefined}
+          data-tooltip={collapsed ? item.label : undefined}
           data-tooltip-side="right"
           className={`relative flex items-center rounded-md py-2.5 text-sm font-medium transition-colors duration-100 ${
             collapsed ? "justify-center" : "gap-3 px-3"
@@ -344,20 +273,6 @@ export default function Sidebar({
 
           {/* Navegacion pendiente de ESTE enlace (entre el clic y la primera respuesta de la ruta). */}
           <LinkPendingHint className={`absolute top-1/2 -translate-y-1/2 ${collapsed ? "left-0.5" : "right-2"}`} />
-
-          {hasBadge && item.badge != null && (
-            <span
-              data-pending-badge="true"
-              aria-hidden="true"
-              title={badgeAriaLabel(item.badge)}
-              // En la esquina del icono (expandido y contraido): al final de la fila quitaba espacio a la etiqueta y «Solicitudes de borrado» quedaba truncada.
-              className={`absolute top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-sidebar ${
-                collapsed ? "right-1" : "left-[1.625rem]"
-              }`}
-            >
-              {badgeText(item.badge)}
-            </span>
-          )}
         </Link>
       </li>
     );
@@ -451,20 +366,11 @@ export default function Sidebar({
         ))}
       </nav>
 
-        {/* Pie fijo: no lo empuja la lista de catálogos. Disponible para cualquier usuario autenticado (Ajustes solo cambia la apariencia). */}
-        <div className={`shrink-0 space-y-1 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
-          <FooterButton icon={Settings} label="Ajustes" collapsed={collapsed} haspopup onClick={() => setSettingsOpen(true)} />
-
-          <FooterButton icon={LogOut} label="Cerrar sesión" collapsed={collapsed} onClick={() => requestLeave(() => void signOutSafely(() => signOut(auth)))} />
-        </div>
-
         {/* Usuario al pie (AI DS): divisor + avatar con isotipo + nombre y rol. */}
         <div className={`shrink-0 border-t border-sidebar-line py-3 ${collapsed ? "px-2" : "px-3"}`}>
-          <SidebarUser collapsed={collapsed} />
+          <SidebarUser collapsed={collapsed} onNavigate={onNavigate} />
         </div>
       </div>
-
-      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

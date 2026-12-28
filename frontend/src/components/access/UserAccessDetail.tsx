@@ -36,7 +36,7 @@ interface Loaded {
 
 // Pagina de UN usuario (/accesos/[userId]). El usuario se vuelve a pedir al backend en cada carga, tambien al recargar el navegador o abrir la URL directamente: no depende de lo que la lista tuviera
 // seleccionado. Si el backend no lo devuelve (no existe, o un ADMIN no lo administra) se muestra «Usuario no encontrado» y nada guardado antes.
-export default function UserAccessDetail({ userId }: { userId: string }) {
+export default function UserAccessDetail({ userId, onBack }: { userId: string; onBack?: () => void }) {
   const { appUser } = useAuth();
   const allowed = canSeeAccessMenu(appUser);
 
@@ -130,7 +130,9 @@ export default function UserAccessDetail({ userId }: { userId: string }) {
               icon={SearchX}
               title="Usuario no encontrado"
               description="El usuario no existe o no tienes permiso para administrarlo."
-              action={<Link href="/accesos" className={btnSecondary}>Volver a Accesos</Link>}
+              action={onBack
+                ? <button type="button" onClick={onBack} className={btnSecondary}>Volver a Accesos</button>
+                : <Link href="/accesos" className={btnSecondary}>Volver a Accesos</Link>}
             />
           </Card>
         )}

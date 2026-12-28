@@ -374,8 +374,10 @@ test("permisos: solo SUPER_ADMIN ve y consulta el indicador; el resto no lo ve n
   assert.match(hook, /return enabled \? count : null;/);                                              // ni dato
   // Una sola lectura compartida (contexto del shell) para el menu fijo y el cajon del menu; el menu solo la consume.
   assert.match(source("components/shell/ShellContext.tsx"), /useDeletionRequestsCount\(canSeeDeletionRequests\(appUser\)\)/);
-  assert.match(source("components/shell/Sidebar.tsx"), /deletionRequestsCount \} = useShell\(\)/);
-  assert.doesNotMatch(source("components/shell/Sidebar.tsx"), /useDeletionRequestsCount/);
+  for (const path of ["components/shell/SidebarUser.tsx", "components/UserBadge.tsx", "components/shell/ConfigDialog.tsx"]) {
+    assert.match(source(path), /deletionRequestsCount \} = useShell\(\)/, path);
+    assert.doesNotMatch(source(path), /useDeletionRequestsCount/, path);
+  }
 });
 
 test("actualizacion: una mutacion avisa por evento; al entrar o salir de /deletion-requests se relee; al volver a la pestana, con minimo entre lecturas", () => {
@@ -424,17 +426,18 @@ test("un error al leer el conteo no rompe el menu: conserva el ultimo valor o no
   assert.match(hook, /if \(request === latestRequest\.current && next !== null\)/);                      // una respuesta vieja no pisa a una nueva
 });
 
-test("el badge del menu: accesible (nombre con conteo, numero solo visual), compacto, sin desborde y para expandido y contraido", () => {
-  const sidebar = source("components/shell/Sidebar.tsx");
+test("el contador: numero solo visual (el nombre accesible lo da quien lo contiene), compacto y junto al perfil y a su seccion", () => {
+  const badge = source("components/ui/PendingBadge.tsx");
 
-  assert.match(sidebar, /badge: deletionRequestsCount,/);
-  assert.match(sidebar, /canSeeDeletionRequests\(appUser\)\) \{\s*sections\[0\]\.items\.push\(\{\s*label: "Solicitudes de borrado"/);
-  assert.match(sidebar, /const hasBadge = shouldShowBadge\(item\.badge\);/);
-  assert.match(sidebar, /data-pending-badge="true"\s*aria-hidden="true"/);                                 // el numero es visual; el nombre accesible lo da el enlace
-  assert.match(sidebar, /absolute top-1 flex h-4 min-w-4 items-center justify-center rounded-full/);       // en la esquina del icono: no le quita espacio a la etiqueta
-  assert.match(sidebar, /collapsed \? "right-1" : "left-\[1\.625rem\]"/);                                    // contraido y expandido
-  assert.match(sidebar, /bg-accent[^"]*text-sidebar/);                                                      // tokens del sistema (citron sobre el menu oscuro), no un rojo agresivo
-  assert.match(sidebar, /\{badgeText\(item\.badge\)\}/);
+  assert.match(badge, /if \(!shouldShowBadge\(count\)\) \{\s*return null;/);
+  assert.match(badge, /data-pending-badge="true"\s*aria-hidden="true"/);
+  assert.match(badge, /flex h-4 min-w-4 items-center justify-center rounded-full bg-accent[^`]*text-sidebar/);   // tokens del sistema, no un rojo agresivo
+  assert.match(badge, /\{badgeText\(count\)\}/);
+
+  for (const path of ["components/shell/SidebarUser.tsx", "components/UserBadge.tsx", "components/shell/ConfigDialog.tsx"]) {
+    assert.match(source(path), /<PendingBadge count=/, path);
+    assert.match(source(path), /badgeAriaLabel\(/, path);
+  }
 });
 
 test("el indicador cuenta lo mismo que la pagina: el endpoint solo lista catalogos con borrado solicitado pendiente", () => {

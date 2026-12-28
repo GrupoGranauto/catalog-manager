@@ -88,10 +88,8 @@ test("contraido: isotipo oficial de Auto Insights (ni avatar «CM» ni el logo h
   assert.match(sidebar, /<ThemedBrandMark className="w-9" onDark \/>/);                                // el menu es negro en ambos temas: isotipo blanco
   assert.doesNotMatch(sidebar, /OrgAvatar|avatarOrganization/);                                         // sin avatar de iniciales en la marca
   assert.match(sidebar, /collapsed \? "flex-col items-center px-2 pb-4" : "justify-center px-4 pb-4"/);
-  // UI-LOADERS-1: sin pendientes el nombre accesible es la etiqueta de siempre (navLabel); con pendientes la incluye junto al conteo.
-  assert.match(sidebar, /const accessibleName = navLabel\(item\.label, item\.badge\);/);
-  assert.match(sidebar, /aria-label=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
-  assert.match(sidebar, /data-tooltip=\{collapsed \|\| hasBadge \? accessibleName : undefined\}/);
+  assert.match(sidebar, /aria-label=\{collapsed \? item\.label : undefined\}/);
+  assert.match(sidebar, /data-tooltip=\{collapsed \? item\.label : undefined\}/);
   assert.match(sidebar, /\{!collapsed && <span className="truncate">\{item\.label\}<\/span>\}/);
 
   // El BrandLogo (logo horizontal) solo esta en la rama expandida.
@@ -273,7 +271,6 @@ test("el submenu no decide permisos: usa los datos que el backend ya filtra y co
   assert.match(sidebar, /if \(canManageCatalog\(role\)\) \{\s*items\.push\(\{\s*label: "Catálogos inactivos"/);   // los inactivos siguen con su guarda
   assert.match(sidebar, /canViewFieldConfiguration\(effectiveRole\(appUser, orgId\)\)/);
   assert.match(sidebar, /canImportRecords\(effectiveRole\(appUser, orgId\)\)/);
-  assert.match(sidebar, /canSeeAccessMenu\(appUser\)/);
   assert.match(sidebar, /if \(appUser\?\.is_super_admin\) \{/);
 });
 

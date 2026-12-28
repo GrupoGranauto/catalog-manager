@@ -233,14 +233,13 @@ test("encabezado del usuario: avatar, nombre, correo, estado, Pendiente y numero
   assert.match(detail, /<BreadcrumbLabel labelKey=\{`user:\$\{user\.usuario_id\}`\}/);
 });
 
-test("migas de pan: /accesos es de primer nivel (sin migas) y Accesos / nombre del usuario en el detalle; el menu lateral sigue activo en la pagina del usuario", () => {
+test("migas de pan: /accesos es de primer nivel (sin migas) y Accesos / nombre del usuario en el detalle", () => {
   const crumbs = source("lib/breadcrumbs.ts");
 
   assert.doesNotMatch(crumbs, /pathname === "\/accesos"/);
   assert.match(crumbs, /pathname\.startsWith\("\/accesos\/"\)/);
   assert.match(crumbs, /\{ label: "Accesos", href: "\/accesos" \}/);
   assert.match(crumbs, /labels\[`user:\$\{userId\}`\] \|\| "Configurar usuario"/);
-  assert.match(source("components/shell/Sidebar.tsx"), /pathname\.startsWith\("\/accesos\/"\)/);
 });
 
 // --- organizaciones del usuario -----------------------------------------------------------------------------------------------------------
