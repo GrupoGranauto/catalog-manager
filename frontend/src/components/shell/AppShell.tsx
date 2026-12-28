@@ -4,6 +4,7 @@ import TooltipLayer from "@/components/ui/TooltipLayer";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { ConfigProvider } from "@/components/shell/ConfigDialog";
 import EntryGate from "@/components/shell/EntryGate";
 import RememberOrganization from "@/components/shell/RememberOrganization";
 import SessionSync from "@/components/shell/SessionSync";
@@ -139,62 +140,64 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <ShellProvider>
-      <RememberOrganization />
-      <SessionSync />
+      <ConfigProvider>
+        <RememberOrganization />
+        <SessionSync />
 
-      {/* Primer elemento enfocable de la página (AI DS App Shell): aparece al recibir el foco y salta directo al contenido. */}
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-on-primary"
-      >
-        Saltar al contenido
-      </a>
-
-      <div className="flex min-h-screen">
-        <aside
-          id="app-sidebar"
-          className={`sticky top-0 z-(--ai-z-sidebar) hidden h-screen shrink-0 lg:block ${
-            collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
-          } ${animate ? "transition-[width] duration-(--ai-duration-sidebar) ease-in-out" : ""}`}
+        {/* Primer elemento enfocable de la página (AI DS App Shell): aparece al recibir el foco y salta directo al contenido. */}
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-on-primary"
         >
-          <Sidebar collapsed={collapsed} />
-        </aside>
+          Saltar al contenido
+        </a>
 
-        {drawerOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menú de navegación">
-            <div className="absolute inset-0 bg-overlay" onClick={closeDrawer} />
+        <div className="flex min-h-screen">
+          <aside
+            id="app-sidebar"
+            className={`sticky top-0 z-(--ai-z-sidebar) hidden h-screen shrink-0 lg:block ${
+              collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
+            } ${animate ? "transition-[width] duration-(--ai-duration-sidebar) ease-in-out" : ""}`}
+          >
+            <Sidebar collapsed={collapsed} />
+          </aside>
 
-            <aside ref={drawerRef} className="absolute inset-y-0 left-0 w-70 max-w-[85vw] shadow-ai-2">
-              <Sidebar onNavigate={closeDrawer} />
+          {drawerOpen && (
+            <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menú de navegación">
+              <div className="absolute inset-0 bg-overlay" onClick={closeDrawer} />
 
-              <button
-                type="button"
-                onClick={closeDrawer}
-                aria-label="Cerrar menú"
-                className="absolute right-3 top-4 rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </aside>
+              <aside ref={drawerRef} className="absolute inset-y-0 left-0 w-70 max-w-[85vw] shadow-ai-2">
+                <Sidebar onNavigate={closeDrawer} />
+
+                <button
+                  type="button"
+                  onClick={closeDrawer}
+                  aria-label="Cerrar menú"
+                  className="absolute right-3 top-4 rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-fg"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </aside>
+            </div>
+          )}
+
+          {/* Con el cajón abierto el contenido queda `inert`: no recibe clics ni foco. */}
+          <div className="flex min-w-0 flex-1 flex-col" inert={drawerOpen}>
+            <Topbar
+              collapsed={collapsed}
+              onToggleCollapsed={toggleCollapsed}
+              onOpenMenu={() => setDrawerOpen(true)}
+              menuButtonRef={menuButtonRef}
+            />
+
+            <main id="main-content" tabIndex={-1} className="app-content flex-1 focus:outline-none">
+              <EntryGate>{children}</EntryGate>
+            </main>
           </div>
-        )}
-
-        {/* Con el cajón abierto el contenido queda `inert`: no recibe clics ni foco. */}
-        <div className="flex min-w-0 flex-1 flex-col" inert={drawerOpen}>
-          <Topbar
-            collapsed={collapsed}
-            onToggleCollapsed={toggleCollapsed}
-            onOpenMenu={() => setDrawerOpen(true)}
-            menuButtonRef={menuButtonRef}
-          />
-
-          <main id="main-content" tabIndex={-1} className="app-content flex-1 focus:outline-none">
-            <EntryGate>{children}</EntryGate>
-          </main>
         </div>
-      </div>
 
-      <TooltipLayer />
+        <TooltipLayer />
+      </ConfigProvider>
     </ShellProvider>
   );
 }

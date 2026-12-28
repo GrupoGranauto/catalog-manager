@@ -70,7 +70,16 @@ function UserIdentity({ user }: { user: AccessUser }) {
 }
 
 // «Configurar» lleva a la pagina del usuario (navegacion normal, sin recargar): la configuracion ya no es una ventana emergente.
-function ConfigureLink({ user, className }: { user: AccessUser; className: string }) {
+function ConfigureLink({ user, className, onConfigure }: { user: AccessUser; className: string; onConfigure?: (userId: string) => void }) {
+  // Dentro de Configuración se abre en la misma ventana: no se saca a la persona de su pantalla.
+  if (onConfigure) {
+    return (
+      <button type="button" onClick={() => onConfigure(user.usuario_id)} aria-label={`Configurar a ${user.nombre || user.email}`} className={className}>
+        Configurar
+      </button>
+    );
+  }
+
   return (
     <Link href={userDetailHref(user.usuario_id)} aria-label={`Configurar a ${user.nombre || user.email}`} className={className}>
       Configurar
@@ -108,13 +117,13 @@ function readSavedState(requestedEstado: string): AccessListState {
 const subscribeNothing = () => () => undefined;
 
 // La lista solo se dibuja en el navegador: asi el estado recordado se lee antes de la primera consulta y sin diferencias con el HTML del servidor.
-export default function AccessManager({ initialEstado = "" }: { initialEstado?: string }) {
+export default function AccessManager({ initialEstado = "", onConfigure }: { initialEstado?: string; onConfigure?: (userId: string) => void }) {
   const hydrated = useSyncExternalStore(subscribeNothing, () => true, () => false);
 
-  return hydrated ? <AccessList initialEstado={initialEstado} /> : null;
+  return hydrated ? <AccessList initialEstado={initialEstado} onConfigure={onConfigure} /> : null;
 }
 
-function AccessList({ initialEstado }: { initialEstado: string }) {
+function AccessList({ initialEstado, onConfigure }: { initialEstado: string; onConfigure?: (userId: string) => void }) {
   const { appUser } = useAuth();
   const allowed = canSeeAccessMenu(appUser);
 
@@ -271,7 +280,7 @@ function AccessList({ initialEstado }: { initialEstado: string }) {
 
                       <td className={`${tdClass} align-middle`}>
                         <div className="flex items-center gap-2">
-                          <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall}`} />
+                          <ConfigureLink user={user} onConfigure={onConfigure} className={`${btnSecondary} ${btnSmall}`} />
                           <UserRowMenu user={user} onDone={handleLifecycle} />
                         </div>
                       </td>
@@ -290,7 +299,7 @@ function AccessList({ initialEstado }: { initialEstado: string }) {
                   <p className="text-sm text-muted">{organizationCountLabel(organizationCount(user))}</p>
 
                   <div className="flex items-start gap-2">
-                    <ConfigureLink user={user} className={`${btnSecondary} ${btnSmall} flex-1`} />
+                    <ConfigureLink user={user} onConfigure={onConfigure} className={`${btnSecondary} ${btnSmall} flex-1`} />
                     <UserRowMenu user={user} onDone={handleLifecycle} />
                   </div>
                 </li>

@@ -134,35 +134,35 @@ test("boton de contraer: vive en el Header (AI DS), no flota sobre el borde del 
   assert.doesNotMatch(source("components/shell/AppShell.tsx"), /h-screen shrink-0 overflow-hidden/);
 });
 
-test("pie fijo: Ajustes y Cerrar sesion fuera de la navegacion con scroll, tambien contraido", () => {
+test("pie fijo: el perfil queda fuera de la navegacion con scroll y abre Configuracion y Cerrar sesion", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
-  const navEnd = sidebar.indexOf("</nav>");
-  const footerStart = sidebar.indexOf("Pie fijo");
+  const menu = source("components/shell/AccountMenu.tsx");
 
-  assert.ok(footerStart > navEnd);                                                                    // el pie viene despues de </nav>, no dentro
+  assert.ok(sidebar.indexOf("<SidebarUser") > sidebar.indexOf("</nav>"));                              // el pie viene despues de </nav>, no dentro
   assert.match(sidebar, /min-h-0 flex-1 space-y-6 overflow-y-auto pb-6/);                              // solo la navegacion se desplaza
-  assert.match(sidebar, /<FooterButton icon=\{Settings\} label="Ajustes" collapsed=\{collapsed\}/);
-  assert.match(sidebar, /<FooterButton icon=\{LogOut\} label="Cerrar sesión" collapsed=\{collapsed\}/);
-  assert.match(sidebar, /aria-label=\{collapsed \? label : undefined\}/);                              // contraido: icono con etiqueta accesible
-  assert.match(sidebar, /data-tooltip=\{collapsed \? label : undefined\}/);                                   // y tooltip
-  assert.match(sidebar, /\{!collapsed && <span className="truncate">\{label\}<\/span>\}/);
+  assert.doesNotMatch(sidebar, /label="Ajustes"|label="Cerrar sesión"|FooterButton|SettingsDialog/);
+  assert.match(menu, /role="menu"/);
+  assert.match(menu, />\s*Configuración\s*</);
+  assert.match(menu, />\s*Cerrar sesión\s*</);
 });
 
 test("Cerrar sesion reutiliza el flujo existente de Firebase (signOut(auth)) sin autenticacion nueva", () => {
-  const sidebar = source("components/shell/Sidebar.tsx");
+  const menu = source("components/shell/AccountMenu.tsx");
 
-  assert.match(sidebar, /onClick=\{\(\) => requestLeave\(\(\) => void signOutSafely\(\(\) => signOut\(auth\)\)\)\}/);                // con cambios sin guardar pregunta antes
-  assert.match(sidebar, /import \{ signOut \} from "firebase\/auth";/);
-  assert.match(sidebar, /import \{ auth \} from "@\/lib\/firebase";/);
-  assert.match(source("components/UserBadge.tsx"), /onClick=\{\(\) => requestLeave\(\(\) => void signOutSafely\(\(\) => signOut\(auth\)\)\)\}/);              // el mismo flujo que el menu de usuario
-  assert.doesNotMatch(sidebar, /localStorage|sessionStorage|document\.cookie|getAuth|signInWith/);
+  assert.match(menu, /onClick=\{\(\) => requestLeave\(\(\) => void signOutSafely\(\(\) => signOut\(auth\)\)\)\}/);      // con cambios sin guardar pregunta antes
+  assert.match(menu, /import \{ signOut \} from "firebase\/auth";/);
+  assert.match(menu, /import \{ auth \} from "@\/lib\/firebase";/);
+  assert.doesNotMatch(menu, /localStorage|sessionStorage|document\.cookie|getAuth|signInWith/);
+  for (const path of ["components/shell/SidebarUser.tsx", "components/UserBadge.tsx"]) {
+    assert.match(source(path), /<AccountMenu/, path);                                                 // el mismo menu en los dos sitios
+  }
 });
 
 test("el pie esta disponible para todo usuario autenticado y el drawer movil tambien lo lleva (sin modo de 68 px)", () => {
   const sidebar = source("components/shell/Sidebar.tsx");
   const shell = source("components/shell/AppShell.tsx");
 
-  assert.doesNotMatch(sidebar.slice(sidebar.indexOf("Pie fijo")), /<Can|canManage|appUser|effectiveRole/);
+  assert.doesNotMatch(sidebar.slice(sidebar.indexOf("</nav>")), /<Can|canManage|appUser|effectiveRole/);
   assert.match(shell, /<Sidebar onNavigate=\{closeDrawer\} \/>/);                                      // el drawer no recibe collapsed: siempre expandido
 });
 
@@ -229,23 +229,19 @@ test("al recargar se restaura el tema guardado ANTES de pintar (script de arranq
 });
 
 test("el tema es del navegador: no depende de la organizacion, no usa red ni se guarda en el servidor", () => {
-  for (const path of ["lib/theme.ts", "lib/useTheme.ts", "components/shell/SettingsDialog.tsx"]) {
+  for (const path of ["lib/theme.ts", "lib/useTheme.ts", "components/shell/AppearanceSettings.tsx"]) {
     assert.doesNotMatch(source(path), /organizacion_id|organizationId|useShell|fetch\(|authFetch|API_URL|apiGet/, path);   // ni organizacion ni red
   }
 });
 
-test("Ajustes solo contiene el tema (claro/oscuro) y abre desde el menu expandido y contraido", () => {
-  const dialog = source("components/shell/SettingsDialog.tsx");
-  const sidebar = source("components/shell/Sidebar.tsx");
+test("Apariencia solo contiene el tema (claro/oscuro/sistema) y es una seccion de Configuracion", () => {
+  const appearance = source("components/shell/AppearanceSettings.tsx");
 
-  assert.match(dialog, /title="Ajustes"/);
-  assert.match(dialog, /Apariencia/);
-  assert.match(dialog, /role="radiogroup"/);
-  assert.match(dialog, /light: \{ label: "Claro", icon: Sun \}/);
-  assert.match(dialog, /dark: \{ label: "Oscuro", icon: Moon \}/);
-  assert.doesNotMatch(dialog, /perfil|notificaciones|idioma|seguridad|cuenta/i);                       // ninguna otra opcion
-  assert.match(sidebar, /<FooterButton icon=\{Settings\} label="Ajustes" collapsed=\{collapsed\} haspopup/);
-  assert.match(sidebar, /<SettingsDialog open=\{settingsOpen\}/);
+  assert.match(appearance, /role="radiogroup"/);
+  assert.match(appearance, /light: \{ label: "Claro", icon: Sun \}/);
+  assert.match(appearance, /dark: \{ label: "Oscuro", icon: Moon \}/);
+  assert.doesNotMatch(appearance, /perfil|notificaciones|idioma|seguridad|cuenta/i);                   // ninguna otra opcion
+  assert.match(source("components/shell/ConfigDialog.tsx"), /<AppearanceSettings \/>/);
 });
 
 test("el tema oscuro redefine tokens (no un dark: caotico) y no deja colores fijos en los componentes", () => {

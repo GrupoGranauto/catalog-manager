@@ -5,9 +5,7 @@ import { useState, type FormEvent } from "react";
 import Alert from "@/components/ui/Alert";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
-import Modal from "@/components/ui/Modal";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
-import { requestLeave } from "@/lib/unsavedChanges";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import PhotoField from "@/components/ui/PhotoField";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
@@ -32,9 +30,10 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
   );
 }
 
-// Mi perfil (vista compacta, fotografia a la derecha). La persona edita nombre, correo, telefono, contrasena y fotografia; nombre de usuario, puesto y organizaciones son de solo
-// lectura y el rol no se muestra. Correo y telefono solo cambian ya verificados.
-function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile; userId: string; onClose: () => void; onBusy: (busy: boolean) => void }) {
+// Mi perfil y Seguridad (secciones de Configuración). La persona edita nombre y fotografía (perfil) y correo, teléfono, contraseña y métodos de acceso (seguridad); nombre de usuario,
+// puesto y organizaciones son de solo lectura y el rol no se muestra. Correo y teléfono solo cambian ya verificados.
+export default function ProfileForm({ section, profile, userId, onClose, onBusy }: { section: "perfil" | "seguridad"; profile: MyProfile; userId: string; onClose: () => void; onBusy: (busy: boolean) => void }) {
+  const isProfile = section === "perfil";
   const { user } = useAuth();
   const [nombre, setNombre] = useState(profile.nombre);
   const [telefono, setTelefono] = useState(profile.telefono ?? "");
@@ -88,15 +87,17 @@ function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile;
     event.preventDefault();
 
     void run("save", async () => {
-      if (foto !== undefined && (foto !== null || profile.foto_version)) {
-        saveMyProfile(userId, await (foto ? saveMyPhoto(foto) : removeMyPhoto()));
-        setFoto(undefined);
-      }
+      if (isProfile) {
+        if (foto !== undefined && (foto !== null || profile.foto_version)) {
+          saveMyProfile(userId, await (foto ? saveMyPhoto(foto) : removeMyPhoto()));
+          setFoto(undefined);
+        }
 
-      saveMyProfile(userId, await updateMyProfile({ nombre: nombre.trim(), ...(phoneChanged && !needsCode ? { telefono: "" } : {}) }));
-
-      if (needsCode) {
-        return "Guardado. El teléfono se guarda al verificarlo por SMS.";
+        saveMyProfile(userId, await updateMyProfile({ nombre: nombre.trim() }));
+      } else if (needsCode) {
+        return "El teléfono se guarda al verificarlo por SMS.";
+      } else if (phoneChanged) {
+        saveMyProfile(userId, await updateMyProfile({ nombre: profile.nombre, telefono: "" }));
       }
 
       onClose();
@@ -136,18 +137,44 @@ function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile;
     <form onSubmit={handleSubmit} className="space-y-4">
       {!profile.available && <Alert tone="danger">El perfil todavía no está disponible.</Alert>}
 
-      <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
-        <div className="min-w-0 flex-1 space-y-4">
-          <dl className="space-y-1 text-sm">
-            <ReadOnly label="Usuario" value={profile.nombre_usuario || "Sin asignar"} />
-            <ReadOnly label="Puesto" value={profile.puesto || "Sin registrar"} />
-            <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
-          </dl>
+      {isProfile ? (
+        <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+          <div className="min-w-0 flex-1 space-y-4">
+            <dl className="space-y-1 text-sm">
+              <ReadOnly label="Usuario" value={profile.nombre_usuario || "Sin asignar"} />
+              <ReadOnly label="Puesto" value={profile.puesto || "Sin registrar"} />
+              <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
+            </dl>
 
-          <FormField label="Nombre" htmlFor="profile_name" required>
-            <input id="profile_name" required maxLength={120} autoComplete="name" value={nombre} disabled={disabled} onChange={(event) => setNombre(event.target.value)} className={inputClass} />
-          </FormField>
+            <FormField label="Nombre" htmlFor="profile_name" required>
+              <input id="profile_name" required maxLength={120} autoComplete="name" value={nombre} disabled={disabled} onChange={(event) => setNombre(event.target.value)} className={inputClass} />
+            </FormField>
+          </div>
 
+          <div className="mx-auto w-full max-w-48 shrink-0 space-y-2 sm:w-44">
+            <PhotoField id="profile_photo" stacked value={foto === undefined ? (profile.foto ?? null) : foto} onChange={setFoto} disabled={disabled} />
+
+            {profile.foto_restaurable_hasta && (
+              <LoadingButton
+                variant="secondary"
+                className={btnSmall}
+                loading={busy === "restore"}
+                loadingLabel="Restaurando..."
+                disabled={disabled}
+                onClick={() => void run("restore", async () => {
+                  saveMyProfile(userId, await restoreMyPhoto());
+                  setFoto(undefined);
+
+                  return "Fotografía anterior restaurada.";
+                })}
+              >
+                Restaurar anterior
+              </LoadingButton>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="max-w-xl space-y-4">
           <FormField label="Correo" htmlFor="profile_email" hint={profile.opciones.cambio_correo ? `Actual: ${profile.email}. Cambia al abrir el enlace que llega al correo nuevo.` : undefined}>
             <div className="flex flex-wrap gap-2">
               <input
@@ -276,32 +303,10 @@ function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile;
               Vincular Microsoft
             </LoadingButton>
           )}
+
+          <div id="profile_recaptcha" />
         </div>
-
-        <div className="mx-auto w-full max-w-48 shrink-0 space-y-2 sm:w-44">
-          <PhotoField id="profile_photo" stacked value={foto === undefined ? (profile.foto ?? null) : foto} onChange={setFoto} disabled={disabled} />
-
-          {profile.foto_restaurable_hasta && (
-            <LoadingButton
-              variant="secondary"
-              className={btnSmall}
-              loading={busy === "restore"}
-              loadingLabel="Restaurando..."
-              disabled={disabled}
-              onClick={() => void run("restore", async () => {
-                saveMyProfile(userId, await restoreMyPhoto());
-                setFoto(undefined);
-
-                return "Fotografía anterior restaurada.";
-              })}
-            >
-              Restaurar anterior
-            </LoadingButton>
-          )}
-        </div>
-      </div>
-
-      <div id="profile_recaptcha" />
+      )}
 
       {notice && (
         <Alert tone={notice.tone} role={notice.tone === "success" ? "status" : "alert"}>
@@ -314,8 +319,8 @@ function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile;
           Cancelar
         </button>
 
-        <LoadingButton type="submit" loading={busy === "save"} loadingLabel="Guardando..." disabled={disabled || !nombre.trim()}>
-          Guardar perfil
+        <LoadingButton type="submit" loading={busy === "save"} loadingLabel="Guardando..." disabled={disabled || (isProfile ? !nombre.trim() : !phoneChanged || needsCode)}>
+          {isProfile ? "Guardar perfil" : "Guardar cambios"}
         </LoadingButton>
       </div>
 
@@ -324,13 +329,3 @@ function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile;
   );
 }
 
-export default function ProfileDialog({ open, profile, onClose }: { open: boolean; profile: MyProfile | null; onClose: () => void }) {
-  const { appUser } = useAuth();
-  const [busy, setBusy] = useState(false);
-
-  return (
-    <Modal open={open} size="lg" busy={busy} title="Mi perfil" onClose={() => requestLeave(onClose)}>
-      {profile && appUser ? <ProfileForm profile={profile} userId={appUser.usuario_id} onClose={onClose} onBusy={setBusy} /> : <p className="text-sm text-muted">Cargando tu perfil...</p>}
-    </Modal>
-  );
-}

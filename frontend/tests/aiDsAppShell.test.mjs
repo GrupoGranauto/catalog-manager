@@ -80,7 +80,7 @@ test("usuario: avatar con el isotipo oficial (nunca iniciales) en el Header y al
   assert.doesNotMatch(badge, /charAt\(0\)|toUpperCase\(\)|initial/);                                       // sin la inicial del nombre
   assert.match(user, /<UserAvatar photo=\{profile\?\.foto\} \/>/);                                     // foto subida a Catalog Manager o isotipo
   assert.doesNotMatch(user, /charAt|initialsOf|photoURL/);                                                 // sin iniciales ni fotos remotas
-  assert.match(sidebar, /<SidebarUser collapsed=\{collapsed\} \/>/);                                       // pie: divisor + usuario
+  assert.match(sidebar, /<SidebarUser collapsed=\{collapsed\} onNavigate=\{onNavigate\} \/>/);                                       // pie: divisor + usuario
   assert.match(sidebar, /border-t border-sidebar-line/);
   assert.doesNotMatch(source("components/shell/SidebarUser.tsx"), /authFetch|fetch\(/);                    // sin dependencia nueva de backend
 });
@@ -116,7 +116,7 @@ test("App Shell: Sidebar + Header + un unico <main id=main-content>, con enlace 
   assert.match(shell, /<a\s+href="#main-content"/);
   assert.match(shell, />\s*Saltar al contenido\s*<\/a>/);
   assert.match(shell, /sr-only focus:not-sr-only/);                                                        // aparece al recibir el foco
-  assert.ok(shell.indexOf("Saltar al contenido") < shell.indexOf('<aside\n          id="app-sidebar"'));    // antes que el menu
+  assert.ok(shell.indexOf("Saltar al contenido") < shell.search(/<aside\s+id="app-sidebar"/));    // antes que el menu
   assert.match(shell, /<main id="main-content" tabIndex=\{-1\}/);
   assert.equal((shell.match(/<main\b/g) ?? []).length, 1);
 
@@ -159,8 +159,6 @@ test("CSP intacta: el shell no usa estilos en linea ni scripts en linea", () => 
 
 test("alcance: el shell no llama al backend ni cambia rutas, permisos o roles", () => {
   assert.doesNotMatch(shell + topbar + source("components/shell/SidebarUser.tsx"), /fetch\(|authFetch|\/api\//);
-  assert.match(sidebar, /canSeeAccessMenu\(appUser\)/);
-  assert.match(sidebar, /canSeeDeletionRequests\(appUser\)/);
-  assert.match(sidebar, /if \(appUser\?\.is_super_admin\) \{/);
-  assert.match(sidebar, /signOut\(auth\)/);
+  assert.match(sidebar, /if \(appUser\?\.is_super_admin\) \{/);                                    // Roles y usuarios y Auditoría siguen en la organización
+  assert.match(source("components/shell/AccountMenu.tsx"), /signOut\(auth\)/);
 });

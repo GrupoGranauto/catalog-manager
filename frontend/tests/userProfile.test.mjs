@@ -31,7 +31,7 @@ test("solo una vista previa data: PNG se convierte a blob (la CSP no admite data
 
 test("el perfil propio nunca manda el id de otra persona, no muestra el rol y deja puesto, usuario y organizaciones de solo lectura", () => {
   const service = source("services/me.ts");
-  const dialog = source("components/shell/ProfileDialog.tsx");
+  const dialog = source("components/shell/ProfileForm.tsx");
 
   assert.doesNotMatch(service, /usuario_id|\bfetch\(/);
   assert.doesNotMatch(dialog, /id="profile_(title|role|username|organizations)"|\.rol\b|label="Rol"/);

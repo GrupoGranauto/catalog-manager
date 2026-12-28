@@ -41,7 +41,7 @@ const TABLE_FILES = [
   "components/OrganizationsGrid.tsx",
   ORG_PAGE,
   INACTIVE_PAGE,
-  "app/deletion-requests/page.tsx",
+  "components/access/DeletionRequestsList.tsx",
   ROLES_PAGE,
   "components/access/AccessManager.tsx",
   "components/AuditLog.tsx",
@@ -206,7 +206,7 @@ test("acciones por fila: cada tabla con acciones usa a lo sumo UNA acción direc
     ["components/OrganizationsGrid.tsx", /<RowActionsMenu label=\{`Acciones de \$\{organization\.nombre\}`\}>\s*<RowMenuLink href=\{`\/organizations\/\$\{organization\.organizacion_id\}\/edit`\} icon=\{Pencil\}>\s*Editar/],
     [ORG_PAGE, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/],
     [INACTIVE_PAGE, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
-    ["app/deletion-requests/page.tsx", /<RowActionsMenu label=\{`Acciones de \$\{request\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
+    ["components/access/DeletionRequestsList.tsx", /<RowActionsMenu label=\{`Acciones de \$\{request\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
     ["components/CatalogFieldsTable.tsx", /<RowActionsMenu label=\{`Acciones de \$\{field\.nombre_campo\}`\}>\s*<DeleteCatalogFieldButton[\s\S]*?asMenuItem/],
     ["components/RecordsTable.tsx", /<RowActionsMenu label=\{`Acciones de \$\{entityLabel\(record, keyFieldNames\)\}`\}>[\s\S]*?<VendorStatusToggle[\s\S]*?asMenuItem[\s\S]*?<RowMenuSeparator \/>[\s\S]*?<DeleteRecordButton[\s\S]*?asMenuItem/],
   ];
@@ -460,7 +460,7 @@ test("Registros y Accesos usan TableFooter (un solo generador del texto del rang
 // --- Responsive y MINOR-2 ---------------------------------------------------------------------------------------------------------------------
 
 test("D-P3-3: Organizaciones, Catálogos, Inactivos, Solicitudes y Accesos usan tarjetas < 768 px y tabla desde 768 px (sin scroll horizontal en móvil)", () => {
-  for (const file of [ORG_PAGE, INACTIVE_PAGE, "app/deletion-requests/page.tsx", "components/access/AccessManager.tsx"]) {
+  for (const file of [ORG_PAGE, INACTIVE_PAGE, "components/access/DeletionRequestsList.tsx", "components/access/AccessManager.tsx"]) {
     const code = source(file);
 
     assert.match(code, /<ul className="divide-y divide-line md:hidden">/, `${file}: tarjetas`);
@@ -484,7 +484,7 @@ test("Resumen general: las organizaciones son tarjetas (logotipo, nombre, catál
 
 test("tarjetas móviles: conservan información primaria, estado y acciones (sin perder datos críticos)", () => {
   const inactive = source(INACTIVE_PAGE);
-  const requests = source("app/deletion-requests/page.tsx");
+  const requests = source("components/access/DeletionRequestsList.tsx");
   const org = source(ORG_PAGE);
 
   assert.match(inactive, /Última actualización: \{catalog\.fecha_actualizacion/);

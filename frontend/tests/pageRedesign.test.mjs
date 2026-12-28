@@ -237,7 +237,7 @@ test("organizaciones son tarjetas y catalogos una tabla compacta, con la accion 
 
 test("catalogos inactivos y solicitudes explican la diferencia entre sus acciones y separan la destructiva", () => {
   const inactive = source("app/organizations/[organizationId]/catalogs/inactive/page.tsx");
-  const requests = source("app/deletion-requests/page.tsx");
+  const requests = source("components/access/DeletionRequestsList.tsx");
 
   assert.match(inactive, /Reactivar<\/strong> devuelve el catálogo a Catálogos de inmediato, sin pedir confirmación/);
   assert.match(inactive, /Borrar definitivamente<\/strong> solo registra una solicitud/);

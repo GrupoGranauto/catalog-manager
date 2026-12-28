@@ -151,7 +151,7 @@ const CLASSIFIED = {
   "components/CatalogDatasetSelector.tsx": "ADMIN (selector de destino en el alta; proyecto de solo lectura que devuelve el backend a quien puede crear catalogos)",
   "lib/catalogType.ts": "ADMIN (cuerpo de POST /catalogs al crear: permite_imagenes; MANAGE_CATALOG en el backend)",
   "app/organizations/[organizationId]/catalogs/inactive/page.tsx": "ADMIN (catalogos inactivos y borrado; VIEWER/EDITOR no reciben inactivos)",
-  "app/deletion-requests/page.tsx": "SUPER_ADMIN (solicitudes de borrado: ruta solo SUPER_ADMIN en el backend)",
+  "components/access/DeletionRequestsList.tsx": "SUPER_ADMIN (solicitudes de borrado: pagina y Configuracion; lectura solo SUPER_ADMIN en el backend)",
   "services/deletionRequests.ts": "SUPER_ADMIN (tipo de la respuesta de solicitudes de borrado)",
 };
 
