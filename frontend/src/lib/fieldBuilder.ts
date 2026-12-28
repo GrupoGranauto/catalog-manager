@@ -33,6 +33,9 @@ export interface FieldRow {
   tipo: string;
   obligatorio: boolean;
   orden: number;
+  // Solo de un campo REFERENCIA: catalogo de origen y campo que se muestra.
+  origenId?: string;
+  presentacionId?: string;
   status: RowStatus;
   // Error del servidor o de la formula. Con `errorField` se muestra junto a ese control; sin el, como error del campo.
   error?: string;
@@ -176,7 +179,7 @@ export function rowSummary(row: FieldRow, fields: readonly CalculableField[]): R
   const title = row.etiqueta.trim() || row.nombre_campo.trim() || "Campo sin nombre";
   const type = row.kind === "calculated" ? resultTypeOf(row.draft, fields) : row.tipo;
 
-  return { title, typeShort: type ? fieldTypeShort(type) : "Tipo por definir", kindLabel: KIND_LABEL[row.kind] };
+  return { title, typeShort: type === "REFERENCIA" ? "Referencia" : type ? fieldTypeShort(type) : "Tipo por definir", kindLabel: KIND_LABEL[row.kind] };
 }
 
 // --- validacion previa ---------------------------------------------------------------------------------------------------

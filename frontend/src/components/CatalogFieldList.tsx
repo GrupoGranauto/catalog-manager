@@ -25,6 +25,8 @@ interface CatalogFieldListProps {
   };
   // Guardado en curso: nada de la lista cambia mientras tanto.
   disabled?: boolean;
+  // Motivo por el que no se pueden agregar mas campos a la lista (un campo de referencia se crea solo).
+  addBlockedReason?: string;
   // Campos con algo que revisar (datos por completar, nombre invalido, reservado o repetido): se marcan en la lista aunque no sean el seleccionado.
   invalidIds?: readonly number[];
 }
@@ -45,6 +47,7 @@ export default function CatalogFieldList({
   onRemove,
   reorder,
   disabled = false,
+  addBlockedReason,
   invalidIds = [],
 }: CatalogFieldListProps) {
   const reorderable = reorder !== undefined;
@@ -153,10 +156,11 @@ export default function CatalogFieldList({
       </ul>
 
       <div className="border-t border-line p-3">
-        <button type="button" onClick={onAdd} disabled={disabled} className={`${btnSecondary} w-full`}>
+        <button type="button" onClick={onAdd} disabled={disabled || addBlockedReason !== undefined} className={`${btnSecondary} w-full`}>
           <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           Agregar campo
         </button>
+        {addBlockedReason && <p className="mt-2 text-xs text-muted">{addBlockedReason}</p>}
       </div>
     </Card>
   );

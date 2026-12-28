@@ -195,6 +195,33 @@ export function presentationCandidates(fields: CatalogField[]): CatalogField[] {
   return fields.filter((field) => field.activo && field.calculado !== true && field.tipo.toUpperCase() !== "IMAGEN" && field.campo_id !== key?.campo_id);
 }
 
+// Accion de llave de cada fila de la lista de campos: "declared" (retirar), "reserved" o "candidate" (declarar), null (sin accion). Con una llave declarada o reservada solo ESE campo tiene
+// accion: el servidor no permite sustituirla. Un catalogo de objetivos no declara llave; en uno historico solo su clave de negocio.
+export type KeyAction = "declared" | "reserved" | "candidate" | null;
+
+export function keyActionOf(field: CatalogField, fields: CatalogField[], options: { normalCatalog: boolean; historicCatalog: boolean }): KeyAction {
+  if (!options.normalCatalog) {
+    return null;
+  }
+
+  const holder = declaredKey(fields) ?? reservedKey(fields);
+
+  if (holder) {
+    if (holder.campo_id !== field.campo_id) {
+      return null;
+    }
+
+    return holder.clave_referencia === true ? "declared" : "reserved";
+  }
+
+  const eligible = keyCandidates([field]).length === 1 && (!options.historicCatalog || field.clave_negocio === true);
+
+  return eligible ? "candidate" : null;
+}
+
+// Opcion del selector de tipo en «Nuevo campo». No es un tipo fisico: el servidor toma el de la llave del origen.
+export const REFERENCE_TYPE = "REFERENCIA";
+
 export interface ReferenceFieldDraft {
   nombre_campo: string;
   etiqueta: string;

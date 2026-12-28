@@ -6,6 +6,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import CatalogTypeBadge from "@/components/ui/CatalogTypeBadge";
 import PageHeader from "@/components/ui/PageHeader";
 import { isRedirectError } from "@/services/api";
+import { referencesEnabled } from "@/lib/referenceFields";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getTableStatus } from "@/services/catalogs";
 
@@ -73,6 +74,7 @@ export default async function NewCatalogFieldPage({
         catalogId={catalogId}
         catalogType={schema.catalog.tipo_catalogo}
         fields={schema.fields.filter((field) => field.activo)}
+        references={referencesEnabled(schema)}
       />
     </PageContainer>
   );

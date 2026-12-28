@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import CatalogFieldEditor from "@/components/CatalogFieldEditor";
 import CatalogFieldList from "@/components/CatalogFieldList";
+import ReferenceFieldSettings, { createReferenceField, useReferenceSources } from "@/components/ReferenceFieldSettings";
 import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
 import ObjectiveRequirementsStatus from "@/components/ui/ObjectiveRequirementsStatus";
@@ -34,6 +35,7 @@ import {
   type RowProblems,
 } from "@/lib/fieldBuilder";
 import type { MoveDirection } from "@/lib/fieldOrder";
+import { REFERENCE_TYPE, buildReferencePayload, validateReferenceDraft } from "@/lib/referenceFields";
 import { useListReorder } from "@/lib/useListReorder";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import type { CatalogField } from "@/services/catalogSchema";
@@ -46,6 +48,8 @@ interface NewCatalogFieldFormProps {
   catalogType?: string | null;
   // Campos ya creados del catalogo: un campo calculado puede usarlos, y se comparan para detectar nombres repetidos.
   fields?: CatalogField[];
+  // CAT-LOOKUP habilitado en el backend: el selector de tipo ofrece «Referencia».
+  references?: boolean;
 }
 
 const API_URL =
@@ -58,13 +62,15 @@ interface FocusRequest {
   token: number;
 }
 
-type Notice = { tone: "warning" | "info"; text: string };
+type Notice = { tone: "warning" | "info"; text: string; title?: string };
 
 // Mensajes de la operacion de conflicto. Nunca hay reintento automatico: se recarga la estructura y se pide revisar.
 const MSG_CONFLICT_RELOADED =
   "Otra operación modificó los campos de este catálogo mientras se creaban los nuevos, y no se creó ningún campo. Actualizamos la lista de campos existentes; revisa tus borradores y vuelve a intentarlo.";
 const MSG_ORDER_RELOADED =
   "La estructura de campos cambió desde que abriste esta pantalla, y no se creó ningún campo. Actualizamos la lista de campos existentes; revisa tus borradores y vuelve a intentarlo.";
+const MSG_REFERENCE_CREATED = "Usa «Actualizar tabla» para que se pueda capturar, importar y consultar.";
+const MSG_REFERENCE_ALONE = "Un campo de referencia se crea solo, sin otros en la lista.";
 const MSG_ATOMIC_REJECTED = "El servidor rechazó algunos campos y no se creó ninguno. Corrige los marcados y vuelve a intentarlo.";
 
 // Constructor de campos: lista a la izquierda, editor del campo seleccionado a la derecha. Todos los campos se configuran antes de crear y se guardan JUNTOS en una sola solicitud
@@ -75,6 +81,7 @@ export default function NewCatalogFieldForm({
   catalogId,
   catalogType,
   fields = [],
+  references = false,
 }: NewCatalogFieldFormProps) {
   const router = useRouter();
 
@@ -98,6 +105,16 @@ export default function NewCatalogFieldForm({
 
   const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
   const listFields = referenceFields(rows, fields);
+  // Un campo REFERENCIA se guarda con el alta individual (`POST /fields`): el lote no lo admite.
+  const isReference = references && rows.length === 1 && selected.kind === "normal" && selected.tipo === REFERENCE_TYPE;
+  const { catalogs, originFields } = useReferenceSources(isReference, organizationId, catalogId, selected.origenId ?? "");
+  const referenceDraft = {
+    nombre_campo: selected.nombre_campo,
+    etiqueta: selected.etiqueta,
+    obligatorio: selected.obligatorio,
+    origenId: selected.origenId ?? "",
+    presentacionId: selected.presentacionId ?? "",
+  };
   const reorder = useListReorder<number>({
     ids: rows.map((row) => row.id),
     onMove: (id, direction) => handleMove(id, direction),
@@ -152,6 +169,40 @@ export default function NewCatalogFieldForm({
     setRows((current) => dropRow(current, fromId, toId));
   }
 
+  async function createReference() {
+    const invalid = firstInvalidRow(rows, fields);
+    const found = validateReferenceDraft(referenceDraft, originFields);
+    const payload = originFields && buildReferencePayload(referenceDraft, originFields, fields.reduce((max, field) => Math.max(max, field.orden), 0) + 1);
+
+    if (invalid || found.origenId || found.presentacionId || !payload) {
+      setShowProblems(true);
+      setGeneralError(MSG_FIX_FIELDS);
+
+      if (invalid && invalid.control !== "formula") {
+        requestFocus(invalid.row.id, invalid.control);
+      } else {
+        document.getElementById(found.origenId ? "reference-origin" : "reference-shown")?.focus();
+      }
+
+      return;
+    }
+
+    saving.current = true;
+    setSubmitting(true);
+
+    const failure = await createReferenceField(catalogId, payload);
+
+    if (failure === null) {
+      setCreatedNotice({ tone: "info", title: "Campo de referencia creado.", text: MSG_REFERENCE_CREATED });
+    } else {
+      setGeneralError(failure);
+    }
+
+    // Ya creado, `createdNotice` impide un segundo envio.
+    saving.current = false;
+    setSubmitting(false);
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -161,6 +212,11 @@ export default function NewCatalogFieldForm({
 
     setGeneralError(null);
     setNotice(null);
+
+    if (isReference) {
+      await createReference();
+      return;
+    }
 
     // Los campos no seleccionados no estan en pantalla: se revisan todos antes de enviar nada y se muestra el primero con problemas.
     const invalid = firstInvalidRow(rows, fields);
@@ -300,6 +356,7 @@ export default function NewCatalogFieldForm({
             reorder={reorder}
             disabled={locked}
             invalidIds={invalidIds}
+            addBlockedReason={isReference ? MSG_REFERENCE_ALONE : undefined}
           />
 
           <CatalogFieldEditor
@@ -311,6 +368,20 @@ export default function NewCatalogFieldForm({
             disabled={locked}
             problems={problems}
             onChange={(changes) => changeRow(selected.id, applyChanges(selected, changes))}
+            referenceAllowed={references && rows.length === 1}
+            referenceSettings={
+              isReference ? (
+                <ReferenceFieldSettings
+                  catalogs={catalogs}
+                  originFields={originFields}
+                  origenId={referenceDraft.origenId}
+                  presentacionId={referenceDraft.presentacionId}
+                  problems={showProblems ? validateReferenceDraft(referenceDraft, originFields) : {}}
+                  disabled={locked}
+                  onChange={(changes) => changeRow(selected.id, changes)}
+                />
+              ) : undefined
+            }
           />
         </div>
       </LoadingOverlay>
@@ -330,7 +401,7 @@ export default function NewCatalogFieldForm({
       {createdNotice && (
         <Alert
           tone={createdNotice.tone === "warning" ? "warning" : "success"}
-          title="Campos creados correctamente."
+          title={createdNotice.title ?? "Campos creados correctamente."}
           actions={
             <button
               type="button"
@@ -364,7 +435,7 @@ export default function NewCatalogFieldForm({
           </button>
 
           <LoadingButton type="submit" icon={<Plus className="h-4 w-4" aria-hidden="true" />} loading={submitting} loadingLabel="Creando campos...">
-            Crear campos
+            {isReference ? "Crear campo" : "Crear campos"}
           </LoadingButton>
 
         </FormActions>

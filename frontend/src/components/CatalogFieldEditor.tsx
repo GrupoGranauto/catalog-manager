@@ -7,6 +7,8 @@ import type { CalculableField } from "@/lib/calculatedFields";
 import { KIND_LABEL, withKind, type FieldKind, type FieldRow, type RowProblems } from "@/lib/fieldBuilder";
 import { FIELD_TYPES, fieldTypeLabel, isImageType } from "@/lib/fieldTypes";
 import Alert from "@/components/ui/Alert";
+import { REFERENCE_TYPE } from "@/lib/referenceFields";
+import type { ReactNode } from "react";
 
 interface CatalogFieldEditorProps {
   row: FieldRow;
@@ -21,13 +23,17 @@ interface CatalogFieldEditorProps {
   // Errores de validacion para mostrar junto a cada control (solo despues de intentar crear).
   problems?: RowProblems;
   onChange: (changes: Partial<FieldRow>) => void;
+  // Ofrece «Referencia» en el selector de tipo (CAT-LOOKUP habilitado y un solo campo en la lista).
+  referenceAllowed?: boolean;
+  // Catalogo de origen y campo que se muestra; se dibuja bajo el tipo cuando es Referencia.
+  referenceSettings?: ReactNode;
 }
 
 const KIND_OPTIONS = (Object.keys(KIND_LABEL) as FieldKind[]).map((value) => ({ value, label: KIND_LABEL[value] }));
 
 // Panel derecho: la configuracion del campo seleccionado, en dos bloques como la pantalla de edicion: «Información del campo» (modalidad, nombre, etiqueta, tipo) y «Configuración adicional»
 // (Obligatorio y configuracion avanzada). Un campo calculado agrega su bloque de formula. Reutiliza el editor de formulas y la logica de campos calculados tal cual.
-export default function CatalogFieldEditor({ row, position, fields, calculatedEnabled, disabled = false, problems = {}, onChange }: CatalogFieldEditorProps) {
+export default function CatalogFieldEditor({ row, position, fields, calculatedEnabled, disabled = false, problems = {}, onChange, referenceAllowed = false, referenceSettings }: CatalogFieldEditorProps) {
   const locked = disabled || row.status === "saving" || row.status === "done";
   const calculated = row.kind === "calculated";
   const kindLabelId = `kind-label-${row.id}`;
@@ -124,10 +130,13 @@ export default function CatalogFieldEditor({ row, position, fields, calculatedEn
                     {fieldTypeLabel(type)}
                   </option>
                 ))}
+                {referenceAllowed && <option value={REFERENCE_TYPE}>Referencia</option>}
               </select>
             </FormField>
           )}
         </div>
+
+        {referenceSettings}
       </section>
 
       {calculated && (

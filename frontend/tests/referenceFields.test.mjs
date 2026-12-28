@@ -8,6 +8,7 @@ import {
   REFERENCE_STATE_TONE,
   buildReferencePayload,
   consumersNote,
+  keyActionOf,
   declaredKey,
   incomingSummary,
   isReferenceField,
@@ -183,22 +184,51 @@ test("los filtros de un campo REFERENCIA piden valores y filtran por presentacio
 
 test("la configuracion solo aparece con la capacidad anunciada y para quien administra el catalogo", () => {
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
-  const index = page.indexOf("referencesEnabled(schema)");
+  const index = page.indexOf("{referencesEnabled(schema) &&");
 
   assert.ok(index > 0);
   assert.match(page.slice(index, index + 260), /capability="MANAGE_CATALOG"/);
-  assert.match(page.slice(index, index + 400), /<ReferenceConfigPanel/);
+  assert.match(page.slice(index, index + 400), /<ReferenceDependencies/);
+  assert.match(page, /keyAction: referencesEnabled\(schema\) \?/);
 });
 
-test("el panel usa los endpoints del backend y el rechazo del servidor manda", () => {
-  const panel = source("components/ReferenceConfigPanel.tsx");
+test("la llave se declara y retira desde la fila, con confirmacion, y el rechazo del servidor manda", () => {
+  const button = source("components/ReferenceKeyButton.tsx");
 
-  assert.match(panel, /\/reference-key`/);
-  assert.match(panel, /method: "PUT"/);
-  assert.match(panel, /\/references`/);
-  assert.match(panel, /\/fields`/);
-  assert.match(panel, /Guardar llave/);
-  assert.match(panel, /referenceFailureMessage\(body\)/);
+  assert.match(button, /\/reference-key`/);
+  assert.match(button, /method: "PUT"/);
+  assert.match(button, /<ConfirmDialog[\s\S]*?onConfirm=\{\(\) => void save\(\)\}/);
+  assert.match(button, /"Retirar llave" : "Declarar llave"/);
+  assert.match(button, /referenceFailureMessage\(body\)/);
+  assert.match(source("components/CatalogFieldsTable.tsx"), /canManageKey && field\.keyAction/);
+  assert.match(source("components/ReferenceDependencies.tsx"), /\/references`/);
+});
+
+test("Referencia es un tipo de «Nuevo campo»: un solo campo, alta individual y solo con la funcion habilitada", () => {
+  const form = source("components/NewCatalogFieldForm.tsx");
+
+  assert.match(form, /references && rows\.length === 1 && selected\.kind === "normal" && selected\.tipo === REFERENCE_TYPE/);
+  assert.match(source("components/ReferenceFieldSettings.tsx"), /\/fields`, \{[\s\S]*?referenceFailureMessage\(/);
+  assert.match(source("components/CatalogFieldEditor.tsx"), /referenceAllowed && <option value=\{REFERENCE_TYPE\}>Referencia<\/option>/);
+  assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/new/page.tsx"), /references=\{referencesEnabled\(schema\)\}/);
+});
+
+test("accion de llave por fila: un solo campo la conserva y no se puede sustituir", () => {
+  const field = (campo_id, extra = {}) => ({ campo_id, tipo: "STRING", activo: true, ...extra });
+  const options = { normalCatalog: true, historicCatalog: false };
+  const free = [field("a"), field("b", { tipo: "DATE" }), field("c", { calculado: true }), field("d", { es_referencia: true })];
+
+  assert.deepEqual(free.map((item) => keyActionOf(item, free, options)), ["candidate", null, null, null]);
+
+  const declared = [field("a", { clave_referencia: true }), field("b")];
+  assert.deepEqual(declared.map((item) => keyActionOf(item, declared, options)), ["declared", null]);
+
+  const reserved = [field("a"), field("b", { clave_referencia: false })];
+  assert.deepEqual(reserved.map((item) => keyActionOf(item, reserved, options)), [null, "reserved"]);
+
+  const historic = [field("a"), field("b", { clave_negocio: true })];
+  assert.deepEqual(historic.map((item) => keyActionOf(item, historic, { normalCatalog: true, historicCatalog: true })), [null, "candidate"]);
+  assert.equal(keyActionOf(free[0], free, { normalCatalog: false, historicCatalog: false }), null);
 });
 
 test("el backend anuncia la capacidad solo con la funcion encendida y la marca de llave solo llega a administradores", () => {
@@ -240,18 +270,16 @@ test("etapa 5: los datos publicados de objetivos se informan solo como conteo y 
   assert.equal(consumersNote([{ nombre: "objetivos", total: 1 }]), "1 dato publicado de objetivos depende de esta llave.");
   assert.equal(consumersNote([{ nombre: "objetivos", total: 2 }, { nombre: "otro", total: 3 }]), "5 datos publicados de objetivos, otro dependen de esta llave.");
 
-  const panel = source("components/ReferenceConfigPanel.tsx");
+  const panel = source("components/ReferenceDependencies.tsx");
 
   assert.match(panel, /consumidores/);
   assert.match(panel, /consumersNote\(consumers\)/);
 });
 
-test("QA etapa 6: un catalogo historico puede declarar su llave (solo su clave de negocio); un catalogo de objetivos no", () => {
+test("QA etapa 6: un catalogo historico declara su llave (solo su clave de negocio); un catalogo de objetivos no", () => {
   const page = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
-  const panel = source("components/ReferenceConfigPanel.tsx");
 
-  assert.match(page, /normalCatalog=\{!isObjectivesCatalog\(schema\.catalog\)\} historicCatalog=\{historic\}/);
-  assert.match(panel, /!historicCatalog \|\| field\.clave_negocio === true/);
+  assert.match(page, /normalCatalog: !isObjectivesCatalog\(schema\.catalog\), historicCatalog: historic/);
 });
 
 test("QA etapa 6: la importacion avisa que una columna de referencia lleva la llave del origen y el aviso de baja concuerda en numero", () => {
