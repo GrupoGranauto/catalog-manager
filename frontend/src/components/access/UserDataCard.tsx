@@ -9,16 +9,20 @@ import LoadingButton from "@/components/ui/LoadingButton";
 import PhotoField from "@/components/ui/PhotoField";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import type { AccessUser } from "@/lib/accessAdmin";
+import { AUTH_METHODS } from "@/lib/authMethods";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import { AccessApiError, getJobTitles, updateAccessUser, type JobTitles } from "@/services/access";
 
-// Nombre, nombre de usuario, puesto y fotografia: datos globales de la persona. Los edita quien administra alguna de sus organizaciones; el cambio aplica en todas.
+// Datos globales de la persona. Nombre, usuario, telefono, puesto y fotografia los edita quien administra alguna de sus organizaciones; correo y contrasena, solo un SUPER_ADMIN.
 export default function UserDataCard({ user, photo, onChanged }: { user: AccessUser; photo: string | null; onChanged: () => void }) {
   const [nombre, setNombre] = useState(user.nombre);
   const [foto, setFoto] = useState<string | null>(null);
   const [username, setUsername] = useState(user.nombre_usuario ?? "");
   const [puestoId, setPuestoId] = useState(user.puesto_id ?? "");
+  const [telefono, setTelefono] = useState(user.telefono ?? "");
+  const [email, setEmail] = useState(user.email);
+  const [password, setPassword] = useState("");
   const [titles, setTitles] = useState<JobTitles["data"]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,8 +31,14 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
   const total = user.organizaciones_total ?? 0;
   // Lo ultimo que confirmo el servidor (la ficha puede tardar en recargarse, y la fotografia no la vuelve a montar).
   const [saved, setSaved] = useState<string | null>(null);
-  const current = JSON.stringify([nombre.trim(), username.trim(), puestoId, foto]);
-  const changed = current !== saved && (nombre.trim() !== user.nombre || username.trim() !== (user.nombre_usuario ?? "") || puestoId !== (user.puesto_id ?? "") || foto !== null);
+  const emailEditable = editable && user.correo_editable === true;
+  const passwordEditable = editable && user.password_editable === true && AUTH_METHODS.password;
+  const phoneChanged = telefono.trim() !== (user.telefono ?? "");
+  const emailChanged = emailEditable && email.trim() !== "" && email.trim().toLowerCase() !== user.email.toLowerCase();
+  const current = JSON.stringify([nombre.trim(), username.trim(), puestoId, foto, telefono.trim(), email.trim(), password]);
+  const changed =
+    current !== saved &&
+    (nombre.trim() !== user.nombre || username.trim() !== (user.nombre_usuario ?? "") || puestoId !== (user.puesto_id ?? "") || foto !== null || phoneChanged || emailChanged || password !== "");
   const unsaved = useUnsavedChanges({ dirty: editable && changed, busy: saving });
 
   useEffect(() => {
@@ -60,8 +70,12 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
         ...(foto ? { foto } : {}),
         ...(username.trim() && username.trim() !== (user.nombre_usuario ?? "") ? { nombre_usuario: username.trim() } : {}),
         ...(puestoId && puestoId !== (user.puesto_id ?? "") ? { puesto_id: puestoId } : {}),
+        ...(phoneChanged ? { telefono: telefono.trim() } : {}),
+        ...(emailChanged ? { email: email.trim() } : {}),
+        ...(passwordEditable && password ? { password } : {}),
       });
-      setSaved(current);
+      setPassword("");
+      setSaved(JSON.stringify([nombre.trim(), username.trim(), puestoId, foto, telefono.trim(), email.trim(), ""]));
       onChanged();
     } catch (err) {
       setError(err instanceof AccessApiError ? err.message : "Ocurrió un error inesperado.");
@@ -82,6 +96,20 @@ export default function UserDataCard({ user, photo, onChanged }: { user: AccessU
           <FormField label="Nombre de usuario" htmlFor="user_username">
             <input id="user_username" maxLength={32} autoComplete="off" disabled={!editable || saving} value={username} onChange={(event) => setUsername(event.target.value)} className={inputClass} />
           </FormField>
+
+          <FormField label="Correo" htmlFor="user_email">
+            <input id="user_email" type="email" maxLength={254} autoComplete="off" disabled={!emailEditable || saving} value={email} onChange={(event) => setEmail(event.target.value)} className={inputClass} />
+          </FormField>
+
+          <FormField label="Teléfono" htmlFor="user_phone">
+            <input id="user_phone" type="tel" maxLength={20} autoComplete="off" disabled={!editable || saving} value={telefono} onChange={(event) => setTelefono(event.target.value)} className={inputClass} />
+          </FormField>
+
+          {passwordEditable && (
+            <FormField label="Contraseña nueva" htmlFor="user_password" hint="Opcional. Mínimo 8 caracteres con letras y números; la persona deberá cambiarla al entrar.">
+              <input id="user_password" type="password" autoComplete="new-password" maxLength={128} disabled={saving} value={password} onChange={(event) => setPassword(event.target.value)} className={inputClass} />
+            </FormField>
+          )}
 
           <FormField label="Puesto" htmlFor="user_title">
             <select id="user_title" disabled={!editable || saving} value={puestoId} onChange={(event) => setPuestoId(event.target.value)} className={inputClass}>

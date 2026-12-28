@@ -483,6 +483,7 @@ class AccessService:
             row["nombre_usuario"] = profile.get("nombre_usuario")
             row["puesto"] = profile.get("puesto")
             row["puesto_id"] = profile.get("puesto_id")
+            row["telefono"] = profile.get("telefono")
             # Solo para la interfaz: cada operacion vuelve a comprobarlo en el servidor.
             row.update(self.permissions(actor, {"usuario_id": row["usuario_id"], "email": row["email"], "activo": row["activo"]}, everything))
             row["organizaciones_total"] = len(everything)
@@ -518,6 +519,9 @@ class AccessService:
             "editable": data and not admin_locked,
             "revocable": data and (own or not admin_locked),
             "datos_editables": data,
+            # Correo y contrasena permiten entrar como la persona: solo SUPER_ADMIN y nunca sobre otro SUPER_ADMIN (ni el propio desde aqui).
+            "correo_editable": scope is None and not super_target,
+            "password_editable": scope is None and not super_target and not own and "password" in settings.sign_in_providers,
             "puede_desactivar": remove and user.get("activo") is True,
             "puede_reactivar": remove and user.get("activo") is False,
             "puede_eliminar": remove,
@@ -557,7 +561,7 @@ class AccessService:
         if self.profiles.available() and self.repo.find_user_by_email(str(email or "").strip().lower()) is None:
             required = {"nombre": nombre, "nombre de usuario": nombre_usuario, "puesto": puesto_id, "organización": grants}
 
-            if "password" in settings.sign_in_providers and settings.firebase_web_api_key:
+            if "password" in settings.sign_in_providers:
                 required["contraseña inicial"] = password
 
             missing = [label for label, value in required.items() if not (value.strip() if isinstance(value, str) else value)]
@@ -580,7 +584,7 @@ class AccessService:
             process_photo(foto)                                         # se rechaza antes de crear nada
 
         if password:
-            self.identities.require_password_enabled()
+            self.identities.require_password_method()
             validate_password(password)
 
         result = self.create_user(actor, email)
@@ -618,7 +622,8 @@ class AccessService:
             logger.error("Alta integral: %s", label, exc_info=True)
             warnings.append(f"{label}.")
 
-    def update_user(self, actor: dict, usuario_id: str, *, nombre=None, nombre_usuario=None, puesto_id=None, foto=None) -> dict:
+    def update_user(self, actor: dict, usuario_id: str, *, nombre=None, nombre_usuario=None, puesto_id=None, foto=None, telefono=None,
+                    email=None, password=None) -> dict:
         """Datos globales de una persona ya registrada: afectan a todas sus organizaciones. `None` = sin cambios; usuario y puesto vacios no se admiten."""
 
         user, assignments, allowed = self.target(actor, usuario_id)
@@ -634,6 +639,16 @@ class AccessService:
             if sent is not None and value is None:
                 raise fail(400, "FIELDS_REQUIRED", f"Falta un dato obligatorio: {label}.", fields=[label])
 
+        phone = validate_phone(telefono) if telefono is not None else None
+        new_email = self._validate_new_email(allowed, usuario_id, user, email)
+
+        if password:
+            if not allowed["password_editable"]:
+                raise fail(403, "PASSWORD_NOT_EDITABLE", "No puedes asignar la contraseña de esta persona.")
+
+            self.identities.require_password_method()
+            validate_password(password)
+
         if foto:
             process_photo(foto)
 
@@ -644,6 +659,9 @@ class AccessService:
             changed.append("nombre_usuario")
 
         values = {key: value for key, value in (("nombre", name), ("puesto_id", title)) if value is not None}
+
+        if telefono is not None:
+            values["telefono"] = phone                              # cadena vacia = borrarlo
 
         if values:
             if not self.profiles.register(usuario_id, values):
@@ -659,11 +677,65 @@ class AccessService:
             self.profiles.set_photo(actor, usuario_id, foto, email=user["email"])
             changed.append("foto")
 
+        address = user["email"]
+
+        if new_email:
+            self._change_email(user, usuario_id, new_email, name)
+            address = new_email
+            changed.append("email")
+
+        # Al final: usa el correo definitivo y, si falla, lo demas ya quedo guardado y se informa.
+        if password:
+            try:
+                self.identities.set_password(address, password)
+            except HTTPException as error:
+                if not changed:
+                    raise
+
+                raise fail(503, "PASSWORD_NOT_SET", "Los demás datos se guardaron, pero no la contraseña. Vuelve a intentarlo.") from error
+
+            changed.append("password")
+
         if changed:
             self._audit(actor, AuditAction.USER_PROFILE_UPDATED, field=mask_email(user["email"]), resource_type="usuario", resource_id=usuario_id,
                         metadata={"campos": changed, "alcance": "global", "organizaciones_afectadas": len(assignments)})
 
         return {"status": "ok", "changed": changed}
+
+    def _validate_new_email(self, allowed: dict, usuario_id: str, user: dict, email) -> str | None:
+        """None si no cambia. Solo SUPER_ADMIN, y nunca hacia o desde el correo de un SUPER_ADMIN (esos se definen en la configuracion)."""
+
+        text = str(email or "").strip().lower()
+
+        if email is None or text == str(user["email"]).strip().lower():
+            return None
+
+        if not allowed["correo_editable"]:
+            raise fail(403, "EMAIL_NOT_EDITABLE", "No puedes cambiar el correo de esta persona.")
+
+        if not EMAIL_PATTERN.fullmatch(text) or len(text) > 254:
+            raise fail(400, "INVALID_EMAIL", "El correo no es válido.")
+
+        if self.is_super_admin_email(text) or self.repo.find_user_by_email(text):
+            raise fail(409, "EMAIL_TAKEN", "Ese correo no puede usarse: ya está registrado o está reservado.")
+
+        if self.profiles.deletion_pending(usuario_id):
+            raise fail(409, "DELETION_PENDING", "Hay una eliminación pendiente: resuélvela antes de cambiar el correo.")
+
+        return text
+
+    def _change_email(self, user: dict, usuario_id: str, email: str, name: str | None) -> None:
+        self.profiles.change_email(usuario_id, email)
+
+        owner = self.repo.find_user_by_email(email)
+
+        # La escritura es atomica y no hace nada si otra persona tomo el correo entre la validacion y ahora.
+        if not owner or owner["usuario_id"] != usuario_id:
+            raise fail(409, "EMAIL_TAKEN", "Ese correo no puede usarse: ya está registrado o está reservado.")
+
+        # Quien nunca ha entrado tiene el correo como nombre: sigue pendiente con el nuevo.
+        if name is None and str(user["nombre"]).strip().lower() == str(user["email"]).strip().lower():
+            self.profiles.rename(usuario_id, email)
 
     def _plan_grants(self, actor: dict, accesos: list) -> list[dict]:
         planned: list[dict] = []

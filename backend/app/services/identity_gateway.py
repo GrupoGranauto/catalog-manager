@@ -2,7 +2,9 @@
 
 * `verify_password`: comprueba una contrasena con la API publica (clave web). Sirve para el inicio por nombre de usuario sin revelar correos.
 * `create_account`: alta de la contrasena inicial por administracion, con la identidad de servicio (requiere permiso sobre Firebase Auth). SOLO crea cuentas
-  nuevas y sin correo verificado: nunca cambia la contrasena de una cuenta existente, y nadie entra con ella hasta que el dueno del correo lo verifique.
+  nuevas y sin correo verificado: nadie entra con ella hasta que el dueno del correo lo verifique. No usa la clave web.
+* `set_password`: el SUPER_ADMIN pone una contrasena inicial a una persona ya registrada: borra las cuentas de ese correo y la crea de nuevo (sin permiso de
+  modificar cuentas). Queda temporal, igual que en el alta.
 * `password_is_initial`: la contrasena inicial es temporal. La cuenta creada aqui lleva un prefijo en su identificador y, mientras Firebase no registre un cambio de
   contrasena posterior al alta, el backend no la deja pasar. No requiere tablas nuevas ni permisos distintos de leer cuentas.
 
@@ -49,6 +51,13 @@ class IdentityGateway:
         if "password" not in settings.sign_in_providers or not settings.firebase_web_api_key:
             raise HTTPException(status_code=404, detail=MSG_UNAVAILABLE)
 
+    @staticmethod
+    def require_password_method() -> None:
+        """Asignar contrasenas solo necesita el metodo habilitado; la clave web solo hace falta para comprobarlas."""
+
+        if "password" not in settings.sign_in_providers:
+            raise HTTPException(status_code=404, detail=MSG_UNAVAILABLE)
+
     def _post(self, url: str, **kwargs):
         try:
             return self.session.post(url, timeout=TIMEOUT, **kwargs)
@@ -91,8 +100,20 @@ class IdentityGateway:
 
         return credentials.token
 
+    def set_password(self, email: str, password: str) -> None:
+        """Contrasena inicial para una persona ya registrada. Se valida antes de borrar; si el alta falla, sigue pudiendo entrar con Google."""
+
+        self.require_password_method()
+        validate_password(password)
+
+        try:
+            self.delete_account(email)
+            self.create_account(email, password)
+        except HTTPException as error:
+            raise HTTPException(status_code=error.status_code, detail="No se pudo asignar la contraseña. La persona puede seguir entrando con Google.") from error
+
     def create_account(self, email: str, password: str) -> None:
-        self.require_password_enabled()
+        self.require_password_method()
         validate_password(password)
 
         try:

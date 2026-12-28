@@ -76,7 +76,7 @@ class PasswordIsInitialTests(unittest.TestCase):
     def test_el_alta_marca_la_cuenta(self):
         identities, session = gateway(Response())
 
-        with mock.patch.object(IdentityGateway, "require_password_enabled"):
+        with mock.patch.object(IdentityGateway, "require_password_method"):
             identities.create_account("persona@ejemplo.com", "Temporal123")
 
         self.assertTrue(session.calls[0][1]["json"]["localId"].startswith(INITIAL_UID_PREFIX))

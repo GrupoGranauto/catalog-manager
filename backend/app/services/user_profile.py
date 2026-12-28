@@ -191,7 +191,7 @@ class UserProfileRepository:
         return rows[0] if rows else {}
 
     def summaries(self, usuario_ids: list[str]) -> dict[str, dict]:
-        columns = ("nombre", "nombre_usuario", "puesto_id", "borrado_solicitado_por")
+        columns = ("nombre", "nombre_usuario", "telefono", "puesto_id", "borrado_solicitado_por")
         rows = self._query(
             f"SELECT usuario_id, {self._latest(columns)} FROM {self._t(TABLE)} WHERE usuario_id IN UNNEST(@ids) GROUP BY usuario_id",
             [bigquery.ArrayQueryParameter("ids", "STRING", list(usuario_ids))],
@@ -694,6 +694,23 @@ class UserProfileService:
             return False
 
         return True
+
+    def deletion_pending(self, usuario_id: str) -> bool:
+        try:
+            return bool(self.repo.get(usuario_id, ("borrado_solicitado_por",)).get("borrado_solicitado_por"))
+        except NotFound:
+            return False                                  # sin tabla de perfiles no puede haber solicitudes
+
+    def change_email(self, usuario_id: str, email: str) -> None:
+        """Cambio hecho por un SUPER_ADMIN: sustituye tambien cualquier cambio que la persona tuviera pendiente."""
+
+        self.repo.update_user_email(usuario_id, email)
+        invalidate_user_access()                          # la sesion con el correo anterior deja de servir ya
+
+        try:
+            self.repo.upsert(usuario_id, {"cambio_correo_uid": None, "cambio_correo_nuevo": None, "cambio_correo_expira": None})
+        except NotFound:
+            pass
 
     def registered_name(self, usuario_id: str) -> str | None:
         try:
