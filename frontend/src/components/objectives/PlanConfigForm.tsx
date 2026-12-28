@@ -10,7 +10,7 @@ import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnRowDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
-import type { Destination, ObjectivePlansPort, Option } from "@/lib/objectivePlanApi";
+import type { CalendarSplit, Destination, ObjectivePlansPort, Option } from "@/lib/objectivePlanApi";
 import {
   GRANTABLE,
   MAX_DIMENSIONS,
@@ -85,7 +85,11 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const [periodicity, setPeriodicity] = useState<Periodicity>(plan ? "personalizada" : "mensual");
+  const [periodicity, setPeriodicity] = useState<Periodicity | "calendario">(plan ? "personalizada" : "mensual");
+  const [split, setSplit] = useState<CalendarSplit>("meses");
+  // Solo se ofrece «Calendario» si la organizacion tiene tabla de dias.
+  const [hasCalendar, setHasCalendar] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [from, setFrom] = useState("");
   const [count, setCount] = useState("12");
   const [member, setMember] = useState("");
@@ -139,6 +143,20 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
     };
   }, [port, organizationId, plan]);
 
+  useEffect(() => {
+    let live = true;
+
+    // Sin tabla (o si no se puede consultar) el calendario sigue como siempre.
+    port.calendarTable(organizationId).then(
+      (found) => live && setHasCalendar(Boolean(found.tabla)),
+      () => live && setHasCalendar(false),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [port, organizationId]);
+
   const catalogIds = config.dimensions.map((item) => item.catalog_id).join("|");
 
   useEffect(() => {
@@ -176,9 +194,24 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
     }
   }
 
-  function generate() {
+  async function generate() {
     if (periodicity === "personalizada") return;
-    set({ periods: generatePeriods(periodicity, from, Number(count), config.calendar_version) });
+    if (periodicity !== "calendario") {
+      set({ periods: generatePeriods(periodicity, from, Number(count), config.calendar_version) });
+      return;
+    }
+
+    setGenerating(true);
+    setError(null);
+
+    try {
+      const periods = await port.calendarPeriods(organizationId, from, Number(count), split);
+      setConfig((current) => ({ ...current, periods: periods.map((item) => ({ ...item, calendar_version: current.calendar_version })) }));
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setGenerating(false);
+    }
   }
 
   async function saveGrants() {
@@ -317,21 +350,26 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
               <input id="plan-calendar" className={inputClass} value={config.calendar_version} onChange={(event) => set({ calendar_version: event.target.value })} />
             </FormField>
           </div>
-          <SegmentedControl<Periodicity>
+          <SegmentedControl<Periodicity | "calendario">
             ariaLabel="Periodicidad"
             value={periodicity}
             onChange={setPeriodicity}
-            options={[{ value: "mensual", label: "Mensual" }, { value: "trimestral", label: "Trimestral" }, { value: "personalizada", label: "Personalizada" }]}
+            options={[{ value: "mensual", label: "Mensual" }, { value: "trimestral", label: "Trimestral" }, ...(hasCalendar ? [{ value: "calendario" as const, label: "Calendario" }] : []), { value: "personalizada", label: "Personalizada" }]}
           />
+          {periodicity === "calendario" && (
+            <div>
+              <SegmentedControl<CalendarSplit> ariaLabel="Dividir por" value={split} onChange={setSplit} options={[{ value: "meses", label: "Meses" }, { value: "semanas", label: "Semanas y cierre" }]} />
+            </div>
+          )}
           {periodicity !== "personalizada" && (
             <div className="grid items-end gap-3 md:grid-cols-3">
               <FormField label="Primer mes" htmlFor="plan-from">
                 <input id="plan-from" type="month" className={inputClass} value={from} onChange={(event) => setFrom(event.target.value)} />
               </FormField>
-              <FormField label="Número de periodos" htmlFor="plan-count">
+              <FormField label={periodicity === "calendario" ? "Número de meses" : "Número de periodos"} htmlFor="plan-count">
                 <input id="plan-count" className={inputClass} inputMode="numeric" value={count} onChange={(event) => setCount(event.target.value)} />
               </FormField>
-              <button type="button" className={btnSecondary} onClick={generate} disabled={!from}>Generar periodos</button>
+              <button type="button" className={btnSecondary} onClick={generate} disabled={!from || generating}>Generar periodos</button>
             </div>
           )}
           {config.periods.map((item, index) => (

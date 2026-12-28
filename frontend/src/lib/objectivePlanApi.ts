@@ -17,6 +17,8 @@ export class PlanApiError extends Error {
 
 export interface Option { id: string; label: string }
 export interface Destination { proyecto: string; dataset: string }
+export interface CalendarTable { disponible: boolean; tabla: string }
+export type CalendarSplit = "meses" | "semanas";
 export interface PendingApproval { period: string; block: string; draft_version: number; digest: string; capturers: string[] }
 
 export interface HistoryRow {
@@ -49,6 +51,10 @@ export interface ObjectivePlansPort {
   catalogs(organizationId: string): Promise<Option[]>;
   catalogFields(catalogId: string): Promise<Option[]>;
   people(organizationId: string): Promise<Option[]>;
+  // Tabla de dias de la organizacion y los periodos que salen de ella. `from` = "AAAA-MM".
+  calendarTable(organizationId: string): Promise<CalendarTable>;
+  saveCalendarTable(organizationId: string, table: string): Promise<CalendarTable>;
+  calendarPeriods(organizationId: string, from: string, months: number, split: CalendarSplit): Promise<{ key: string; start: string; end: string }[]>;
   // Llaves vigentes de una dimension (nucleo de CAT-LOOKUP).
   members(planId: string, dimension: Dimension): Promise<Member[]>;
   create(organizationId: string, name: string, dataset: string, configuration: Configuration): Promise<{ plan_id: string }>;
@@ -108,6 +114,10 @@ export const objectivePlansApi: ObjectivePlansPort = {
       id: item.usuario_id,
       label: item.nombre || item.usuario_id,
     })),
+  calendarTable: (organizationId) => call(`/objective-plans/calendar-table?organizacion_id=${part(organizationId)}`),
+  saveCalendarTable: (organizationId, table) => call("/objective-plans/calendar-table", "PUT", { organizacion_id: organizationId, tabla: table }),
+  calendarPeriods: (organizationId, from, months, split) =>
+    call(`/objective-plans/calendar?organizacion_id=${part(organizationId)}&desde=${part(from)}&meses=${months}&dividir=${split}`),
   members: (planId, dimension) => call(`${plan(planId)}/dimensions/${part(dimension.key)}/members`),
   create: (organizationId, name, dataset, configuration) => call("/objective-plans", "POST", { organizacion_id: organizationId, nombre: name, dataset, configuracion: configuration }),
   detail: (planId) => call(plan(planId)),

@@ -23,7 +23,7 @@ class BigQueryService:
         self.client = GovernedClient(
             bigquery.Client(project=settings.google_cloud_project, credentials=credentials),
             metadata_dataset=settings.catalog_manager_dataset,
-            sql_guard=lambda sql: check_sql(settings, sql),
+            sql_guard=lambda sql, source=None: check_sql(settings, sql, source),
             ref_guard=lambda ref: check_table_ref(settings, ref),
             dataset_guard=lambda ref: check_dataset_ref(settings, *ref.split(".", 1)) if "." in ref else check_dataset_ref(settings, "", ref),
             base_labels={"application": "catalog-manager", "environment": str(getattr(settings.environment, "value", settings.environment))},

@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import unittest
+from datetime import date
 from unittest import mock
 
 os.environ.setdefault("FTP_HOST", "ftp.test")
@@ -58,6 +59,19 @@ class Repo(MemoryRepo):
         self.control = {ORG_A: 0, ORG_B: 0}
         self.members = {(ORG_A, actor["usuario_id"]): {"super_admin": actor["is_super_admin"]} for actor in ACTORS.values() if actor["usuario_id"] != "u-admin-b"}
         self.members[(ORG_A, "u-admin2")] = {"super_admin": False}
+
+
+    calendar = ""
+
+    def calendar_table(self, organization_id):
+        return True, self.calendar
+
+    def save_calendar_table(self, organization_id, table, user_id):
+        self.calendar = table
+
+    def calendar_rows(self, table, sql, start, end, organization_id):
+        return [{"mes": "2027-01", "periodo": "SEMANA 1", "desde": date(2027, 1, 1), "hasta": date(2027, 1, 3)},
+                {"mes": "2027-02", "periodo": "SEMANA 1", "desde": date(2027, 2, 3), "hasta": date(2027, 2, 7)}]
 
 
 class Catalogs:
@@ -169,6 +183,11 @@ class Shapes(Contract):
         self.assertEqual(self.ok("reconfigure"), {"version": 2})
         self.ok("setPermissions")
 
+    def test_tabla_de_dias_y_sus_periodos(self):
+        self.assertEqual(self.ok("saveCalendarTable", "SUPER_ADMIN"), {"disponible": True, "tabla": "otro-proyecto.calendarios.dias"})
+        self.assertEqual(self.ok("calendarTable"), {"disponible": True, "tabla": "otro-proyecto.calendarios.dias"})
+        self.assertEqual(self.ok("calendarPeriods")[0], {"key": "2027-01 SEMANA 1", "start": "2027-01-01", "end": "2027-01-03"})
+
     def test_captura_aprobacion_publicacion_e_historial(self):
         block = self.capture()
         self.assertKeys(block, ("draft_version", "digest", "approved_by", "capturers", "correction_reason", "reasons", "values", "published"))
@@ -194,7 +213,7 @@ class Shapes(Contract):
 class Roles(Contract):
     """V1.3: lo que la interfaz no ofrece, la API no lo concede; lo que ofrece, no responde 403."""
 
-    CONFIGURE = ("destinations", "people", "create", "reconfigure", "setPermissions")
+    CONFIGURE = ("destinations", "people", "create", "reconfigure", "setPermissions", "calendarTable", "calendarPeriods")
 
     def offered(self, actor):
         """Lo que la interfaz ofrece, calculado igual que ella: capacidades del detalle y rol para el historial."""
@@ -213,6 +232,7 @@ class Roles(Contract):
         offered |= {"pending", "approve", "approveReopen", "approveVoid"} if "aprobar" in capabilities else set()
         offered |= {"reopen"} if "corregir_cerrado" in capabilities else set()
         offered |= {"history"} if role else set()
+        offered |= {"saveCalendarTable"} if role == "SUPER_ADMIN" else set()          # la ruta de la tabla de dias exige superadministrador
 
         return offered
 

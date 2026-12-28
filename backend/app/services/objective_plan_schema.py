@@ -15,6 +15,10 @@ from app.services.objective_plan import DESTINATION_PROJECT, PROPOSED_DATASET
 METADATA_PREFIX = "objective_plan"
 LEDGER = "objetivos_plan_bitacora"
 
+# Tabla de dias de cada organizacion. La crea su propia migracion (scripts/migrate_objective_calendar.py): sin ella la funcion no se ofrece.
+CALENDAR_TABLE = f"{METADATA_PREFIX}_calendars"
+CALENDAR_COLUMNS = "organizacion_id STRING NOT NULL, tabla STRING NOT NULL, fecha_actualizacion TIMESTAMP NOT NULL, usuario_actualizacion STRING NOT NULL"
+
 METADATA_TABLES = {
     # Una fila por organizacion. TODA escritura de planes, permisos y aprobadores la actualiza: asi BigQuery serializa las transacciones concurrentes (dos INSERT solos no chocan).
     "control": "organizacion_id STRING NOT NULL, revision INT64 NOT NULL, fecha_actualizacion TIMESTAMP NOT NULL",

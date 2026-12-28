@@ -301,14 +301,19 @@ def check_table_ref(settings, ref: str) -> None:
         )
 
 
-def check_sql(settings, sql: str) -> None:
-    """Todo `proyecto.dataset.x` con comillas invertidas que mencione la consulta debe ser del entorno."""
+def check_sql(settings, sql: str, source: str | None = None) -> None:
+    """Todo `proyecto.dataset.x` con comillas invertidas que mencione la consulta debe ser del entorno.
+
+    `source` (`proyecto.dataset.tabla`) es la tabla de dias que configuro un superadministrador: solo en production, para una lectura, y nunca del dataset de control."""
 
     if _env(settings) is Environment.TEST:
         return
 
     for project, dataset in {(m.group(1), m.group(2)) for m in _REF.finditer(sql)}:
-        if not _allowed_pair(settings, project, dataset):
+        external = (source is not None and _env(settings) is Environment.PRODUCTION and source.split(".")[:2] == [project, dataset]
+                    and dataset != settings.catalog_manager_dataset)
+
+        if not external and not _allowed_pair(settings, project, dataset):
             raise EnvironmentViolation(
                 f"Recurso fuera del entorno {_env(settings).value}: {project}.{dataset}. Consulta bloqueada."
             )

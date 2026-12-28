@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services.objective_plan_service import objective_plan_service as service
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, require_super_admin
 from app.utils.authorization import Permission, authorize_organization
 
 router = APIRouter(prefix="/objective-plans", tags=["Objective plans"])
@@ -83,6 +83,29 @@ def idempotency_key(value: str | None = Header(default=None, alias="Idempotency-
 def destinations(organizacion_id: str, user: dict = User):
     authorize_organization(user, organizacion_id, Permission.MANAGE_CATALOG)
     return service.destinations(user, organizacion_id)
+
+
+class CalendarTable(BaseModel):
+    organizacion_id: str = Key
+    tabla: str = Field(max_length=300)
+
+
+@router.get("/calendar-table")
+def calendar_table(organizacion_id: str, user: dict = User):
+    authorize_organization(user, organizacion_id, Permission.MANAGE_CATALOG)
+    return service.calendar_table(user, organizacion_id)
+
+
+@router.put("/calendar-table", dependencies=[Depends(require_super_admin)])
+def set_calendar_table(body: CalendarTable, user: dict = User):
+    authorize_organization(user, body.organizacion_id, Permission.MANAGE_CATALOG)
+    return service.set_calendar_table(user, body.organizacion_id, body.tabla)
+
+
+@router.get("/calendar")
+def calendar_periods(organizacion_id: str, desde: str = Query(max_length=7), meses: int = Query(ge=1, le=24), dividir: str = Query(max_length=10), user: dict = User):
+    authorize_organization(user, organizacion_id, Permission.MANAGE_CATALOG)
+    return service.calendar_periods(user, organizacion_id, desde, meses, dividir)
 
 
 @router.get("/people")
