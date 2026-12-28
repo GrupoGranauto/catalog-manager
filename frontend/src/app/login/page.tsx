@@ -70,6 +70,7 @@ export default function LoginPage() {
 
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usedOtherMethod, setUsedOtherMethod] = useState(false);
 
   const state = { initialized, hasFirebaseUser: user !== null, bootstrap };
 
@@ -95,7 +96,11 @@ export default function LoginPage() {
   const checking = user !== null && bootstrap === "checking";
   const denied = accessDenied || deniedByServer;
 
+  // Con otro metodo en curso el boton de Google solo se bloquea; no anuncia que esta entrando.
+  const enteringWithGoogle = signingIn || (checking && !usedOtherMethod);
+
   async function handleLogin() {
+    setUsedOtherMethod(false);
     setError(null);
     clearAccessDenied();
     setSigningIn(true);
@@ -178,12 +183,13 @@ export default function LoginPage() {
               className="mt-8 flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
             >
               <GoogleMark />
-              {signingIn || checking ? "Entrando..." : "Iniciar sesión con Google"}
+              {enteringWithGoogle ? "Entrando..." : "Iniciar sesión con Google"}
             </button>
 
             <AlternativeSignIn
               disabled={signingIn || checking}
               onStart={() => {
+                setUsedOtherMethod(true);
                 setError(null);
                 clearAccessDenied();
               }}
