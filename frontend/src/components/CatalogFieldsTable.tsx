@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 
 import { useRole } from "@/components/Can";
 import DeleteCatalogFieldButton from "@/components/DeleteCatalogFieldButton";
+import ReferenceKeyButton, { type KeyMessage } from "@/components/ReferenceKeyButton";
 import Badge from "@/components/ui/Badge";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import Card from "@/components/ui/Card";
@@ -21,6 +22,7 @@ import { btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdMutedClass, theadClass, thClass } from "@/components/ui/table";
 import { authFetch } from "@/lib/authFetch";
 import { viewNotice, type BatchView } from "@/lib/fieldBuilder";
+import type { KeyAction } from "@/lib/referenceFields";
 import { dropOn, hasOrderChanges, idsByOrder, loadedKey, moveById, reconcileOrder, submitReorder, type MoveDirection, type OrderedField } from "@/lib/fieldOrder";
 import type { FieldProtection } from "@/lib/imageProtection";
 import { can } from "@/lib/uiPermissions";
@@ -40,6 +42,8 @@ export interface FieldTableRow {
   // Resumen legible de la formula (solo ADMIN y SUPER_ADMIN la reciben).
   formulaText: string | null;
   referenceText?: string | null;
+  // CAT-LOOKUP: accion de llave de referencia de esta fila (null o ausente: sin boton).
+  keyAction?: KeyAction;
   // Proteccion contra eliminacion que ya aplica el backend (candado); NO es una posicion fija: un campo protegido se puede mover.
   protection: FieldProtection | null;
 }
@@ -74,6 +78,8 @@ const DROP_ABOVE = "[&>td]:shadow-[inset_0_2px_0_0_var(--color-primary)]";
 export default function CatalogFieldsTable({ organizationId, catalogId, fields }: CatalogFieldsTableProps) {
   const router = useRouter();
   const canManage = can(useRole(organizationId), "MANAGE_FIELDS");
+  const canManageKey = can(useRole(organizationId), "MANAGE_CATALOG");
+  const [keyMessage, setKeyMessage] = useState<KeyMessage | null>(null);
 
   const loaded: OrderedField[] = fields.map((field) => ({ campo_id: field.campo_id, orden: field.orden }));
   const key = loadedKey(loaded);
@@ -279,6 +285,12 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                         </span>
                       )}
 
+                      {field.keyAction === "declared" && (
+                        <span className="ml-2 align-middle">
+                          <Badge tone="primary">Llave</Badge>
+                        </span>
+                      )}
+
                       {/* La formula solo la reciben ADMIN y SUPER_ADMIN (VIEWER y EDITOR reciben solo `calculado`). */}
                       {field.formulaText && <span className="block text-xs font-normal text-muted">{field.formulaText}</span>}
                       {field.referenceText && <span className="block text-xs font-normal text-muted">{field.referenceText}</span>}
@@ -328,6 +340,18 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
                             <span className="hidden lg:inline">Editar</span>
                           </Link>
 
+                          {canManageKey && field.keyAction && (
+                            <ReferenceKeyButton
+                              catalogId={catalogId}
+                              campoId={field.campo_id}
+                              name={field.nombre_campo}
+                              label={field.etiqueta}
+                              declared={field.keyAction === "declared"}
+                              disabled={saving}
+                              onResult={setKeyMessage}
+                            />
+                          )}
+
                           {/* El campo sigue visible y se puede mover; solo se oculta la accion que el backend rechazaria (ultimo IMAGEN o campo de nombre de imagen). */}
                           {!field.protection && (
                             <RowActionsMenu label={`Acciones de ${field.nombre_campo}`}>
@@ -349,6 +373,8 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>
+
+      {keyMessage && <Alert tone={keyMessage.tone}>{keyMessage.text}</Alert>}
 
       {canManage && (
         <div className="space-y-3">
