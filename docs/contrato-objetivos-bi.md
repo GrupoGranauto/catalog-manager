@@ -2,7 +2,7 @@
 
 Lo que BI puede leer de los planes de objetivos. Se define en `backend/app/services/objective_plan_schema.py`.
 
-**Estado:** probado en DEV con filas inventadas. En producción las vistas no existen todavía: se crean con la migración (F35), y ahí se decide quién de BI puede leerlas. La comparación contra las hojas y las vistas puente de panel-gran es parte del piloto y corte (F36).
+**Estado:** las vistas existen en producción desde F35; se consultan en BigQuery y Looker Studio con los permisos del proyecto. La comparación contra las hojas y las vistas puente de panel-gran es parte del piloto y corte (F36).
 
 ## Qué leer
 
@@ -20,6 +20,7 @@ Todo está en el dataset de planes (`base-maestra-gn.int_objetivos`; en DEV `int
 | Columna | Significado |
 | --- | --- |
 | `organizacion_id`, `plan_id` | de quién es el valor. **Filtrar siempre por plan** |
+| `organizacion_nombre`, `plan_nombre` | nombre **actual** (no el de publicación). Para mostrar; filtrar por los identificadores |
 | `periodo`, `periodo_desde`, `periodo_hasta` | clave y fechas del periodo tal como estaban al publicar |
 | `version_calendario`, `zona_calendario` | calendario usado |
 | `bloque`, `indicador` | claves internas. No usarlas para filtrar |

@@ -84,7 +84,7 @@ def check_references(statements: list[str], environment: str) -> None:
 
 def plan(environment: str = "production") -> list[str]:
     control, plans = TARGETS[environment]
-    return schema.metadata_statements(control) + schema.statements(plans)
+    return schema.metadata_statements(control) + schema.statements(plans, control)
 
 
 def apply_plan(client, environment: str, organization: str | None = None) -> None:
@@ -112,7 +112,8 @@ def apply_plan(client, environment: str, organization: str | None = None) -> Non
 def upgrade(client, environment: str) -> None:
     """Las columnas nuevas de una bitacora ya creada y sus vistas."""
 
-    statements = schema.upgrade_statements(TARGETS[environment].plans)
+    control, plans = TARGETS[environment]
+    statements = schema.upgrade_statements(plans, control)
     check_references(statements, environment)
 
     for statement in statements:
@@ -146,7 +147,7 @@ def main() -> None:
     environment = environment_for(sys.argv, apply)
     organization = organization_from_argv(sys.argv)
     upgrading = "--upgrade" in sys.argv
-    statements = schema.upgrade_statements(TARGETS[environment].plans) if upgrading else plan(environment) + (seeds(environment) if organization else [])
+    statements = schema.upgrade_statements(TARGETS[environment].plans, TARGETS[environment].control) if upgrading else plan(environment) + (seeds(environment) if organization else [])
     check_references(statements, environment)
 
     print(f"Entorno: {environment} -> {DESTINATION_PROJECT} ({', '.join(TARGETS[environment])})")
