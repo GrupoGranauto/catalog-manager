@@ -19,6 +19,7 @@ import {
   emptyConfiguration,
   fromPercent,
   generatePeriods,
+  freshKey,
   nextKey,
   toPercent,
   type Capability,
@@ -273,7 +274,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
               {config.indicators.length > 1 && <Remove label={`Quitar indicador ${index + 1}`} onClick={() => set({ indicators: without(config.indicators, index) })} />}
             </div>
           ))}
-          <Add onClick={() => set({ indicators: [...config.indicators, { key: nextKey("ind", config.indicators.map((item) => item.key)), label: "", value_type: "entero", minimum: "0", maximum: null }] })}>Añadir indicador</Add>
+          <Add onClick={() => set({ indicators: [...config.indicators, { key: freshKey("ind"), label: "", value_type: "entero", minimum: "0", maximum: null }] })}>Añadir indicador</Add>
         </div>
       </SectionCard>
 
@@ -302,7 +303,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
               {config.blocks.length > 1 && <Remove label={`Quitar bloque ${index + 1}`} onClick={() => set({ blocks: without(config.blocks, index) })} />}
             </div>
           ))}
-          <Add onClick={() => set({ blocks: [...config.blocks, { key: nextKey("bloque", config.blocks.map((item) => item.key)), label: "", indicators: [] }] })}>Añadir bloque</Add>
+          <Add onClick={() => set({ blocks: [...config.blocks, { key: freshKey("bloque"), label: "", indicators: [] }] })}>Añadir bloque</Add>
         </div>
       </SectionCard>
 

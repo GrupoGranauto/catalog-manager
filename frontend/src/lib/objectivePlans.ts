@@ -395,6 +395,9 @@ export function emptyConfiguration(): Configuration {
 }
 
 // Clave nueva que no choque con las existentes: las claves son estables (las celdas publicadas las usan).
+/** Bloques e indicadores: la clave queda en lo publicado, asi que una quitada nunca se vuelve a generar. */
+export const freshKey = (prefix: string): string => `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+
 export function nextKey(prefix: string, keys: readonly string[]): string {
   let index = keys.length + 1;
 

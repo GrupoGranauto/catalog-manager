@@ -351,6 +351,15 @@ def reconfigure(plan: Plan, configuration: Configuration, actor: Actor, now: dat
     if configuration.version != plan.configuration.version + 1:
         _reject("PLAN_CONFIGURATION_CONFLICT", "La configuración cambió; vuelve a cargarla.")
 
+    # Una clave de bloque o indicador ya usada no vuelve para otra cosa: heredaria sus versiones y borradores.
+    used_blocks = {cell.key.block for cell in plan.cells} | {block for _, block in plan.drafts}
+    used_indicators = {cell.key.indicator for cell in plan.cells} | {key.indicator for draft in plan.drafts.values() for key, _ in draft.values}
+
+    for items, current_items, used in ((configuration.blocks, plan.configuration.blocks, used_blocks),
+                                       (configuration.indicators, plan.configuration.indicators, used_indicators)):
+        if {item.key for item in items} & (used - {item.key for item in current_items}):
+            _reject("PLAN_CONFIGURATION_INVALID", "No se puede reutilizar la clave de un bloque o indicador que se quitó.", 400)
+
     business_date(plan, now)
     published = {cell.period for cell in plan.cells}          # lo publicado tambien ocupa sus fechas, aunque ya no este en el calendario
 
