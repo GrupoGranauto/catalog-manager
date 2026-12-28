@@ -15,7 +15,7 @@ export function ColumnsEditor({ columns, disabled, onChange }: { columns: Import
   const update = (index: number, patch: Partial<ImportColumn>) => onChange(columns.map((column, i) => (i === index ? { ...column, ...patch } : column)));
 
   return (
-    <div data-import-columns className="max-h-96 overflow-auto rounded-lg border border-line">
+    <div data-import-columns className="relative max-h-96 overflow-auto rounded-lg border border-line">
       <table className={tableCompactClass}>
         <thead>
           <tr>
@@ -97,7 +97,7 @@ export function SampleTable({ headers, rows }: { headers: string[]; rows: Sample
   return (
     <div data-import-sample>
       <p className="mb-1 text-xs text-muted">Primeras {rows.length} filas, como se importarán.</p>
-      <div className="max-h-72 overflow-auto rounded-lg border border-line">
+      <div className="relative max-h-72 overflow-auto rounded-lg border border-line">
         <table className={tableCompactClass}>
           <thead>
             <tr>
