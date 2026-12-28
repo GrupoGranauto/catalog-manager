@@ -726,9 +726,13 @@ class GovernedClient:
             self._count_api_call()
             return self._client.delete_table(table, *args, **kwargs)
 
-    def query(self, query, job_config=None, **kwargs):
+    def query(self, query, job_config=None, external_source: str | None = None, **kwargs):
+        # `external_source`: tabla configurada que se lee fuera del entorno (ver environments.check_sql). Solo con un SELECT de una sentencia.
+        if external_source is not None and not is_strict_single_select(query):
+            raise ValueError("Una tabla externa solo admite una lectura.")
+
         if self._sql_guard is not None:
-            self._sql_guard(query)
+            self._sql_guard(query) if external_source is None else self._sql_guard(query, external_source)
 
         config =job_config if job_config is not None else bigquery.QueryJobConfig()
         kind = statement_kind(query)

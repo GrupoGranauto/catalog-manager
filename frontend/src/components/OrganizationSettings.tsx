@@ -4,6 +4,7 @@ import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 import { useRole } from "@/components/Can";
+import OrganizationCalendarTable from "@/components/OrganizationCalendarTable";
 import OrganizationDomains from "@/components/OrganizationDomains";
 import OrganizationForm from "@/components/OrganizationForm";
 import OrganizationLogoManager from "@/components/OrganizationLogoManager";
@@ -39,6 +40,8 @@ export default function OrganizationSettings({ organization }: { organization: O
   return (
     <div className="space-y-6">
       {sections.general && <OrganizationForm organization={organization} />}
+
+      {sections.general && <OrganizationCalendarTable organizationId={organizationId} />}
 
       {sections.domains && <OrganizationDomains organizationId={organizationId} />}
 

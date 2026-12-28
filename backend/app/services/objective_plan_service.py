@@ -11,11 +11,13 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
+from google.api_core.exceptions import GoogleAPICallError
 
 from app.config import settings
-from app.environments import is_plan_destination
+from app.environments import EnvironmentViolation, is_plan_destination
 from app.services import objective_plan as op
 from app.services import objective_plan_access as access
+from app.services import objective_plan_calendar as calendar
 from app.services import objective_plan_codec as codec
 from app.services import objective_plan_members
 from app.services import objective_plan_repository as repository
@@ -272,6 +274,42 @@ class ObjectivePlanService:
     def destinations(self, user: dict, organization_id: str) -> list[dict]:
         self._configurer(user, organization_id)
         return [{"proyecto": project, "dataset": dataset} for project, dataset in self._destinations(organization_id)]
+
+    def calendar_table(self, user: dict, organization_id: str) -> dict:
+        self._configurer(user, organization_id)
+        available, table = self._repo.calendar_table(organization_id)
+        return {"disponible": available, "tabla": table}
+
+    def set_calendar_table(self, user: dict, organization_id: str, table: str) -> dict:
+        self._configurer(user, organization_id)
+
+        try:
+            table = calendar.clean_table(table)
+        except op.PlanError as error:
+            raise self._http(error, user, organization_id, None) from None
+
+        if not self._repo.calendar_table(organization_id)[0]:
+            raise fail(409, "PLAN_CALENDAR_UNAVAILABLE", "La tabla de días todavía no está disponible en este entorno.")
+
+        self._repo.save_calendar_table(organization_id, table, str(user["usuario_id"]))
+        self._audit(user, AuditAction.UPDATE_ORGANIZATION, organization_id, None, tabla_dias=table)
+        return {"disponible": True, "tabla": table}
+
+    def calendar_periods(self, user: dict, organization_id: str, first: str, months: int, split: str) -> list[dict]:
+        self._configurer(user, organization_id)
+        table = self._repo.calendar_table(organization_id)[1]
+
+        if not table:
+            raise fail(409, "PLAN_CALENDAR_UNAVAILABLE", "La organización no tiene tabla de días.")
+
+        try:
+            start, end = calendar.month_range(first, months)
+            rows = self._repo.calendar_rows(table, calendar.query(table), start, end, organization_id)
+            return calendar.periods(rows, split, first, months)
+        except op.PlanError as error:
+            raise self._http(error, user, organization_id, None) from None
+        except (EnvironmentViolation, GoogleAPICallError):
+            raise fail(409, "PLAN_CALENDAR_UNREADABLE", "No se pudo leer la tabla de días. Revisa su ruta, sus columnas y el permiso de lectura.") from None
 
     def people(self, user: dict, organization_id: str) -> list[dict]:
         """Personas a quienes quien configura puede designar aprobadoras o conceder permisos."""

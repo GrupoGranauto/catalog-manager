@@ -23,6 +23,29 @@
     "headers": {},
     "body": null
   },
+  "calendarTable": {
+    "method": "GET",
+    "path": "/objective-plans/calendar-table?organizacion_id=orgA",
+    "headers": {},
+    "body": null
+  },
+  "saveCalendarTable": {
+    "method": "PUT",
+    "path": "/objective-plans/calendar-table",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "organizacion_id": "orgA",
+      "tabla": "otro-proyecto.calendarios.dias"
+    }
+  },
+  "calendarPeriods": {
+    "method": "GET",
+    "path": "/objective-plans/calendar?organizacion_id=orgA&desde=2027-01&meses=2&dividir=semanas",
+    "headers": {},
+    "body": null
+  },
   "create": {
     "method": "POST",
     "path": "/objective-plans",

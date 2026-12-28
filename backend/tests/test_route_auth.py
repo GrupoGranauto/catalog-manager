@@ -170,6 +170,9 @@ ROUTE_SECURITY = {
     ("POST", "/objective-plans"): ("MANAGE_CATALOG", "", "objective"),
     ("GET", "/objective-plans/destinations"): ("MANAGE_CATALOG", PLAN_QUERY, None),
     ("GET", "/objective-plans/people"): ("MANAGE_CATALOG", PLAN_QUERY, None),
+    ("GET", "/objective-plans/calendar"): ("MANAGE_CATALOG", PLAN_QUERY + "&desde=2027-01&meses=1&dividir=meses", None),
+    ("GET", "/objective-plans/calendar-table"): ("MANAGE_CATALOG", PLAN_QUERY, None),
+    ("PUT", "/objective-plans/calendar-table"): (SUPER_ADMIN, "", "objective"),
     ("PUT", "/objective-plans/approvers"): ("MANAGE_CATALOG", "", "objective"),
     ("PUT", "/objective-plans/permissions"): ("MANAGE_CATALOG", "", "objective"),
     ("GET", "/objective-plans/{plan_id}"): ("READ", "", None),
@@ -258,7 +261,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 134)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 137)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -521,7 +524,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 46, "EDITOR": 66, "ADMIN": 98, "SUPER_ADMIN": 115})
+        self.assertEqual(allowed_by_role, {"VIEWER": 46, "EDITOR": 66, "ADMIN": 100, "SUPER_ADMIN": 118})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

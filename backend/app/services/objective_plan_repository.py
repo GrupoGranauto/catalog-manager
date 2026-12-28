@@ -7,7 +7,7 @@ El estado completo se lee, el modelo puro decide y el resultado se escribe en UN
 import hashlib
 import json
 
-from google.api_core.exceptions import GoogleAPICallError
+from google.api_core.exceptions import GoogleAPICallError, NotFound
 from google.cloud import bigquery
 
 from app.config import settings
@@ -34,6 +34,10 @@ class ConcurrentUpdate(Exception):
 
 def _meta(table: str) -> str:
     return table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, f"{schema.METADATA_PREFIX}_{table}")
+
+
+def _calendars() -> str:
+    return table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, schema.CALENDAR_TABLE)
 
 
 def _ledger(project: str, dataset: str) -> str:
@@ -220,6 +224,33 @@ def destinations(organization_id: str) -> list[tuple[str, str]]:
     rows = _read(f"SELECT proyecto, dataset FROM `{_meta('destinations')}` WHERE organizacion_id = @organizacion AND activo = TRUE",
                  [_p("organizacion", organization_id)], organization_id)
     return [(row["proyecto"], row["dataset"]) for row in rows]
+
+
+def calendar_table(organization_id: str) -> tuple[bool, str]:
+    """(disponible, ruta). Sin la tabla de metadata (migracion pendiente) la funcion se anuncia como no disponible."""
+
+    try:
+        rows = _read(f"SELECT tabla FROM `{_calendars()}` WHERE organizacion_id = @organizacion", [_p("organizacion", organization_id)], organization_id)
+    except NotFound:
+        return False, ""
+
+    return True, rows[0]["tabla"] if rows else ""
+
+
+def save_calendar_table(organization_id: str, table: str, user_id: str) -> None:
+    target = _calendars()
+    _write(
+        f"MERGE `{target}` t USING (SELECT @organizacion AS organizacion_id) s ON t.organizacion_id = s.organizacion_id "
+        "WHEN MATCHED THEN UPDATE SET tabla = @tabla, fecha_actualizacion = CURRENT_TIMESTAMP(), usuario_actualizacion = @usuario "
+        "WHEN NOT MATCHED THEN INSERT (organizacion_id, tabla, fecha_actualizacion, usuario_actualizacion) VALUES (@organizacion, @tabla, CURRENT_TIMESTAMP(), @usuario)",
+        [_p("organizacion", organization_id), _p("tabla", table), _p("usuario", user_id)], organization_id)
+
+
+def calendar_rows(table: str, sql: str, start, end, organization_id: str) -> list[dict]:
+    job = bigquery_service.client.query(
+        sql, job_config=build_job_config(OP_METADATA, query_parameters=[_p("desde", start, "DATE"), _p("hasta", end, "DATE")], organization_id=organization_id),
+        external_source=table)
+    return [dict(row.items()) for row in job.result()]
 
 
 def approvers(organization_id: str) -> frozenset:
