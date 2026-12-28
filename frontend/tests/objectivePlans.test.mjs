@@ -14,6 +14,7 @@ import {
   formatDecimal,
   fromPercent,
   generatePeriods,
+  freshKey,
   nextKey,
   parseDecimal,
   plansUiEnabled,
@@ -139,4 +140,11 @@ test("las personas salen de la ruta de planes, no de la de roles", () => {
 
   assert.match(api, /\/objective-plans\/people\?organizacion_id=/);
   assert.doesNotMatch(api, /\/users\/organizations/);
+});
+
+test("un bloque o indicador nuevo nunca repite una clave anterior", () => {
+  const keys = new Set(Array.from({ length: 50 }, () => freshKey("bloque")));
+
+  assert.equal(keys.size, 50);
+  assert.match(freshKey("ind"), /^ind_[0-9a-f]{12}$/);
 });

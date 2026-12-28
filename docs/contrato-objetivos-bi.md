@@ -61,4 +61,3 @@ Solo incluye filas que siguen esta convención al configurar el plan:
 - Los periodos de un plan no pueden compartir fechas: el reparto del mes y las semanas van en planes distintos.
 - Todos los bloques de un plan usan las mismas dimensiones: oficiales (por CVE) y reparto (por agencia) van en planes distintos, así que el cuadre entre ambos no se revisa en la pantalla.
 - Dos planes pueden publicar la misma combinación Nissan; la vista no elige entre ellos.
-- Si se borra el último bloque o indicador y se agrega otro, la clave interna se repite y sus versiones continúan las del anterior.

@@ -364,6 +364,16 @@ class Schema(unittest.TestCase):
         self.assertEqual(len(views), len(schema.statements()) - 1)
         self.assertTrue(all(sql.startswith("CREATE OR REPLACE VIEW") for sql in views))
 
+    def test_una_clave_quitada_con_publicaciones_no_se_reutiliza(self):
+        state, _ = publish(approved(drafted(plan())))
+        other = replace(configuration(2), blocks=(op.Block("otro", "Otro", ("unidades",)),))
+        state = op.reconfigure(state, other, ana, OPEN)
+
+        with self.assertRaises(op.PlanError) as caught:
+            op.reconfigure(state, configuration(3), ana, OPEN)
+
+        self.assertEqual(caught.exception.code, "PLAN_CONFIGURATION_INVALID")
+
 
 class RulesOf2312(Rejections):
     """Reglas aprobadas el 23-12-2026."""
