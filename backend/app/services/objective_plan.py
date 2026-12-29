@@ -609,11 +609,12 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
 
 
 def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, required: Iterable[CellKey], actor: Actor,
-            now: datetime, snapshot: Callable[[CellKey], tuple[str, ...]] | None = None) -> tuple[Plan, Batch]:
-    """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada."""
+            now: datetime, snapshot: Callable[[CellKey], tuple[str, ...]] | None = None, digest: str | None = None) -> tuple[Plan, Batch]:
+    """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada.
+    Publicar no necesita aprobacion (decision del Owner, 29-12); `digest` es la huella de lo que reviso quien publica."""
     actor.require(PUBLISH)                        # RF-17: capturar no concede publicar
     draft = plan.drafts.get((period.key, block_key))
-    fingerprint = f"{period.key}|{block_key}|{draft.approved_digest if draft else ''}"
+    fingerprint = f"{period.key}|{block_key}|{draft_digest(plan, draft) if draft else ''}"
 
     for batch in plan.batches:                    # repetir la misma operacion devuelve el mismo lote, sin filas nuevas
         if batch.idempotency_key == idempotency_key:
@@ -624,14 +625,11 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
             return plan, batch
 
-    if draft is None or not draft.approved_by:
-        _reject("PLAN_NOT_APPROVED", "El borrador necesita aprobación antes de publicarse.")
+    if draft is None or not draft.values:
+        _reject("PLAN_NO_CHANGES", "No hay cambios por publicar.")
 
-    if draft.approved_digest != draft_digest(plan, draft):   # cambio el borrador, la configuracion o un bloque del que depende
-        _reject("PLAN_APPROVAL_STALE", "Lo aprobado cambió; se necesita una nueva revisión.")
-
-    if draft.approved_by not in effective_approvers(plan):   # la lista de la organizacion puede cambiar sin pasar por este plan
-        _reject("PLAN_APPROVAL_STALE", "Quien aprobó ya no es aprobador; se necesita una nueva revisión.")
+    if digest is not None and digest != draft_digest(plan, draft):   # cambio el borrador, la configuracion o un bloque del que depende
+        _reject("PLAN_DRAFT_CONFLICT", "Lo que revisaste cambió; vuelve a cargar el borrador.")
 
     closed = _closed(plan, _period(plan, period), now)
 
@@ -640,9 +638,6 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
         if not draft.correction_reason:
             _reject("PLAN_REASON_REQUIRED", "El periodo está cerrado: indica el motivo de la corrección.", 400)
-
-        if not draft.approved_after_close:
-            _reject("PLAN_APPROVAL_STALE", "El periodo se cerró después de aprobar: la corrección necesita una nueva aprobación.")
 
     blocking = [issue for issue in check_publication(plan, draft, required) if issue["blocking"]]
 
@@ -662,7 +657,7 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((period.key, block_key), 0) + 1
-    batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, draft.approved_by, len(changed), draft.capturers, draft.reasons)
+    batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, "", len(changed), draft.capturers, draft.reasons)
     reason = draft.correction_reason if closed else ""
     block_name = next((item.label for item in plan.configuration.blocks if item.key == block_key), "")
     indicator_names = {item.key: item.label for item in plan.configuration.indicators}

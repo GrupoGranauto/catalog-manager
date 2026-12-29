@@ -94,12 +94,16 @@ export function Plan({ organizationId, planId }: { organizationId: string; planI
           userId={appUser.usuario_id}
           plan={detail}
           onSaved={() => {
+            // La version anterior no se reutiliza en la cuadricula: se vuelve a leer el plan.
+            setDetail(null);
             setVersion((current) => current + 1);
             setView("captura");
           }}
         />
+      ) : detail ? (
+        <PlanWorkspace key={version} port={objectivePlansApi} planId={planId} userId={appUser.usuario_id} canViewHistory={role === "ADMIN" || role === "SUPER_ADMIN"} personName={personName} initialDetail={detail} onDetail={setDetail} />
       ) : (
-        <PlanWorkspace key={version} port={objectivePlansApi} planId={planId} userId={appUser.usuario_id} canViewHistory={role === "ADMIN" || role === "SUPER_ADMIN"} personName={personName} />
+        !error && <p className="text-sm text-muted" role="status">Cargando el plan…</p>
       )}
     </div>
   );

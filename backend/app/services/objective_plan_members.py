@@ -29,8 +29,14 @@ class CatalogLookupProvider:
 
     def contract(self, dimension: op.Dimension) -> dict:
         """Contrato `referencia` v1 de la dimension: origen, llave declarada y presentacion."""
+        return self._contract(dimension, self._declared(dimension))
+
+    def _declared(self, dimension: op.Dimension) -> list[dict]:
         fields = {item["campo_id"]: item for item in reference_key_service._fields(dimension.catalog_id)}
-        declared = [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
+
+        return [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
+
+    def _contract(self, dimension: op.Dimension, declared: list[dict]) -> dict:
 
         if len(declared) != 1 or not dimension.label_field_id:
             raise _unavailable()
@@ -40,13 +46,12 @@ class CatalogLookupProvider:
     def options(self, dimension: op.Dimension, organization_id: str) -> list[tuple[str, str]]:
         """(llave, presentacion) de todas las llaves vigentes; sin presentacion se muestra la llave."""
         organization = catalog_service.get_organization(organization_id)
-        fields = {item["campo_id"]: item for item in reference_key_service._fields(dimension.catalog_id)}
-        declared = [item for item in fields.values() if item.get("activo") is True and item.get("clave_referencia") is True]
+        declared = self._declared(dimension)
 
         if organization is None:
             raise _unavailable()
 
-        contract = self.contract(dimension)
+        contract = self._contract(dimension, declared)
         field = {"campo_id": dimension.key, "nombre_campo": dimension.key, "tipo": declared[0]["tipo"], "referencia": contract}
         # Destino virtual: la configuracion de datos de la organizacion, con la que CAT-LOOKUP decide proyecto, allowlist y region del origen.
         destination = {"organizacion_id": organization_id, "proyecto_bigquery": organization["proyecto_bigquery"], "dataset_bigquery": organization["dataset_catalogos"]}

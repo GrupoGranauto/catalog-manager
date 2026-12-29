@@ -24,8 +24,8 @@ ROLES = {"admin": "ADMIN", "admin2": "ADMIN", "ana": "EDITOR", "beto": "EDITOR",
 MEMBER = "centro"
 PERIOD = "2030-01"
 REPETITIONS = 3
-REVOCATIONS = (("beto", "lista"), ("beto", "baja"), ("beto", "sin_organizacion"),
-               ("ana", "concesion"), ("ana", "baja"), ("ana", "sin_organizacion"), ("ana", "borrado"))
+# Publicar no necesita aprobacion (29-12): solo importa que quien publica conserve su acceso.
+REVOCATIONS = (("ana", "concesion"), ("ana", "baja"), ("ana", "sin_organizacion"), ("ana", "borrado"))
 REJECTED = {"PLAN_APPROVAL_STALE", "PLAN_PUBLISHER_REVOKED", "PLAN_FORBIDDEN"}
 PUBLISHER_GRANTS = ["capturar", "publicar", "anular"]
 VOID_REVOCATIONS = (("ana", "concesion"), ("ana", "baja"))
@@ -82,6 +82,7 @@ class Scenarios:
     def __init__(self, service, accounts, enter=lambda block: None, admit=lambda case, cost: None):
         self.service, self.accounts, self.enter, self._admit = service, accounts, enter, admit
         self.results, self._plans = [], 0
+        self._digests: dict = {}
 
     def admit(self, kind: str) -> None:
         self._admit(kind, CASE_COST[kind])
@@ -106,6 +107,7 @@ class Scenarios:
         self.service.save_draft(person("carla"), plan_id, PERIOD, block, 0, cell, None, None)
         digest = self.service.block(person("beto"), plan_id, PERIOD, block)["digest"]
         self.service.approve(person("beto"), plan_id, PERIOD, block, 1, digest)
+        self._digests[(plan_id, block)] = digest                # lo que revisa quien publica
 
     def approved_plan(self, reconciled: bool = False, blocks: tuple = ("sucursal", "total")) -> str:
         """Captura carla, aprueba beto y publica ana: tres personas distintas."""
@@ -118,7 +120,8 @@ class Scenarios:
         return plan_id
 
     def publish_call(self, plan_id: str, key: str, block: str = "sucursal"):
-        return lambda: code_of(lambda: self.service.publish(person("ana"), plan_id, PERIOD, block, key))
+        digest = self._digests.get((plan_id, block))
+        return lambda: code_of(lambda: self.service.publish(person("ana"), plan_id, PERIOD, block, key, digest))
 
     def void_call(self, plan_id: str, key: str):
         cell = {"period": PERIOD, "block": "sucursal", "members": [MEMBER], "indicator": "unidades"}
@@ -228,7 +231,7 @@ class Scenarios:
         self.approve(plan_id, "total")                          # despues de publicar: aprobado antes ya estaria caducado
         got, evidence = self.accounts.race(self.void_call(plan_id, "anular-cruce"), self.publish_call(plan_id, "total-cruce", "total"))
         self.check("anular y publicar dependientes a la vez", "historial igual a lo aceptado", [first, *got],
-                   first == "OK" and "OK" in got and set(got) <= {"OK", "PLAN_APPROVAL_STALE", "PLAN_CONCURRENT_UPDATE"} and self.published(plan_id) == 1 + got.count("OK"),
+                   first == "OK" and "OK" in got and set(got) <= {"OK", "PLAN_DRAFT_CONFLICT", "PLAN_CONCURRENT_UPDATE"} and self.published(plan_id) == 1 + got.count("OK"),
                    evidence)
 
     def access(self) -> None:

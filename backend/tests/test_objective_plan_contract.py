@@ -201,7 +201,7 @@ class Shapes(Contract):
             self.assertKeys(pending[0], ("period", "block", "draft_version", "digest", "capturers"))
 
         self.approve(block)
-        self.ok("publish", "EDITOR_CON_PERMISOS")
+        self.ok("publish", "EDITOR_CON_PERMISOS", replace=(("DIGEST".ljust(64, "0"), block["digest"]),))
         published = self.ok("block")["published"][0]
         self.assertKeys(published, ("key", "value", "version", "member_labels", "block_label", "indicator_label"))
         self.assertTrue(all(published["member_labels"]), published)

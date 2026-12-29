@@ -29,12 +29,12 @@ Estado: **implementado en local, sin ejecutar** (`app/routes/objective_plans.py`
 | `GET /people?organizacion_id` | configurar | personas activas de la organización: `usuario_id` y `nombre` |
 | `PUT .../draft` | capturar; en periodo cerrado, además corregir_cerrado | `base_version`, cambios, motivos |
 | `POST .../approval` | aprobador que no capturó | `draft_version` y `digest` revisados |
-| `POST .../publish` | publicar | `Idempotency-Key` |
+| `POST .../publish` | publicar (sin aprobación previa) | `Idempotency-Key`; `draft_version` y `digest` revisados |
 | `POST /{plan}/periods/{p}/reopen-approval` | aprobador | motivo |
 | `POST /{plan}/periods/{p}/reopen` | corregir_cerrado, distinto del aprobador | motivo |
 | `POST /{plan}/void-approvals` · `/voids` | aprobador · anular | celda, motivo; anular exige `Idempotency-Key` |
 
-«Enviar a aprobación» se retiró: el aprobador localiza la versión exacta en `pending-approvals`.
+Desde el 29-12 (decisión del Owner) publicar no necesita aprobación: una persona con `publicar` carga sola. `approval` y `pending-approvals` se conservan sin uso en la web; la aprobación de otra persona solo se exige para anular o reabrir un periodo cerrado.
 
 Autorización en dos capas: la central por rol en la organización real del plan (`authorize_organization`: configurar exige MANAGE_CATALOG, historial VIEW_HISTORY, el resto READ; un plan de otra organización es 403) y, en el servicio, la concesión o ser aprobador. Capturar, anular y corregir periodos cerrados son concesiones explícitas; aprueban los administradores de la organización, los superadministradores y las personas de la lista de aprobadores.
 
