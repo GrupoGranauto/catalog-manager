@@ -49,6 +49,10 @@ export default async function NewRecordPage({
     redirect(`/organizations/${organizationId}/catalogs/${catalogId}`);
   }
 
+  // Superficie de trabajo (AI DS, sección 21): la tarjeta se dimensiona según su contenido y se alinea a la izquierda. Formulario corto (hasta 6 campos de datos): 720 px; extenso: hasta 960 px.
+  const dataFieldCount = schema.fields.filter((field) => field.tipo.toUpperCase() !== "IMAGEN").length;
+  const surfaceWidth = dataFieldCount <= 6 ? "max-w-180" : "max-w-240";
+
   return (
     <PageContainer>
       <BreadcrumbLabel
@@ -61,16 +65,18 @@ export default async function NewRecordPage({
         description={schema.catalog.nombre}
       />
 
-      <RecordCapture
-        organizationId={organizationId}
-        catalogId={catalogId}
-        fields={schema.fields}
-        historic={isHistoricCatalog(schema.catalog)}
-        autoStartField={schema.catalog.campo_fecha_inicio}
-        idempotentCreate={schema.capabilities?.idempotent_create === true}
-        returnTo={returnTo}
-        imageDeferred={schema.capabilities?.image_create_deferred === true}
-      />
+      <div className={surfaceWidth} data-record-surface={dataFieldCount <= 6 ? "narrow" : "work"}>
+        <RecordCapture
+          organizationId={organizationId}
+          catalogId={catalogId}
+          fields={schema.fields}
+          historic={isHistoricCatalog(schema.catalog)}
+          autoStartField={schema.catalog.campo_fecha_inicio}
+          idempotentCreate={schema.capabilities?.idempotent_create === true}
+          returnTo={returnTo}
+          imageDeferred={schema.capabilities?.image_create_deferred === true}
+        />
+      </div>
     </PageContainer>
   );
 }
