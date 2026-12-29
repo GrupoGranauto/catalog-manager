@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, Palette, ShieldCheck, SlidersHorizontal, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { KeyRound, Palette, SlidersHorizontal, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
@@ -18,7 +18,7 @@ import { badgeAriaLabel, canSeeDeletionRequests, shouldShowBadge } from "@/lib/d
 import { requestLeave } from "@/lib/unsavedChanges";
 import { useMyProfile } from "@/lib/useMyProfile";
 
-export type ConfigSection = "perfil" | "seguridad" | "apariencia" | "preferencias" | "accesos" | "solicitudes";
+export type ConfigSection = "perfil" | "apariencia" | "preferencias" | "accesos" | "solicitudes";
 
 interface SectionItem {
   id: ConfigSection;
@@ -28,7 +28,6 @@ interface SectionItem {
 
 const PERSONAL: SectionItem[] = [
   { id: "perfil", label: "Mi perfil", icon: UserRound },
-  { id: "seguridad", label: "Seguridad", icon: ShieldCheck },
   { id: "apariencia", label: "Apariencia", icon: Palette },
   { id: "preferencias", label: "Preferencias", icon: SlidersHorizontal },
 ];
@@ -55,9 +54,8 @@ function ConfigDialog({ section, onSection, onClose }: { section: ConfigSection;
   function renderContent() {
     switch (current.id) {
       case "perfil":
-      case "seguridad":
         return profile && appUser ? (
-          <ProfileForm key={current.id} section={current.id} profile={profile} userId={appUser.usuario_id} onClose={onClose} onBusy={setBusy} />
+          <ProfileForm profile={profile} userId={appUser.usuario_id} onClose={onClose} onBusy={setBusy} />
         ) : (
           <p className="text-sm text-muted">Cargando tu perfil...</p>
         );
