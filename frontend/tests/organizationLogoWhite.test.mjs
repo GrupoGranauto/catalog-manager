@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { SAMPLE_SIZE, isFigureOnTransparency, isMultiColorFigure, logoNeedsWhiteVersion } from "../src/lib/logoTransparency.ts";
+import { SAMPLE_SIZE, isFigureOnTransparency, isShadedFigure, logoNeedsWhiteVersion } from "../src/lib/logoTransparency.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -77,7 +77,8 @@ test("la version blanca es solo un filtro CSS (menu lateral y, en tema oscuro, t
   const lib = source("lib/logoTransparency.ts");
 
   assert.match(surface, /const onDarkMenu = variant === "sidebar" \|\| variant === "menu-preview";/);
-  assert.match(surface, /whiteSrc !== src \? "" : onDarkMenu \? " brightness-0 invert" : " dark:brightness-0 dark:invert"/);
+  assert.match(surface, /const flatWhite = onDarkMenu \? "brightness-0 invert" : "dark:brightness-0 dark:invert";/);
+  assert.match(surface, /const filter = whiteSrc !== src \? "" : ` \$\{shadedSrc === src \? tonalWhite : flatWhite\}`;/);
   assert.doesNotMatch(lib, /toDataURL|toBlob|putImageData|fetch|localStorage/);
 });
 
@@ -90,32 +91,21 @@ test("la administracion previsualiza el logo sobre el menu lateral sin controles
   assert.equal(manager.match(/<LoadingButton\b/g).length, 1);
 });
 
-// Figura de letras pintada por franjas: `color(x)` da el RGB de cada pixel visible.
-function painted(color) {
-  const data = pixels(letters);
+test("sombreados o varios tonos: la version blanca los conserva; un tono plano sigue en blanco plano", () => {
+  const painted = (color) => {
+    const data = pixels(letters);
 
-  for (let index = 0; index < data.length; index += 4) {
-    data.set(color((index / 4) % 100), index);
-  }
+    for (let index = 0; index < data.length; index += 4) {
+      data.set(color((index / 4) % 100), index);
+    }
 
-  return data;
-}
+    return data;
+  };
+  const shaded = (color) => isShadedFigure(painted(color), 100, 100);
 
-const orange = [240, 130, 30];
-const shadedOrange = [190, 90, 20];
-const gray = [70, 70, 70];
-const white = [255, 255, 255];
-
-test("varios colores (color con gris, o dos tonos distintos): placa blanca; un solo color, aun sombreado, sigue en blanco", () => {
-  const multi = (color) => isMultiColorFigure(painted(color), 100, 100);
-
-  assert.equal(multi((x) => (x < 50 ? orange : gray)), true);
-  assert.equal(multi((x) => (x < 50 ? orange : [20, 80, 200])), true);
-  assert.equal(multi((x) => (x < 50 ? orange : shadedOrange)), false);
-  assert.equal(multi(() => gray), false);
-  assert.equal(multi((x) => (x < 50 ? orange : white)), false);                       // con letras blancas la placa las borraria
-});
-
-test("sin transparencia no hay placa", () => {
-  assert.equal(isMultiColorFigure(pixels(() => true), 100, 100), false);
+  assert.equal(shaded((x) => [150 + x, 70 + x, 20]), true);                              // degradado naranja
+  assert.equal(shaded((x) => (x < 50 ? [240, 130, 30] : [50, 50, 50])), true);
+  assert.equal(shaded(() => [30, 30, 30]), false);
+  assert.equal(shaded(() => [240, 130, 30]), false);
+  assert.equal(isShadedFigure(pixels(() => true), 100, 100), false);                     // sin transparencia se deja con sus colores
 });

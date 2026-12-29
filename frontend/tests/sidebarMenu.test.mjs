@@ -148,15 +148,14 @@ test("logo del sidebar: compacto (no ocupa todo el ancho), TRANSPARENTE (sin caj
   const sidebarVariant = surface.match(/VARIANTS[\s\S]*?sidebar: "([^"]+)"/)?.[1] ?? "";
   const sidebarSurface = surface.match(/SURFACES[\s\S]*?sidebar: ([^,]+),/)?.[1] ?? "";
 
-  assert.match(sidebarVariant, /\bh-12\b/);
+  assert.match(sidebarVariant, /\bh-16\b/);
   assert.match(sidebarVariant, /\bw-fit\b/);
-  assert.match(sidebarVariant, /max-w-\[10\.5rem\]/);                                                     // 168 px
+  assert.match(sidebarVariant, /max-w-\[13rem\]/);                                                        // 208 px
   assert.doesNotMatch(sidebarVariant, /w-full|\bp[xy]?-\d|rounded|border|shadow|ring|bg-/);              // sin relleno, esquinas, borde, sombra ni fondo
   assert.equal(sidebarSurface, '""');                                                                     // la superficie del sidebar no aporta ninguna clase: queda transparente
   assert.match(surface, /object-contain/);
   assert.match(surface, /variant === "sidebar" \? "w-auto max-w-full" : "w-full"/);
-  assert.doesNotMatch(surface, /bg-surface|shadow|canvas|getImageData/);                                  // sin procesar la imagen
-  assert.equal(surface.match(/\bbg-white\b/g).length, 2);                                               // solo la placa de logos de varios colores (menú y tema oscuro)
+  assert.doesNotMatch(surface, /bg-white|bg-surface|shadow|canvas|getImageData/);                         // sin fondos claros ni procesar la imagen
 
   // El sidebar (escritorio y drawer) usa la superficie compartida con la variante transparente.
   assert.match(source("components/shell/BrandLogo.tsx"), /variant="sidebar"/);

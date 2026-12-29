@@ -268,8 +268,7 @@ test("el logo se muestra sobre una superficie de la paleta (nunca blanco puro) y
   const manager = source("components/OrganizationLogoManager.tsx");
 
   assert.match(surface, /bg-primary-soft/);
-  assert.doesNotMatch(surface, /bg-surface|#fff/i);
-  assert.doesNotMatch(surface.replace(/const (MENU|PALETTE)_PLATE = [^;]+;/g, ""), /bg-white/);   // blanco solo en la placa de logos de varios colores
+  assert.doesNotMatch(surface, /bg-white|bg-surface|#fff/i);
   assert.doesNotMatch(brand + manager, /bg-white/);
   assert.match(manager, /<OrganizationLogoSurface[\s\S]*?variant="preview"/);
   assert.doesNotMatch(surface, /canvas|getImageData|toDataURL|crop/i);                         // sin procesar ni detectar transparencia
