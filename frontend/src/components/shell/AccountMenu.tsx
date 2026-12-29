@@ -1,18 +1,23 @@
 "use client";
 
 import { signOut } from "firebase/auth";
-import { LogOut, Settings } from "lucide-react";
+import { KeyRound, LogOut, Settings, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { useConfig } from "@/components/shell/ConfigDialog";
+import { useConfig, type ConfigSection } from "@/components/shell/ConfigDialog";
+import { useShell } from "@/components/shell/ShellContext";
+import PendingBadge from "@/components/ui/PendingBadge";
+import { useAuth } from "@/context/AuthContext";
+import { canSeeAccessMenu } from "@/lib/accessAdmin";
+import { badgeAriaLabel, canSeeDeletionRequests, shouldShowBadge } from "@/lib/deletionRequestsBadge";
 import { auth } from "@/lib/firebase";
 import { signOutSafely } from "@/lib/signOut";
 import { requestLeave } from "@/lib/unsavedChanges";
 
 const itemClass = "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-ink hover:bg-hover";
 
-// Menú de la persona (perfil del menú lateral y usuario del encabezado): Configuración y Cerrar sesión. Va en un portal porque el menú lateral recorta lo que sobresale.
+// Menú de la persona (perfil del menú lateral y usuario del encabezado): Configuración, sus secciones de administración (según permiso) y Cerrar sesión. Va en un portal porque el menú lateral recorta lo que sobresale.
 export default function AccountMenu({
   label,
   tooltip,
@@ -31,6 +36,8 @@ export default function AccountMenu({
   onNavigate?: () => void;
 }) {
   const { openConfig } = useConfig();
+  const { appUser } = useAuth();
+  const { deletionRequestsCount } = useShell();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -81,16 +88,16 @@ export default function AccountMenu({
     };
   }, [open]);
 
-  function openSettings() {
+  function openSettings(section?: ConfigSection) {
     setAnchor(null);
     // El diálogo devuelve el foco a lo que lo tenía al abrirse.
     triggerRef.current?.focus();
 
     if (onNavigate) {
       onNavigate();
-      window.setTimeout(() => openConfig(), 0);
+      window.setTimeout(() => openConfig(section), 0);
     } else {
-      openConfig();
+      openConfig(section);
     }
   }
 
@@ -128,10 +135,31 @@ export default function AccountMenu({
             <div ref={menuRef} role="menu" style={position} className="fixed z-50 w-60 rounded-lg border border-line bg-surface p-1.5 shadow-ai-2">
               <p className="truncate px-3 py-2 text-xs text-muted">{email}</p>
 
-              <button type="button" role="menuitem" onClick={openSettings} className={itemClass}>
+              <button type="button" role="menuitem" onClick={() => openSettings()} className={itemClass}>
                 <Settings className="h-4 w-4 text-muted" aria-hidden="true" />
                 Configuración
               </button>
+
+              {canSeeAccessMenu(appUser) && (
+                <button type="button" role="menuitem" onClick={() => openSettings("accesos")} className={itemClass}>
+                  <KeyRound className="h-4 w-4 text-muted" aria-hidden="true" />
+                  Accesos
+                </button>
+              )}
+
+              {canSeeDeletionRequests(appUser) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => openSettings("solicitudes")}
+                  aria-label={shouldShowBadge(deletionRequestsCount) ? `Solicitudes de borrado. ${badgeAriaLabel(deletionRequestsCount)}` : undefined}
+                  className={itemClass}
+                >
+                  <Trash2 className="h-4 w-4 text-muted" aria-hidden="true" />
+                  Solicitudes de borrado
+                  <PendingBadge count={deletionRequestsCount} className="ml-auto" />
+                </button>
+              )}
 
               <button type="button" role="menuitem" onClick={() => requestLeave(() => void signOutSafely(() => signOut(auth)))} className={itemClass}>
                 <LogOut className="h-4 w-4 text-muted" aria-hidden="true" />
