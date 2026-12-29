@@ -56,6 +56,10 @@ interface ShellContextValue {
   setCatalogs: (organizationId: string, list: SidebarCatalog[]) => void;
   // Vuelve a leer los catálogos activos del MISMO endpoint existente y actualiza el submenú. Nunca lanza: un fallo deja la lista como estaba.
   refreshCatalogs: (organizationId: string) => Promise<void>;
+  // Organizaciones con al menos un plan de objetivos visible para la persona: solo ellas muestran «Planes» en el menú.
+  organizationPlans: Record<string, boolean>;
+  // Lee la lista de planes (endpoint existente, ya filtrado por permisos). Nunca lanza: un fallo deja el menú como estaba.
+  refreshPlans: (organizationId: string) => Promise<void>;
   // Solicitudes de borrado pendientes (solo SUPER_ADMIN; null = sin permiso o sin dato). UNA sola lectura compartida por el menu fijo y el cajon del menu.
   deletionRequestsCount: number | null;
   // Hueco de la barra superior donde el PageHeader de la página actual dibuja ruta, título, estado y descripción (encabezado compacto global). Vive mientras la página está montada.
@@ -72,6 +76,8 @@ const ShellContext = createContext<ShellContextValue>({
   catalogs: {},
   setCatalogs: () => {},
   refreshCatalogs: async () => {},
+  organizationPlans: {},
+  refreshPlans: async () => {},
   deletionRequestsCount: null,
   pageTitleSlot: null,
   setPageTitleSlot: () => {},
@@ -188,6 +194,26 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 
   const listedOrganizations = useRef(new Set<string>());
 
+  const [organizationPlans, setOrganizationPlans] = useState<Record<string, boolean>>({});
+
+  const refreshPlans = useCallback(async (organizationId: string) => {
+    try {
+      const response = await authFetch(`${API_URL}/objective-plans?organizacion_id=${encodeURIComponent(organizationId)}`);
+
+      if (!response.ok) {
+        return;
+      }
+
+      const body: unknown = await response.json();
+
+      if (Array.isArray(body)) {
+        setOrganizationPlans((current) => ({ ...current, [organizationId]: body.length > 0 }));
+      }
+    } catch {
+      // Sin lectura el menú queda como estaba.
+    }
+  }, []);
+
   const setCatalogs = useCallback(
     (organizationId: string, list: SidebarCatalog[]) => {
       listedOrganizations.current.add(organizationId);
@@ -256,6 +282,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       catalogs,
       setCatalogs,
       refreshCatalogs,
+      organizationPlans,
+      refreshPlans,
       deletionRequestsCount,
       pageTitleSlot,
       setPageTitleSlot,
@@ -269,6 +297,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       catalogs,
       setCatalogs,
       refreshCatalogs,
+      organizationPlans,
+      refreshPlans,
       deletionRequestsCount,
       pageTitleSlot,
     ]

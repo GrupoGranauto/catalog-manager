@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { createContext, useContext, type KeyboardEvent, type ReactNode } from "react";
 
 import { tabClass, tabsRowClass, tabsScrollClass } from "@/components/ui/tabs";
 
-// Pestañas de la página de la organización (solo estado visual del cliente: sin rutas ni parámetros). Forman una unidad con el PageHeader: la lista de pestañas va en su ranura `nav` (una
+// Pestañas de la página de la organización (la pestaña activa vive en `?tab=` para que el menú lateral pueda abrirla: sin rutas nuevas). Forman una unidad con el PageHeader: la lista de pestañas va en su ranura `nav` (una
 // sola línea base) y los paneles llegan ya renderizados por el servidor, así que cambiar de pestaña no vuelve a pedir datos; el panel inactivo solo se oculta.
 const TABS = [
   { id: "catalogs", label: "Catálogos" },
@@ -35,9 +36,12 @@ function useTabs(): TabsState {
 
 // Comparte la pestaña activa entre la lista (en el PageHeader) y los paneles. No dibuja nada propio: sus hijos siguen siendo hijos directos del contenedor de la página.
 export function OrganizationTabsProvider({ children, plans = false }: { children: ReactNode; plans?: boolean }) {
-  const [active, setActive] = useState<OrganizationTabId>("catalogs");
-
   const tabs = TABS.filter((tab) => plans || tab.id !== "plans");
+  const requested = useSearchParams()?.get("tab");
+  const active: OrganizationTabId = tabs.find((tab) => tab.id === requested)?.id ?? "catalogs";
+
+  // `replaceState` se sincroniza con el router de Next sin volver a pedir datos al servidor.
+  const setActive = (id: OrganizationTabId) => window.history.replaceState(null, "", id === "catalogs" ? window.location.pathname : `?tab=${id}`);
 
   return <TabsContext.Provider value={{ active, setActive, tabs }}>{children}</TabsContext.Provider>;
 }

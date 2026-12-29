@@ -10,12 +10,13 @@ import {
   LayoutDashboard,
   Library,
   Table2,
+  Target,
   Upload,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import BrandLogo from "@/components/shell/BrandLogo";
@@ -27,6 +28,7 @@ import LinkPendingHint from "@/components/ui/LinkPendingHint";
 import ThemedBrandMark from "@/components/ui/ThemedBrandMark";
 import { useAuth } from "@/context/AuthContext";
 import { organizationAnalytics, organizationHome, toggleOrganization } from "@/lib/navigation";
+import { plansUiEnabled } from "@/lib/objectivePlans";
 import { canImportRecords, canManageCatalog, canViewFieldConfiguration, effectiveRole } from "@/lib/uiPermissions";
 
 interface NavItem {
@@ -58,8 +60,9 @@ export default function Sidebar({
   collapsed?: boolean;
 }) {
   const pathname = usePathname();
+  const onPlansTab = useSearchParams()?.get("tab") === "plans";
   const { appUser } = useAuth();
-  const { organizationNames, labels, catalogs, refreshCatalogs } = useShell();
+  const { organizationNames, labels, catalogs, refreshCatalogs, organizationPlans, refreshPlans } = useShell();
 
   const { orgId, catalogId, afterOrg, afterCatalog } = parseShellPath(pathname);
 
@@ -93,6 +96,15 @@ export default function Sidebar({
 
     void refreshCatalogs(visibleOrgId);
   }, [visibleOrgId, orgCatalogs, publishedByPage, refreshCatalogs]);
+
+  // «Planes» (función apagada por omisión): se consulta al abrir cada organización y al moverse por sus planes (un plan recién creado aparece sin recargar).
+  const inPlanRoute = afterOrg[0] === "objective-plans";
+
+  useEffect(() => {
+    if (plansUiEnabled() && visibleOrgId) {
+      void refreshPlans(visibleOrgId);
+    }
+  }, [visibleOrgId, inPlanRoute, refreshPlans]);
 
   // Una sola organizacion: «Inicio» es su dashboard. Varias: «Inicio» es el resumen general con el selector y cada organizacion tiene su «Resumen de organización».
   const singleOrgId = organizationIds.length === 1 ? organizationIds[0] : null;
@@ -138,7 +150,7 @@ export default function Sidebar({
           here &&
           !catalogId &&
           !inInactive &&
-          (afterOrg.length === 0 ||
+          ((afterOrg.length === 0 && !onPlansTab) ||
             (afterOrg[0] === "catalogs" && afterOrg[1] === "new")),
       },
       {
@@ -148,6 +160,15 @@ export default function Sidebar({
         active: here && afterOrg[0] === "analytics",
       }
     );
+
+    if (plansUiEnabled() && organizationPlans[organizationId]) {
+      items.push({
+        label: "Planes",
+        href: `${orgBase}?tab=plans`,
+        icon: Target,
+        active: here && ((afterOrg.length === 0 && onPlansTab) || afterOrg[0] === "objective-plans"),
+      });
+    }
 
     // Catálogos inactivos es administración del catálogo: solo ADMIN y SUPER_ADMIN (rol efectivo de la sesión; el backend autoriza cada petición).
     if (canManageCatalog(role)) {
