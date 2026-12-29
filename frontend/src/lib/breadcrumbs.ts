@@ -79,6 +79,8 @@ export function buildBreadcrumbs(pathname: string, context: BreadcrumbContext): 
     crumbs.push({ label: "Nuevo catálogo" });
   } else if (afterOrg[0] === "catalogs" && afterOrg[1] === "inactive") {
     crumbs.push({ label: "Catálogos inactivos" });
+  } else if (afterOrg[0] === "objective-plans") {
+    crumbs.push({ label: "Objetivos", href: `${orgBase}?tab=objectives` }, { label: afterOrg[1] === "new" ? "Nuevo plan" : "Plan" });
   } else if (afterOrg[0] && ORG_PAGES[afterOrg[0]]) {
     crumbs.push({ label: ORG_PAGES[afterOrg[0]] });
   }

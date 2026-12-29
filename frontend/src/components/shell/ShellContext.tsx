@@ -56,7 +56,7 @@ interface ShellContextValue {
   setCatalogs: (organizationId: string, list: SidebarCatalog[]) => void;
   // Vuelve a leer los catálogos activos del MISMO endpoint existente y actualiza el submenú. Nunca lanza: un fallo deja la lista como estaba.
   refreshCatalogs: (organizationId: string) => Promise<void>;
-  // Organizaciones con al menos un plan de objetivos visible para la persona: solo ellas muestran «Planes» en el menú.
+  // Organizaciones con al menos un plan de objetivos visible para la persona: solo ellas muestran «Objetivos» en el menú.
   organizationPlans: Record<string, boolean>;
   // Lee la lista de planes (endpoint existente, ya filtrado por permisos). Nunca lanza: un fallo deja el menú como estaba.
   refreshPlans: (organizationId: string) => Promise<void>;

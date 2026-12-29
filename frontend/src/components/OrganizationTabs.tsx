@@ -11,7 +11,6 @@ const TABS = [
   { id: "catalogs", label: "Catálogos" },
   { id: "general", label: "Datos generales" },
   // Solo se dibuja cuando el Provider recibe `plans` (función activada y al menos un plan visible).
-  { id: "plans", label: "Planes" },
   { id: "objectives", label: "Objetivos" },
 ] as const;
 
@@ -37,8 +36,9 @@ function useTabs(): TabsState {
 
 // Comparte la pestaña activa entre la lista (en el PageHeader) y los paneles. No dibuja nada propio: sus hijos siguen siendo hijos directos del contenedor de la página.
 export function OrganizationTabsProvider({ children, plans = false }: { children: ReactNode; plans?: boolean }) {
-  const tabs = TABS.filter((tab) => plans || (tab.id !== "plans" && tab.id !== "objectives"));
-  const requested = useSearchParams()?.get("tab");
+  const tabs = TABS.filter((tab) => plans || tab.id !== "objectives");
+  const param = useSearchParams()?.get("tab");
+  const requested = param === "plans" ? "objectives" : param;          // enlaces anteriores a la pestaña «Planes»
   const active: OrganizationTabId = tabs.find((tab) => tab.id === requested)?.id ?? "catalogs";
 
   // `replaceState` se sincroniza con el router de Next sin volver a pedir datos al servidor.

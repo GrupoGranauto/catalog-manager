@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   Library,
   Table2,
-  Target,
   Upload,
   Users,
   type LucideIcon,
@@ -62,8 +61,7 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const orgTab = useSearchParams()?.get("tab");
-  const onPlansTab = orgTab === "plans";
-  const onObjectivesTab = orgTab === "objectives";
+  const onObjectivesTab = orgTab === "objectives" || orgTab === "plans";          // «plans»: enlaces anteriores
   const { appUser } = useAuth();
   const { organizationNames, labels, catalogs, refreshCatalogs, organizationPlans, refreshPlans } = useShell();
 
@@ -100,7 +98,7 @@ export default function Sidebar({
     void refreshCatalogs(visibleOrgId);
   }, [visibleOrgId, orgCatalogs, publishedByPage, refreshCatalogs]);
 
-  // «Planes» (función apagada por omisión): se consulta al abrir cada organización y al moverse por sus planes (un plan recién creado aparece sin recargar).
+  // «Objetivos» (función apagada por omisión): se consulta al abrir cada organización y al moverse por sus planes (un plan recién creado aparece sin recargar).
   const inPlanRoute = afterOrg[0] === "objective-plans";
 
   useEffect(() => {
@@ -153,7 +151,7 @@ export default function Sidebar({
           here &&
           !catalogId &&
           !inInactive &&
-          ((afterOrg.length === 0 && !onPlansTab && !onObjectivesTab) ||
+          ((afterOrg.length === 0 && !onObjectivesTab) ||
             (afterOrg[0] === "catalogs" && afterOrg[1] === "new")),
       },
       {
@@ -166,16 +164,10 @@ export default function Sidebar({
 
     if (plansUiEnabled() && organizationPlans[organizationId]) {
       items.push({
-        label: "Planes",
-        href: `${orgBase}?tab=plans`,
-        icon: Target,
-        active: here && ((afterOrg.length === 0 && onPlansTab) || afterOrg[0] === "objective-plans"),
-      });
-      items.push({
         label: "Objetivos",
         href: `${orgBase}?tab=objectives`,
         icon: Goal,
-        active: here && afterOrg.length === 0 && onObjectivesTab,
+        active: here && ((afterOrg.length === 0 && onObjectivesTab) || afterOrg[0] === "objective-plans"),
       });
     }
 
