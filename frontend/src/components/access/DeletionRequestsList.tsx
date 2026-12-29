@@ -2,6 +2,7 @@ import { Trash2 } from "lucide-react";
 import Link from "next/link";
 
 import DeletionRequestControls from "@/components/DeletionRequestControls";
+import DeletionStatusBadge from "@/components/access/DeletionStatusBadge";
 import UserDeletionActions from "@/components/access/UserDeletionActions";
 import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
@@ -69,6 +70,7 @@ export default function DeletionRequestsList({
                   <p className="mt-1 text-xs text-muted">
                     Solicitada por {user.solicitado_por || "—"} · {instantDay(user.solicitado_en) ?? "—"} · usuario desactivado
                   </p>
+                  <DeletionStatusBadge kind="user" id={user.usuario_id} />
                 </div>
 
                 <RowActionButtons label={`Acciones de ${user.nombre || user.email}`}>
@@ -108,6 +110,7 @@ export default function DeletionRequestsList({
                       borradoSolicitado
                       solicitadoPor={request.borrado_solicitado_por}
                       asMenuItem
+                      progressInBadge
                     />
                   </RowActionButtons>
                 </div>
@@ -132,7 +135,7 @@ export default function DeletionRequestsList({
                   {instantDay(request.fecha_actualizacion) ?? "—"}
                 </p>
 
-                <Badge tone="warning">Pendiente</Badge>
+                <DeletionStatusBadge kind="catalog" id={request.catalogo_id} idle="Pendiente" />
               </li>
             ))}
           </ul>
@@ -193,7 +196,7 @@ export default function DeletionRequestsList({
                     </td>
 
                     <td className={tdClass}>
-                      <Badge tone="warning">Pendiente</Badge>
+                      <DeletionStatusBadge kind="catalog" id={request.catalogo_id} idle="Pendiente" />
                     </td>
 
                     <td className={tdWrapClass}>
@@ -206,6 +209,7 @@ export default function DeletionRequestsList({
                             borradoSolicitado
                             solicitadoPor={request.borrado_solicitado_por}
                             asMenuItem
+                            progressInBadge
                           />
                         </RowActionButtons>
                       </div>

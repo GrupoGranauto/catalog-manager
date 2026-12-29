@@ -491,7 +491,7 @@ test("tarjetas móviles: conservan información primaria, estado y acciones (sin
   assert.match(inactive, /Última actualización: \{catalog\.fecha_actualizacion/);
   assert.match(inactive, /<Badge tone="neutral">Sin solicitud<\/Badge>/);
   assert.match(requests, /Solicitada por \{request\.borrado_solicitado_por \|\| "—"\}/);
-  assert.match(requests, /<Badge tone="warning">Pendiente<\/Badge>/);
+  assert.match(requests, /<DeletionStatusBadge kind="catalog" id=\{request\.catalogo_id\} idle="Pendiente" \/>/);
   assert.match(requests, /request\.organizacion_nombre \|\| "Organización"/);
   assert.match(org, /<Badge tone=\{catalog\.permite_imagenes \? "primary" : "neutral"\}>/);
 });

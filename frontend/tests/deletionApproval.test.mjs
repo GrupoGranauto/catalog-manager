@@ -72,7 +72,7 @@ test("el 409 abre la confirmacion; confirmar reenvia con acknowledge_missing_tab
 
   // UI-LOADERS-1: la respuesta 409 se devuelve como resultado de la solicitud; el dialogo de aprobacion se cierra y el de confirmacion se abre DESPUES de esa respuesta (nunca antes).
   assert.match(code, /if \(!acknowledgeMissingTable && isMissingTableConflict\(response\.status, errorData\)\) \{\s*return "missingTable" as const;/);
-  assert.match(code, /if \(outcome\.value === "missingTable"\) \{\s*setApproveOpen\(false\);\s*setMissingTableOpen\(true\);/);
+  assert.match(code, /if \(outcome\.value === "missingTable"\) \{\s*releaseDeletion\(approvalKey\);\s*setMissingTableOpen\(true\);/);
   assert.match(code, /onConfirm=\{\(\) => void submitApproval\(true, true\)\}/);                   // reenvio con confirmacion
   assert.match(code, /onCancel=\{\(\) => setMissingTableOpen\(false\)\}/);                         // cancelar: solo cierra
   assert.equal((code.match(/approve-deletion/g) ?? []).length, 1);                                  // un unico punto que envia: cancelar no puede reenviar
