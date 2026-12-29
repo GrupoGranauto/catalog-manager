@@ -78,3 +78,15 @@ export function snapshotLabel(snapshot: string | null | undefined): string | nul
     return null;
   }
 }
+
+export type PeriodStatus = "Cerrado" | "En curso" | "Por iniciar";
+
+// `closed` lo calcula el servidor; las fechas solo distinguen un periodo que aun no empieza.
+export const periodStatus = (period: Period, today: string): PeriodStatus => (period.closed ? "Cerrado" : period.start > today ? "Por iniciar" : "En curso");
+
+// Que acciones del plan se ofrecen: las mismas puertas de la pantalla del plan (el servidor vuelve a comprobar cada peticion).
+export function planActions(capabilities: readonly string[]): { open: string | null; configure: boolean } {
+  const works = ["publicar", "aprobar", "anular", "corregir_cerrado"].some((item) => capabilities.includes(item));
+
+  return { open: capabilities.includes("capturar") ? "Capturar objetivos" : works ? "Abrir plan" : null, configure: capabilities.includes("configurar") };
+}

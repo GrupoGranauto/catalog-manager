@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import PlanConfigForm from "@/components/objectives/PlanConfigForm";
@@ -31,7 +31,8 @@ export function NewPlan({ organizationId }: { organizationId: string }) {
 
 export function Plan({ organizationId, planId }: { organizationId: string; planId: string }) {
   const { appUser } = useAuth();
-  const [view, setView] = useState<"captura" | "configuracion">("captura");
+  const initial = useSearchParams()?.get("vista") === "configuracion" ? "configuracion" : "captura";
+  const [view, setView] = useState<"captura" | "configuracion">(initial);
   const [detail, setDetail] = useState<PlanDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -85,7 +86,7 @@ export function Plan({ organizationId, planId }: { organizationId: string; planI
           options={[{ value: "captura", label: "Captura" }, { value: "configuracion", label: "Configuración" }]}
         />
       )}
-      {view === "configuracion" && detail ? (
+      {view === "configuracion" && detail && configures ? (
         <PlanConfigForm
           key={detail.configuracion.version}
           port={objectivePlansApi}

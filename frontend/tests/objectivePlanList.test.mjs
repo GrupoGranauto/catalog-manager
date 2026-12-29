@@ -1,4 +1,4 @@
-// Acceso a los planes (`npm test`): pestaña «Planes» de la organización, solo con `plans` (función activada y al menos un plan visible), y su lista con «Abrir».
+// Acceso a objetivos (`npm test`): una sola pestaña «Objetivos», solo con `plans` (función activada y al menos un plan visible).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -9,25 +9,27 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loadTsx } from "./helpers/loadTsx.mjs";
 
 const { OrganizationTabsProvider, OrganizationTabList } = await loadTsx("@/components/OrganizationTabs");
-const { default: PlanList } = await loadTsx("@/components/objectives/PlanList");
+const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
 const tabs = (props) => renderToStaticMarkup(createElement(OrganizationTabsProvider, props, createElement(OrganizationTabList)));
 
-test("la pestaña «Planes» solo se dibuja cuando hay planes que mostrar", () => {
-  assert.doesNotMatch(tabs({}), /Planes/);
-  assert.doesNotMatch(tabs({ plans: false }), /Planes/);
-  assert.match(tabs({ plans: true }), /id="org-tab-plans"[^>]*aria-controls="org-panel-plans"[^>]*>Planes</);
+test("«Objetivos» solo se dibuja cuando hay planes, y «Planes» ya no es una pestaña", () => {
+  assert.doesNotMatch(tabs({}), /Objetivos/);
+  assert.match(tabs({ plans: true }), /id="org-tab-objectives"[^>]*aria-controls="org-panel-objectives"[^>]*>Objetivos</);
+  assert.doesNotMatch(tabs({ plans: true }), />Planes</);
 });
 
-test("cada plan se abre desde su nombre y desde «Abrir»", () => {
-  const html = renderToStaticMarkup(createElement(PlanList, { organizationId: "o1", plans: [{ plan_id: "p 1", nombre: "Plan de ventas" }] }));
+test("los enlaces anteriores (?tab=plans) llegan a la sección unificada y el menú tiene un solo acceso", () => {
+  assert.match(source("components/OrganizationTabs.tsx"), /param === "plans" \? "objectives" : param/);
 
-  assert.equal(html.split('href="/organizations/o1/objective-plans/p%201"').length - 1, 2);
-  assert.match(html, /aria-label="Abrir Plan de ventas"/);
+  const sidebar = source("components/shell/Sidebar.tsx");
+
+  assert.doesNotMatch(sidebar, /label: "Planes"/);
+  assert.equal(sidebar.split('label: "Objetivos"').length - 1, 1);
 });
 
 test("la página no pide planes con la función apagada y un fallo solo oculta la pestaña", () => {
-  const page = readFileSync(new URL("../src/app/organizations/[organizationId]/page.tsx", import.meta.url), "utf8");
+  const page = source("app/organizations/[organizationId]/page.tsx");
 
   assert.match(page, /plansUiEnabled\(\) \? getObjectivePlans\(organizationId\)\.catch\(\(\) => \[\]\) : \[\]/);
   assert.match(page, /<OrganizationTabsProvider plans=\{plans\.length > 0\}>/);

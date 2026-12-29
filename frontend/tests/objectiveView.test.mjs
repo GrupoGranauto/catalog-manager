@@ -69,3 +69,15 @@ test("la vista es de solo lectura, no usa borradores y la pagina solo la monta c
   assert.doesNotMatch(view, /saveDraft|approve|publish\(|voidCell|reopen|block\.values/);
   assert.match(page, /<OrganizationTabPanel id="objectives" lazy>/);
 });
+
+test("estado del periodo y acciones segun las capacidades", async () => {
+  const { periodStatus, planActions } = await loadTsx("@/lib/objectiveView");
+  const period = { key: "S", start: "2026-12-07", end: "2026-12-13" };
+
+  assert.equal(periodStatus({ ...period, closed: true }, "2026-12-08"), "Cerrado");
+  assert.equal(periodStatus(period, "2026-12-01"), "Por iniciar");
+  assert.equal(periodStatus(period, "2026-12-08"), "En curso");
+  assert.deepEqual(planActions(["ver"]), { open: null, configure: false });
+  assert.deepEqual(planActions(["ver", "aprobar"]), { open: "Abrir plan", configure: false });
+  assert.deepEqual(planActions(["ver", "capturar", "configurar"]), { open: "Capturar objetivos", configure: true });
+});

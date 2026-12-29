@@ -7,7 +7,6 @@ import BaseNewCatalogForm from "harness:base-form";
 
 import NewCatalogForm from "@/components/NewCatalogForm";
 import { OrganizationTabList, OrganizationTabPanel, OrganizationTabsProvider } from "@/components/OrganizationTabs";
-import PlanList from "@/components/objectives/PlanList";
 import PlanConfigForm from "@/components/objectives/PlanConfigForm";
 import { NewPlan, Plan } from "@/components/objectives/PlanPages";
 import PlanWorkspace from "@/components/objectives/PlanWorkspace";
@@ -60,15 +59,13 @@ function screen() {
     );
   }
 
-  // Pestaña «Planes» de la organización (la página real es de servidor; aquí se montan sus pestañas y la lista con datos inventados).
+  // Pestañas de la organización (la página real es de servidor; aquí se montan sus pestañas con datos inventados).
   if (params.get("vista") === "organizacion") {
     return (
       <OrganizationTabsProvider plans>
         <OrganizationTabList />
         <OrganizationTabPanel id="catalogs">Catálogos de la organización</OrganizationTabPanel>
-        <OrganizationTabPanel id="plans">
-          <PlanList organizationId="org-demo" plans={[{ plan_id: "plan-demo", nombre: "Plan de ventas demo" }, { plan_id: "plan-2", nombre: "Plan de servicio y refacciones con un nombre largo para la columna" }]} />
-        </OrganizationTabPanel>
+        <OrganizationTabPanel id="objectives">Objetivos de la organización</OrganizationTabPanel>
       </OrganizationTabsProvider>
     );
   }
