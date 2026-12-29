@@ -194,9 +194,9 @@ def approve(plan_id: str, period: str, block: str, body: Approval, user: dict = 
 
 
 @router.post("/{plan_id}/periods/{period}/blocks/{block}/publish")
-def publish(plan_id: str, period: str, block: str, user: dict = User, key: str = Depends(idempotency_key)):
+def publish(plan_id: str, period: str, block: str, body: Approval, user: dict = User, key: str = Depends(idempotency_key)):
     authorize_organization(user, service.organization_of(plan_id), Permission.READ)
-    return service.publish(user, plan_id, period, block, key)
+    return service.publish(user, plan_id, period, block, key, body.digest)
 
 
 @router.post("/{plan_id}/periods/{period}/reopen-approval")

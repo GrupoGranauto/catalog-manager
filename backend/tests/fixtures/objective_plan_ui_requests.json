@@ -232,9 +232,13 @@
     "method": "POST",
     "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/publish",
     "headers": {
+      "Content-Type": "application/json",
       "Idempotency-Key": "clave-1"
     },
-    "body": null
+    "body": {
+      "draft_version": 1,
+      "digest": "DIGEST0000000000000000000000000000000000000000000000000000000000"
+    }
   },
   "approveReopen": {
     "method": "POST",

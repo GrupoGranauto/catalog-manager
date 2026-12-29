@@ -19,6 +19,7 @@ from app.services.bq_policy import OP_DML, OP_METADATA, build_job_config
 from app.services import reference_control as rc
 from app.services import reference_keys as rk
 from app.utils.authorization import Role
+from app.utils.parallel import gather
 from app.utils.sql_identifiers import table_ref
 
 CONCURRENT = "PLAN_CONCURRENT_UPDATE"
@@ -267,6 +268,14 @@ def grants(organization_id: str, plan_id: str | None, user_id: str) -> frozenset
     return frozenset(row["capacidad"] for row in rows)
 
 
+def granted_plans(organization_id: str, user_id: str) -> frozenset:
+    """Planes en los que el usuario tiene alguna concesion (una sola consulta para todo el listado); None = concesion de toda la organizacion."""
+
+    rows = _read(f"SELECT DISTINCT plan_id FROM `{_meta('permissions')}` WHERE organizacion_id = @organizacion AND usuario_id = @usuario AND activo = TRUE",
+                 [_p("organizacion", organization_id), _p("usuario", user_id)], organization_id)
+    return frozenset(row["plan_id"] for row in rows)
+
+
 def list_headers(organization_id: str) -> list[dict]:
     return _read(f"SELECT plan_id, nombre, dataset, revision FROM `{_meta('headers')}` WHERE organizacion_id = @organizacion AND activo = TRUE ORDER BY nombre",
                  [_p("organizacion", organization_id)], organization_id)
@@ -281,8 +290,10 @@ def header(plan_id: str) -> dict | None:
 
 def load(found: dict) -> op.Plan:
     organization_id = found["organizacion_id"]
-    rows = _read(f"SELECT * FROM `{_ledger(found['proyecto'], found['dataset'])}` WHERE plan_id = @plan", [_p("plan", found["plan_id"])], organization_id)
-    return codec.plan_from(found, json.loads(found["estado"]), tuple(codec.cell_from_row(row) for row in rows), approvers(organization_id))
+    rows, designated = gather(
+        lambda: _read(f"SELECT * FROM `{_ledger(found['proyecto'], found['dataset'])}` WHERE plan_id = @plan", [_p("plan", found["plan_id"])], organization_id),
+        lambda: approvers(organization_id))
+    return codec.plan_from(found, json.loads(found["estado"]), tuple(codec.cell_from_row(row) for row in rows), designated)
 
 
 def _events(plan: op.Plan, events: tuple, revision: int, extra: dict | None = None) -> str:

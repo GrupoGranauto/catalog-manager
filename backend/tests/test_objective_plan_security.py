@@ -100,6 +100,9 @@ class MemoryRepo:
     def destinations(self, organization):
         return [DESTINATION]
 
+    def granted_plans(self, organization, user_id):
+        return frozenset(plan_id for (scope, plan_id, person_id), found in self.permissions.items() if (scope, person_id) == (organization, user_id) and found)
+
     def header(self, plan_id):
         found = self.plans.get(plan_id)
         return None if found is None else {**found["header"], "estado": found["state"]}
@@ -316,14 +319,6 @@ class AdminApproves(Base):
         self.assertHttp("PLAN_APPROVER_IS_CAPTURER", self.approve, ADMIN, plan_id)
         self.assertTrue(self.approve(ADMIN2, plan_id)["aprobado"])
 
-    def test_dejar_de_ser_administrador_invalida_lo_aprobado(self):
-        plan_id = self.drafted_plan()
-        self.approve(ADMIN2, plan_id)
-        self.repo.admins[ORG].discard("admin2")
-
-        self.assertHttp("PLAN_APPROVAL_STALE", self.service.publish, ANA, plan_id, "2030-01", "sucursal", "k1")
-        self.assertEqual(self.cells(plan_id), ())
-
     def test_la_confirmacion_exige_seguir_siendo_admin_solo_a_quien_no_fue_designado(self):
         for designated, super_admin, expected in ((False, False, True), (True, False, False), (False, True, False)):
             script, _ = repository._approver_guard(0, "x", super_admin, designated)
@@ -363,28 +358,6 @@ class Revocation(Base):
         self.assertEqual(self.publish(plan_id), first)
         self.assertEqual(len(self.cells(plan_id)), 1)
 
-    def test_revocado_antes_de_publicar(self):
-        plan_id = self.approved_plan()
-        self.service.set_approvers(ADMIN, ORG, ["carla"])
-
-        self.assertHttp("PLAN_APPROVAL_STALE", self.publish, plan_id)
-        self.assertEqual(self.cells(plan_id), ())
-
-    def test_revocacion_entre_la_lectura_y_la_confirmacion(self):
-        plan_id = self.approved_plan()
-        self.repo.before_commit = lambda: self.service.set_approvers(ADMIN, ORG, ["carla"])
-
-        self.assertHttp("PLAN_APPROVAL_STALE", self.publish, plan_id)
-        self.assertEqual(self.cells(plan_id), ())
-
-    def test_perder_el_acceso_a_la_organizacion_tambien_revoca(self):
-        plan_id = self.approved_plan()
-        self.repo.before_commit = lambda: self.repo.members.pop((ORG, "beto"))
-
-        self.assertHttp("PLAN_APPROVAL_STALE", self.publish, plan_id)
-        self.assertHttp("PLAN_APPROVAL_STALE", self.publish, plan_id)          # y ya perdido antes de empezar
-        self.assertEqual(self.cells(plan_id), ())
-
     def test_revocar_la_captura_a_media_publicacion(self):
         plan_id = self.approved_plan()
         self.repo.before_commit = lambda: self.service.set_permissions(ADMIN, ORG, "ana", None, [])
@@ -399,7 +372,7 @@ class Revocation(Base):
         self.service.set_approvers(ADMIN, ORG, [])
 
         self.assertEqual(self.cells(plan_id), before)
-        self.assertEqual(self.service.history(ADMIN, plan_id, None, None, None, 10, 0)["versiones"][0]["aprobado_por"], "beto")
+        self.assertIsNone(self.service.history(ADMIN, plan_id, None, None, None, 10, 0)["versiones"][0]["aprobado_por"])
 
     def test_publicar_y_anular_estan_bloqueados_por_omision(self):
         plan_id = self.approved_plan()
@@ -462,13 +435,6 @@ class PublisherRevocation(Base):
         self.assertEqual(self.cells(plan_id), before)
         self.assertEqual(self.service.history(ADMIN, plan_id, None, None, None, 10, 0)["versiones"][0]["publicado_por"], "ana")
 
-    def test_la_proteccion_del_aprobador_se_conserva(self):
-        plan_id = self.approved_plan()
-        self.repo.before_commit = lambda: self.repo.members.pop((ORG, "beto"))
-
-        self.assertHttp("PLAN_APPROVAL_STALE", self.publish, plan_id)
-        self.assertEqual(self.cells(plan_id), ())
-
     def test_anular_exige_publicador_vigente_y_sus_concesiones(self):
         plan_id = self.approved_plan()
         self.publish(plan_id)
@@ -491,6 +457,29 @@ class PublisherRevocation(Base):
         self.assertTrue(save.call_args_list)
         self.assertEqual({call[0][6] for call in save.call_args_list}, {None})
         self.assertEqual(self.cells(plan_id), ())
+
+
+class OnePersonPublishes(Base):
+    def test_una_persona_captura_y_publica_sin_aprobacion(self):
+        plan_id = self.new_plan()
+        self.service.set_permissions(ADMIN, ORG, "ana", None, ["capturar", "publicar"])
+        self.service.save_draft(ANA, plan_id, "2030-01", "sucursal", 0, CHANGE, None, None)
+        digest = self.service.block(ANA, plan_id, "2030-01", "sucursal")["digest"]
+
+        self.assertHttp("PLAN_DRAFT_CONFLICT", self.service.publish, ANA, plan_id, "2030-01", "sucursal", "k1", "0" * 64)
+        self.assertEqual(self.service.publish(ANA, plan_id, "2030-01", "sucursal", "k1", digest)["celdas"], 1)
+        self.assertEqual(self.service.publish(ANA, plan_id, "2030-01", "sucursal", "k1", digest)["celdas"], 1)          # reintento
+        self.assertEqual(len(self.cells(plan_id)), 1)
+
+    def test_corregir_un_periodo_cerrado_exige_la_concesion_al_confirmar(self):
+        plan_id = self.new_plan()
+        self.service.set_permissions(ADMIN, ORG, "ana", None, ["capturar", "publicar", "corregir_cerrado"])
+
+        with mock.patch.object(self.service, "_now", lambda: NOW + timedelta(days=40)), mock.patch.object(self.repo, "save", wraps=self.repo.save) as save:
+            self.service.save_draft(ANA, plan_id, "2030-01", "sucursal", 0, CHANGE, "correccion demo", None)
+            self.service.publish(ANA, plan_id, "2030-01", "sucursal", "k1")
+
+        self.assertEqual(save.call_args[0][6]["capabilities"], {"publicar", "corregir_cerrado"})
 
 
 class CaptureIsNotPublish(Base):
@@ -540,6 +529,16 @@ class AuditAndIsolation(Base):
 
         with mock.patch.object(service_mod.catalog_service, "get_catalog", lambda cid: {"organizacion_id": OTHER}):
             self.assertHttp("PLAN_CONFIGURATION_INVALID", self.service.create, ADMIN, ORG, "Ajeno", op.PROPOSED_DATASET, configuration())
+
+    def test_el_listado_solo_muestra_lo_concedido(self):
+        first, second = self.new_plan(), self.new_plan("Otro plan")
+        listed = lambda: {item["plan_id"] for item in self.service.list_plans(CARLA, ORG)}
+
+        self.assertEqual(listed(), set())
+        self.service.set_permissions(ADMIN, ORG, "carla", second, ["capturar"])
+        self.assertEqual(listed(), {second})
+        self.service.set_permissions(ADMIN, ORG, "carla", None, ["ver"])
+        self.assertEqual(listed(), {first, second})
 
     def test_quien_captura_no_aprueba(self):
         self.service.set_approvers(ADMIN, ORG, ["beto"])
@@ -803,7 +802,6 @@ class Routes(unittest.TestCase):
             detail.assert_not_called()
             event.assert_called()
 
-
     def test_publicar_y_anular_exigen_clave_de_idempotencia(self):
         from app.routes.objective_plans import idempotency_key
 
@@ -834,7 +832,6 @@ class Destinations(unittest.TestCase):
 
         with mock.patch.object(environments, "_env", lambda s: environments.Environment.PRODUCTION):
             self.assertFalse(environments.is_plan_destination(production, "base-maestra-gn", "int_objetivos_dev"))
-
 
 
 class Snapshots(Base):

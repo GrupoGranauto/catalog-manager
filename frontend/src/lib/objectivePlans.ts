@@ -245,24 +245,13 @@ export function canCapture(capabilities: readonly Capability[], closed: boolean)
 
 const firstReason = (...reasons: [boolean, string][]): string | null => reasons.find(([applies]) => applies)?.[1] ?? null;
 
-export function blockActions(context: ActionContext): { save: Action; approve: Action; publish: Action } {
-  const { capabilities, userId, closed, block } = context;
+export function blockActions(context: ActionContext): { save: Action; publish: Action } {
+  const { capabilities, closed, block } = context;
 
   return {
     save: {
       visible: canCapture(capabilities, closed),
       reason: firstReason([context.invalid, "Corrige las celdas inválidas."], [!context.unsaved, "No hay cambios sin guardar."]),
-    },
-    approve: {
-      visible: can(capabilities, "aprobar"),
-      reason: firstReason(
-        [context.conflicted, "Revisa el conflicto antes de aprobar."],
-        [context.unsaved, "Hay cambios sin guardar."],
-        [block.values.length === 0, "No hay un borrador con cambios."],
-        [block.capturers.includes(userId), "Quien captura no puede aprobar el mismo lote."],
-        [Boolean(block.approved_by), "Esta versión ya está aprobada."],
-        [context.blockingIssues, "Hay puntos pendientes."],
-      ),
     },
     publish: {
       visible: can(capabilities, "publicar") && (!closed || can(capabilities, "corregir_cerrado")),
@@ -270,7 +259,7 @@ export function blockActions(context: ActionContext): { save: Action; approve: A
         [!context.publicationEnabled, MSG_PUBLICATION_BLOCKED],
         [context.conflicted, "Revisa el conflicto antes de publicar."],
         [context.unsaved, "Hay cambios sin guardar."],
-        [!block.approved_by, "Falta la aprobación de otra persona sobre esta versión."],
+        [block.values.length === 0, "No hay un borrador con cambios."],
         [context.blockingIssues, "Hay puntos pendientes."],
       ),
     },
