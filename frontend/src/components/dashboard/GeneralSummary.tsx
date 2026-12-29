@@ -1,8 +1,7 @@
 "use client";
 
-import { Archive, Building2, CircleCheck, Clock, Library, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
+import { Archive, Building2, CircleCheck, Clock, FolderOpen, Library, TableProperties, TriangleAlert, UserX, Users } from "lucide-react";
 
-import RefreshControl from "@/components/dashboard/RefreshControl";
 import StatCard from "@/components/ui/StatCard";
 import { useAuth } from "@/context/AuthContext";
 import { generalIndicatorHref } from "@/lib/dashboard";
@@ -14,18 +13,18 @@ export default function GeneralSummary({ overview }: { overview: GeneralOverview
   const { appUser } = useAuth();
   const isSuper = appUser?.is_super_admin === true;
   const { indicadores: totals, administracion: admin } = overview;
+  const emptyOrganizations = overview.organizaciones.filter((item) => item.catalogos === 0).length;   // sin ningún catálogo activo
   const requests = admin ? (admin.solicitudes.catalogos === null || admin.solicitudes.usuarios === null ? null : admin.solicitudes.catalogos + admin.solicitudes.usuarios) : null;
   const hasGap = totals.registros === null || (admin !== undefined && [admin.usuarios.activos, admin.usuarios.inactivos, admin.solicitudes.catalogos, admin.solicitudes.usuarios, admin.errores.total].includes(null));
 
   return (
     <div className="space-y-3">
-      <RefreshControl path="/dashboard/overview" updatedAt={overview.actualizado} />
-
-      <section aria-label="Indicadores generales" className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))]">
+      <section aria-label="Indicadores generales" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Organizaciones" icon={Building2} value={totals.organizaciones} tone="primary" href={generalIndicatorHref("activos", isSuper)} />
         <StatCard label="Catálogos disponibles" icon={Library} value={totals.catalogos_disponibles} tone="primary" href={generalIndicatorHref("disponibles", isSuper)} />
         <StatCard label="Catálogos activos" icon={CircleCheck} value={totals.catalogos_activos} tone="success" href={generalIndicatorHref("activos", isSuper)} />
         <StatCard label="Registros activos y vigentes" icon={TableProperties} value={totals.registros} href={generalIndicatorHref("registros", isSuper)} />
+        <StatCard label="Organizaciones sin catálogos" icon={FolderOpen} value={emptyOrganizations} href={generalIndicatorHref("activos", isSuper)} />
 
         {admin && (
           <>

@@ -79,9 +79,15 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
 
   return (
     <PageContainer>
-      <PageHeader title="Inicio" description="Resumen de tu organización y acceso rápido a tus catálogos." />
-
-      <RefreshControl path={`/organizations/${encodeURIComponent(organizationId)}/dashboard`} updatedAt={overview.actualizado} />
+      <PageHeader
+        title="Inicio"
+        description="Resumen de tu organización y acceso rápido a tus catálogos."
+        actions={
+          <div className="flex w-full justify-end">
+            <RefreshControl path={`/organizations/${encodeURIComponent(organizationId)}/dashboard`} updatedAt={overview.actualizado} />
+          </div>
+        }
+      />
 
       <section aria-label="Indicadores" className={`grid grid-cols-2 gap-2 ${admin ? "lg:grid-cols-3" : ""}`}>
         <StatCard label="Catálogos activos" icon={CircleCheck} value={totals.catalogos_activos} tone="success" href={link("activos")} />

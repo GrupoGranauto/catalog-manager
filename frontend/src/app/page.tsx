@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import Link from "next/link";
 
 import GeneralSummary from "@/components/dashboard/GeneralSummary";
+import RefreshControl from "@/components/dashboard/RefreshControl";
 import OrganizationsGrid from "@/components/OrganizationsGrid";
 import SuperAdminOnly from "@/components/SuperAdminOnly";
 import PageContainer from "@/components/ui/PageContainer";
@@ -33,12 +34,17 @@ export default async function Home() {
         title="Resumen general"
         description="Indicadores de todas tus organizaciones. Selecciona una para administrar sus catálogos."
         actions={
-          <SuperAdminOnly>
-            <Link href="/organizations/new" className={btnPrimary}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Nueva organización
-            </Link>
-          </SuperAdminOnly>
+          // Los dos botones en la misma línea (items-start): la fecha cuelga debajo de «Actualizar» sin desalinearlos.
+          <div className="flex w-full flex-wrap items-start justify-end gap-2">
+            {overview && <RefreshControl path="/dashboard/overview" updatedAt={overview.actualizado} />}
+
+            <SuperAdminOnly>
+              <Link href="/organizations/new" className={btnPrimary}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nueva organización
+              </Link>
+            </SuperAdminOnly>
+          </div>
         }
       />
 
