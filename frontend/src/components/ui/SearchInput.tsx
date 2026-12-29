@@ -30,7 +30,7 @@ export default function SearchInput({
 
       <input
         type="search"
-        className={`min-h-10 w-full rounded-md border border-line-strong bg-surface py-2 pl-9 text-sm text-ink placeholder:text-muted transition-colors duration-100 hover:border-muted focus:border-primary [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden ${
+        className={`min-h-10 w-full rounded-md border border-control bg-surface py-2 pl-9 text-sm text-ink placeholder:text-muted transition-colors duration-100 hover:border-muted focus:border-primary [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden ${
           showClear ? "pr-9" : "pr-3"
         } ${inputClassName}`}
         {...rest}

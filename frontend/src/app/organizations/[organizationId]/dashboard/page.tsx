@@ -131,13 +131,14 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
       )}
 
       <div className={`grid grid-cols-1 gap-4 ${admin ? "xl:grid-cols-2" : ""}`}>
+        <Card>
         <SectionCard layout="stack" title="Últimas modificaciones" description="Las cinco más recientes en tus catálogos.">
           {overview.ultimas_modificaciones.length === 0 ? (
             <p className="text-sm text-muted">Todavía no hay modificaciones que mostrar.</p>
           ) : (
-            <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+            <ul className="divide-y divide-line border-t border-line">
               {overview.ultimas_modificaciones.map((item, index) => (
-                <li key={`${item.catalogo_id}-${item.fecha}-${index}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <li key={`${item.catalogo_id}-${item.fecha}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
                   <span className="min-w-0">
                     <Link href={`/organizations/${organizationId}/catalogs/${item.catalogo_id}`} className="block truncate font-medium text-ink hover:text-primary">
                       {item.catalogo}
@@ -154,15 +155,17 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
             </ul>
           )}
         </SectionCard>
+        </Card>
 
         {admin && (
+          <Card>
           <SectionCard layout="stack" title="Actividad reciente" description={`Últimos ${admin.errores.dias} días.`}>
             {admin.actividad.length === 0 ? (
               <p className="text-sm text-muted">No hay actividad reciente.</p>
             ) : (
-              <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+              <ul className="divide-y divide-line border-t border-line">
                 {admin.actividad.map((item, index) => (
-                  <li key={`${item.accion}-${item.fecha}-${index}`} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <li key={`${item.accion}-${item.fecha}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <span className="min-w-0">
                       <span className="block truncate text-sm text-ink">{actionLabel(item.accion)}</span>
 
@@ -177,6 +180,7 @@ export default async function DashboardPage({ params }: DashboardPageProps) {
               </ul>
             )}
           </SectionCard>
+          </Card>
         )}
       </div>
 

@@ -159,42 +159,43 @@ export default async function OrganizationPage({
 
   const catalogsPanel = (
     <>
-      <Toolbar
-        ariaLabel="Acciones de los catálogos"
-        start={
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-ink">
-              Catálogos <span className="font-normal text-muted">({response.total})</span>
-            </h2>
+      <Card padded={false} className="overflow-hidden">
+        <div className="border-b border-line p-4">
+          <Toolbar
+            ariaLabel="Acciones de los catálogos"
+            start={
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-ink">
+                  Catálogos <span className="font-normal text-muted">({response.total})</span>
+                </h2>
 
-            <p className="mt-0.5 text-sm text-muted">
-              Administra los catálogos disponibles para esta organización.
-            </p>
-          </div>
-        }
-        end={
-          <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-            <Link
-              href={`/organizations/${organizationId}/catalogs/inactive`}
-              className={btnSecondary}
-            >
-              <Archive className="h-4 w-4" aria-hidden="true" />
-              Catálogos inactivos
-            </Link>
-          </Can>
-        }
-      />
+                <p className="mt-0.5 text-sm text-muted">
+                  Administra los catálogos disponibles para esta organización.
+                </p>
+              </div>
+            }
+            end={
+              <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+                <Link
+                  href={`/organizations/${organizationId}/catalogs/inactive`}
+                  className={btnSecondary}
+                >
+                  <Archive className="h-4 w-4" aria-hidden="true" />
+                  Catálogos inactivos
+                </Link>
+              </Can>
+            }
+          />
+        </div>
 
       {response.total === 0 ? (
-        <Card padded={false}>
           <EmptyState
             icon={Library}
             title="Esta organización todavía no tiene catálogos"
             description="Crea el primero con «Nuevo catálogo» para empezar a administrar sus registros."
           />
-        </Card>
       ) : (
-        <Card padded={false} className="overflow-hidden">
+        <>
           {/* Móvil (< 768 px): una tarjeta por catálogo, sin scroll horizontal. */}
           <ul className="divide-y divide-line md:hidden">
             {response.data.map((catalog: Catalog) => {
@@ -350,8 +351,9 @@ export default async function OrganizationPage({
               </tbody>
             </table>
           </div>
-        </Card>
+        </>
       )}
+      </Card>
     </>
   );
 

@@ -216,37 +216,40 @@ function AccessList({ initialEstado, onConfigure }: { initialEstado: string; onC
   return (
     <div className="space-y-4">
       {/* Barra de filtros compartida: buscador y filtro de estado (estado real del USUARIO). Ya no hay filtros por organizacion ni rol: la lista es de usuarios. La accion principal («Agregar usuario») vive en el PageHeader. */}
-      <FilterBar
-        ariaLabel="Buscar y filtrar usuarios"
-        search={{ value: searchInput, onChange: setSearchInput, placeholder: "Buscar por nombre o correo…", label: "Buscar por nombre o correo" }}
-        filters={
-          <select
-            aria-label="Filtrar por estado"
-            value={estado}
-            onChange={(event) => { setEstado(event.target.value); setPage(1); }}
-            className={`${inputClass} h-10 w-44`}
-          >
-            <option value="">Cualquier estado</option>
-            {ESTADOS.map((item) => (
-              <option key={item.value} value={item.value}>{item.label}</option>
-            ))}
-          </select>
-        }
-        chips={
-          estado
-            ? [{
-                id: "estado",
-                label: `Estado: ${ESTADOS.find((item) => item.value === estado)?.label ?? estado}`,
-                onRemove: () => { setEstado(""); setPage(1); },
-              }]
-            : []
-        }
-        onClearAll={() => { setEstado(""); setPage(1); }}
-      />
 
       {notice && <p role="status" className="rounded-md border border-primary-soft-border bg-primary-soft px-3 py-2 text-sm text-primary">{notice}</p>}
 
       <Card padded={false}>
+        <div className="border-b border-line p-4">
+          <FilterBar
+            ariaLabel="Buscar y filtrar usuarios"
+            search={{ value: searchInput, onChange: setSearchInput, placeholder: "Buscar por nombre o correo…", label: "Buscar por nombre o correo" }}
+            filters={
+              <select
+                aria-label="Filtrar por estado"
+                value={estado}
+                onChange={(event) => { setEstado(event.target.value); setPage(1); }}
+                className={`${inputClass} h-10 w-44`}
+              >
+                <option value="">Cualquier estado</option>
+                {ESTADOS.map((item) => (
+                  <option key={item.value} value={item.value}>{item.label}</option>
+                ))}
+              </select>
+            }
+            chips={
+              estado
+                ? [{
+                    id: "estado",
+                    label: `Estado: ${ESTADOS.find((item) => item.value === estado)?.label ?? estado}`,
+                    onRemove: () => { setEstado(""); setPage(1); },
+                  }]
+                : []
+            }
+            onClearAll={() => { setEstado(""); setPage(1); }}
+          />
+        </div>
+
         {loaded?.error ? (
           <div className="p-6 text-center">
             <p role="alert" className="text-sm text-danger">{loaded.error}</p>

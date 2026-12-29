@@ -8,6 +8,7 @@ import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import LoadingButton from "@/components/ui/LoadingButton";
+import Card from "@/components/ui/Card";
 import SectionCard from "@/components/ui/SectionCard";
 import { btnDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { parseApiError } from "@/lib/accessAdmin";
@@ -164,154 +165,156 @@ export default function OrganizationDomains({ organizationId }: { organizationId
   const addError = newDomain ? domainError(newDomain) : null;
 
   return (
-    <SectionCard
-      title="Dominios de correo"
-      description="Dominios de correo reconocidos para esta organización. Un dominio solo hace elegible a un correo para iniciar sesión: nunca concede acceso a Catalog Manager."
-    >
-      {loadError ? (
-        <p role="alert" className="text-sm text-danger">{loadError}</p>
-      ) : domains === null ? (
-        <AutoInsightsLoader label="Cargando…" />
-      ) : (
-        <div className="space-y-4">
-          {domains.length === 0 ? (
-            <p className="flex items-center gap-2 text-sm text-muted">
-              <Globe className="h-4 w-4" aria-hidden="true" />
-              Esta organización no tiene un dominio propio; usa la lista global de dominios permitidos.
-            </p>
-          ) : (
-            <ul className="divide-y divide-line rounded-lg border border-line">
-              {domains.map((domain) => (
-                <li key={domain.domain_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  {editing?.id === domain.domain_id ? (
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <input
-                        aria-label="Dominio"
-                        value={editing.text}
-                        disabled={busy}
-                        onChange={(event) => setEditing({ id: domain.domain_id, text: event.target.value })}
-                        className={`${inputClass} max-w-xs`}
-                      />
-
-                      <LoadingButton className={btnSmall} loading={busy && busyKey === "save"} loadingLabel="Guardando..." disabled={busy} onClick={() => void handleSaveEdit()}>
-                        Guardar
-                      </LoadingButton>
-
-                      <button type="button" onClick={() => setEditing(null)} disabled={busy} className={`${btnSecondary} ${btnSmall}`}>
-                        Cancelar
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="break-all text-sm font-medium text-ink">{displayDomain(domain.dominio)}</span>
-                      {domain.principal && <Badge tone="primary">Principal</Badge>}
-                      {!domain.activo && <Badge tone="neutral">Inactivo</Badge>}
-                    </div>
-                  )}
-
-                  {canManage && editing?.id !== domain.domain_id && (
-                    <div className="flex flex-wrap gap-2">
-                      {domainActions(domain).includes("edit") && (
-                        <button type="button" disabled={busy} onClick={() => setEditing({ id: domain.domain_id, text: domain.dominio })} className={`${btnSecondary} ${btnSmall}`}>
-                          Editar
-                        </button>
-                      )}
-
-                      {domainActions(domain).includes("make-primary") && (
-                        <LoadingButton
-                          variant="secondary"
-                          className={btnSmall}
-                          loading={busy && busyKey === `${domain.domain_id}:primary`}
-                          loadingLabel="Marcando..."
+    <Card>
+      <SectionCard
+        title="Dominios de correo"
+        description="Dominios de correo reconocidos para esta organización. Un dominio solo hace elegible a un correo para iniciar sesión: nunca concede acceso a Catalog Manager."
+      >
+        {loadError ? (
+          <p role="alert" className="text-sm text-danger">{loadError}</p>
+        ) : domains === null ? (
+          <AutoInsightsLoader label="Cargando…" />
+        ) : (
+          <div className="space-y-4">
+            {domains.length === 0 ? (
+              <p className="flex items-center gap-2 text-sm text-muted">
+                <Globe className="h-4 w-4" aria-hidden="true" />
+                Esta organización no tiene un dominio propio; usa la lista global de dominios permitidos.
+              </p>
+            ) : (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {domains.map((domain) => (
+                  <li key={domain.domain_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    {editing?.id === domain.domain_id ? (
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <input
+                          aria-label="Dominio"
+                          value={editing.text}
                           disabled={busy}
-                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { principal: true }, `${domain.domain_id}:primary`)}
-                        >
-                          Marcar como principal
-                        </LoadingButton>
-                      )}
+                          onChange={(event) => setEditing({ id: domain.domain_id, text: event.target.value })}
+                          className={`${inputClass} max-w-xs`}
+                        />
 
-                      {domainActions(domain).includes("enable") && (
-                        <LoadingButton
-                          variant="secondary"
-                          className={btnSmall}
-                          loading={busy && busyKey === `${domain.domain_id}:enable`}
-                          loadingLabel="Activando..."
-                          disabled={busy}
-                          onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { activo: true }, `${domain.domain_id}:enable`)}
-                        >
-                          Activar
+                        <LoadingButton className={btnSmall} loading={busy && busyKey === "save"} loadingLabel="Guardando..." disabled={busy} onClick={() => void handleSaveEdit()}>
+                          Guardar
                         </LoadingButton>
-                      )}
 
-                      {domainActions(domain).includes("disable") && (
-                        <button type="button" disabled={busy} onClick={() => setDisabling(domain)} className={`${btnDanger} ${btnSmall}`}>
-                          Desactivar
+                        <button type="button" onClick={() => setEditing(null)} disabled={busy} className={`${btnSecondary} ${btnSmall}`}>
+                          Cancelar
                         </button>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+                      </div>
+                    ) : (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="break-all text-sm font-medium text-ink">{displayDomain(domain.dominio)}</span>
+                        {domain.principal && <Badge tone="primary">Principal</Badge>}
+                        {!domain.activo && <Badge tone="neutral">Inactivo</Badge>}
+                      </div>
+                    )}
 
-          {canManage && (
-            <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
-              <FormField label="Agregar dominio" htmlFor="new_domain" error={addError} className="min-w-[16rem] flex-1">
-                <input
-                  id="new_domain"
-                  value={newDomain}
-                  disabled={busy}
-                  onChange={(event) => setNewDomain(event.target.value)}
-                  placeholder="@empresa.mx"
-                  aria-invalid={addError !== null}
-                  className={inputClass}
-                />
-              </FormField>
+                    {canManage && editing?.id !== domain.domain_id && (
+                      <div className="flex flex-wrap gap-2">
+                        {domainActions(domain).includes("edit") && (
+                          <button type="button" disabled={busy} onClick={() => setEditing({ id: domain.domain_id, text: domain.dominio })} className={`${btnSecondary} ${btnSmall}`}>
+                            Editar
+                          </button>
+                        )}
 
-              <label className="flex items-center gap-2 pb-2 text-sm text-ink">
-                <input type="checkbox" checked={newPrimary} disabled={busy} onChange={(event) => setNewPrimary(event.target.checked)} className="h-4 w-4 accent-primary" />
-                Principal
-              </label>
+                        {domainActions(domain).includes("make-primary") && (
+                          <LoadingButton
+                            variant="secondary"
+                            className={btnSmall}
+                            loading={busy && busyKey === `${domain.domain_id}:primary`}
+                            loadingLabel="Marcando..."
+                            disabled={busy}
+                            onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { principal: true }, `${domain.domain_id}:primary`)}
+                          >
+                            Marcar como principal
+                          </LoadingButton>
+                        )}
 
-              <LoadingButton type="submit" loading={busy && busyKey === "add"} loadingLabel="Agregando..." disabled={busy || normalizeEmailDomain(newDomain) === "" || addError !== null}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Agregar
-              </LoadingButton>
-            </form>
-          )}
+                        {domainActions(domain).includes("enable") && (
+                          <LoadingButton
+                            variant="secondary"
+                            className={btnSmall}
+                            loading={busy && busyKey === `${domain.domain_id}:enable`}
+                            loadingLabel="Activando..."
+                            disabled={busy}
+                            onClick={() => void send(`${base}/${encodeURIComponent(domain.domain_id)}`, "PUT", { activo: true }, `${domain.domain_id}:enable`)}
+                          >
+                            Activar
+                          </LoadingButton>
+                        )}
 
-          {error && <Alert tone="danger">{error}</Alert>}
-        </div>
-      )}
+                        {domainActions(domain).includes("disable") && (
+                          <button type="button" disabled={busy} onClick={() => setDisabling(domain)} className={`${btnDanger} ${btnSmall}`}>
+                            Desactivar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
 
-      <ConfirmDialog
-        open={disabling !== null}
-        title="Desactivar dominio"
-        description={
-          disabling
-            ? `¿Desactivar ${displayDomain(disabling.dominio)}? Las personas con ese dominio dejarán de poder iniciar sesión (si no existe otra regla global que lo permita). No se borra ningún usuario, rol ni catálogo y puedes reactivarlo después.`
-            : undefined
-        }
-        confirmLabel="Desactivar"
-        loading={busy && busyKey === "disable"}
-        loadingLabel="Desactivando dominio..."
-        onConfirm={() => {
-          if (disabling) {
-            const id = disabling.domain_id;
+            {canManage && (
+              <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
+                <FormField label="Agregar dominio" htmlFor="new_domain" error={addError} className="min-w-[16rem] flex-1">
+                  <input
+                    id="new_domain"
+                    value={newDomain}
+                    disabled={busy}
+                    onChange={(event) => setNewDomain(event.target.value)}
+                    placeholder="@empresa.mx"
+                    aria-invalid={addError !== null}
+                    className={inputClass}
+                  />
+                </FormField>
 
-            // El dialogo sigue abierto con el loader hasta la respuesta; despues se cierra y, si fallo, el error real queda visible en la seccion.
-            void send(`${base}/${encodeURIComponent(id)}`, "DELETE", undefined, "disable").then((ok) => {
-              setDisabling(null);
+                <label className="flex items-center gap-2 pb-2 text-sm text-ink">
+                  <input type="checkbox" checked={newPrimary} disabled={busy} onChange={(event) => setNewPrimary(event.target.checked)} className="h-4 w-4 accent-primary" />
+                  Principal
+                </label>
 
-              return ok;
-            });
+                <LoadingButton type="submit" loading={busy && busyKey === "add"} loadingLabel="Agregando..." disabled={busy || normalizeEmailDomain(newDomain) === "" || addError !== null}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Agregar
+                </LoadingButton>
+              </form>
+            )}
+
+            {error && <Alert tone="danger">{error}</Alert>}
+          </div>
+        )}
+
+        <ConfirmDialog
+          open={disabling !== null}
+          title="Desactivar dominio"
+          description={
+            disabling
+              ? `¿Desactivar ${displayDomain(disabling.dominio)}? Las personas con ese dominio dejarán de poder iniciar sesión (si no existe otra regla global que lo permita). No se borra ningún usuario, rol ni catálogo y puedes reactivarlo después.`
+              : undefined
           }
-        }}
-        onCancel={() => setDisabling(null)}
-      />
+          confirmLabel="Desactivar"
+          loading={busy && busyKey === "disable"}
+          loadingLabel="Desactivando dominio..."
+          onConfirm={() => {
+            if (disabling) {
+              const id = disabling.domain_id;
 
-      <UnsavedChangesDialog {...unsaved.dialog} />
-    </SectionCard>
+              // El dialogo sigue abierto con el loader hasta la respuesta; despues se cierra y, si fallo, el error real queda visible en la seccion.
+              void send(`${base}/${encodeURIComponent(id)}`, "DELETE", undefined, "disable").then((ok) => {
+                setDisabling(null);
+
+                return ok;
+              });
+            }
+          }}
+          onCancel={() => setDisabling(null)}
+        />
+
+        <UnsavedChangesDialog {...unsaved.dialog} />
+      </SectionCard>
+    </Card>
   );
 }
