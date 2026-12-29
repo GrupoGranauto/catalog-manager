@@ -370,12 +370,12 @@ test("OrganizationTabs: tablist con tab/aria-selected/aria-controls, Catalogos a
   assert.doesNotMatch(markup, /<div id="org-panel-catalogs"[^>]*hidden/);
 });
 
-test("OrganizationTabs: flechas ←/→ cambian de pestaña y mueven el foco; sin rutas ni peticiones", () => {
+test("OrganizationTabs: flechas ←/→ cambian de pestaña y mueven el foco; sin rutas nuevas ni peticiones (la pestaña va en ?tab=)", () => {
   const code = source("components/OrganizationTabs.tsx");
 
   assert.match(code, /event\.key !== "ArrowRight" && event\.key !== "ArrowLeft"/);
   assert.match(code, /document\.getElementById\(`org-tab-\$\{next\.id\}`\)\?\.focus\(\)/);
-  assert.doesNotMatch(code, /useRouter|usePathname|useSearchParams|router\.|fetch\(|authFetch/);
+  assert.doesNotMatch(code, /useRouter|usePathname|router\.|fetch\(|authFetch/);
 });
 
 test("OrganizationTabs forma una unidad con el PageHeader: una sola linea base (sin doble filete)", () => {

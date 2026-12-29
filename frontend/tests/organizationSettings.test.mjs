@@ -34,15 +34,15 @@ test("Editar organizacion solo se renderiza con capacidad administrativa (no des
 
 // --- rediseno de la pagina (solo presentacion) ---------------------------------------------------------------------------------
 
-test("pestanas Catalogos / Datos generales: estado visual del cliente, Catalogos por defecto, sin rutas ni parametros", () => {
+test("pestanas Catalogos / Datos generales: Catalogos por defecto, la activa en ?tab=, sin rutas nuevas ni peticiones", () => {
   const tabs = source("components/OrganizationTabs.tsx");
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(tabs, /useState<OrganizationTabId>\("catalogs"\)/);
+  assert.match(tabs, /\?\? "catalogs"/);
   assert.match(tabs, /label: "Catálogos"/);
   assert.match(tabs, /label: "Datos generales"/);
   assert.match(tabs, /hidden=\{active !== id\}/);                                                // el panel inactivo solo se oculta: no se vuelve a pedir nada
-  assert.doesNotMatch(tabs, /useRouter|usePathname|useSearchParams|router\.|fetch\(|authFetch/);
+  assert.doesNotMatch(tabs, /useRouter|usePathname|router\.|fetch\(|authFetch/);
   assert.match(page, /<OrganizationTabsProvider plans=\{plans\.length > 0\}>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>[\s\S]*<OrganizationTabPanel id="general">\{generalPanel\}<\/OrganizationTabPanel>/);
 });
 
