@@ -203,7 +203,9 @@ class Shapes(Contract):
         self.approve(block)
         self.ok("publish", "EDITOR_CON_PERMISOS")
         published = self.ok("block")["published"][0]
-        self.assertKeys(published, ("key", "value", "version"))
+        self.assertKeys(published, ("key", "value", "version", "member_labels", "block_label", "indicator_label"))
+        self.assertTrue(all(published["member_labels"]), published)
+        self.assertTrue(published["indicator_label"], published)
         history = self.ok("history")
         self.assertKeys(history, ("total", "versiones"))
         self.assertKeys(history["versiones"][0], ("lote_id", "periodo", "bloque", "miembro_1", "miembro_2", "indicador", "version", "estado", "valor", "motivo",

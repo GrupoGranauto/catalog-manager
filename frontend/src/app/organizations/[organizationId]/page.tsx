@@ -16,6 +16,7 @@ import DeactivateCatalogButton from "@/components/DeactivateCatalogButton";
 import OrganizationLogo from "@/components/OrganizationLogo";
 import { OrganizationTabList, OrganizationTabPanel, OrganizationTabsProvider } from "@/components/OrganizationTabs";
 import FavoriteStar from "@/components/dashboard/FavoriteStar";
+import ObjectivesView from "@/components/objectives/ObjectivesView";
 import PlanList from "@/components/objectives/PlanList";
 import { SidebarCatalogsSync } from "@/components/shell/ShellContext";
 import Badge from "@/components/ui/Badge";
@@ -501,6 +502,12 @@ export default async function OrganizationPage({
         {plans.length > 0 && (
           <OrganizationTabPanel id="plans">
             <PlanList organizationId={organizationId} plans={plans} />
+          </OrganizationTabPanel>
+        )}
+
+        {plans.length > 0 && (
+          <OrganizationTabPanel id="objectives" lazy>
+            <ObjectivesView organizationId={organizationId} organizationName={organizationName} plans={plans} />
           </OrganizationTabPanel>
         )}
       </OrganizationTabsProvider>
