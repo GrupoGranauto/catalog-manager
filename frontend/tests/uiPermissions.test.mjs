@@ -170,7 +170,7 @@ test("la tabla de registros usa los helpers: sin Editar/Eliminar ni columna ACCI
 test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADMIN (no basta con deshabilitarlo)", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton/g) ?? []).length, 2);   // tarjeta (movil) y tabla: siempre dentro de Can
+  assert.equal((page.match(/<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<RowActionButtons label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton/g) ?? []).length, 2);   // tarjeta (movil) y tabla: siempre dentro de Can
   assert.doesNotMatch(source("components/DeactivateCatalogButton.tsx"), /disabled=\{[^}]*role/i);
 });
 

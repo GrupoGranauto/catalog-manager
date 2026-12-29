@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ChevronRight, Eye, EyeOff, Lock, Mail, Smartphone } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import Alert from "@/components/ui/Alert";
 import FormField, { inputClass } from "@/components/ui/FormField";
@@ -10,16 +10,18 @@ import { MSG_VERIFY_EMAIL, sendPasswordLink, signInWithMicrosoft, signInWithPass
 import { AUTH_METHODS, authErrorMessage, toE164 } from "@/lib/authMethods";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 
-type Notice = { tone: "success" | "danger"; text: string } | null;
+type Notice = { tone: "success" | "danger"; text: string; from: string } | null;
 
 const fieldIcon = "pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted";
 
 const message = (error: unknown) => (error instanceof Error && !("code" in error) ? error.message : authErrorMessage(error));
 
 // Alternativas a Google: Microsoft, correo o usuario con contrasena y telefono por SMS. Cada una aparece solo si esta encendida; el backend es quien autoriza.
-export default function AlternativeSignIn({ disabled, onStart }: { disabled: boolean; onStart: () => void }) {
+// `children` (separador y boton de Google) va entre el formulario de contrasena y la entrada por SMS, que empieza como un boton y al elegirlo pide el telefono.
+export default function AlternativeSignIn({ disabled, onStart, children }: { disabled: boolean; onStart: () => void; children?: ReactNode }) {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [confirm, setConfirm] = useState<((value: string) => Promise<void>) | null>(null);
@@ -30,7 +32,7 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
   const blocked = disabled || busy !== null;
 
   if (!AUTH_METHODS.microsoft && !AUTH_METHODS.password && !AUTH_METHODS.phone) {
-    return null;
+    return <>{children}</>;
   }
 
   async function run(name: string, action: () => Promise<string | void>) {
@@ -46,10 +48,10 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
       const done = await action();
 
       if (done) {
-        setNotice({ tone: "success", text: done });
+        setNotice({ tone: "success", text: done, from: name });
       }
     } catch (error) {
-      setNotice({ tone: "danger", text: message(error) });
+      setNotice({ tone: "danger", text: message(error), from: name });
     } finally {
       submitGuard.finish();
       setBusy(null);
@@ -90,7 +92,14 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
     });
   }
 
+  const noticeAlert = notice && (
+    <Alert tone={notice.tone} role={notice.tone === "success" ? "status" : "alert"}>
+      {notice.text}
+    </Alert>
+  );
+
   return (
+    <>
     <div className="mt-10 space-y-4">
       {AUTH_METHODS.password && (
         <form onSubmit={submitPassword} className="space-y-4">
@@ -143,11 +152,44 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
         </form>
       )}
 
-      {AUTH_METHODS.phone && (
-        <form onSubmit={submitPhone} className="space-y-3">
+      {AUTH_METHODS.microsoft && (
+        <LoadingButton
+          variant="secondary"
+          className="w-full"
+          loading={busy === "microsoft"}
+          loadingLabel="Entrando..."
+          disabled={blocked}
+          onClick={() => void run("microsoft", async () => void (await signInWithMicrosoft()))}
+        >
+          Iniciar sesión con Microsoft
+        </LoadingButton>
+      )}
+
+      <div id="login_recaptcha" />
+
+      {notice && notice.from !== "phone" && noticeAlert}
+    </div>
+
+      {children}
+
+      {AUTH_METHODS.phone && !phoneOpen && (
+        <button
+          type="button"
+          disabled={blocked}
+          onClick={() => setPhoneOpen(true)}
+          className="mt-3 flex min-h-12 w-full items-center justify-center gap-3 rounded-md border border-line-strong bg-surface px-5 text-sm font-semibold text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Smartphone className="h-5 w-5" aria-hidden="true" />
+          Entrar con SMS
+        </button>
+      )}
+
+      {AUTH_METHODS.phone && phoneOpen && (
+        <form onSubmit={submitPhone} className="mt-3 space-y-3">
           <FormField label="Teléfono verificado" htmlFor="login_phone">
             <input
               id="login_phone"
+              autoFocus
               type="tel"
               autoComplete="tel"
               maxLength={20}
@@ -167,31 +209,12 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
           )}
 
           <LoadingButton type="submit" variant="secondary" className="w-full" loading={busy === "phone"} loadingLabel="Un momento..." disabled={blocked || !phone.trim() || (confirm !== null && code.trim().length < 6)}>
-            {confirm ? "Confirmar código" : "Entrar con SMS"}
+            {confirm ? "Confirmar código" : "Enviar código"}
           </LoadingButton>
         </form>
       )}
 
-      {AUTH_METHODS.microsoft && (
-        <LoadingButton
-          variant="secondary"
-          className="w-full"
-          loading={busy === "microsoft"}
-          loadingLabel="Entrando..."
-          disabled={blocked}
-          onClick={() => void run("microsoft", async () => void (await signInWithMicrosoft()))}
-        >
-          Iniciar sesión con Microsoft
-        </LoadingButton>
-      )}
-
-      <div id="login_recaptcha" />
-
-      {notice && (
-        <Alert tone={notice.tone} role={notice.tone === "success" ? "status" : "alert"}>
-          {notice.text}
-        </Alert>
-      )}
-    </div>
+      {notice?.from === "phone" && <div className="mt-3">{noticeAlert}</div>}
+    </>
   );
 }

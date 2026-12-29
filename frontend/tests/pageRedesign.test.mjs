@@ -232,7 +232,7 @@ test("organizaciones son tarjetas y catalogos una tabla compacta, con la accion 
   assert.match(org, /<table className=\{tableClass\} aria-label="Catálogos">/);
   assert.doesNotMatch(org, /grid gap-4 sm:grid-cols-2 xl:grid-cols-3/);
   assert.match(org, /aria-label=\{`Abrir \$\{catalog\.nombre\}`\}/);
-  assert.match(org, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/);   // la destructiva va en el menu ⋮
+  assert.match(org, /<RowActionButtons label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/);   // la destructiva, visible como boton de icono
 });
 
 test("catalogos inactivos y solicitudes explican la diferencia entre sus acciones y separan la destructiva", () => {
@@ -241,7 +241,7 @@ test("catalogos inactivos y solicitudes explican la diferencia entre sus accione
 
   assert.match(inactive, /Reactivar<\/strong> devuelve el catálogo a Catálogos de inmediato, sin pedir confirmación/);
   assert.match(inactive, /Borrar definitivamente<\/strong> solo registra una solicitud/);
-  assert.match(inactive, /<ReactivateCatalogButton[\s\S]*?<RowActionsMenu[\s\S]*?<DeletionRequestControls[\s\S]*?asMenuItem/);   // Reactivar directa; la solicitud de borrado (destructiva) en el menu
+  assert.match(inactive, /<ReactivateCatalogButton[\s\S]*?<RowActionButtons[\s\S]*?<DeletionRequestControls[\s\S]*?asMenuItem/);   // Reactivar directa; la solicitud de borrado (destructiva) como boton aparte
   assert.doesNotMatch(inactive, /ConfirmDialog/);                                                    // Reactivar sigue sin confirmacion funcional
   assert.match(requests, /<th scope="col" className=\{thClass\}>Estado<\/th>/);
   assert.match(requests, /<DeletionStatusBadge kind="catalog" id=\{request\.catalogo_id\} idle="Pendiente" \/>/);
