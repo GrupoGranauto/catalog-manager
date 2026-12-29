@@ -35,6 +35,10 @@ export interface HistoryRow {
   publicado_por: string;
   aprobado_por: string | null;
   fecha_publicacion: string;
+  // Nombres congelados al publicar.
+  instantanea_1?: string | null;
+  instantanea_2?: string | null;
+  indicador_nombre?: string | null;
 }
 
 export interface DraftInput {

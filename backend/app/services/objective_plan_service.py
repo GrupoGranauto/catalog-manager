@@ -34,6 +34,21 @@ def fail(status: int, code: str, message: str, **detail) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message, **detail})
 
 
+def _frozen_names(cell: op.CellVersion) -> dict:
+    """Nombres congelados al publicar (puntos, bloque e indicador). Una instantanea ilegible deja el nombre vacio: la lectura no falla."""
+
+    members = []
+
+    for text in cell.snapshots:
+        try:
+            members.append(reference_dimensions.from_json(text).presentacion)
+        except reference_dimensions.SnapshotRejected:
+            members.append(None)
+
+    names = cell.names or (None, None)
+    return {"member_labels": members, "block_label": names[0], "indicator_label": names[1]}
+
+
 def _public(value):
     if isinstance(value, op.CellKey):
         return codec.key_to(value)
@@ -484,7 +499,7 @@ class ObjectivePlanService:
     def block(self, user: dict, plan_id: str, period: str, block_key: str) -> dict:
         _, plan, _ = self._reader(user, plan_id)
         draft = plan.drafts.get((period, block_key), op.Draft(period, block_key))
-        published = [{"key": codec.key_to(key), "value": str(cell.value), "version": cell.version}
+        published = [{"key": codec.key_to(key), "value": str(cell.value), "version": cell.version, **_frozen_names(cell)}
                      for key, cell in op.current(plan).items() if (key.period, key.block) == (period, block_key)]
 
         return {"draft_version": draft.version, "digest": op.draft_digest(plan, draft), "approved_by": draft.approved_by, "capturers": sorted(draft.capturers),

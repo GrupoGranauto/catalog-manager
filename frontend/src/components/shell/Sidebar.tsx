@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ClipboardList,
   Columns3,
+  Goal,
   Home,
   LayoutDashboard,
   Library,
@@ -60,7 +61,9 @@ export default function Sidebar({
   collapsed?: boolean;
 }) {
   const pathname = usePathname();
-  const onPlansTab = useSearchParams()?.get("tab") === "plans";
+  const orgTab = useSearchParams()?.get("tab");
+  const onPlansTab = orgTab === "plans";
+  const onObjectivesTab = orgTab === "objectives";
   const { appUser } = useAuth();
   const { organizationNames, labels, catalogs, refreshCatalogs, organizationPlans, refreshPlans } = useShell();
 
@@ -150,7 +153,7 @@ export default function Sidebar({
           here &&
           !catalogId &&
           !inInactive &&
-          ((afterOrg.length === 0 && !onPlansTab) ||
+          ((afterOrg.length === 0 && !onPlansTab && !onObjectivesTab) ||
             (afterOrg[0] === "catalogs" && afterOrg[1] === "new")),
       },
       {
@@ -167,6 +170,12 @@ export default function Sidebar({
         href: `${orgBase}?tab=plans`,
         icon: Target,
         active: here && ((afterOrg.length === 0 && onPlansTab) || afterOrg[0] === "objective-plans"),
+      });
+      items.push({
+        label: "Objetivos",
+        href: `${orgBase}?tab=objectives`,
+        icon: Goal,
+        active: here && afterOrg.length === 0 && onObjectivesTab,
       });
     }
 

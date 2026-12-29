@@ -46,7 +46,15 @@ export interface PlanDetail {
 }
 
 export interface CellKey { period: string; block: string; members: string[]; indicator: string }
-export interface CellValue { key: CellKey; value: string; version?: number }
+export interface CellValue {
+  key: CellKey;
+  value: string;
+  version?: number;
+  // Solo en lo publicado: nombres que tenian los puntos, el bloque y el indicador al publicar.
+  member_labels?: (string | null)[];
+  block_label?: string | null;
+  indicator_label?: string | null;
+}
 
 export interface BlockState {
   draft_version: number;

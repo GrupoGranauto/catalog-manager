@@ -12,6 +12,7 @@ const TABS = [
   { id: "general", label: "Datos generales" },
   // Solo se dibuja cuando el Provider recibe `plans` (función activada y al menos un plan visible).
   { id: "plans", label: "Planes" },
+  { id: "objectives", label: "Objetivos" },
 ] as const;
 
 export type OrganizationTabId = (typeof TABS)[number]["id"];
@@ -36,7 +37,7 @@ function useTabs(): TabsState {
 
 // Comparte la pestaña activa entre la lista (en el PageHeader) y los paneles. No dibuja nada propio: sus hijos siguen siendo hijos directos del contenedor de la página.
 export function OrganizationTabsProvider({ children, plans = false }: { children: ReactNode; plans?: boolean }) {
-  const tabs = TABS.filter((tab) => plans || tab.id !== "plans");
+  const tabs = TABS.filter((tab) => plans || (tab.id !== "plans" && tab.id !== "objectives"));
   const requested = useSearchParams()?.get("tab");
   const active: OrganizationTabId = tabs.find((tab) => tab.id === requested)?.id ?? "catalogs";
 
@@ -90,12 +91,13 @@ export function OrganizationTabList() {
   );
 }
 
-export function OrganizationTabPanel({ id, children }: { id: OrganizationTabId; children: ReactNode }) {
+// `lazy`: el contenido que pide datos solo se monta con su pestaña activa.
+export function OrganizationTabPanel({ id, children, lazy = false }: { id: OrganizationTabId; children: ReactNode; lazy?: boolean }) {
   const { active } = useTabs();
 
   return (
     <div id={`org-panel-${id}`} role="tabpanel" aria-labelledby={`org-tab-${id}`} hidden={active !== id} className="space-y-6">
-      {children}
+      {lazy && active !== id ? null : children}
     </div>
   );
 }
