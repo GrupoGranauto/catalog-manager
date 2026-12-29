@@ -158,7 +158,7 @@ export default function LoginPage() {
             <ThemedWordmark className="w-72 max-w-full" />
 
             <h1 className="mt-12 text-3xl font-bold tracking-tight text-ink">
-              Bienvenido al <span className="text-primary">Panel de administración</span>
+              Bienvenido a <span className="text-primary">Catalog Manager</span>
             </h1>
           </div>
 
@@ -168,7 +168,7 @@ export default function LoginPage() {
             <>
             <p className="mt-3 text-center text-sm text-muted">
               {withAlternatives
-                ? "Ingresa tus credenciales maestras para gestionar el sistema."
+                ? "Inicia sesión para administrar los catálogos de tu organización."
                 : "Inicia sesión con tu cuenta de Google para continuar."}
             </p>
 

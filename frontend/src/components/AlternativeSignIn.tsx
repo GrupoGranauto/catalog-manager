@@ -137,7 +137,7 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
           </div>
 
           <LoadingButton type="submit" variant="primary" className="min-h-11 w-full" loading={busy === "password"} loadingLabel="Entrando..." disabled={blocked}>
-            Acceder al Portal
+            Iniciar sesión
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </LoadingButton>
         </form>
