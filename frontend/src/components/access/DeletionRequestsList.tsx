@@ -7,7 +7,7 @@ import Alert from "@/components/ui/Alert";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import {
   tableClass,
   tbodyClass,
@@ -71,9 +71,9 @@ export default function DeletionRequestsList({
                   </p>
                 </div>
 
-                <RowActionsMenu label={`Acciones de ${user.nombre || user.email}`}>
+                <RowActionButtons label={`Acciones de ${user.nombre || user.email}`}>
                   <UserDeletionActions userId={user.usuario_id} email={user.email} />
-                </RowActionsMenu>
+                </RowActionButtons>
               </li>
             ))}
           </ul>
@@ -101,7 +101,7 @@ export default function DeletionRequestsList({
                     <p className="mt-0.5 text-xs text-muted">{request.descripcion || "Sin descripción"}</p>
                   </div>
 
-                  <RowActionsMenu label={`Acciones de ${request.nombre}`}>
+                  <RowActionButtons label={`Acciones de ${request.nombre}`}>
                     <DeletionRequestControls
                       catalogId={request.catalogo_id}
                       catalogName={request.nombre}
@@ -109,7 +109,7 @@ export default function DeletionRequestsList({
                       solicitadoPor={request.borrado_solicitado_por}
                       asMenuItem
                     />
-                  </RowActionsMenu>
+                  </RowActionButtons>
                 </div>
 
                 <p className="text-sm">
@@ -199,7 +199,7 @@ export default function DeletionRequestsList({
                     <td className={tdWrapClass}>
                       {/* Rechazar y Aprobar (destructiva, al final) van en el menú ⋮ de la fila. */}
                       <div className="flex justify-end">
-                        <RowActionsMenu label={`Acciones de ${request.nombre}`}>
+                        <RowActionButtons label={`Acciones de ${request.nombre}`}>
                           <DeletionRequestControls
                             catalogId={request.catalogo_id}
                             catalogName={request.nombre}
@@ -207,7 +207,7 @@ export default function DeletionRequestsList({
                             solicitadoPor={request.borrado_solicitado_por}
                             asMenuItem
                           />
-                        </RowActionsMenu>
+                        </RowActionButtons>
                       </div>
                     </td>
                   </tr>

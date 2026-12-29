@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import Alert from "@/components/ui/Alert";
@@ -63,7 +63,7 @@ export default function UserDeletionActions({ userId, email }: { userId: string;
       <RowMenuItem icon={X} onSelect={() => open("reject")}>
         Rechazar
       </RowMenuItem>
-      <RowMenuItem icon={Check} danger onSelect={() => open("approve")}>
+      <RowMenuItem icon={Trash2} danger onSelect={() => open("approve")}>
         Aprobar eliminación
       </RowMenuItem>
 

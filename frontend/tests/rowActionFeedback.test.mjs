@@ -187,7 +187,7 @@ test("Rechazar y Reactivar: progreso («Rechazando...»/«Reactivando...») y er
   const vendor = source("components/VendorStatusToggle.tsx");
 
   assert.match(requests, /usePublishRowActionFeedback\(feedbackKey, asMenuItem, active === "reject" \? LABEL_REJECTING : null, inlineError\)/);
-  assert.match(requests, /<RowMenuItem disabled=\{menuBusy\} onSelect=\{\(\) => void handleReject\(\)\}>/);
+  assert.match(requests, /<RowMenuItem icon=\{X\} disabled=\{menuBusy\} onSelect=\{\(\) => void handleReject\(\)\}>/);
   assert.match(requests, /const menuBusy = working \|\| Boolean\(shared\.pending\) \|\| locked;/);
   assert.match(vendor, /saving && !estatus \? "Reactivando\.\.\." : null/);
   assert.match(vendor, /const menuBusy = saving \|\| Boolean\(shared\.pending\) \|\| locked;/);

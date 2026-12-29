@@ -1,6 +1,6 @@
 "use client";
 
-import { History, Pencil, SearchX, TriangleAlert } from "lucide-react";
+import { Archive, History, Pencil, SearchX, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -22,7 +22,7 @@ import Badge from "@/components/ui/Badge";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import CalculatedBadge from "@/components/ui/CalculatedBadge";
 import FilterBar from "@/components/ui/FilterBar";
-import RowActionsMenu, { RowMenuItem, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
+import RowActionsMenu, { RowActionButtons, RowMenuItem, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import TableFooter from "@/components/ui/TableFooter";
 import {
@@ -603,6 +603,8 @@ export default function RecordsTable({
               const hasIdentity = typeof record["registro_id"] === "string" && record["registro_id"].trim() !== "";
 
               const inactive = retains && isInactiveRecord(record);
+              // Una sola acción va como botón visible; con dos (estatus y baja o eliminar), en el menú.
+              const StateActions = showEdit && hasEstadoFields && showDelete ? RowActionsMenu : RowActionButtons;
 
               return (
                 <tr key={hasIdentity ? registroId : index} className={trClass}>
@@ -677,13 +679,13 @@ export default function RecordsTable({
 
                       {/* Un registro dado de baja solo se reactiva (administradores). */}
                       {hasIdentity && inactive && canManage && (
-                        <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
+                        <RowActionButtons label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
                           <RecordStatusButton catalogId={catalogId} registroId={registroId} mode="reactivate" refreshAndWait={refreshAndWait} />
-                        </RowActionsMenu>
+                        </RowActionButtons>
                       )}
 
                       {hasIdentity && !inactive && ((showEdit && hasEstadoFields) || showDelete) && (
-                        <RowActionsMenu label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
+                        <StateActions label={`Acciones de ${entityLabel(record, keyFieldNames)}`}>
                           {showEdit && hasEstadoFields && (
                             <VendorStatusToggle
                               catalogId={catalogId}
@@ -712,7 +714,7 @@ export default function RecordsTable({
                               asMenuItem
                             />
                           )}
-                        </RowActionsMenu>
+                        </StateActions>
                       )}
                     </div>
                     )}
@@ -835,6 +837,8 @@ function HistoricRowActions({
   const router = useRouter();
 
   // Una acción directa: «Nueva vigencia» (acción rápida) o, sin ella, «Corregir». El resto va en el menú ⋮: Corregir y, al final, «Dar de baja» (cierra la vigencia).
+  const MoreActions = canCorrect ? RowActionsMenu : RowActionButtons;
+
   return (
     <div className="flex items-center gap-2">
       {entidadId && quick ? (
@@ -858,7 +862,7 @@ function HistoricRowActions({
       )}
 
       {entidadId && quick && (
-        <RowActionsMenu label={`Acciones de ${label}`}>
+        <MoreActions label={`Acciones de ${label}`}>
           {canCorrect && (
             <RowMenuItem onSelect={() => (openEdit ? openEdit(registroId, label) : router.push(correctHref))}>
               <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -868,10 +872,10 @@ function HistoricRowActions({
 
           {canCorrect && <RowMenuSeparator />}
 
-          <RowMenuItem danger onSelect={() => onOpen(entidadId, label, "close")}>
+          <RowMenuItem icon={Archive} danger onSelect={() => onOpen(entidadId, label, "close")}>
             Dar de baja
           </RowMenuItem>
-        </RowActionsMenu>
+        </MoreActions>
       )}
     </div>
   );

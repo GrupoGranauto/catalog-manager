@@ -13,7 +13,7 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import { inputClass } from "@/components/ui/FormField";
 import FilterBar from "@/components/ui/FilterBar";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import RowActionsMenu, { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import TableFooter from "@/components/ui/TableFooter";
 import { btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdWrapClass, theadClass, thClass, trClass } from "@/components/ui/table";
@@ -87,16 +87,19 @@ function ConfigureLink({ user, className, onConfigure }: { user: AccessUser; cla
   );
 }
 
-// Desactivar y eliminar van en el menu ⋮ de la fila; sin ninguna accion permitida no hay menu.
+// Desactivar y eliminar: en el menu ⋮ de la fila si hay varias acciones; sin ninguna permitida no se dibuja nada.
 function UserRowMenu({ user, onDone }: { user: AccessUser; onDone: (message: string) => void }) {
   if (!user.puede_reactivar && !user.puede_desactivar && !user.puede_eliminar) {
     return null;
   }
 
+  // Una sola acción va como botón visible; con dos o más, en el menú.
+  const Actions = [user.puede_reactivar, user.puede_desactivar, user.puede_eliminar].filter(Boolean).length > 1 ? RowActionsMenu : RowActionButtons;
+
   return (
-    <RowActionsMenu label={`Acciones de ${user.nombre || user.email}`}>
+    <Actions label={`Acciones de ${user.nombre || user.email}`}>
       <UserLifecycleActions user={user} onDone={onDone} asMenuItem />
-    </RowActionsMenu>
+    </Actions>
   );
 }
 

@@ -23,7 +23,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import OrgAvatar from "@/components/ui/OrgAvatar";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import Toolbar from "@/components/ui/Toolbar";
 import { btnPrimary, btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import {
@@ -232,9 +232,9 @@ export default async function OrganizationPage({
 
                     {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú, al final. */}
                     <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                      <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                      <RowActionButtons label={`Acciones de ${catalog.nombre}`}>
                         <DeactivateCatalogButton catalogId={catalog.catalogo_id} asMenuItem />
-                      </RowActionsMenu>
+                      </RowActionButtons>
                     </Can>
                   </div>
                 </li>
@@ -323,9 +323,9 @@ export default async function OrganizationPage({
 
                           {/* Desactivar/eliminar un catálogo: solo ADMIN y SUPER_ADMIN (no se renderiza para VIEWER ni EDITOR). Va en el menú ⋮, al final. */}
                           <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                            <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                            <RowActionButtons label={`Acciones de ${catalog.nombre}`}>
                               <DeactivateCatalogButton catalogId={catalog.catalogo_id} asMenuItem />
-                            </RowActionsMenu>
+                            </RowActionButtons>
                           </Can>
                         </div>
                       </td>

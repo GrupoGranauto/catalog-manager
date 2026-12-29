@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import Badge from "@/components/ui/Badge";
@@ -285,13 +285,13 @@ export default function DeletionRequestControls({
     <div role={asMenuItem ? "none" : undefined} className={asMenuItem ? undefined : "flex flex-col gap-2"}>
       {asMenuItem ? (
         <>
-          <RowMenuItem disabled={menuBusy} onSelect={() => void handleReject()}>
+          <RowMenuItem icon={X} disabled={menuBusy} onSelect={() => void handleReject()}>
             Rechazar (dejar en papelera)
           </RowMenuItem>
 
           <RowMenuSeparator />
 
-          <RowMenuItem danger disabled={menuBusy} onSelect={openApprove}>
+          <RowMenuItem icon={Trash2} danger disabled={menuBusy} onSelect={openApprove}>
             Aprobar borrado
           </RowMenuItem>
         </>

@@ -8,7 +8,7 @@ import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import {
   tableClass,
   tbodyClass,
@@ -81,7 +81,7 @@ export default async function InactiveCatalogsPage({
                     <div className="flex shrink-0 items-center gap-2">
                       <ReactivateCatalogButton catalogId={catalog.catalogo_id} listVersion={catalog.fecha_actualizacion ?? ""} />
 
-                      <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                      <RowActionButtons label={`Acciones de ${catalog.nombre}`}>
                         <DeletionRequestControls
                           catalogId={catalog.catalogo_id}
                           catalogName={catalog.nombre}
@@ -89,7 +89,7 @@ export default async function InactiveCatalogsPage({
                           solicitadoPor={catalog.borrado_solicitado_por ?? null}
                           asMenuItem
                         />
-                      </RowActionsMenu>
+                      </RowActionButtons>
                     </div>
                   </Can>
                 </div>
@@ -170,7 +170,7 @@ export default async function InactiveCatalogsPage({
                           listVersion={catalog.fecha_actualizacion ?? ""}
                         />
 
-                        <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                        <RowActionButtons label={`Acciones de ${catalog.nombre}`}>
                           <DeletionRequestControls
                             catalogId={catalog.catalogo_id}
                             catalogName={catalog.nombre}
@@ -178,7 +178,7 @@ export default async function InactiveCatalogsPage({
                             solicitadoPor={catalog.borrado_solicitado_por ?? null}
                             asMenuItem
                           />
-                        </RowActionsMenu>
+                        </RowActionButtons>
                       </div>
                     </td>
                     </Can>

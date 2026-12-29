@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { btnIcon, btnIconDanger } from "@/components/ui/buttons";
 import { panelKeyIntent, triggerClickIntent, triggerKeyIntent } from "@/lib/rowMenuKeys";
 
 // Menú de acciones de una fila (AI DS Menu, versión MÍNIMA de la Fase 3): disparador ⋮ con `aria-haspopup="menu"`, `aria-expanded` y `aria-label="Acciones de <fila>"`; panel `role="menu"` con
@@ -25,7 +26,7 @@ import { panelKeyIntent, triggerClickIntent, triggerKeyIntent } from "@/lib/rowM
 // Fase 5: bottom sheet móvil, posicionamiento adaptativo global, portal genérico y unificación con los demás popovers.
 
 // `host`: contenedor FUERA del panel (junto al disparador) donde las acciones dibujan su progreso/error con `RowMenuFeedback`; el panel se oculta al cerrarse y no puede alojarlos.
-const MenuContext = createContext<{ close: (focusTrigger?: boolean) => void; host: HTMLElement | null } | null>(null);
+const MenuContext = createContext<{ close: (focusTrigger?: boolean) => void; host: HTMLElement | null; inline?: boolean } | null>(null);
 
 const ITEM_SELECTOR = '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])';
 
@@ -250,6 +251,21 @@ export default function RowActionsMenu({ label, children, className = "" }: RowA
   );
 }
 
+// Sin menú: las mismas acciones como botones sueltos de icono, visibles en la fila (cuando hay una sola opción, y en el borrado). Se usan los mismos ítems, con sus diálogos,
+// turnos y retroalimentación; `RowMenuItem` se dibuja como botón cuadrado con el texto de la acción como nombre y como ayuda al pasar el cursor.
+export function RowActionButtons({ label, children }: { label: string; children: ReactNode }) {
+  const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
+
+  return (
+    <MenuContext.Provider value={{ close: () => {}, host: feedbackHost, inline: true }}>
+      <div role="group" aria-label={label} className="inline-flex flex-col items-end">
+        <div className="flex items-center gap-2 [&>[role=none]]:flex [&>[role=none]]:items-center [&>[role=none]]:gap-2">{children}</div>
+        <div ref={setFeedbackHost} />
+      </div>
+    </MenuContext.Provider>
+  );
+}
+
 // Contenedor de la retroalimentación (null fuera de un RowActionsMenu o antes de montar).
 export function useRowMenuHost(): HTMLElement | null {
   return useContext(MenuContext)?.host ?? null;
@@ -275,7 +291,17 @@ interface RowMenuItemProps {
 }
 
 export function RowMenuItem({ children, icon: Icon, danger = false, disabled = false, onSelect }: RowMenuItemProps) {
-  const { close } = useMenu();
+  const { close, inline } = useMenu();
+
+  if (inline && Icon) {
+    const name = typeof children === "string" ? children : undefined;
+
+    return (
+      <button type="button" disabled={disabled} onClick={() => onSelect?.()} aria-label={name} data-tooltip={name} className={danger ? btnIconDanger : btnIcon}>
+        <Icon className="h-4 w-4" aria-hidden="true" />
+      </button>
+    );
+  }
 
   return (
     <button
@@ -309,6 +335,10 @@ export function RowMenuLink({ href, children, icon: Icon }: { href: string; chil
 
 // Ítem informativo (sin acción): por ejemplo «Borrado pendiente de aprobación».
 export function RowMenuNote({ children }: { children: ReactNode }) {
+  if (useMenu().inline) {
+    return <p className="max-w-48 whitespace-normal text-xs text-muted">{children}</p>;
+  }
+
   return (
     <p role="menuitem" aria-disabled="true" tabIndex={-1} className={`${itemBase} h-auto min-h-9 py-2 text-muted`}>
       {children}
@@ -318,5 +348,9 @@ export function RowMenuNote({ children }: { children: ReactNode }) {
 
 // Separador antes de la acción destructiva.
 export function RowMenuSeparator() {
+  if (useMenu().inline) {
+    return null;
+  }
+
   return <div role="separator" className="my-1 h-px bg-line" />;
 }

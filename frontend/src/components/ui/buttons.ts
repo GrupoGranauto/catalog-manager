@@ -19,6 +19,9 @@ export const btnDangerSolid = `${base} bg-danger-solid text-white hover:bg-dange
 export const btnSmall = "";
 
 // Botón cuadrado solo con icono (acciones por fila, etc.). Siempre con aria-label.
+export const btnIcon =
+  "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong bg-surface text-secondary transition-colors duration-100 hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50";
+
 export const btnIconDanger =
   "inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-danger transition-colors duration-100 hover:border-danger-border hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50";
 
