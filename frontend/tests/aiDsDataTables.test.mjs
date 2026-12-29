@@ -518,14 +518,14 @@ test("D-P3-1: «Nuevo registro» y Exportar viven en el PageHeader; en el estado
   assert.doesNotMatch(source("components/RecordsTable.tsx"), /<ExportButton|toolbarActions|>\s*Nuevo registro\s*</);
 });
 
-test("D-P3-2: «Nuevo catálogo» pasa al PageHeader de la organización (visible en las dos pestañas) con la misma capacidad; el estado vacío ya no la duplica", () => {
+test("D-P3-2: «Nuevo catálogo» pasa al PageHeader de la organización (visible en todas las pestañas) con la misma capacidad; el estado vacío ya no la duplica", () => {
   const page = source(ORG_PAGE);
   const header = page.slice(page.indexOf("<PageHeader"), page.indexOf("<OrganizationTabPanel"));
 
   assert.match(header, /<Can organizationId=\{organizationId\} capability="MANAGE_CATALOG">\s*<Link href=\{newCatalogHref\} className=\{btnPrimary\}>/);
-  assert.match(page, /nav=\{<OrganizationTabList \/>\}/);                                              // el PageHeader abarca ambas pestañas
+  assert.match(page, /nav=\{<OrganizationTabList \/>\}/);                                              // el PageHeader abarca las pestañas
   assert.equal(count(page, "Nuevo catálogo"), 2);                                                      // PageHeader + texto del estado vacío («con «Nuevo catálogo»»)
-  assert.doesNotMatch(page.slice(page.indexOf("const catalogsPanel"), page.indexOf("const generalPanel") > 0 ? page.indexOf("const generalPanel") : undefined), /<Link href=\{newCatalogHref\}/);
+  assert.doesNotMatch(page.slice(page.indexOf("const catalogsPanel"), page.indexOf("<SidebarCatalogsSync")), /<Link href=\{newCatalogHref\}/);
 });
 
 test("«Agregar usuario» pasa al PageHeader de /accesos con el mismo permiso y el mismo diálogo (evento, sin duplicar estado)", () => {
@@ -542,7 +542,7 @@ test("«Agregar usuario» pasa al PageHeader de /accesos con el mismo permiso y 
 });
 
 test("las acciones ya conformes no se movieron: «Nueva organización» (Inicio) y «Nuevo campo» (Campos) siguen en su PageHeader", () => {
-  assert.match(source("app/page.tsx"), /actions=\{[\s\S]*?Nueva organización/);
+  assert.match(source("app/page.tsx"), /const newOrganization = \([\s\S]*?Nueva organización[\s\S]*?actions=\{[\s\S]*?\{newOrganization\}/);
   assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx"), /Nuevo campo/);
 });
 

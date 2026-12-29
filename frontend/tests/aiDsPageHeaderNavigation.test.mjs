@@ -349,10 +349,10 @@ test("OrganizationTabs: tablist con tab/aria-selected/aria-controls, Catalogos a
   const markup = html(
     createElement(
       OrganizationTabsProvider,
-      null,
+      { plans: true },
       createElement(OrganizationTabList),
       createElement(OrganizationTabPanel, { id: "catalogs" }, "Panel A"),
-      createElement(OrganizationTabPanel, { id: "general" }, "Panel B"),
+      createElement(OrganizationTabPanel, { id: "objectives" }, "Panel B"),
     ),
   );
   const tabs = [...markup.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map((match) => match[0]);
@@ -365,8 +365,8 @@ test("OrganizationTabs: tablist con tab/aria-selected/aria-controls, Catalogos a
   assert.match(tabs[0], /border-primary text-primary/);
   assert.match(tabs[1], /aria-selected="false"/);
   assert.match(tabs[1], /tabindex="-1"/);
-  assert.match(tabs[1], /aria-controls="org-panel-general"/);
-  assert.match(markup, /<div id="org-panel-general" role="tabpanel" aria-labelledby="org-tab-general" hidden=""/);
+  assert.match(tabs[1], /aria-controls="org-panel-objectives"/);
+  assert.match(markup, /<div id="org-panel-objectives" role="tabpanel" aria-labelledby="org-tab-objectives" hidden=""/);
   assert.doesNotMatch(markup, /<div id="org-panel-catalogs"[^>]*hidden/);
 });
 
@@ -382,7 +382,7 @@ test("OrganizationTabs forma una unidad con el PageHeader: una sola linea base (
   const markup = html(
     createElement(
       OrganizationTabsProvider,
-      null,
+      { plans: true },
       createElement(PageHeader, { title: "Granauto", breadcrumb: null, nav: createElement(OrganizationTabList) }),
     ),
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import Alert from "@/components/ui/Alert";
@@ -11,6 +12,8 @@ import { useSubmitGuard } from "@/lib/useGuardedAction";
 
 type Notice = { tone: "success" | "danger"; text: string } | null;
 
+const fieldIcon = "pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted";
+
 const message = (error: unknown) => (error instanceof Error && !("code" in error) ? error.message : authErrorMessage(error));
 
 // Alternativas a Google: Microsoft, correo o usuario con contrasena y telefono por SMS. Cada una aparece solo si esta encendida; el backend es quien autoriza.
@@ -21,6 +24,7 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
   const [code, setCode] = useState("");
   const [confirm, setConfirm] = useState<((value: string) => Promise<void>) | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const submitGuard = useSubmitGuard();
   const blocked = disabled || busy !== null;
@@ -87,50 +91,55 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
   }
 
   return (
-    <div className="mt-6 space-y-4 border-t border-line pt-6">
-      {AUTH_METHODS.microsoft && (
-        <LoadingButton
-          variant="secondary"
-          className="w-full"
-          loading={busy === "microsoft"}
-          loadingLabel="Entrando..."
-          disabled={blocked}
-          onClick={() => void run("microsoft", async () => void (await signInWithMicrosoft()))}
-        >
-          Iniciar sesión con Microsoft
-        </LoadingButton>
-      )}
-
+    <div className="mt-10 space-y-4">
       {AUTH_METHODS.password && (
-        <form onSubmit={submitPassword} className="space-y-3">
+        <form onSubmit={submitPassword} className="space-y-4">
           <FormField label="Correo o nombre de usuario" htmlFor="login_identifier">
-            <input id="login_identifier" autoComplete="username" required maxLength={254} value={identifier} onChange={(event) => setIdentifier(event.target.value)} className={inputClass} />
+            <div className="relative">
+              <Mail className={fieldIcon} strokeWidth={1.75} aria-hidden="true" />
+              <input id="login_identifier" autoComplete="username" placeholder="ejemplo@corporativo.com" required maxLength={254} value={identifier} onChange={(event) => setIdentifier(event.target.value)} className={`${inputClass} min-h-11 pl-10`} />
+            </div>
           </FormField>
 
-          <FormField label="Contraseña" htmlFor="login_password">
-            <input id="login_password" type="password" autoComplete="current-password" required maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} className={inputClass} />
-          </FormField>
+          <div className="relative">
+            <FormField label="Contraseña" htmlFor="login_password">
+              <div className="relative">
+                <Lock className={fieldIcon} strokeWidth={1.75} aria-hidden="true" />
+                <input id="login_password" type={showPassword ? "text" : "password"} autoComplete="current-password" placeholder="••••••••" required maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} className={`${inputClass} min-h-11 px-10`} />
+                <button
+                  type="button"
+                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-2 text-muted hover:text-ink"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+            </FormField>
 
-          <LoadingButton type="submit" variant="secondary" className="w-full" loading={busy === "password"} loadingLabel="Entrando..." disabled={blocked || !identifier.trim() || !password}>
-            Iniciar sesión
+            <button
+              type="button"
+              disabled={blocked}
+              className="absolute right-0 top-0 text-[13px] text-muted underline-offset-2 hover:text-primary hover:underline"
+              onClick={() => void run("reset", async () => {
+                if (!identifier.includes("@")) {
+                  throw new Error("Escribe tu correo para enviarte el enlace.");
+                }
+
+                await sendPasswordLink(identifier);
+
+                return "Si el correo tiene una cuenta, recibirás un enlace para cambiar la contraseña.";
+              })}
+            >
+              ¿Olvidaste tu contraseña?
+            </button>
+          </div>
+
+          <LoadingButton type="submit" variant="primary" className="min-h-11 w-full" loading={busy === "password"} loadingLabel="Entrando..." disabled={blocked}>
+            Acceder al Portal
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </LoadingButton>
-
-          <button
-            type="button"
-            disabled={blocked}
-            className="text-sm font-medium text-primary underline-offset-2 hover:underline"
-            onClick={() => void run("reset", async () => {
-              if (!identifier.includes("@")) {
-                throw new Error("Escribe tu correo para enviarte el enlace.");
-              }
-
-              await sendPasswordLink(identifier);
-
-              return "Si el correo tiene una cuenta, recibirás un enlace para cambiar la contraseña.";
-            })}
-          >
-            Olvidé mi contraseña
-          </button>
         </form>
       )}
 
@@ -161,6 +170,19 @@ export default function AlternativeSignIn({ disabled, onStart }: { disabled: boo
             {confirm ? "Confirmar código" : "Entrar con SMS"}
           </LoadingButton>
         </form>
+      )}
+
+      {AUTH_METHODS.microsoft && (
+        <LoadingButton
+          variant="secondary"
+          className="w-full"
+          loading={busy === "microsoft"}
+          loadingLabel="Entrando..."
+          disabled={blocked}
+          onClick={() => void run("microsoft", async () => void (await signInWithMicrosoft()))}
+        >
+          Iniciar sesión con Microsoft
+        </LoadingButton>
       )}
 
       <div id="login_recaptcha" />

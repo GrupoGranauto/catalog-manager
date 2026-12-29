@@ -28,22 +28,29 @@ export default async function Home() {
 
   const stats = overview ? Object.fromEntries(overview.organizaciones.map((item) => [item.organizacion_id, { catalogos: item.catalogos, registros: item.registros }])) : undefined;
 
+  const newOrganization = (
+    <SuperAdminOnly>
+      <Link href="/organizations/new" className={btnPrimary}>
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        Nueva organización
+      </Link>
+    </SuperAdminOnly>
+  );
+
   return (
     <PageContainer>
       <PageHeader
         title="Resumen general"
         description="Indicadores de todas tus organizaciones. Selecciona una para administrar sus catálogos."
         actions={
-          // Los dos botones en la misma línea (items-start): la fecha cuelga debajo de «Actualizar» sin desalinearlos.
-          <div className="flex w-full flex-wrap items-start justify-end gap-2">
-            {overview && <RefreshControl path="/dashboard/overview" updatedAt={overview.actualizado} />}
-
-            <SuperAdminOnly>
-              <Link href="/organizations/new" className={btnPrimary}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Nueva organización
-              </Link>
-            </SuperAdminOnly>
+          <div className="flex w-full justify-end">
+            {overview ? (
+              <RefreshControl path="/dashboard/overview" updatedAt={overview.actualizado}>
+                {newOrganization}
+              </RefreshControl>
+            ) : (
+              newOrganization
+            )}
           </div>
         }
       />

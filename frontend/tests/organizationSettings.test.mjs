@@ -34,41 +34,27 @@ test("Editar organizacion solo se renderiza con capacidad administrativa (no des
 
 // --- rediseno de la pagina (solo presentacion) ---------------------------------------------------------------------------------
 
-test("pestanas Catalogos / Datos generales: Catalogos por defecto, la activa en ?tab=, sin rutas nuevas ni peticiones", () => {
+test("pestanas de la organizacion: Catalogos por defecto, sin «Datos generales», la activa en ?tab=, sin rutas nuevas ni peticiones", () => {
   const tabs = source("components/OrganizationTabs.tsx");
   const page = source("app/organizations/[organizationId]/page.tsx");
 
   assert.match(tabs, /\?\? "catalogs"/);
   assert.match(tabs, /label: "Catálogos"/);
-  assert.match(tabs, /label: "Datos generales"/);
+  assert.doesNotMatch(tabs + page, /Datos generales|generalPanel|id="general"/);
+  assert.match(tabs, /if \(tabs\.length < 2\)/);                                                  // con una sola seccion no se dibuja la fila
   assert.match(tabs, /hidden=\{active !== id\}/);                                                // el panel inactivo solo se oculta: no se vuelve a pedir nada
   assert.doesNotMatch(tabs, /useRouter|usePathname|router\.|fetch\(|authFetch/);
-  assert.match(page, /<OrganizationTabsProvider plans=\{plans\.length > 0\}>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>[\s\S]*<OrganizationTabPanel id="general">\{generalPanel\}<\/OrganizationTabPanel>/);
-});
-
-test("Datos generales es solo lectura: sin subir, reemplazar ni eliminar logo, sin dominios ni formularios", () => {
-  const page = source("app/organizations/[organizationId]/page.tsx");
-
+  assert.match(page, /<OrganizationTabsProvider plans=\{plans\.length > 0\}>[\s\S]*nav=\{<OrganizationTabList \/>\}[\s\S]*<OrganizationTabPanel id="catalogs">\{catalogsPanel\}<\/OrganizationTabPanel>/);
   assert.doesNotMatch(page, /OrganizationLogoManager|OrganizationDomains|OrganizationForm|<input|<form|authFetch|method:/);
-  assert.match(page, /<OrganizationLogo\s+organizationId=\{organizationId\}\s+organizationName=\{organization\.nombre\}\s+variant="identity"/);
+  assert.doesNotMatch(page, /proyecto_bigquery|dataset_catalogos|ruta_ftp_base/);                  // los datos se editan en «Configurar organización»
 });
 
-test("la informacion administrativa conserva su guarda de capacidad y la presencia del campo", () => {
+test("el badge de estado del encabezado solo se renderiza con VIEW_ADMIN_METADATA (no por existir organization.activo)", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
+  const badge = /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/g;
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<section>\s*<h2 className="text-base font-semibold text-ink">Información administrativa/);
-
-  for (const field of ["proyecto_bigquery", "dataset_catalogos", "ruta_ftp_base"]) {
-    assert.match(page, new RegExp(`organization\\.${field} !== undefined && \\(`));
-  }
-});
-
-test("el badge de estado del encabezado y la fila Estado solo se renderizan con VIEW_ADMIN_METADATA (no por existir organization.activo)", () => {
-  const page = source("app/organizations/[organizationId]/page.tsx");
-  const badge = /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*(?:<InfoRow\s+label="Estado"\s+value=\{\s*)?<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/g;
-
-  assert.equal((page.match(badge) ?? []).length, 2);                                        // encabezado y fila Estado, ambos dentro de Can
-  assert.equal((page.match(/<Badge tone=\{organization\.activo/g) ?? []).length, 2);         // ningun Badge de estado fuera de Can
+  assert.equal((page.match(badge) ?? []).length, 1);
+  assert.equal((page.match(/<Badge tone=\{organization\.activo/g) ?? []).length, 1);         // ningun Badge de estado fuera de Can
 });
 
 test("el encabezado reutiliza logo, estado y accion existentes sin tarjeta pesada", () => {

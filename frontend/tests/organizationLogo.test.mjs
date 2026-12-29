@@ -352,7 +352,7 @@ test("tiene_logo: un alta o una baja en esta pestaña mandan sobre la lista ya l
 
 test("tiene_logo: tarjetas, cabecera, menú y administración lo reciben, y el alta y la baja lo recuerdan", () => {
   assert.match(source("components/OrganizationsGrid.tsx"), /hasLogo=\{organization\.tiene_logo\}/);
-  assert.equal(source("app/organizations/[organizationId]/page.tsx").match(/hasLogo=\{organization\??\.tiene_logo\}/g).length, 2);
+  assert.equal(source("app/organizations/[organizationId]/page.tsx").match(/hasLogo=\{organization\??\.tiene_logo\}/g).length, 1);
   assert.match(source("components/OrganizationSettings.tsx"), /listedLogo=\{organization\.tiene_logo\}/);
   assert.match(source("components/shell/BrandLogo.tsx"), /organizationLogos === null \? null : organizationLogos\[organizationId\]/);
 

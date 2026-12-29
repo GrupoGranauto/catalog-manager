@@ -2,7 +2,7 @@
 
 import { RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import LoadingButton from "@/components/ui/LoadingButton";
 import { authFetch } from "@/lib/authFetch";
@@ -13,7 +13,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 // Última actualización de los indicadores, actualización manual y actualización automática cada hora.
 // `path` es el endpoint del resumen (el mismo que dibuja la página): con `?refresh=true` el backend recalcula en lugar de reutilizar su caché y la página vuelve a pedirlo.
 // Solo se actualiza mientras la pestaña está visible; si estuvo oculta más de una hora, se actualiza al volver.
-export default function RefreshControl({ path, updatedAt }: { path: string; updatedAt: string }) {
+// `children` son las demás acciones de la cabecera: van en la misma fila que «Actualizar» y la fecha queda debajo de la fila completa, alineada a su derecha.
+export default function RefreshControl({ path, updatedAt, children }: { path: string; updatedAt: string; children?: ReactNode }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -71,10 +72,14 @@ export default function RefreshControl({ path, updatedAt }: { path: string; upda
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <LoadingButton variant="secondary" loading={busy} loadingLabel="Actualizando..." onClick={() => void refresh()}>
-        <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        Actualizar
-      </LoadingButton>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <LoadingButton variant="secondary" loading={busy} loadingLabel="Actualizando..." onClick={() => void refresh()}>
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          Actualizar
+        </LoadingButton>
+
+        {children}
+      </div>
 
       <p className="max-w-xs text-right text-xs text-muted" aria-live="polite">
         {failed ? "No se pudo actualizar. Se muestran los últimos datos disponibles." : lastUpdateLabel(updatedAt)}

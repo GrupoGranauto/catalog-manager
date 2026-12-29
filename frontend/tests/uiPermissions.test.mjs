@@ -174,11 +174,10 @@ test("la tarjeta del catalogo: Eliminar solo se renderiza para ADMIN y SUPER_ADM
   assert.doesNotMatch(source("components/DeactivateCatalogButton.tsx"), /disabled=\{[^}]*role/i);
 });
 
-test("el codigo de la organizacion y su bloque completo solo se dibujan para ADMIN y SUPER_ADMIN", () => {
+test("el codigo de la organizacion no se dibuja en su pagina: se consulta en «Configurar organización»", () => {
   const page = source("app/organizations/[organizationId]/page.tsx");
 
-  assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<InfoRow label="Código" value=\{organization\.codigo \?\? null\} \/>/);
-  assert.equal((page.match(/label="Código"/g) ?? []).length, 1);
+  assert.doesNotMatch(page, /organization\.codigo|label="Código"/);
 });
 
 test("Nuevo catalogo y Catalogos inactivos son de ADMIN y SUPER_ADMIN", () => {
@@ -283,7 +282,7 @@ test("pagina de la organizacion: el badge Activa y 'Permite imagenes' se renderi
 
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<Badge tone=\{organization\.activo \? "success" : "neutral"\}>/);
   assert.match(page, /<Can organizationId=\{organizationId\} capability="VIEW_ADMIN_METADATA">\s*<td className=\{tdClass\}>\s*<Badge tone=\{catalog\.permite_imagenes/);
-  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 8);                // Activa (encabezado), Configurar, columna y celda Imagenes, insignia de la tarjeta movil, Codigo, Estado e Informacion administrativa
+  assert.equal((page.match(/capability="VIEW_ADMIN_METADATA"/g) ?? []).length, 5);                // Activa (encabezado), Configurar, columna y celda Imagenes e insignia de la tarjeta movil
   assert.doesNotMatch(page, /\{organization\.activo \? "Activa"[\s\S]{0,40}$/);                        // no queda ningun "Activa" fuera de Can
 });
 

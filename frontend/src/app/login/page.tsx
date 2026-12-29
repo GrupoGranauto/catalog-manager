@@ -9,12 +9,12 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import AlternativeSignIn from "@/components/AlternativeSignIn";
 import InitialPasswordForm from "@/components/InitialPasswordForm";
+import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import Wordmark from "@/components/ui/Wordmark";
 import { useAuth } from "@/context/AuthContext";
 import { ACCESS_DENIED_MESSAGE, shouldLeaveLogin } from "@/lib/accessGate";
@@ -95,6 +95,7 @@ export default function LoginPage() {
 
   const checking = user !== null && bootstrap === "checking";
   const denied = accessDenied || deniedByServer;
+  const withAlternatives = AUTH_METHODS.microsoft || AUTH_METHODS.password || AUTH_METHODS.phone;
 
   // Con otro metodo en curso el boton de Google solo se bloquea; no anuncia que esta entrando.
   const enteringWithGoogle = signingIn || (checking && !usedOtherMethod);
@@ -153,38 +154,23 @@ export default function LoginPage() {
 
       <section className="flex flex-1 items-center justify-center bg-surface px-6 py-12">
         <div className="w-full max-w-sm">
-          <Image
-            src="/brand/auto-insights-icon-purple.png"
-            alt=""
-            width={512}
-            height={452}
-            unoptimized
-            className="mb-6 h-auto w-14"
-          />
+          <div className="flex flex-col items-center text-center">
+            <ThemedWordmark className="w-72 max-w-full" />
 
-          <h1 className="text-3xl font-bold tracking-tight text-ink">
-            Bienvenido
-          </h1>
+            <h1 className="mt-12 text-3xl font-bold tracking-tight text-ink">
+              Bienvenido al <span className="text-primary">Panel de administración</span>
+            </h1>
+          </div>
 
           {user !== null && bootstrap === "password" ? (
             <InitialPasswordForm user={user} onChanged={retry} />
           ) : (
             <>
-            <p className="mt-2 text-sm text-muted">
-              {AUTH_METHODS.microsoft || AUTH_METHODS.password || AUTH_METHODS.phone
-                ? "Inicia sesión para continuar. Google es el método principal."
+            <p className="mt-3 text-center text-sm text-muted">
+              {withAlternatives
+                ? "Ingresa tus credenciales maestras para gestionar el sistema."
                 : "Inicia sesión con tu cuenta de Google para continuar."}
             </p>
-
-            <button
-              type="button"
-              onClick={handleLogin}
-              disabled={signingIn || checking}
-              className="mt-8 flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <GoogleMark />
-              {enteringWithGoogle ? "Entrando..." : "Iniciar sesión con Google"}
-            </button>
 
             <AlternativeSignIn
               disabled={signingIn || checking}
@@ -194,6 +180,24 @@ export default function LoginPage() {
                 clearAccessDenied();
               }}
             />
+
+            {withAlternatives && (
+              <div className="my-6 flex items-center gap-4 text-xs font-semibold uppercase tracking-wide text-muted">
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
+                O también puedes
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogin}
+              disabled={signingIn || checking}
+              className={`${withAlternatives ? "" : "mt-8 "}flex w-full items-center justify-center gap-3 min-h-12 rounded-md border border-line-strong bg-surface px-5 text-sm font-semibold text-ink transition-colors duration-100 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60`}
+            >
+              <GoogleMark />
+              {enteringWithGoogle ? "Entrando..." : "Continuar con Google"}
+            </button>
             </>
           )}
 
