@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
+import OwnOrganizationsDialog from "@/components/shell/OwnOrganizationsDialog";
 import Alert from "@/components/ui/Alert";
 import FormActions from "@/components/ui/FormActions";
 import FormField, { inputClass } from "@/components/ui/FormField";
@@ -16,7 +17,8 @@ import { AUTH_METHODS, authErrorMessage, toE164 } from "@/lib/authMethods";
 import type { MyProfile } from "@/lib/profile";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { saveMyProfile } from "@/lib/useMyProfile";
-import { removeMyPhoto, restoreMyPhoto, saveMyPhoto, updateMyProfile } from "@/services/me";
+import { getJobTitles, updateAccessUser, type JobTitles } from "@/services/access";
+import { getMyProfile, removeMyPhoto, restoreMyPhoto, saveMyPhoto, updateMyProfile } from "@/services/me";
 
 type Notice = { tone: "success" | "danger"; text: string } | null;
 
@@ -31,11 +33,18 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
   );
 }
 
-// Mi perfil (sección de Configuración), con la seguridad de la cuenta debajo. La persona edita nombre, fotografía, correo, teléfono, contraseña y métodos de acceso; nombre de usuario,
-// puesto y organizaciones son de solo lectura y el rol no se muestra. Correo y teléfono solo cambian ya verificados.
+// Mi perfil (sección de Configuración), con la seguridad de la cuenta debajo. La persona edita nombre, fotografía, correo, teléfono, contraseña y métodos de acceso. Nombre de usuario,
+// puesto y organizaciones son de solo lectura salvo para un SUPER_ADMIN, que los cambia aquí con las mismas rutas de Accesos (el backend vuelve a decidirlo). El rol no se muestra.
+// Correo y teléfono solo cambian ya verificados.
 export default function ProfileForm({ profile, userId, onClose, onBusy }: { profile: MyProfile; userId: string; onClose: () => void; onBusy: (busy: boolean) => void }) {
-  const { user } = useAuth();
+  const { user, appUser } = useAuth();
+  const canEditAccount = appUser?.is_super_admin === true;
   const [nombre, setNombre] = useState(profile.nombre);
+  const [username, setUsername] = useState(profile.nombre_usuario ?? "");
+  const [titles, setTitles] = useState<JobTitles["data"]>([]);
+  // `null` = puesto sin cambios.
+  const [puestoChoice, setPuestoChoice] = useState<string | null>(null);
+  const [organizationsOpen, setOrganizationsOpen] = useState(false);
   const [telefono, setTelefono] = useState(profile.telefono ?? "");
   // `undefined` = sin cambios en la fotografia.
   const [foto, setFoto] = useState<string | null | undefined>(undefined);
@@ -52,12 +61,33 @@ export default function ProfileForm({ profile, userId, onClose, onBusy }: { prof
   const phoneChanged = telefono.trim() !== (profile.telefono ?? "");
   // Un telefono nuevo necesita verificacion por SMS; borrarlo no.
   const needsCode = phoneChanged && telefono.trim() !== "";
+  const currentPuestoId = titles.find((title) => title.nombre === profile.puesto)?.puesto_id ?? "";
+  const puestoId = puestoChoice ?? currentPuestoId;
+  const usernameChanged = canEditAccount && username.trim() !== "" && username.trim() !== (profile.nombre_usuario ?? "");
+  const puestoChanged = canEditAccount && puestoId !== "" && puestoId !== currentPuestoId;
   const unsaved = useUnsavedChanges({
-    dirty: nombre.trim() !== profile.nombre || phoneChanged || foto !== undefined || email.trim() !== sentEmail || password !== "" || code.trim() !== "",
+    dirty: nombre.trim() !== profile.nombre || usernameChanged || puestoChanged || phoneChanged || foto !== undefined || email.trim() !== sentEmail || password !== "" || code.trim() !== "",
     busy: busy !== null,
   });
   const providers = new Set(user?.providerData.map((provider) => provider.providerId));
   const signedWithPhone = providers.has("phone") && AUTH_METHODS.phone;
+
+  useEffect(() => {
+    if (!canEditAccount) {
+      return;
+    }
+
+    let active = true;
+
+    getJobTitles().then(
+      (result) => active && setTitles(result.data),
+      () => undefined      // sin puestos el perfil funciona igual: solo no se puede cambiar
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [canEditAccount]);
 
   async function run(name: string, action: () => Promise<string | void>) {
     if (!submitGuard.tryStart()) {
@@ -90,6 +120,15 @@ export default function ProfileForm({ profile, userId, onClose, onBusy }: { prof
       if (foto !== undefined && (foto !== null || profile.foto_version)) {
         saveMyProfile(userId, await (foto ? saveMyPhoto(foto) : removeMyPhoto()));
         setFoto(undefined);
+      }
+
+      // Antes que el perfil: su respuesta ya trae el usuario y el puesto nuevos.
+      if (usernameChanged || puestoChanged) {
+        await updateAccessUser(userId, {
+          ...(usernameChanged ? { nombre_usuario: username.trim() } : {}),
+          ...(puestoChanged ? { puesto_id: puestoId } : {}),
+        });
+        setPuestoChoice(null);
       }
 
       // Borrar el teléfono no necesita verificación; uno nuevo solo se guarda al verificarlo.
@@ -137,16 +176,49 @@ export default function ProfileForm({ profile, userId, onClose, onBusy }: { prof
   }
 
   return (
+    <>
     <form onSubmit={handleSubmit} className="flex flex-1 flex-col gap-4">
       {!profile.available && <Alert tone="danger">El perfil todavía no está disponible.</Alert>}
 
       <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
         <div className="min-w-0 flex-1 space-y-4">
-          <dl className="space-y-1 text-sm">
-            <ReadOnly label="Usuario" value={profile.nombre_usuario || "Sin asignar"} />
-            <ReadOnly label="Puesto" value={profile.puesto || "Sin registrar"} />
-            <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
-          </dl>
+          {canEditAccount ? (
+            <div className="max-w-md space-y-4">
+              <FormField label="Nombre de usuario" htmlFor="profile_username">
+                <input id="profile_username" maxLength={32} autoComplete="off" value={username} disabled={disabled} onChange={(event) => setUsername(event.target.value)} className={inputClass} />
+              </FormField>
+
+              <FormField label="Puesto" htmlFor="profile_title">
+                <select id="profile_title" value={puestoId} disabled={disabled} onChange={(event) => setPuestoChoice(event.target.value)} className={inputClass}>
+                  <option value="" disabled={Boolean(profile.puesto)}>
+                    Sin puesto
+                  </option>
+                  {titles
+                    .filter((title) => title.activo || title.puesto_id === puestoId)
+                    .map((title) => (
+                      <option key={title.puesto_id} value={title.puesto_id}>
+                        {title.nombre}
+                      </option>
+                    ))}
+                </select>
+              </FormField>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <dl className="min-w-0 flex-1">
+                  <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
+                </dl>
+                <button type="button" onClick={() => setOrganizationsOpen(true)} disabled={disabled} className={`${btnSecondary} ${btnSmall}`}>
+                  Editar organizaciones
+                </button>
+              </div>
+            </div>
+          ) : (
+            <dl className="space-y-1 text-sm">
+              <ReadOnly label="Usuario" value={profile.nombre_usuario || "Sin asignar"} />
+              <ReadOnly label="Puesto" value={profile.puesto || "Sin registrar"} />
+              <ReadOnly label="Organizaciones" value={profile.organizaciones.join(", ") || "Sin organizaciones"} />
+            </dl>
+          )}
 
           <div className="max-w-md">
             <FormField label="Nombre" htmlFor="profile_name" required>
@@ -332,6 +404,16 @@ export default function ProfileForm({ profile, userId, onClose, onBusy }: { prof
 
       <UnsavedChangesDialog {...unsaved.dialog} />
     </form>
+
+    {/* Fuera del formulario: sus diálogos tienen formularios propios. */}
+    {organizationsOpen && (
+      <OwnOrganizationsDialog
+        userId={userId}
+        onClose={() => setOrganizationsOpen(false)}
+        onChanged={() => void getMyProfile().then((saved) => saveMyProfile(userId, saved), () => undefined)}
+      />
+    )}
+    </>
   );
 }
 
