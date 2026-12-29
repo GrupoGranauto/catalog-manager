@@ -244,7 +244,7 @@ test("catalogos inactivos y solicitudes explican la diferencia entre sus accione
   assert.match(inactive, /<ReactivateCatalogButton[\s\S]*?<RowActionsMenu[\s\S]*?<DeletionRequestControls[\s\S]*?asMenuItem/);   // Reactivar directa; la solicitud de borrado (destructiva) en el menu
   assert.doesNotMatch(inactive, /ConfirmDialog/);                                                    // Reactivar sigue sin confirmacion funcional
   assert.match(requests, /<th scope="col" className=\{thClass\}>Estado<\/th>/);
-  assert.match(requests, /<Badge tone="warning">Pendiente<\/Badge>/);
+  assert.match(requests, /<DeletionStatusBadge kind="catalog" id=\{request\.catalogo_id\} idle="Pendiente" \/>/);
 });
 
 test("todos los formularios cierran con FormActions y ninguno conserva la fila de botones a mano", () => {

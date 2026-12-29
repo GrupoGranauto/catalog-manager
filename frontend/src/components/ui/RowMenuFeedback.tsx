@@ -29,11 +29,12 @@ export function RowMenuFeedbackMessages({ pending, error }: { pending: string | 
 
 // `lock` (acciones sin diálogo): si el turno de la entidad sigue tomado por ESA operación, se muestra su progreso aunque la instancia que la inició ya no esté montada (el aviso publicado se
 // limpia al desmontar, el turno no). Solo cuando el texto coincide: otra operación sobre la misma entidad no se anuncia aquí.
-export default function RowMenuFeedback({ feedbackKey, lock }: { feedbackKey: string; lock?: { key: string; progress: string } }) {
+// `errorsOnly`: la fila ya muestra el progreso en otro sitio (su etiqueta de estado).
+export default function RowMenuFeedback({ feedbackKey, lock, errorsOnly = false }: { feedbackKey: string; lock?: { key: string; progress: string }; errorsOnly?: boolean }) {
   const host = useRowMenuHost();
   const { pending: published, error } = useRowActionFeedback(feedbackKey);
   const held = useRowLockProgress(lock?.key);
-  const pending = published ?? (lock && held === lock.progress ? lock.progress : null);
+  const pending = errorsOnly ? null : (published ?? (lock && held === lock.progress ? lock.progress : null));
 
   if (!host || (!pending && !error)) {
     return null;
