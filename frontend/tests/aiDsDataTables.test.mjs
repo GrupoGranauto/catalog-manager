@@ -4,6 +4,7 @@
 //
 // Decisiones del Owner: D-P3-1 «Nuevo registro» en el PageHeader (el estado vacío conserva su CTA sin duplicarla); D-P3-2 «Nuevo catálogo» en el PageHeader de la organización; D-P3-3 tarjetas
 // < 768 px (también Accesos); D-P3-4 `RowActionsMenu` local mínimo (la generalización de Menu/Popover es de la Fase 5). SIN ordenamiento, SIN selección masiva, SIN selector de filas.
+import { Trash2 } from "lucide-react";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -26,7 +27,7 @@ const { default: Pagination } = await loadTsx("@/components/ui/Pagination");
 const { default: TableFooter } = await loadTsx("@/components/ui/TableFooter");
 const { default: SearchInput } = await loadTsx("@/components/ui/SearchInput");
 const { default: FilterBar } = await loadTsx("@/components/ui/FilterBar");
-const { default: RowActionsMenu, RowMenuItem, RowMenuLink, RowMenuNote, RowMenuSeparator } = await loadTsx("@/components/ui/RowActionsMenu");
+const { default: RowActionsMenu, RowActionButtons, RowMenuItem, RowMenuLink, RowMenuNote, RowMenuSeparator } = await loadTsx("@/components/ui/RowActionsMenu");
 
 const read = (url) => readFileSync(url, "utf8").replace(/\r\n/g, "\n");
 const source = (file) => read(new URL(`../src/${file}`, import.meta.url));
@@ -201,21 +202,21 @@ test("RowActionsMenu: teclado y foco (↑ ↓ Inicio Fin, Escape devuelve el foc
   assert.doesNotMatch(code, /createPortal/, "generalización de Menu/Popover (portal genérico): Fase 5");
 });
 
-test("acciones por fila: cada tabla con acciones usa a lo sumo UNA acción directa y el resto en RowActionsMenu con el nombre de la fila", () => {
+test("acciones por fila: cada tabla con acciones agrupa por fila con su nombre: botones visibles si hay una sola opción o es borrado; menú solo con varias", () => {
   const expectations = [
     ["components/OrganizationsGrid.tsx", /<RowActionsMenu label=\{`Acciones de \$\{organization\.nombre\}`\}>\s*<RowMenuLink href=\{`\/organizations\/\$\{organization\.organizacion_id\}\/edit`\} icon=\{Pencil\}>\s*Editar/],
-    [ORG_PAGE, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/],
-    [INACTIVE_PAGE, /<RowActionsMenu label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
-    ["components/access/DeletionRequestsList.tsx", /<RowActionsMenu label=\{`Acciones de \$\{request\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
-    ["components/CatalogFieldsTable.tsx", /<RowActionsMenu label=\{`Acciones de \$\{field\.nombre_campo\}`\}>\s*<DeleteCatalogFieldButton[\s\S]*?asMenuItem/],
-    ["components/RecordsTable.tsx", /<RowActionsMenu label=\{`Acciones de \$\{entityLabel\(record, keyFieldNames\)\}`\}>[\s\S]*?<VendorStatusToggle[\s\S]*?asMenuItem[\s\S]*?<RowMenuSeparator \/>[\s\S]*?<DeleteRecordButton[\s\S]*?asMenuItem/],
+    [ORG_PAGE, /<RowActionButtons label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeactivateCatalogButton catalogId=\{catalog\.catalogo_id\} asMenuItem \/>/],
+    [INACTIVE_PAGE, /<RowActionButtons label=\{`Acciones de \$\{catalog\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
+    ["components/access/DeletionRequestsList.tsx", /<RowActionButtons label=\{`Acciones de \$\{request\.nombre\}`\}>\s*<DeletionRequestControls[\s\S]*?asMenuItem/],
+    ["components/CatalogFieldsTable.tsx", /<RowActionButtons label=\{`Acciones de \$\{field\.nombre_campo\}`\}>\s*<DeleteCatalogFieldButton[\s\S]*?asMenuItem/],
+    ["components/RecordsTable.tsx", /<StateActions label=\{`Acciones de \$\{entityLabel\(record, keyFieldNames\)\}`\}>[\s\S]*?<VendorStatusToggle[\s\S]*?asMenuItem[\s\S]*?<RowMenuSeparator \/>[\s\S]*?<DeleteRecordButton[\s\S]*?asMenuItem/],
   ];
 
   for (const [file, pattern] of expectations) {
     assert.match(source(file), pattern, file);
   }
 
-  // Una sola acción directa por fila (los botones de fila fuera del menú): ninguna tabla conserva DOS `btnRow*` seguidos ni «Eliminar»/«Dar de baja» directos.
+  // Los componentes de acción van siempre dentro de su contenedor de fila (botones sueltos o menú), nunca sueltos en la tabla.
   const records = source("components/RecordsTable.tsx");
 
   assert.doesNotMatch(records, /<DeleteRecordButton\s+catalogId=\{catalogId\}\s+registroId=\{registroId\}\s*\/>/, "Eliminar registro ya no es directa");
@@ -232,7 +233,7 @@ test("roles y usuarios conserva su ÚNICA acción (Revocar, destructiva) sin men
 test("registros históricos: una acción directa (Nueva vigencia o Corregir), Corregir y «Dar de baja» (destructiva, al final) en el menú", () => {
   const code = source("components/RecordsTable.tsx");
 
-  assert.match(code, /<RowMenuItem onSelect=\{\(\) => \(openEdit \? openEdit\(registroId, label\) : router\.push\(correctHref\)\)\}>\s*<Pencil[^>]*\/>\s*Corregir[\s\S]*?<RowMenuSeparator \/>\}\s*<RowMenuItem danger onSelect=\{\(\) => onOpen\(entidadId, label, "close"\)\}>\s*Dar de baja/);
+  assert.match(code, /<RowMenuItem onSelect=\{\(\) => \(openEdit \? openEdit\(registroId, label\) : router\.push\(correctHref\)\)\}>\s*<Pencil[^>]*\/>\s*Corregir[\s\S]*?<RowMenuSeparator \/>\}\s*<RowMenuItem icon=\{Archive\} danger onSelect=\{\(\) => onOpen\(entidadId, label, "close"\)\}>\s*Dar de baja/);
   assert.match(code, /aria-label=\{`Nueva vigencia de \$\{label\}`\}/);
 });
 
@@ -269,7 +270,7 @@ test("Deletion requests: en el menú, Rechazar primero y Aprobar (destructiva) a
   const approve = code.indexOf("Aprobar borrado\n          </RowMenuItem>");
 
   assert.ok(reject > 0 && approve > reject);
-  assert.match(code, /<RowMenuSeparator \/>\s*<RowMenuItem danger disabled=\{menuBusy\} onSelect=\{openApprove\}>/);
+  assert.match(code, /<RowMenuSeparator \/>\s*<RowMenuItem icon=\{Trash2\} danger disabled=\{menuBusy\} onSelect=\{openApprove\}>/);
 });
 
 // --- SearchInput y FilterBar ------------------------------------------------------------------------------------------------------------------
@@ -490,18 +491,18 @@ test("tarjetas móviles: conservan información primaria, estado y acciones (sin
   assert.match(inactive, /Última actualización: \{catalog\.fecha_actualizacion/);
   assert.match(inactive, /<Badge tone="neutral">Sin solicitud<\/Badge>/);
   assert.match(requests, /Solicitada por \{request\.borrado_solicitado_por \|\| "—"\}/);
-  assert.match(requests, /<Badge tone="warning">Pendiente<\/Badge>/);
+  assert.match(requests, /<DeletionStatusBadge kind="catalog" id=\{request\.catalogo_id\} idle="Pendiente" \/>/);
   assert.match(requests, /request\.organizacion_nombre \|\| "Organización"/);
   assert.match(org, /<Badge tone=\{catalog\.permite_imagenes \? "primary" : "neutral"\}>/);
 });
 
-test("Campos conserva sus affordances funcionales (asa, flechas, Editar) y solo mueve Eliminar al menú", () => {
+test("Campos conserva sus affordances funcionales (asa, flechas, Editar) y Eliminar es un botón de icono visible", () => {
   const code = source("components/CatalogFieldsTable.tsx");
 
   assert.match(code, /<MoveButtons/);
   assert.match(code, /aria-label=\{`Editar campo \$\{field\.nombre_campo\}`\}/);
   assert.match(code, /Arrastrar para cambiar el orden/);
-  assert.match(code, /\{!field\.protection && \(\s*<RowActionsMenu/);
+  assert.match(code, /\{!field\.protection && \(\s*<RowActionButtons/);
 });
 
 // --- Acciones principales ---------------------------------------------------------------------------------------------------------------------
@@ -578,4 +579,12 @@ test("el menú no usa estilos en línea fuera de la posición dinámica y no toc
   assert.equal(count(code, "style={"), 1);                                                             // solo top/right del panel abierto (propiedades CSSOM, compatibles con la CSP)
   assert.match(code, /style=\{open && position \? \{ top: position\.top, right: position\.right \} : undefined\}/);
   assert.doesNotMatch(source("lib/csp.ts"), /RowActionsMenu|FilterBar/);
+});
+
+test("RowActionButtons: las mismas acciones como botones sueltos de icono, con nombre y ayuda, sin menú ni separador", () => {
+  const markup = html(createElement(RowActionButtons, { label: "Acciones de X" }, createElement(RowMenuItem, { icon: Trash2, danger: true }, "Eliminar"), createElement(RowMenuSeparator)));
+
+  assert.match(markup, /role="group" aria-label="Acciones de X"/);
+  assert.match(markup, /<button type="button" aria-label="Eliminar" data-tooltip="Eliminar" class="[^"]*text-danger/);
+  assert.doesNotMatch(markup, /role="menu|aria-haspopup|role="separator"/);
 });

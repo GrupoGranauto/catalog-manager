@@ -7,7 +7,7 @@ import QuickExportButton from "@/components/QuickExportButton";
 import RefreshingFavoriteStar from "@/components/dashboard/RefreshingFavoriteStar";
 import Badge from "@/components/ui/Badge";
 import EmptyState from "@/components/ui/EmptyState";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import { btnRowPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { catalogsToShow, SUMMARY_CATALOG_LIMIT } from "@/lib/dashboard";
 import { newRecordHref } from "@/lib/returnTo";
@@ -98,9 +98,9 @@ export default function CatalogsBox({
                   <QuickExportButton catalogId={catalog.catalogo_id} catalogName={catalog.nombre} />
 
                   <Can organizationId={organizationId} capability="MANAGE_CATALOG">
-                    <RowActionsMenu label={`Acciones de ${catalog.nombre}`}>
+                    <RowActionButtons label={`Acciones de ${catalog.nombre}`}>
                       <DeactivateCatalogButton catalogId={catalog.catalogo_id} asMenuItem />
-                    </RowActionsMenu>
+                    </RowActionButtons>
                   </Can>
                 </div>
               </li>

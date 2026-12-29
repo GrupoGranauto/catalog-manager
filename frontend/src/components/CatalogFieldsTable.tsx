@@ -17,7 +17,7 @@ import ButtonGroup from "@/components/ui/ButtonGroup";
 import LoadingButton from "@/components/ui/LoadingButton";
 import LoadingOverlay from "@/components/ui/LoadingOverlay";
 import MoveButtons from "@/components/ui/MoveButtons";
-import RowActionsMenu from "@/components/ui/RowActionsMenu";
+import { RowActionButtons } from "@/components/ui/RowActionsMenu";
 import { btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import { tableClass, tbodyClass, tdClass, tdMutedClass, theadClass, thClass } from "@/components/ui/table";
 import { authFetch } from "@/lib/authFetch";
@@ -354,9 +354,9 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
 
                           {/* El campo sigue visible y se puede mover; solo se oculta la accion que el backend rechazaria (ultimo IMAGEN o campo de nombre de imagen). */}
                           {!field.protection && (
-                            <RowActionsMenu label={`Acciones de ${field.nombre_campo}`}>
+                            <RowActionButtons label={`Acciones de ${field.nombre_campo}`}>
                               <DeleteCatalogFieldButton catalogId={catalogId} campoId={field.campo_id} asMenuItem />
-                            </RowActionsMenu>
+                            </RowActionButtons>
                           )}
                         </div>
                       </td>

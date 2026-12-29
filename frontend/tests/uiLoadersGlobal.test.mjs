@@ -131,45 +131,39 @@ test("el hook useGuardedAction usa el guard puro (turno fuera del render) y useR
 
 // --- Borrado y aprobacion: loader real hasta la respuesta -------------------------------------------------------------------------------
 
-test("aprobar borrado: el dialogo NO se cierra antes de la solicitud y el loader dura hasta la respuesta", () => {
+test("aprobar borrado: la ventana se cierra al confirmar y la peticion pasa por la cola", () => {
   const code = source("components/DeletionRequestControls.tsx");
+  const beforeRequest = between(code, "async function sendApproval", "const outcome = await run(");
 
-  // Orden en submitApproval: marca la operacion y entra a `run(` sin cerrar ningun dialogo.
-  const beforeRequest = between(code, "async function submitApproval", "const outcome = await run(");
+  assert.match(beforeRequest, /setApproveOpen\(false\);\s*setMissingTableOpen\(false\);/);
+  assert.match(code, /run\(\(\) => enqueueDeletion\(approvalKey, async \(\) => \{/);
 
-  assert.doesNotMatch(beforeRequest, /setApproveOpen\(false\)|setMissingTableOpen\(false\)|setRequestOpen\(false\)/);
-
-  // Los dialogos se ocultan solo cuando termino todo (respuesta 2xx + lista recargada), nunca al confirmar.
+  // Solicitar sigue esperando en su dialogo hasta que la lista nueva llega.
   assert.match(code, /const finished = completed && !working;/);
   assert.match(code, /open=\{requestOpen && !finished\}/);
   assert.match(code, /open=\{approveOpen && !finished\}/);
   assert.match(code, /open=\{missingTableOpen && !finished\}/);
 
-  // El exito (cerrar y recargar) solo se dispara con una respuesta 2xx.
+  // El exito (recargar) solo se dispara con una respuesta 2xx.
   assert.match(code, /else if \(outcome\.status === "done"\) \{\s*if \(outcome\.value === "missingTable"\)/);
   assert.match(code, /function succeeded\(\) \{\s*setCompleted\(true\);\s*notifyDeletionRequestsChanged\(\);\s*refresh\(\);/);
 });
 
-test("aprobar borrado: mensaje «Eliminando catálogo...», controles bloqueados y un solo envio", () => {
+test("aprobar borrado: la fila queda bloqueada mientras elimina y hay un solo envio", () => {
   const code = source("components/DeletionRequestControls.tsx");
 
-  assert.match(code, /const LABEL_APPROVING = "Eliminando catálogo\.\.\.";/);
-  assert.match(code, /loading=\{approving\}\s*loadingLabel=\{LABEL_APPROVING\}/);
-  assert.match(code, /loading=\{acknowledging\}\s*loadingLabel=\{LABEL_APPROVING\}/);               // tambien la confirmacion de «tabla fisica ausente»
-  assert.equal((code.match(/disabled=\{approving\}/g) ?? []).length, 2, "casilla y nombre bloqueados mientras elimina");
   assert.match(code, /useGuardedAction\(\)/);                                                       // un solo envio activo (los repetidos se ignoran)
-  assert.match(code, /<LoadingButton variant="dangerSolid" className=\{btnSmall\} disabled=\{working\}/);      // el disparador no abre otro dialogo mientras trabaja
+  assert.match(code, /<LoadingButton variant="dangerSolid" className=\{btnSmall\} disabled=\{working \|\| deleting\}/);
   assert.match(code, /const LABEL_REJECTING = "Rechazando\.\.\.";/);
   assert.match(code, /loading=\{active === "reject"\}\s*loadingLabel=\{LABEL_REJECTING\}/);
   assert.match(code, /const LABEL_REQUESTING = "Solicitando borrado\.\.\.";/);
-  assert.match(code, /Puede tardar varios segundos\. No cierres esta ventana\./);                    // no afirma nada que aun no termino
 });
 
-test("aprobar borrado: si el backend falla se quita el loader, se habilita todo y se muestra el motivo en el dialogo (no hay exito)", () => {
+test("aprobar borrado: si el backend falla la fila se libera y muestra el motivo (no hay exito)", () => {
   const code = source("components/DeletionRequestControls.tsx");
 
-  assert.match(code, /if \(outcome\.status === "failed"\) \{\s*setError\(errorMessage\(outcome\.error\)\);/);
-  assert.match(code, /\{error && \(\s*<Alert tone="danger">/);
+  assert.match(code, /releaseDeletion\(approvalKey, errorMessage\(outcome\.error\)\);/);
+  assert.match(code, /<RowMenuFeedback feedbackKey=\{deletionKey\("catalog", catalogId\)\}/);
 
   // El 409 de «tabla fisica ausente» sigue pidiendo confirmacion DESPUES de la respuesta y sin bucle.
   assert.match(code, /!acknowledgeMissingTable && isMissingTableConflict/);

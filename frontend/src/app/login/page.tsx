@@ -179,7 +179,7 @@ export default function LoginPage() {
                 setError(null);
                 clearAccessDenied();
               }}
-            />
+            >
 
             {withAlternatives && (
               <div className="my-6 flex items-center gap-4 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -198,6 +198,7 @@ export default function LoginPage() {
               <GoogleMark />
               {enteringWithGoogle ? "Entrando..." : "Continuar con Google"}
             </button>
+            </AlternativeSignIn>
             </>
           )}
 
