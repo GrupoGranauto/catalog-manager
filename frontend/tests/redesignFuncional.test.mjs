@@ -126,6 +126,10 @@ test("las tres entradas de «Nuevo registro» abren la pagina completa; no queda
   assert.doesNotMatch(button, /preventDefault|Modal/);
   assert.doesNotMatch(catalogPage, /QuickCapture/);
   assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/new/page.tsx"), /safeReturnTo\(\(await searchParams\)\.volver, organizationId\)/);
+  // Superficie de trabajo (AI DS sección 21): tarjeta de 720 px hasta 6 campos de datos y de 960 px si hay más, alineada a la izquierda.
+  const newPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/new/page.tsx");
+  assert.match(newPage, /dataFieldCount <= 6 \? "max-w-180" : "max-w-240"/);
+  assert.match(newPage, /<div className=\{surfaceWidth\}[^>]*>\s*<RecordCapture/);
   assert.match(source("components/RecordCapture.tsx"), /router\.push\(form\.returnTo \?\? /);
   assert.match(source("components/DynamicRecordForm.tsx"), /router\.push\(returnTo \?\? /);                           // Cancelar vuelve al origen
 });
