@@ -9,7 +9,6 @@ import { tabClass, tabsRowClass, tabsScrollClass } from "@/components/ui/tabs";
 // sola línea base) y los paneles llegan ya renderizados por el servidor, así que cambiar de pestaña no vuelve a pedir datos; el panel inactivo solo se oculta.
 const TABS = [
   { id: "catalogs", label: "Catálogos" },
-  { id: "general", label: "Datos generales" },
   // Solo se dibuja cuando el Provider recibe `plans` (función activada y al menos un plan visible).
   { id: "objectives", label: "Objetivos" },
 ] as const;
@@ -61,6 +60,11 @@ export function OrganizationTabList() {
 
     setActive(next.id);
     document.getElementById(`org-tab-${next.id}`)?.focus();
+  }
+
+  // Con una sola sección no hay nada que elegir.
+  if (tabs.length < 2) {
+    return null;
   }
 
   return (

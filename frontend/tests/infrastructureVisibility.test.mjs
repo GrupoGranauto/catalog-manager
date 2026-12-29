@@ -89,23 +89,11 @@ test("VIEWER/EDITOR: las condiciones de dibujo del bloque tecnico son falsas; AD
   assert.equal(ADMIN_CATALOG.tabla_bigquery !== undefined, true);
 });
 
-test("la pagina de organizacion solo dibuja Proyecto BigQuery, Dataset y Ruta FTP si el backend envio el campo", () => {
+test("la pagina de organizacion no muestra Proyecto BigQuery, Dataset ni Ruta FTP; la columna Tabla solo si el backend la envio", () => {
   const code = source("app/organizations/[organizationId]/page.tsx");
 
-  for (const [label, guard] of [
-    ["Proyecto BigQuery", "organization.proyecto_bigquery !== undefined"],
-    ["Dataset", "organization.dataset_catalogos !== undefined"],
-    ["Ruta FTP", "organization.ruta_ftp_base !== undefined"],
-  ]) {
-    const at = code.indexOf(`label="${label}"`);
-
-    assert.ok(at > 0, label);
-    assert.ok(code.lastIndexOf(guard, at) > code.lastIndexOf("<MetaItem", at - 1) - 400 && code.lastIndexOf(guard, at) > 0, `${label} sin guarda`);
-    assert.ok(at - code.lastIndexOf(guard, at) < 200, `${label}: la guarda debe estar justo antes`);
-  }
-
+  assert.doesNotMatch(code, /proyecto_bigquery|dataset_catalogos|ruta_ftp_base/);
   assert.match(code, /catalog\.tabla_bigquery !== undefined/);
-  assert.match(code, /label="Código" value=\{organization\.codigo \?\? null\}/);        // el codigo es metadata administrativa: dentro del bloque que solo ve ADMIN/SUPER_ADMIN
 });
 
 test("la tarjeta de organizacion y el buscador no usan el proyecto de BigQuery si no llego", () => {

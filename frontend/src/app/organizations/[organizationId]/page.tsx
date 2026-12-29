@@ -7,7 +7,6 @@ import {
   Settings,
   ShieldAlert,
 } from "lucide-react";
-import type { ReactNode } from "react";
 import Link from "next/link";
 
 import QuickExportButton from "@/components/QuickExportButton";
@@ -22,12 +21,10 @@ import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import OrgAvatar from "@/components/ui/OrgAvatar";
-import { LogoSurface } from "@/components/ui/OrganizationLogoSurface";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import RowActionsMenu from "@/components/ui/RowActionsMenu";
 import Toolbar from "@/components/ui/Toolbar";
-import ThemedWordmark from "@/components/ui/ThemedWordmark";
 import { btnPrimary, btnRowPrimary, btnSecondary } from "@/components/ui/buttons";
 import {
   tableClass,
@@ -53,19 +50,6 @@ interface OrganizationPageProps {
   params: Promise<{
     organizationId: string;
   }>;
-}
-
-// Fila de datos de solo lectura: etiqueta secundaria a la izquierda, valor a la derecha (se apila en móvil).
-function InfoRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="grid gap-1 py-3.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center sm:gap-4">
-      <dt className="text-sm text-muted">{label}</dt>
-
-      <dd className="min-w-0 break-words text-[15px] text-ink">
-        {value || "—"}
-      </dd>
-    </div>
-  );
 }
 
 export default async function OrganizationPage({
@@ -357,88 +341,6 @@ export default async function OrganizationPage({
     </>
   );
 
-  // Datos generales: solo lectura. Reordena lo que la página ya recibía (nada nuevo): la metadata administrativa conserva exactamente sus reglas de visibilidad.
-  const generalPanel = organization ? (
-    <>
-      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_16rem] lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section>
-          <h2 className="text-base font-semibold text-ink">Información general</h2>
-
-          <dl className="mt-3 divide-y divide-line border-y border-line">
-            <InfoRow label="Nombre" value={organization.nombre} />
-
-            {/* Código y estado: metadata administrativa, solo ADMIN y SUPER_ADMIN (VIEWER y EDITOR no los reciben; no queda fila vacía). */}
-            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-              <InfoRow label="Código" value={organization.codigo ?? null} />
-            </Can>
-
-            <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-              <InfoRow
-                label="Estado"
-                value={
-                  <Badge tone={organization.activo ? "success" : "neutral"}>
-                    {organization.activo ? "Activa" : "Inactiva"}
-                  </Badge>
-                }
-              />
-            </Can>
-          </dl>
-        </section>
-
-        <section>
-          <h2 className="text-base font-semibold text-ink">Identidad</h2>
-
-          <p className="mt-0.5 text-sm text-muted">
-            Logotipo y elementos visuales de la organización.
-          </p>
-
-          <div className="mt-3">
-            <OrganizationLogo
-              organizationId={organizationId}
-              organizationName={organization.nombre}
-              variant="identity"
-              hasLogo={organization.tiene_logo}
-              fallback={
-                <LogoSurface variant="identity">
-                  <ThemedWordmark className="w-40" />
-                </LogoSurface>
-              }
-            />
-          </div>
-        </section>
-      </div>
-
-      {/* Información administrativa: solo ADMIN y SUPER_ADMIN, y solo lo que el backend envió (presencia del campo). */}
-      <Can organizationId={organizationId} capability="VIEW_ADMIN_METADATA">
-        <section>
-          <h2 className="text-base font-semibold text-ink">Información administrativa</h2>
-
-          <dl className="mt-3 divide-y divide-line border-y border-line">
-            {organization.proyecto_bigquery !== undefined && (
-              <InfoRow
-                label="Proyecto BigQuery"
-                value={organization.proyecto_bigquery}
-              />
-            )}
-            {organization.dataset_catalogos !== undefined && (
-              <InfoRow
-                label="Dataset"
-                value={organization.dataset_catalogos}
-              />
-            )}
-            {organization.ruta_ftp_base !== undefined && (
-              <InfoRow label="Ruta FTP" value={organization.ruta_ftp_base} />
-            )}
-          </dl>
-        </section>
-      </Can>
-    </>
-  ) : (
-    <p className="text-sm text-muted">
-      No se pudieron cargar los datos de la organización.
-    </p>
-  );
-
   return (
     <PageContainer>
       {/* Publica para el submenú del menú lateral los mismos catálogos activos que se muestran abajo (id y nombre, mismo orden). */}
@@ -480,7 +382,7 @@ export default async function OrganizationPage({
                 </Can>
               )}
 
-              {/* Acción principal de la organización: visible en las dos pestañas (misma capacidad que antes). */}
+              {/* Acción principal de la organización: visible en todas las pestañas (misma capacidad que antes). */}
               <Can organizationId={organizationId} capability="MANAGE_CATALOG">
                 <Link href={newCatalogHref} className={btnPrimary}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
@@ -495,8 +397,6 @@ export default async function OrganizationPage({
         {/* Dominios de correo y logo se administran en «Configurar organización», no aquí. */}
 
         <OrganizationTabPanel id="catalogs">{catalogsPanel}</OrganizationTabPanel>
-
-        <OrganizationTabPanel id="general">{generalPanel}</OrganizationTabPanel>
 
         {plans.length > 0 && (
           <OrganizationTabPanel id="objectives" lazy>

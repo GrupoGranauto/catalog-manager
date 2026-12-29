@@ -161,7 +161,7 @@ test("logo del sidebar: compacto (no ocupa todo el ancho), TRANSPARENTE (sin caj
   assert.match(source("components/shell/BrandLogo.tsx"), /variant="sidebar"/);
 });
 
-test("header, Identidad y vista previa de Configuracion conservan la superficie primary-soft; solo el sidebar es transparente", () => {
+test("header, identidad y vista previa de Configuracion conservan la superficie primary-soft; solo el sidebar es transparente", () => {
   const surface = source("components/ui/OrganizationLogoSurface.tsx");
 
   assert.match(surface, /const PALETTE_SURFACE = "border border-primary\/20 bg-primary-soft";/);
@@ -171,7 +171,6 @@ test("header, Identidad y vista previa de Configuracion conservan la superficie 
   }
 
   assert.match(source("app/organizations/[organizationId]/page.tsx"), /variant="header"/);
-  assert.match(source("app/organizations/[organizationId]/page.tsx"), /variant="identity"/);
   assert.match(source("components/OrganizationLogoManager.tsx"), /variant="preview"/);
   assert.doesNotMatch(source("components/OrganizationLogo.tsx") + source("components/OrganizationLogoManager.tsx"), /variant="sidebar"/);
 });
