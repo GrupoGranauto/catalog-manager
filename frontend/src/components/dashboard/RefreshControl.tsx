@@ -70,15 +70,15 @@ export default function RefreshControl({ path, updatedAt }: { path: string; upda
   }, [refresh]);
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p className="text-xs text-muted" aria-live="polite">
-        {failed ? "No se pudo actualizar. Se muestran los últimos datos disponibles." : lastUpdateLabel(updatedAt)}
-      </p>
-
+    <div className="flex flex-col items-end gap-1">
       <LoadingButton variant="secondary" loading={busy} loadingLabel="Actualizando..." onClick={() => void refresh()}>
         <RefreshCw className="h-4 w-4" aria-hidden="true" />
         Actualizar
       </LoadingButton>
+
+      <p className="max-w-xs text-right text-xs text-muted" aria-live="polite">
+        {failed ? "No se pudo actualizar. Se muestran los últimos datos disponibles." : lastUpdateLabel(updatedAt)}
+      </p>
     </div>
   );
 }
