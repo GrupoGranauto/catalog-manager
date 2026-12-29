@@ -29,6 +29,7 @@ with mock.patch("google.cloud.bigquery.Client"):
     from app.routes import images as images_routes
     from app.services import catalog_service as mod
     from app.services import ftp_trash
+    from app.services import hermosillo
     from app.services.bq_policy import limits
     from app.services.catalog_export_service import catalog_export_service
     from app.services.catalog_service import catalog_service
@@ -184,7 +185,7 @@ class ExportScope(RouteBase):
         response = self.export(user("VIEWER"), format="xlsx")
         disposition = response.headers["content-disposition"]
         self.assertRegex(disposition, r'^attachment; filename="export_\d{4}-\d{2}-\d{2}\.xlsx"$')
-        self.assertIn(datetime.date.today().isoformat(), disposition)
+        self.assertIn(datetime.datetime.now(hermosillo.ZONE).date().isoformat(), disposition)
         self.assertDenied(lambda: self.export(user("VIEWER"), format="../x"), 400)
         self.assertDenied(lambda: self.export(user("VIEWER"), format="xlsx;rm"), 400)
 

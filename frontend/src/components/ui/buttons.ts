@@ -7,7 +7,7 @@ const base =
 export const btnPrimary = `${base} bg-primary text-on-primary hover:bg-primary-hover active:bg-primary-active disabled:bg-hover disabled:text-muted disabled:opacity-100`;
 
 // Tertiary: acciones neutrales (Cancelar, Exportar): borde gris.
-export const btnSecondary = `${base} border border-line-strong bg-surface text-ink hover:bg-hover`;
+export const btnSecondary = `${base} border border-control bg-surface text-ink hover:bg-hover`;
 
 // Danger outline: disparador de una acción destructiva (borde + texto rojo, sin relleno).
 export const btnDanger = `${base} border border-line-strong bg-surface text-danger hover:border-danger-border hover:bg-danger-soft`;

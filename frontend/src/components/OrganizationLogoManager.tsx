@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import OrganizationLogoSurface from "@/components/ui/OrganizationLogoSurface";
+import Card from "@/components/ui/Card";
 import SectionCard from "@/components/ui/SectionCard";
 import LoadingButton from "@/components/ui/LoadingButton";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
@@ -153,93 +154,95 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
   const hasLogo = current.kind === "organization";
 
   return (
-    <SectionCard
-      title="Logo de la organización"
-      description="Personaliza la identidad visual. Se muestra en la esquina superior izquierda al trabajar dentro de esta organización. PNG, JPG o WEBP, hasta 2 MB."
-    >
-      <UnsavedChangesDialog {...unsaved.dialog} />
-      <div className="space-y-4">
-        {preview || hasLogo ? (
-          <div className="space-y-2">
-            <div className="flex flex-wrap gap-4">
-              <div>
-                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
+    <Card>
+      <SectionCard
+        title="Logo de la organización"
+        description="Personaliza la identidad visual. Se muestra en la esquina superior izquierda al trabajar dentro de esta organización. PNG, JPG o WEBP, hasta 2 MB."
+      >
+        <UnsavedChangesDialog {...unsaved.dialog} />
+        <div className="space-y-4">
+          {preview || hasLogo ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-4">
+                <div>
+                  <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">{file ? "Nuevo logo" : "Logo actual"}</p>
 
-                <OrganizationLogoSurface
-                  src={preview ?? (current.kind === "organization" ? current.url : "")}
-                  alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
-                  variant="preview"
-                />
-              </div>
-
-              <div>
-                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">En el menú lateral</p>
-
-                {/* Mismo fondo y mismo dibujo que el menú lateral: lo que se ve aquí es lo que se verá allí. */}
-                <span className="flex h-20 w-48 items-center justify-center rounded-lg bg-sidebar-gradient">
                   <OrganizationLogoSurface
                     src={preview ?? (current.kind === "organization" ? current.url : "")}
-                    alt="Vista previa del logo en el menú lateral"
-                    variant="menu-preview"
+                    alt={organizationName ? `Logo de ${organizationName}` : "Logo de la organización"}
+                    variant="preview"
                   />
-                </span>
+                </div>
+
+                <div>
+                  <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted">En el menú lateral</p>
+
+                  {/* Mismo fondo y mismo dibujo que el menú lateral: lo que se ve aquí es lo que se verá allí. */}
+                  <span className="flex h-20 w-48 items-center justify-center rounded-lg bg-sidebar-gradient">
+                    <OrganizationLogoSurface
+                      src={preview ?? (current.kind === "organization" ? current.url : "")}
+                      alt="Vista previa del logo en el menú lateral"
+                      variant="menu-preview"
+                    />
+                  </span>
+                </div>
               </div>
+
+              <p className="text-xs text-muted">
+                Sobre el menú, un logo con fondo transparente se muestra en blanco; sin transparencia o si es un bloque macizo, con sus colores. El archivo no se modifica.
+              </p>
             </div>
+          ) : (
+            <p className="text-sm text-muted">Actualmente se utiliza el logo predeterminado de Catalog Manager.</p>
+          )}
 
-            <p className="text-xs text-muted">
-              Sobre el menú, un logo con fondo transparente se muestra en blanco; sin transparencia o si es un bloque macizo, con sus colores. El archivo no se modifica.
-            </p>
-          </div>
-        ) : (
-          <p className="text-sm text-muted">Actualmente se utiliza el logo predeterminado de Catalog Manager.</p>
-        )}
+          <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3">
+            <input
+              ref={inputRef}
+              type="file"
+              accept={LOGO_ACCEPT}
+              onChange={handleSelect}
+              aria-label="Archivo del logo"
+              className="max-w-xs text-sm text-ink file:mr-3 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary"
+            />
 
-        <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3">
-          <input
-            ref={inputRef}
-            type="file"
-            accept={LOGO_ACCEPT}
-            onChange={handleSelect}
-            aria-label="Archivo del logo"
-            className="max-w-xs text-sm text-ink file:mr-3 file:rounded-md file:border-0 file:bg-primary-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary"
-          />
+            {file && (
+              <>
+                <LoadingButton type="submit" loading={busy && !removing} loadingLabel="Subiendo logo...">
+                  <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                  {hasLogo ? "Reemplazar logo" : "Subir logo"}
+                </LoadingButton>
 
-          {file && (
-            <>
-              <LoadingButton type="submit" loading={busy && !removing} loadingLabel="Subiendo logo...">
-                <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                {hasLogo ? "Reemplazar logo" : "Subir logo"}
-              </LoadingButton>
+                <button type="button" onClick={reset} disabled={busy} className={btnSecondary}>
+                  Cancelar
+                </button>
+              </>
+            )}
 
-              <button type="button" onClick={reset} disabled={busy} className={btnSecondary}>
-                Cancelar
+            {hasLogo && !file && (
+              <button type="button" onClick={() => setRemoving(true)} disabled={busy} className={`${btnDanger} sm:ml-auto`}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Eliminar logo
               </button>
-            </>
-          )}
+            )}
+          </form>
 
-          {hasLogo && !file && (
-            <button type="button" onClick={() => setRemoving(true)} disabled={busy} className={`${btnDanger} sm:ml-auto`}>
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              Eliminar logo
-            </button>
-          )}
-        </form>
+          {error && <Alert tone="danger">{error}</Alert>}
+          {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
+        </div>
 
-        {error && <Alert tone="danger">{error}</Alert>}
-        {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
-      </div>
-
-      <ConfirmDialog
-        open={removing}
-        title="Eliminar logo"
-        description="La organización volverá a utilizar el logo predeterminado de Catalog Manager. Podrás subir otro cuando quieras."
-        confirmLabel="Eliminar logo"
-        confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
-        loading={busy && removing}
-        loadingLabel="Eliminando logo..."
-        onConfirm={() => void handleRemove()}
-        onCancel={() => setRemoving(false)}
-      />
-    </SectionCard>
+        <ConfirmDialog
+          open={removing}
+          title="Eliminar logo"
+          description="La organización volverá a utilizar el logo predeterminado de Catalog Manager. Podrás subir otro cuando quieras."
+          confirmLabel="Eliminar logo"
+          confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+          loading={busy && removing}
+          loadingLabel="Eliminando logo..."
+          onConfirm={() => void handleRemove()}
+          onCancel={() => setRemoving(false)}
+        />
+      </SectionCard>
+    </Card>
   );
 }

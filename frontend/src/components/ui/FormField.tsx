@@ -5,7 +5,7 @@ import InfoHint from "@/components/ui/InfoHint";
 
 // Clases compartidas para inputs/selects con el nuevo diseño.
 export const inputClass =
-  "min-h-10 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted outline-none transition-colors duration-100 hover:border-muted focus:border-primary focus:ring-1 focus:ring-primary aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus:ring-danger disabled:cursor-not-allowed disabled:bg-hover disabled:text-muted";
+  "min-h-10 w-full rounded-md border border-control bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted outline-none transition-colors duration-100 hover:border-muted focus:border-primary focus:ring-1 focus:ring-primary aria-invalid:border-danger aria-invalid:focus:border-danger aria-invalid:focus:ring-danger disabled:cursor-not-allowed disabled:bg-hover disabled:text-muted";
 
 const NATIVE_CONTROLS = ["input", "select", "textarea"];
 

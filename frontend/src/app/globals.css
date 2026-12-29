@@ -22,6 +22,7 @@
   --ai-surface-alt: #fafaf8;
   --ai-line: #e2e2dd;
   --ai-line-strong: #cacac4;
+  --ai-control-line: #85857f; /* ai-border-control-hover (v1.1.0): borde de controles */
   --ai-primary-soft: #f4f2fa;
   --ai-primary-soft-border: #cfc9ea;
   --ai-table-head: #fafaf8;
@@ -141,6 +142,7 @@
   --color-surface-alt: var(--ai-surface-alt);
   --color-line: var(--ai-line);
   --color-line-strong: var(--ai-line-strong);
+  --color-control: var(--ai-control-line);
   --color-success: var(--ai-success);
   --color-success-soft: var(--ai-success-soft);
   --color-success-border: var(--ai-success-border);

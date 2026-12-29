@@ -197,60 +197,63 @@ export default function AuditLog({ events }: { events: AuditEvent[] }) {
 
   return (
     <div className="space-y-4">
-      <FilterBar
-        ariaLabel="Filtros de la auditoría"
-        filters={
-          <>
-            <label className="block text-sm font-medium text-ink">
-              Desde
-              <input
-                type="date"
-                value={from}
-                max={to || undefined}
-                onChange={(event) => setFrom(event.target.value)}
-                className={`${inputClass} mt-1.5 w-44`}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-ink">
-              Hasta
-              <input
-                type="date"
-                value={to}
-                min={from || undefined}
-                onChange={(event) => setTo(event.target.value)}
-                className={`${inputClass} mt-1.5 w-44`}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-ink">
-              Tipo de evento
-              <select
-                value={action}
-                onChange={(event) => setAction(event.target.value)}
-                className={`${inputClass} mt-1.5 w-64`}
-              >
-                <option value="">Todos los eventos</option>
-
-                {actions.map((item) => (
-                  <option key={item} value={item}>
-                    {actionLabel(item)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </>
-        }
-        summary={hasFilters ? `${filtered.length} de ${events.length} eventos` : undefined}
-        chips={[
-          ...(from ? [{ id: "from", label: `Desde: ${from}`, onRemove: () => setFrom("") }] : []),
-          ...(to ? [{ id: "to", label: `Hasta: ${to}`, onRemove: () => setTo("") }] : []),
-          ...(action ? [{ id: "action", label: `Tipo: ${actionLabel(action)}`, onRemove: () => setAction("") }] : []),
-        ]}
-        onClearAll={clearFilters}
-      />
 
       <Card padded={false} className="overflow-hidden">
+        <div className="border-b border-line p-4">
+          <FilterBar
+            ariaLabel="Filtros de la auditoría"
+            filters={
+              <>
+                <label className="block text-sm font-medium text-ink">
+                  Desde
+                  <input
+                    type="date"
+                    value={from}
+                    max={to || undefined}
+                    onChange={(event) => setFrom(event.target.value)}
+                    className={`${inputClass} mt-1.5 w-44`}
+                  />
+                </label>
+
+                <label className="block text-sm font-medium text-ink">
+                  Hasta
+                  <input
+                    type="date"
+                    value={to}
+                    min={from || undefined}
+                    onChange={(event) => setTo(event.target.value)}
+                    className={`${inputClass} mt-1.5 w-44`}
+                  />
+                </label>
+
+                <label className="block text-sm font-medium text-ink">
+                  Tipo de evento
+                  <select
+                    value={action}
+                    onChange={(event) => setAction(event.target.value)}
+                    className={`${inputClass} mt-1.5 w-64`}
+                  >
+                    <option value="">Todos los eventos</option>
+
+                    {actions.map((item) => (
+                      <option key={item} value={item}>
+                        {actionLabel(item)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            }
+            summary={hasFilters ? `${filtered.length} de ${events.length} eventos` : undefined}
+            chips={[
+              ...(from ? [{ id: "from", label: `Desde: ${from}`, onRemove: () => setFrom("") }] : []),
+              ...(to ? [{ id: "to", label: `Hasta: ${to}`, onRemove: () => setTo("") }] : []),
+              ...(action ? [{ id: "action", label: `Tipo: ${actionLabel(action)}`, onRemove: () => setAction("") }] : []),
+            ]}
+            onClearAll={clearFilters}
+          />
+        </div>
+
         {filtered.length === 0 ? (
           <EmptyState
             icon={SearchX}

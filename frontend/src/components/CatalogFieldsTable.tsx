@@ -367,7 +367,6 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
             </tbody>
           </table>
         </LoadingOverlay>
-      </Card>
 
       {/* Region viva: anuncia la nueva posicion tras cada movimiento (lector de pantalla). */}
       <p role="status" aria-live="polite" className="sr-only">
@@ -377,7 +376,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
       {keyMessage && <Alert tone={keyMessage.tone}>{keyMessage.text}</Alert>}
 
       {canManage && (
-        <div className="space-y-3">
+        <div className="space-y-3 border-t border-line p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="status" aria-live="polite" className={`text-sm ${dirty ? "font-medium text-ink" : "text-muted"}`}>
               {dirty ? "Cambios de orden sin guardar" : status === "saved" ? "Orden guardado" : total > 1 ? "Arrastra una fila por su asa o usa las flechas para cambiar el orden." : ""}
@@ -410,6 +409,7 @@ export default function CatalogFieldsTable({ organizationId, catalogId, fields }
           )}
         </div>
       )}
+      </Card>
     </div>
   );
 }

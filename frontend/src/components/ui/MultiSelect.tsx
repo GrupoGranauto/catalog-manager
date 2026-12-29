@@ -110,7 +110,7 @@ export default function MultiSelect({
         aria-controls={listId}
         onClick={() => setOpen((value) => !value)}
         className={`flex w-full items-center min-h-10 justify-between gap-2 rounded-md border bg-surface px-3 py-2 text-left text-sm text-ink outline-none transition-colors duration-100 hover:border-muted focus:border-primary focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60 ${
-          invalid ? "border-danger" : "border-line-strong"
+          invalid ? "border-danger" : "border-control"
         }`}
       >
         <span className={chosen.length === 0 ? "text-muted" : ""}>
@@ -134,7 +134,7 @@ export default function MultiSelect({
                 placeholder="Buscar…"
                 aria-label="Buscar en la lista"
                 autoComplete="off"
-                className="w-full rounded-md border border-line-strong bg-surface py-1.5 pl-9 pr-3 text-sm text-ink placeholder:text-muted outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="w-full rounded-md border border-control bg-surface py-1.5 pl-9 pr-3 text-sm text-ink placeholder:text-muted outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
           )}
