@@ -7,7 +7,7 @@ import Badge from "@/components/ui/Badge";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import LoadingButton from "@/components/ui/LoadingButton";
 import { RowMenuItem, RowMenuNote, RowMenuSeparator } from "@/components/ui/RowActionsMenu";
-import RowMenuFeedback from "@/components/ui/RowMenuFeedback";
+import RowMenuFeedback, { RowMenuFeedbackMessages } from "@/components/ui/RowMenuFeedback";
 import { btnSmall } from "@/components/ui/buttons";
 import { useAuth } from "@/context/AuthContext";
 import { parseApiError } from "@/lib/accessAdmin";
@@ -23,8 +23,9 @@ import {
   isMissingTableConflict,
   tableExistsFrom,
 } from "@/lib/deletionApproval";
+import { deletionKey, enqueueDeletion, releaseDeletion } from "@/lib/deletionQueue";
 import { notifyDeletionRequestsChanged } from "@/lib/deletionRequestsBadge";
-import { usePublishRowActionFeedback } from "@/lib/rowActionFeedback";
+import { usePublishRowActionFeedback, useRowActionFeedback } from "@/lib/rowActionFeedback";
 import { catalogLockKey, runWithRowLock, useRowLocked } from "@/lib/rowActionLock";
 import { useGuardedAction, useRefreshPending } from "@/lib/useGuardedAction";
 import Alert from "@/components/ui/Alert";
@@ -36,6 +37,8 @@ interface DeletionRequestControlsProps {
   solicitadoPor: string | null;
   // Dentro de un RowActionsMenu: las acciones son ítems del menú (mismos diálogos, textos, permisos y llamadas). La acción destructiva va al final.
   asMenuItem?: boolean;
+  // La fila ya muestra «Eliminando…» en su etiqueta de estado: aqui solo se dibuja el error.
+  progressInBadge?: boolean;
 }
 
 const API_URL =
@@ -43,11 +46,9 @@ const API_URL =
 
 // Mensajes del proceso (mientras dura la solicitud real). No afirman nada que aun no haya terminado.
 const LABEL_REQUESTING = "Solicitando borrado...";
-const LABEL_APPROVING = "Eliminando catálogo...";
 const LABEL_REJECTING = "Rechazando...";
-const DELETE_WAIT_NOTE = "Puede tardar varios segundos. No cierres esta ventana.";
 
-type Operation = "request" | "approve" | "missingTable" | "reject";
+type Operation = "request" | "approve" | "reject";
 
 async function failureOf(response: Response, fallback: string): Promise<Error> {
   const body = await response.json().catch(() => null);
@@ -61,6 +62,7 @@ export default function DeletionRequestControls({
   borradoSolicitado,
   solicitadoPor,
   asMenuItem = false,
+  progressInBadge = false,
 }: DeletionRequestControlsProps) {
   const { appUser } = useAuth();
 
@@ -133,18 +135,21 @@ export default function DeletionRequestControls({
       .catch(() => setTableExists(null));
   }
 
-  // Envia la aprobacion. Con la tabla fisica ausente y sin constancia, el backend responde el 409 de A-28: se pide confirmacion y se reenvia con `acknowledge_missing_table`. Cualquier
-  // otro error se muestra tal cual. El dialogo no se cierra ni se muestra exito antes de la respuesta.
+  // Envia la aprobacion SIN dejar la ventana esperando: se cierra al confirmar y la fila muestra «Eliminando…» (ver lib/deletionQueue). Con la tabla fisica ausente y sin constancia,
+  // el backend responde el 409 de A-28: se pide confirmacion y se reenvia con `acknowledge_missing_table`. Cualquier otro error se muestra en la fila.
   async function submitApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
     await runWithRowLock(catalogLockKey(catalogId), null, () => sendApproval(deletePhysicalTable, acknowledgeMissingTable));
   }
 
   async function sendApproval(deletePhysicalTable: boolean, acknowledgeMissingTable: boolean) {
-    setOperation(acknowledgeMissingTable ? "missingTable" : "approve");
+    setOperation("approve");
     setCompleted(false);
     setError(null);
+    setApproveOpen(false);
+    setMissingTableOpen(false);
 
-    const outcome = await run(async () => {
+    const approvalKey = deletionKey("catalog", catalogId);
+    const outcome = await run(() => enqueueDeletion(approvalKey, async () => {
       const response = await authFetch(`${API_URL}/catalogs/${catalogId}/approve-deletion`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -162,13 +167,13 @@ export default function DeletionRequestControls({
       }
 
       throw new Error(parseApiError(response.status, errorData, "No se pudo completar el borrado").message);
-    });
+    }));
 
     if (outcome.status === "failed") {
-      setError(errorMessage(outcome.error));      // sin loader, controles habilitados y el motivo real visible en el dialogo
+      releaseDeletion(approvalKey, errorMessage(outcome.error));      // la fila vuelve a «Pendiente» con el motivo real
     } else if (outcome.status === "done") {
       if (outcome.value === "missingTable") {
-        setApproveOpen(false);
+        releaseDeletion(approvalKey);
         setMissingTableOpen(true);
       } else {
         succeeded();
@@ -211,8 +216,7 @@ export default function DeletionRequestControls({
   }
 
   const requesting = active === "request";
-  const approving = active === "approve";
-  const acknowledging = active === "missingTable";
+  const deleting = Boolean(useRowActionFeedback(deletionKey("catalog", catalogId)).pending);
 
   // Dentro de un menú, el progreso de «Rechazar» (no abre diálogo) y los errores que no muestra un diálogo abierto se dibujan FUERA del panel oculto (RowMenuFeedback). El estado se comparte por
   // entidad: la tarjeta móvil y la tabla no divergen y la variante hermana también bloquea la acción mientras hay una operación en curso.
@@ -222,7 +226,7 @@ export default function DeletionRequestControls({
     : error && !(requestOpen && !finished) ? error : null;
   const shared = usePublishRowActionFeedback(feedbackKey, asMenuItem, active === "reject" ? LABEL_REJECTING : null, inlineError);
   const locked = useRowLocked(catalogLockKey(catalogId));
-  const menuBusy = working || Boolean(shared.pending) || locked;
+  const menuBusy = working || Boolean(shared.pending) || locked || deleting;
 
   if (!borradoSolicitado) {
     const openRequest = () => {
@@ -302,7 +306,7 @@ export default function DeletionRequestControls({
           </p>
 
           <div className="flex flex-wrap gap-2">
-            <LoadingButton variant="dangerSolid" className={btnSmall} disabled={working} onClick={openApprove}>
+            <LoadingButton variant="dangerSolid" className={btnSmall} disabled={working || deleting} onClick={openApprove}>
               Aprobar borrado
             </LoadingButton>
 
@@ -311,7 +315,7 @@ export default function DeletionRequestControls({
               className={btnSmall}
               loading={active === "reject"}
               loadingLabel={LABEL_REJECTING}
-              disabled={working}
+              disabled={working || deleting}
               onClick={handleReject}
             >
               Rechazar (dejar en papelera)
@@ -321,6 +325,10 @@ export default function DeletionRequestControls({
       )}
 
       {asMenuItem && <RowMenuFeedback feedbackKey={feedbackKey} lock={{ key: catalogLockKey(catalogId), progress: LABEL_REJECTING }} />}
+
+      {asMenuItem && <RowMenuFeedback feedbackKey={deletionKey("catalog", catalogId)} errorsOnly={progressInBadge} />}
+
+      {!asMenuItem && <ApprovalMessages feedbackKey={deletionKey("catalog", catalogId)} />}
 
       {!asMenuItem && error && !(approveOpen && !finished) && !(missingTableOpen && !finished) && <p role="alert" className="text-xs text-danger">{error}</p>}
 
@@ -337,8 +345,6 @@ export default function DeletionRequestControls({
         confirmLabel="Borrar definitivamente"
         confirmIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
         confirmDisabled={typedName !== catalogName}
-        loading={approving}
-        loadingLabel={LABEL_APPROVING}
         onConfirm={handleApprove}
         onCancel={() => setApproveOpen(false)}
       >
@@ -356,7 +362,6 @@ export default function DeletionRequestControls({
               <input
                 type="checkbox"
                 checked={deleteFromBigQuery}
-                disabled={approving}
                 onChange={(event) => setDeleteFromBigQuery(event.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-line accent-danger"
               />
@@ -385,7 +390,6 @@ export default function DeletionRequestControls({
               id={`confirm-name-${catalogId}`}
               type="text"
               value={typedName}
-              disabled={approving}
               onChange={(event) => setTypedName(event.target.value)}
               data-autofocus
               autoComplete="off"
@@ -394,13 +398,6 @@ export default function DeletionRequestControls({
             />
           </div>
 
-          {approving && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
-
-          {error && (
-            <Alert tone="danger">
-              {error}
-            </Alert>
-          )}
         </div>
       </ConfirmDialog>
 
@@ -409,23 +406,16 @@ export default function DeletionRequestControls({
         title={MISSING_TABLE_TITLE}
         description={MISSING_TABLE_DESCRIPTION}
         confirmLabel={MISSING_TABLE_CONFIRM_LABEL}
-        loading={acknowledging}
-        loadingLabel={LABEL_APPROVING}
         onConfirm={() => void submitApproval(true, true)}
         onCancel={() => setMissingTableOpen(false)}
-      >
-        {(acknowledging || error) && (
-          <div className="space-y-2">
-            {acknowledging && <p className="text-xs text-muted">{DELETE_WAIT_NOTE}</p>}
-
-            {error && (
-              <Alert tone="danger">
-                {error}
-              </Alert>
-            )}
-          </div>
-        )}
-      </ConfirmDialog>
+      />
     </div>
   );
+}
+
+// Modo sin menu: progreso y error de la aprobacion junto a los botones.
+function ApprovalMessages({ feedbackKey }: { feedbackKey: string }) {
+  const feedback = useRowActionFeedback(feedbackKey);
+
+  return <RowMenuFeedbackMessages pending={feedback.pending} error={feedback.error} />;
 }
