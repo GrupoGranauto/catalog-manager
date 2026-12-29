@@ -71,7 +71,7 @@ export interface ObjectivePlansPort {
   history(planId: string, period: string, block: string): Promise<{ total: number; versiones: HistoryRow[] }>;
   saveDraft(planId: string, period: string, block: string, input: DraftInput): Promise<{ draft_version: number }>;
   approve(planId: string, period: string, block: string, draftVersion: number, digest: string): Promise<void>;
-  publish(planId: string, period: string, block: string, idempotencyKey: string): Promise<void>;
+  publish(planId: string, period: string, block: string, idempotencyKey: string, draftVersion: number, digest: string): Promise<void>;
   approveReopen(planId: string, period: string, reason: string): Promise<void>;
   reopen(planId: string, period: string, reason: string): Promise<void>;
   approveVoid(planId: string, cell: CellKey, reason: string): Promise<void>;
@@ -137,8 +137,8 @@ export const objectivePlansApi: ObjectivePlansPort = {
   approve: async (planId, period, block, draftVersion, digest) => {
     await call(`${blockPath(planId, period, block)}/approval`, "POST", { draft_version: draftVersion, digest });
   },
-  publish: async (planId, period, block, idempotencyKey) => {
-    await call(`${blockPath(planId, period, block)}/publish`, "POST", undefined, { "Idempotency-Key": idempotencyKey });
+  publish: async (planId, period, block, idempotencyKey, draftVersion, digest) => {
+    await call(`${blockPath(planId, period, block)}/publish`, "POST", { draft_version: draftVersion, digest }, { "Idempotency-Key": idempotencyKey });
   },
   approveReopen: async (planId, period, reason) => {
     await call(`${plan(planId)}/periods/${part(period)}/reopen-approval`, "POST", { reason });

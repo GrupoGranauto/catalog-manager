@@ -52,7 +52,7 @@ const CALLS = {
   history: at,
   saveDraft: [...at, { base_version: 0, changes: [{ members: ["centro"], indicator: "unidades", value: "12" }], correction_reason: null, reasons: null }],
   approve: [...at, 1, "DIGEST".padEnd(64, "0")],
-  publish: [...at, "clave-1"],
+  publish: [...at, "clave-1", 1, "DIGEST".padEnd(64, "0")],
   approveReopen: ["PLAN", "2030-01", "motivo de reapertura"],
   reopen: ["PLAN", "2030-01", "motivo de reapertura"],
   approveVoid: ["PLAN", cell, "motivo de anulacion"],

@@ -25,6 +25,8 @@ from app.services import reference_dimensions
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.catalog_service import catalog_service
 from app.utils.authorization import Permission, can, role_for
+from app.utils.cache import TTLCache
+from app.utils.parallel import gather
 
 MAX_ATTEMPTS = 4
 MAX_REQUIRED_CELLS = 5000
@@ -81,6 +83,7 @@ def _approvers_used(before: op.Plan, after: op.Plan) -> frozenset:
 class ObjectivePlanService:
     def __init__(self, repo=repository, members=objective_plan_members.lookup_members, clock=lambda: datetime.now(timezone.utc)):
         self._repo, self._members, self._now = repo, members, clock
+        self._organizations = TTLCache(default_ttl=600)          # plan -> organizacion: un plan no cambia de organizacion
 
     # --- autorizacion ----------------------------------------------------------------------------------------------------------
 
@@ -108,27 +111,32 @@ class ObjectivePlanService:
         """Organizacion REAL del plan, resuelta en el servidor, para la autorizacion central de la ruta (A-17)."""
 
         self._require_enabled()
+        hit, organization_id = self._organizations.get(plan_id)
+
+        if hit:
+            return organization_id
+
         header = self._repo.header(plan_id)
 
         if header is None:
             raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
+
+        self._organizations.set(plan_id, header["organizacion_id"])
 
         return header["organizacion_id"]
 
     def _context(self, user: dict, plan_id: str):
-        self._require_enabled()
-        header = self._repo.header(plan_id)
+        organization_id = self.organization_of(plan_id)
+        role = self._role(user, organization_id)
+        # Dos tandas: el control se lee ANTES de aprobadores y concesiones; dentro de cada tanda las lecturas no dependen entre si.
+        header, control = gather(lambda: self._repo.header(plan_id), lambda: self._repo.control_revision(organization_id))
 
         if header is None:
             raise fail(404, "PLAN_NOT_FOUND", "Plan no encontrado.")
 
-        organization_id = header["organizacion_id"]
-        role = self._role(user, organization_id)
-        control = self._repo.control_revision(organization_id)          # ANTES de leer aprobadores y concesiones
         header = {**header, "control": control}
-        plan = self._repo.load(header)
+        plan, granted = gather(lambda: self._repo.load(header), lambda: self._repo.grants(organization_id, plan_id, str(user["usuario_id"])))
         plan = replace(plan, administrators=self._administrators(plan, str(user["usuario_id"]), can(role, Permission.MANAGE_CATALOG)))
-        granted = self._repo.grants(organization_id, plan_id, str(user["usuario_id"]))
         actor = op.Actor(str(user["usuario_id"]), access.capabilities(user, organization_id, granted, op.effective_approvers(plan)))
 
         return header, plan, actor
@@ -193,7 +201,7 @@ class ObjectivePlanService:
         if voids and all(cell.status == op.VOIDED for cell in voids):
             capabilities = {op.VOID} | ({op.CORRECT_CLOSED} if added[0].approved_by else set())
         else:
-            capabilities = {op.PUBLISH}
+            capabilities = {op.PUBLISH} | ({op.CORRECT_CLOSED} if any(cell.reason for cell in voids) else set())          # motivo = periodo cerrado
 
         return {"usuario_id": user_id, "super_admin": found["super_admin"], "capabilities": frozenset(capabilities)}
 
@@ -245,7 +253,7 @@ class ObjectivePlanService:
                 raise op.PlanError("PLAN_CONFIGURATION_INVALID", "El campo de presentación debe ser distinto del campo llave.", 400)
 
     def _allowed_members(self, plan: op.Plan) -> list[frozenset]:
-        return [self._members(dimension, plan.organization_id) for dimension in plan.configuration.dimensions]
+        return gather(*(lambda item=dimension: self._members(item, plan.organization_id) for dimension in plan.configuration.dimensions))
 
     def _required(self, plan: op.Plan, period: str, block_key: str) -> list[op.CellKey]:
         """Las celdas obligatorias las calcula el servidor; nunca llegan del cliente."""
@@ -335,14 +343,17 @@ class ObjectivePlanService:
     def list_plans(self, user: dict, organization_id: str) -> list[dict]:
         self._require_enabled()
         configure = can(self._role(user, organization_id), Permission.MANAGE_CATALOG)
-        approver = str(user["usuario_id"]) in self._repo.approvers(organization_id)
-        visible = []
 
-        for header in self._repo.list_headers(organization_id):
-            if configure or approver or self._repo.grants(organization_id, header["plan_id"], str(user["usuario_id"])):
-                visible.append({"plan_id": header["plan_id"], "nombre": header["nombre"]})
+        if configure:
+            headers = self._repo.list_headers(organization_id)          # quien configura ve todos: no hace falta mirar aprobadores
+        else:
+            headers, approvers = gather(lambda: self._repo.list_headers(organization_id), lambda: self._repo.approvers(organization_id))
 
-        return visible
+            if str(user["usuario_id"]) not in approvers:
+                granted = self._repo.granted_plans(organization_id, str(user["usuario_id"]))          # None = concesion de toda la organizacion
+                headers = headers if None in granted else [header for header in headers if header["plan_id"] in granted]
+
+        return [{"plan_id": header["plan_id"], "nombre": header["nombre"]} for header in headers]
 
     def create(self, user: dict, organization_id: str, name: str, dataset: str, configuration: dict) -> dict:
         self._configurer(user, organization_id)
@@ -576,7 +587,7 @@ class ObjectivePlanService:
         if not settings.objective_plans_publication_enabled:
             raise fail(409, "PLAN_PUBLICATION_BLOCKED", "La publicación de planes está bloqueada hasta validar la concurrencia real.")
 
-    def publish(self, user: dict, plan_id: str, period: str, block_key: str, idempotency_key: str) -> dict:
+    def publish(self, user: dict, plan_id: str, period: str, block_key: str, idempotency_key: str, digest: str | None = None) -> dict:
         self._publication_open()
 
         def operation(plan, actor):
@@ -585,7 +596,7 @@ class ObjectivePlanService:
             if known is None:
                 raise op.PlanError("PLAN_PERIOD_UNKNOWN", "El periodo no existe en el calendario del plan.", 400)
 
-            return op.publish(plan, known, block_key, idempotency_key, self._required(plan, period, block_key), actor, self._now(), self._snapshots(plan))
+            return op.publish(plan, known, block_key, idempotency_key, self._required(plan, period, block_key), actor, self._now(), self._snapshots(plan), digest)
 
         _, batch = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_PUBLISHED, periodo=period, bloque=block_key)
         return {"lote_id": batch.batch_id, "celdas": batch.cells, "version_bloque": batch.block_version}

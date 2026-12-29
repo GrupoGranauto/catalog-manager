@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Check, History, Lock, RefreshCw, Save, ThumbsUp, Upload } from "lucide-react";
+import { Ban, Check, History, Lock, RefreshCw, Save, Upload } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import Alert from "@/components/ui/Alert";
@@ -13,7 +13,7 @@ import Modal from "@/components/ui/Modal";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnRowDanger, btnRowPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { numClass, tableClass, tbodyClass, tdClass, tdWrapClass, thClass } from "@/components/ui/table";
-import { PlanApiError, type HistoryRow, type ObjectivePlansPort, type PendingApproval } from "@/lib/objectivePlanApi";
+import { PlanApiError, type HistoryRow, type ObjectivePlansPort } from "@/lib/objectivePlanApi";
 import {
   blockActions,
   canCapture,
@@ -45,6 +45,9 @@ interface PlanWorkspaceProps {
   canViewHistory: boolean;
   // Nombres para mostrar; quien no puede conocerlos ve «otra persona», nunca un identificador.
   personName?: (id: string) => string;
+  // El plan ya leido por quien monta la cuadricula: evita pedirlo dos veces. `onDetail` le devuelve las relecturas.
+  initialDetail?: PlanDetail;
+  onDetail?: (detail: PlanDetail) => void;
 }
 
 interface Row { members: string[]; labels: string[] }
@@ -78,7 +81,7 @@ function TotalValue({ value }: { value: Total }) {
   );
 }
 
-export default function PlanWorkspace({ port, planId, userId, canViewHistory, personName = () => "otra persona" }: PlanWorkspaceProps) {
+export default function PlanWorkspace({ port, planId, userId, canViewHistory, personName = () => "otra persona", initialDetail, onDetail }: PlanWorkspaceProps) {
   const [detail, setDetail] = useState<PlanDetail | null>(null);
   const [dimensions, setDimensions] = useState<Member[][] | null>(null);
   const [periodKey, setPeriodKey] = useState("");
@@ -86,7 +89,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   const [block, setBlock] = useState<BlockState | null>(null);
   const [others, setOthers] = useState<Record<string, Map<string, string>>>({});
   const [issues, setIssues] = useState<PlanIssue[]>([]);
-  const [pending, setPending] = useState<PendingApproval[]>([]);
   const [edits, setEdits] = useState<Map<string, string>>(new Map());
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [correction, setCorrection] = useState("");
@@ -102,6 +104,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   // Misma operacion = misma clave: un reintento tras un fallo de red no publica dos veces.
   const operationKeys = useRef(new Map<string, string>());
   const sequence = useRef(0);
+  const first = useRef(initialDetail);
 
   const operationKey = (operation: string) => {
     const found = operationKeys.current.get(operation) ?? crypto.randomUUID();
@@ -121,7 +124,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
     (async () => {
       try {
-        const next = await port.detail(planId);
+        const next = first.current ?? (await port.detail(planId));
 
         if (!live) return;
         setDetail(next);
@@ -142,7 +145,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     };
   }, [port, planId]);
 
-  // Lee el bloque, los bloques de referencia, las comprobaciones y los pendientes. Una respuesta atrasada se descarta.
+  // Lee el bloque, los bloques de referencia y las comprobaciones. Una respuesta atrasada se descarta.
   const load = useCallback(async (): Promise<BlockState | null> => {
     if (!detail || !periodKey || !blockKey) return null;
 
@@ -150,11 +153,10 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     const related = [...new Set(detail.configuracion.reconciliations.flatMap((rule) => (rule.block === blockKey ? [rule.against_block] : rule.against_block === blockKey ? [rule.block] : [])))];
 
     try {
-      const [next, nextIssues, nextPending, ...references] = await Promise.all([
+      const [next, nextIssues, ...references] = await Promise.all([
         port.block(planId, periodKey, blockKey),
         // Sin llaves completas las comprobaciones fallan cerradas: la publicacion queda pendiente, la lectura no.
         port.checks(planId, periodKey, blockKey).catch(() => [{ code: "UNAVAILABLE", blocking: true }]),
-        can(detail.capacidades, "aprobar") ? port.pending(planId).catch(() => []) : Promise.resolve([]),
         ...related.map((key) => port.block(planId, periodKey, key)),
       ]);
 
@@ -162,7 +164,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
       setBlock(next);
       setIssues(nextIssues);
-      setPending(nextPending);
       setOthers(Object.fromEntries(related.map((key, index) => [key, toMap(references[index].published)])));
 
       return next;
@@ -328,12 +329,8 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     }
   }
 
-  async function approve() {
-    if (block && (await run("aprobar", () => port.approve(planId, periodKey, blockKey, block.draft_version, block.digest), `Aprobada la versión ${block.draft_version}.`))) await refresh();
-  }
-
   async function publish() {
-    if (block && (await run("publicar", () => port.publish(planId, periodKey, blockKey, operationKey(`publicar|${periodKey}|${blockKey}|${block.digest}`)), "Bloque publicado."))) await refresh();
+    if (block && (await run("publicar", () => port.publish(planId, periodKey, blockKey, operationKey(`publicar|${periodKey}|${blockKey}|${block.digest}`), block.draft_version, block.digest), "Bloque publicado."))) await refresh();
   }
 
   async function confirmVoid() {
@@ -374,7 +371,12 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
       mode === "aprobar" ? "Reapertura aprobada." : "Periodo reabierto.",
     );
 
-    if (done && mode === "reabrir") setDetail(await port.detail(planId));
+    if (done && mode === "reabrir") {
+      const next = await port.detail(planId);
+
+      setDetail(next);
+      onDetail?.(next);
+    }
   }
 
   const switchTo = (apply: () => void) => leaving.request(() => {
@@ -421,23 +423,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
   return (
     <div className="space-y-4">
-      {can(capabilities, "aprobar") && (
-        <Card className="space-y-2">
-          <h2 className="text-base font-semibold text-ink">Pendientes de tu aprobación</h2>
-          {pending.length === 0 && <p className="text-sm text-muted">No hay borradores pendientes.</p>}
-          <ul className="space-y-2">
-            {pending.map((item) => (
-              <li key={`${item.period}|${item.block}`} className="flex flex-wrap items-center gap-2 text-sm text-ink">
-                <span>
-                  {blockLabel(item.block)} · {item.period} · versión {item.draft_version} · capturó {item.capturers.map(personName).join(", ")}
-                </span>
-                <button type="button" className={btnRowPrimary} onClick={() => (item.period === periodKey && item.block === blockKey ? void refresh() : switchTo(() => { setPeriodKey(item.period); setBlockKey(item.block); }))}>Revisar</button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       <Card className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2">
@@ -458,7 +443,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {period && <Badge tone={closed ? "warning" : "info"}>{`${closed ? "Cerrado" : "En curso"} · ${period.start} a ${period.end}`}</Badge>}
-            {block && <Badge>{`Borrador compartido · v${block.draft_version}${block.approved_by ? " · aprobado" : ""}`}</Badge>}
+            {block && <Badge>{`Borrador compartido · v${block.draft_version}`}</Badge>}
             {!editable && <Badge>Solo lectura</Badge>}
             {canViewHistory && (
               <button type="button" className={`${btnSecondary} ${btnSmall}`} onClick={() => openHistory(`Historial del bloque ${blockLabel(blockKey)}`, null)}>
@@ -469,7 +454,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
           </div>
         </div>
 
-        {closed && <Alert tone="warning" role="note" icon={Lock}>Periodo cerrado. Las correcciones y anulaciones necesitan permiso, motivo y la aprobación de otra persona.</Alert>}
+        {closed && <Alert tone="warning" role="note" icon={Lock}>Periodo cerrado. Las correcciones necesitan permiso y motivo; las anulaciones, además, la aprobación de otra persona.</Alert>}
         {stale && (
           <Alert
             tone="danger"
@@ -691,22 +676,16 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
               </li>
             ))}
             {issues.length > 8 && <li className="text-muted">Y {issues.length - 8} punto(s) más.</li>}
-            <li className={block.approved_by ? "text-success" : "text-secondary"}>
-              {block.approved_by ? `Aprobado por ${personName(block.approved_by)}` : "Pendiente: aprobación de alguien que no capturó"}
-            </li>
           </ul>
           <div className="flex flex-wrap justify-end gap-2">
             {actions.save.visible && (
               <LoadingButton variant="secondary" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={busy === "guardar"} disabled={actions.save.reason !== null || busy !== null} onClick={save}>Guardar borrador</LoadingButton>
             )}
-            {actions.approve.visible && (
-              <LoadingButton variant="secondary" icon={<ThumbsUp className="h-4 w-4" aria-hidden="true" />} loading={busy === "aprobar"} disabled={actions.approve.reason !== null || busy !== null} onClick={approve}>Aprobar</LoadingButton>
-            )}
             {actions.publish.visible && (
               <LoadingButton icon={<Upload className="h-4 w-4" aria-hidden="true" />} loading={busy === "publicar"} disabled={actions.publish.reason !== null || busy !== null} onClick={publish}>Publicar bloque</LoadingButton>
             )}
           </div>
-          {[actions.approve, actions.publish, voids.void].map((action, index) => (action.visible && action.reason ? <Fragment key={index}>{reasonCell(action.reason)}</Fragment> : null))}
+          {[actions.publish, voids.void].map((action, index) => (action.visible && action.reason ? <Fragment key={index}>{reasonCell(action.reason)}</Fragment> : null))}
         </Card>
       )}
 

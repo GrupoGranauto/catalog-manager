@@ -184,7 +184,7 @@ ROUTE_SECURITY = {
     ("PUT", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/draft"): ("READ", "", "objective"),
     ("GET", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/checks"): ("READ", "", None),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/approval"): ("READ", "", "objective"),
-    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/publish"): ("READ", "", None),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/publish"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen-approval"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/void-approvals"): ("READ", "", "objective"),

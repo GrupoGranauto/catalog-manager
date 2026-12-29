@@ -2,8 +2,6 @@
 const GRID = 'await until(() => text().includes("Antes de publicar"), "la cuadricula");';
 const MISSING = "Norte demo · Modelo B";
 const FIRST = "Centro demo · Modelo A";
-// «Aprobar» del bloque (LoadingButton repite su texto); no los de anulacion ni reapertura.
-const APPROVE = 'all("button").find((node) => label(node).startsWith("Aprobar") && !/anulación|reapertura/.test(label(node)))';
 
 // Cambiar la vista del plan (control segmentado Captura / Configuración).
 const TO = (view) => `await click(all('[role="radio"]').find((node) => label(node) === "${view}"));`;
@@ -93,25 +91,10 @@ export const CASES = [
     ${GRID}
     check(button("Guardar borrador") && !button("Aprobar") && !button("Publicar bloque"), "acciones de captura");
   `],
-  ["V2.4b", "aprobador: aprueba lo de otra persona, sin capturar", "sesion=beto&escenario=completo", `
+  ["V2.4b", "aprobador: no hay nada que aprobar antes de publicar", "sesion=beto&escenario=completo", `
     ${GRID}
-    check(!button("Guardar borrador") && cells().length === 0, "el aprobador puede capturar");
-    const approve = ${APPROVE};
-    check(approve && !approve.disabled, "no puede aprobar");
-    await click(approve);
-    await until(() => text().includes("Aprobada la versión 1."), "la aprobacion");
-    check(${APPROVE}.disabled && text().includes("Esta versión ya está aprobada."), "se puede aprobar dos veces");
-  `],
-  ["V2.4f", "con llaves faltantes no se puede aprobar", "sesion=beto&escenario=revision", `
-    ${GRID}
-    check(${APPROVE}.disabled && text().includes("Hay puntos pendientes."), "aprueba con pendientes");
-  `],
-  ["V2.4c", "quien capturo no aprueba su propio lote", "sesion=mix", `
-    ${GRID}
-    await type(cell("${FIRST}"), "45");
-    await press("Guardar borrador");
-    await until(() => text().includes("Borrador guardado"), "el guardado");
-    check(${APPROVE}.disabled && text().includes("Quien captura no puede aprobar el mismo lote."), "puede aprobar lo suyo");
+    check(!button("Guardar borrador") && cells().length === 0, "puede capturar");
+    check(!buttons("Aprobar").length && !text().includes("Pendientes de tu aprobación") && calls("pending").length === 0, "sigue pidiendo aprobacion");
   `],
   ["V2.4d", "publicador: publicar visible y bloqueado con su motivo", "sesion=pau&escenario=aprobado", `
     ${GRID}
@@ -190,14 +173,6 @@ export const CASES = [
       await press("Salir sin guardar");
       await until(() => !dialog() && field(id).value === value && cells().length > 0, "no cambia " + id);
     }
-  `],
-  ["V2.8b", "«Revisar» otro bloque con cambios pide confirmacion", "sesion=mix&escenario=revision", `
-    ${GRID}
-    await type(field("grid-block"), "canal");
-    await until(() => field("grid-block").value === "canal" && cell("${FIRST}"), "el otro bloque");
-    await type(cell("${FIRST}"), "45");
-    await click(all("li button").find((node) => label(node) === "Revisar"));
-    check(dialog(), "sin confirmacion");
   `],
   ["V2.8c", "un enlace con cambios pide confirmacion", "vista=plan&sesion=ana", `
     ${GRID}

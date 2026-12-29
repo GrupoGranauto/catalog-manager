@@ -96,6 +96,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   const [member, setMember] = useState("");
   const [grants, setGrants] = useState<Capability[]>([]);
   const [grantNotice, setGrantNotice] = useState<string | null>(null);
+  const [savingGrants, setSavingGrants] = useState(false);
 
   // Permisos marcados tal como se guardaron por ultima vez para la persona elegida.
   const [savedGrants, setSavedGrants] = useState("[]");
@@ -108,11 +109,13 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
     dataset !== (plan?.destino.dataset ?? "") ||
     JSON.stringify(config) !== JSON.stringify(initialConfiguration(plan)) ||
     JSON.stringify([...grants].sort()) !== savedGrants;
-  const leaveState = useRef({ dirty, saving });
+  // Las dos escrituras avanzan el mismo control de la organizacion: mientras una esta en curso no se lanza la otra ni se sale.
+  const busy = saving || savingGrants;
+  const leaveState = useRef({ dirty, saving: busy });
 
   useEffect(() => {
-    leaveState.current = { dirty, saving };
-  }, [dirty, saving]);
+    leaveState.current = { dirty, saving: busy };
+  }, [dirty, busy]);
 
   // Quien cierre o cambie esta vista pregunta antes con `requestLeave`. Guardando no se sale: su resultado debe verse.
   useEffect(
@@ -219,6 +222,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
     if (!plan || !member) return;
     setGrantNotice(null);
     setError(null);
+    setSavingGrants(true);
 
     try {
       await port.setPermissions(organizationId, member, plan.plan_id, grants);
@@ -226,6 +230,8 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
       setGrantNotice("Permisos guardados.");
     } catch (failure) {
       setError(message(failure));
+    } finally {
+      setSavingGrants(false);
     }
   }
 
@@ -235,7 +241,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   return (
     <form className={BOX} onSubmit={submit} noValidate>
       {loadError && <Alert tone="danger">{loadError}</Alert>}
-      {plan && <Alert tone="info">Guardar crea la versión {plan.configuracion.version + 1}. Los borradores pendientes pierden su aprobación y lo publicado no cambia.</Alert>}
+      {plan && <Alert tone="info">Guardar crea la versión {plan.configuracion.version + 1}. Lo publicado no cambia.</Alert>}
 
       <SectionCard title="Plan" layout="stack">
         <div className="grid gap-4 md:grid-cols-2">
@@ -426,10 +432,10 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
         </div>
       </SectionCard>
 
-      <SectionCard title="Aprobadores y permisos" description="Los administradores pueden aprobar siempre; aquí puedes añadir a otras personas. Quien captura nunca aprueba lo suyo. Nadie se concede facultades." layout="stack">
+      <SectionCard title="Aprobadores y permisos" description="Publicar no necesita aprobación: basta el permiso Publicar. Solo anular o reabrir un periodo cerrado pide la aprobación de otra persona; los administradores siempre pueden darla. Nadie se concede facultades." layout="stack">
         <div className="space-y-4">
           <fieldset>
-            <legend className="mb-1 text-[13px] font-medium text-secondary">Aprobadores de este plan</legend>
+            <legend className="mb-1 text-[13px] font-medium text-secondary">Aprobadores de anulaciones y reaperturas</legend>
             <div className="flex flex-wrap gap-x-4">
               {approverOptions.map((person) => (
                 <label key={person.id} className={CHECK}>
@@ -447,6 +453,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
                   id="grant-member"
                   className={inputClass}
                   value={member}
+                  disabled={savingGrants}
                   onChange={(event) => {
                     setMember(event.target.value);
                     setGrants([]);
@@ -463,12 +470,12 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
               <div className="flex flex-wrap gap-x-4">
                 {GRANTABLE.map((grant) => (
                   <label key={grant.key} className={CHECK}>
-                    <input type="checkbox" disabled={!member} checked={grants.includes(grant.key)} onChange={(event) => setGrants(event.target.checked ? [...grants, grant.key] : grants.filter((key) => key !== grant.key))} />
+                    <input type="checkbox" disabled={!member || savingGrants} checked={grants.includes(grant.key)} onChange={(event) => setGrants(event.target.checked ? [...grants, grant.key] : grants.filter((key) => key !== grant.key))} />
                     {grant.label}
                   </label>
                 ))}
               </div>
-              <button type="button" className={btnSecondary} disabled={!member} onClick={saveGrants}>Guardar permisos</button>
+              <LoadingButton variant="secondary" loading={savingGrants} loadingLabel="Guardando" disabled={!member || saving} onClick={saveGrants}>Guardar permisos</LoadingButton>
               {grantNotice && <Alert tone="success">{grantNotice}</Alert>}
             </div>
           ) : (
@@ -489,14 +496,14 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
       {error && <Alert tone="danger">{error}</Alert>}
 
       <FormActions sticky>
-        <LoadingButton type="submit" variant="primary" loading={saving} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
+        <LoadingButton type="submit" variant="primary" loading={saving} disabled={savingGrants} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
           {plan ? "Guardar versión" : "Crear plan"}
         </LoadingButton>
       </FormActions>
 
       <UnsavedChangesDialog
         open={leaving !== null}
-        busy={saving}
+        busy={busy}
         onLeave={() => {
           setLeaving(null);
           leaving?.run();

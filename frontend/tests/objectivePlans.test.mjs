@@ -71,12 +71,14 @@ test("cuadre con tolerancia y bloque de referencia ausente", () => {
   assert.deepEqual([reconcile(rule, ["10"], ["5"]).state, reconcile(rule, ["5"], ["10"]).difference], ["diferencia", "-5"]);
 });
 
-test("RF-17: capturar, aprobar y publicar van por separado", () => {
+test("RF-17: capturar y publicar van por separado; publicar no necesita aprobación", () => {
+  const publisher = { ...context, capabilities: ["publicar"], publicationEnabled: true, block: { ...block, approved_by: "" } };
+
   assert.equal(blockActions(context).save.visible, false);
-  assert.equal(blockActions(context).approve.reason, null);
   assert.equal(blockActions(context).publish.visible, false);
-  assert.match(blockActions({ ...context, userId: "ana" }).approve.reason, /Quien captura/);
-  assert.equal(blockActions({ ...context, capabilities: ["capturar"] }).approve.visible, false);
+  assert.equal("approve" in blockActions(context), false);
+  assert.equal(blockActions(publisher).publish.reason, null);
+  assert.equal(blockActions({ ...publisher, block: { ...publisher.block, values: [] } }).publish.reason, "No hay un borrador con cambios.");
 });
 
 test("publicar y anular siguen bloqueados", () => {
