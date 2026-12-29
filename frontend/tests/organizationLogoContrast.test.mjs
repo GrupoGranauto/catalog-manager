@@ -66,10 +66,10 @@ test("contraste: logoTraits lee el lienzo una vez y ante un error no cambia nada
   const image = { naturalWidth: SIZE, naturalHeight: SIZE };
   const canvas = () => ({ getContext: () => ({ drawImage() {}, getImageData: () => { reads += 1; return { data }; } }) });
 
-  assert.deepEqual(logoTraits(image, canvas), { white: true, darkSurface: true });
+  assert.deepEqual(logoTraits(image, canvas), { white: true, darkSurface: true, plate: false });
   assert.equal(reads, 1);
   assert.equal(logoNeedsWhiteVersion(image, canvas), true);
-  assert.deepEqual(logoTraits(image, () => { throw new Error("sin lienzo"); }), { white: false, darkSurface: false });
+  assert.deepEqual(logoTraits(image, () => { throw new Error("sin lienzo"); }), { white: false, darkSurface: false, plate: false });
 });
 
 test("contraste: cambia solo el fondo de las superficies claras, nunca el menú lateral ni la imagen", () => {

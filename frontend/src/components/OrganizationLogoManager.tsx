@@ -189,7 +189,7 @@ export default function OrganizationLogoManager({ organizationId, organizationNa
               </div>
 
               <p className="text-xs text-muted">
-                Sobre el menú, un logo con fondo transparente se muestra en blanco; sin transparencia o si es un bloque macizo, con sus colores. El archivo no se modifica.
+                Sobre el menú, un logo de un solo color con fondo transparente se muestra en blanco; con varios colores, con sus colores sobre una placa blanca; sin transparencia o si es un bloque macizo, con sus colores. El archivo no se modifica.
               </p>
             </div>
           ) : (

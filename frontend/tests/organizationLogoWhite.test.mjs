@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { SAMPLE_SIZE, isFigureOnTransparency, logoNeedsWhiteVersion } from "../src/lib/logoTransparency.ts";
+import { SAMPLE_SIZE, isFigureOnTransparency, isMultiColorFigure, logoNeedsWhiteVersion } from "../src/lib/logoTransparency.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -88,4 +88,34 @@ test("la administracion previsualiza el logo sobre el menu lateral sin controles
   assert.equal(manager.match(/<input\b/g).length, 1);
   assert.equal(manager.match(/<button\b/g).length, 2);
   assert.equal(manager.match(/<LoadingButton\b/g).length, 1);
+});
+
+// Figura de letras pintada por franjas: `color(x)` da el RGB de cada pixel visible.
+function painted(color) {
+  const data = pixels(letters);
+
+  for (let index = 0; index < data.length; index += 4) {
+    data.set(color((index / 4) % 100), index);
+  }
+
+  return data;
+}
+
+const orange = [240, 130, 30];
+const shadedOrange = [190, 90, 20];
+const gray = [70, 70, 70];
+const white = [255, 255, 255];
+
+test("varios colores (color con gris, o dos tonos distintos): placa blanca; un solo color, aun sombreado, sigue en blanco", () => {
+  const multi = (color) => isMultiColorFigure(painted(color), 100, 100);
+
+  assert.equal(multi((x) => (x < 50 ? orange : gray)), true);
+  assert.equal(multi((x) => (x < 50 ? orange : [20, 80, 200])), true);
+  assert.equal(multi((x) => (x < 50 ? orange : shadedOrange)), false);
+  assert.equal(multi(() => gray), false);
+  assert.equal(multi((x) => (x < 50 ? orange : white)), false);                       // con letras blancas la placa las borraria
+});
+
+test("sin transparencia no hay placa", () => {
+  assert.equal(isMultiColorFigure(pixels(() => true), 100, 100), false);
 });
