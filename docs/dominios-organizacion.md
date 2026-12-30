@@ -46,7 +46,7 @@ Orden: token de Firebase → correo verificado → dominio elegible (global u or
 
 ## Unicidad y principal
 
-- Un mismo dominio **activo** no puede pertenecer a dos organizaciones: `409 DOMAIN_ALREADY_ASSIGNED`. Repetirlo en la misma organización: `409 DOMAIN_EXISTS`. Un dominio dado de baja se **reactiva** (no se crea una segunda fila). La comprobación es del backend (BigQuery no tiene restricciones): verificar y luego escribir; no es atómica entre peticiones simultáneas, pero solo SUPER_ADMIN escribe.
+- Un mismo dominio **puede estar en varias organizaciones** (decisión del Owner, 30-12-2026); lo habitual es que cada una tenga uno solo, a menudo el mismo. Repetirlo en la misma organización: `409 DOMAIN_EXISTS`. Un dominio dado de baja se **reactiva** (no se crea una segunda fila). La comprobación es del backend (BigQuery no tiene restricciones): verificar y luego escribir; no es atómica entre peticiones simultáneas, pero solo SUPER_ADMIN escribe.
 - Una organización puede tener varios dominios activos y **como máximo un principal**. El primer dominio queda como principal; al marcar otro, primero se quita el anterior y después se marca el nuevo (un fallo a medias deja cero principales, nunca dos). Un dominio inactivo no puede ser principal, y desactivar el principal lo deja de ser.
 
 ## Quién puede qué

@@ -10,8 +10,8 @@ siendo independiente: un dominio puede estar en ambas sin efectos duplicados. No
 Normalizacion: `trim`, minusculas y sin `@` inicial. Formato: solo dominios con puntos, etiquetas LDH (letras, digitos y guion), TLD de letras; sin `@` interior, esquema, ruta ni espacios.
 No hay consulta DNS. Dominios internacionalizados: se guardan en punycode (`xn--`).
 
-Unicidad: un mismo dominio ACTIVO no puede pertenecer a dos organizaciones (409 DOMAIN_ALREADY_ASSIGNED). BigQuery no tiene restricciones: la comprobacion es del servicio (verificar y luego
-escribir; no es atomica entre peticiones simultaneas, pero solo SUPER_ADMIN escribe y la tabla es minima). Principal: como maximo UNO activo por organizacion; para cambiarlo se quita primero
+Compartido (decision del Owner, 30-12-2026): un mismo dominio puede estar en varias organizaciones; lo habitual es que cada una tenga uno solo, a menudo el mismo. Dentro de UNA organizacion no se
+repite (409 DOMAIN_EXISTS). Principal: como maximo UNO activo por organizacion; para cambiarlo se quita primero
 el anterior y despues se marca el nuevo, de modo que un fallo a medias deja CERO principales (seguro), nunca dos.
 
 Permisos (API): SUPER_ADMIN crea, modifica y desactiva; el ADMIN de la organizacion solo lee (sus dominios activos); los demas no. Desactivar es BAJA LOGICA (`activo = FALSE`, y deja de
@@ -214,13 +214,6 @@ class EmailDomainService:
         if not self.repo.organization_is_active(organization_id):
             raise fail(404, "ORGANIZATION_NOT_FOUND", "La organización no existe o está inactiva.")
 
-    def _assert_free(self, domain: str, organization_id: str, *, ignore_id: str | None = None) -> None:
-        """Un dominio ACTIVO no puede pertenecer a otra organizacion."""
-
-        for row in self.repo.find_by_domain(domain):
-            if row["activo"] is True and row["organizacion_id"] != organization_id and row["organizacion_dominio_id"] != ignore_id:
-                raise fail(409, "DOMAIN_ALREADY_ASSIGNED", "Ese dominio ya está asignado a otra organización.")
-
     def _audit(self, actor: dict, action: AuditAction, organization_id: str, domain_id: str, domain: str, **metadata) -> None:
         audit_service.event(actor, action, organization_id=organization_id, resource_type="organizacion_dominio", resource_id=domain_id, after=domain,
                             metadata=metadata or None)
@@ -229,7 +222,6 @@ class EmailDomainService:
         self._require_super(actor)
         normalized = validate_email_domain(domain)
         self._organization(organization_id)
-        self._assert_free(normalized, organization_id)
 
         existing = [row for row in self.repo.find_by_domain(normalized) if row["organizacion_id"] == organization_id]
 
@@ -301,11 +293,9 @@ class EmailDomainService:
         if want_principal is True and not new_active:
             raise fail(409, "DOMAIN_INACTIVE", "Un dominio inactivo no puede ser el principal.")
 
-        if (changed_domain or (changed_active and new_active)) and new_active:
-            self._assert_free(new_domain, organization_id, ignore_id=domain_id)
-
-            if changed_domain and any(r["organizacion_dominio_id"] != domain_id and r["activo"] is True and r["organizacion_id"] == organization_id
-                                      for r in self.repo.find_by_domain(new_domain)):
+        if changed_domain and new_active:
+            if any(r["organizacion_dominio_id"] != domain_id and r["activo"] is True and r["organizacion_id"] == organization_id
+                   for r in self.repo.find_by_domain(new_domain)):
                 raise fail(409, "DOMAIN_EXISTS", "Esa organización ya tiene ese dominio.")
 
         changes: dict = {}
