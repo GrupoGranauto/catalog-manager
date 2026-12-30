@@ -31,7 +31,7 @@ from app.services import catalog_vigencia, reference_control as rc, reference_di
 from app.services.audit_service import AuditAction, Outcome, audit_service
 from app.services.bigquery_service import bigquery_service
 from app.services.bq_policy import OP_REFERENCE_CONTROL, OP_REFERENCE_KEY, build_job_config
-from app.utils.sql_identifiers import quote_column, table_ref as compose_table_ref
+from app.utils.sql_identifiers import RETENTION_DDL, quote_column, table_ref as compose_table_ref
 
 logger = logging.getLogger(__name__)
 
@@ -632,6 +632,72 @@ class ReferenceKeyService:
         from app.utils.cache import metadata_cache
 
         metadata_cache.clear()
+
+    # --- «conservar bajas» en un catalogo que ya existe --------------------------------------------------------------------
+
+    def enable_retention(self, catalog_id: str, actor: dict) -> dict:
+        """POST /catalogs/{id}/retention. Deja el catalogo como si hubiera nacido con «conservar bajas»: controles, columnas de baja y modo protegido. No se puede desactivar.
+        Las filas existentes quedan activas (`_activo` NULL). Una escritura que ya iba en curso puede terminar sin las guardas: conviene activarlo sin capturas abiertas."""
+
+        if not schema_present():
+            raise HTTPException(status_code=409, detail="Conservar registros dados de baja aún no está disponible en este entorno.")
+
+        catalog = self._catalog_state(catalog_id)
+
+        if not catalog.get("activo") or catalog.get("borrado_solicitado") or catalog.get("borrado_estado"):
+            raise HTTPException(status_code=409, detail="El catálogo está inactivo o en proceso de eliminación.")
+
+        if catalog.get("tipo_catalogo") != "normal" or catalog_vigencia.is_historic(catalog):
+            raise HTTPException(status_code=400, detail="Conservar registros dados de baja solo aplica a catálogos normales (un histórico ya conserva su historial).")
+
+        if catalog.get("conserva_bajas") and catalog.get("proteccion_estado") == PROTECTED:
+            return {"status": "ok", "catalogo_id": catalog_id, "conserva_bajas": True, "sin_cambios": True}
+
+        if catalog.get("proteccion_estado") not in (None, PROTECTED):
+            raise rk.ReferenceKeyRejection(rk.REFERENCE_PROTECTION_PENDING)
+
+        fields = self._fields(catalog_id)
+
+        # La vista `__calc` enumera columnas: activar las bajas con campos calculados la dejaria sin las columnas de estado.
+        if any(field.get("activo") and field.get("calculo") not in (None, "", "null") for field in fields):
+            raise HTTPException(status_code=409, detail="Este catálogo tiene campos calculados: todavía no se puede activar en él.")
+
+        self._ensure_controls(actor, catalog, fields)
+        self._add_retention_columns(catalog)
+
+        rows = self._query(
+            f"""
+            UPDATE `{self._base()}.catalogos`
+            SET conserva_bajas = TRUE, proteccion_estado = '{PROTECTED}', fecha_actualizacion = CURRENT_TIMESTAMP()
+            WHERE catalogo_id = @catalogo_id AND activo = TRUE AND borrado_estado IS NULL
+            """,
+            [_param("catalogo_id", catalog_id)],
+        )
+        del rows
+        self._invalidate()
+        audit_service.event(actor, AuditAction.RETENTION_ENABLED, organization_id=catalog["organizacion_id"], catalog_id=catalog_id)
+
+        return {"status": "ok", "catalogo_id": catalog_id, "conserva_bajas": True, "sin_cambios": False}
+
+    def _add_retention_columns(self, catalog: dict) -> None:
+        """Columnas de baja en la tabla fisica ANTES de marcar el catalogo (las lecturas filtran por ellas). Sin tabla todavia, `create_physical_table` ya las incluira."""
+
+        from app.services.catalog_service import UnmanagedTableError, catalog_service
+
+        table = catalog_service._fetch_table(catalog_service._table_ref(catalog))
+
+        if table is None:
+            return
+
+        if not catalog_service._is_managed(table, catalog):
+            raise UnmanagedTableError()
+
+        physical = catalog_service._physical_types(table)
+        missing = [(name, ddl) for name, ddl in RETENTION_DDL if name.upper() not in physical]
+
+        if missing:
+            columns = ", ".join(f"ADD COLUMN IF NOT EXISTS {quote_column(name)} {ddl}" for name, ddl in missing)
+            bigquery_service.execute_query(f"ALTER TABLE `{catalog_service._table_ref(catalog)}` {columns}")
 
     # --- salida del modo protegido (opcion B) -------------------------------------------------------------------------------
 

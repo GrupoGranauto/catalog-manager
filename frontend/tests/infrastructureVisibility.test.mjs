@@ -161,7 +161,7 @@ test("logo_ruta y storage_config no aparecen en ningun componente: el logo llega
 test("las pantallas compartidas por todos los roles no leen metadata tecnica sin guarda", () => {
   const SHARED = [
     "components/AuditLog.tsx", "components/RecordsTable.tsx", "components/DynamicRecordForm.tsx", "components/ExportButton.tsx",
-    "components/ImportRecordsForm.tsx", "components/ImageStatus.tsx", "components/shell/Sidebar.tsx", "components/shell/Topbar.tsx",
+    "components/ImportRecordsForm.tsx", "components/RecordThumbnail.tsx", "components/shell/Sidebar.tsx", "components/shell/Topbar.tsx",
     "components/shell/ShellContext.tsx", "services/records.ts", "services/catalogs.ts", "services/organizations.ts",
   ];
 
@@ -177,7 +177,7 @@ test("la administracion de accesos no necesita ni pide infraestructura", () => {
 });
 
 test("la subida de imagenes sigue siendo frontend -> backend: el cliente no recibe ni envia datos del FTPS", () => {
-  for (const path of ["components/ImageStatus.tsx", "components/DynamicRecordForm.tsx"]) {
+  for (const path of ["components/RecordThumbnail.tsx", "components/DynamicRecordForm.tsx"]) {
     assert.doesNotMatch(source(path), /ftp|ruta_|public_html/i, path);
   }
 });

@@ -286,7 +286,7 @@ class Photos(unittest.TestCase):
         self.assertNotIn("folder.path", source)
 
     def test_el_frontend_no_declara_ftp_path(self):
-        path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "components", "ImageStatus.tsx")
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "components", "RecordThumbnail.tsx")
         with open(path, encoding="utf-8") as handle:
             self.assertNotIn("ftp_path", handle.read())
 

@@ -127,6 +127,7 @@ ROUTE_SECURITY = {
     ("PUT", "/catalogs/{catalog_id}/vigencia-config"): ("MANAGE_FIELDS", "", "json"),                   # clave de negocio y campos versionados (antes de crear la tabla)
     ("PUT", "/catalogs/{catalog_id}/reference-key"): ("MANAGE_FIELDS", "", "json"),                    # CAT-LOOKUP etapa 1: declarar / retirar la llave de referencia
     ("POST", "/catalogs/{catalog_id}/reference-key/control/repair"): ("MANAGE_FIELDS", "", None),       # CAT-LOOKUP etapa 1: reparacion auditada de las tablas de control
+    ("POST", "/catalogs/{catalog_id}/retention"): ("MANAGE_CATALOG", "", None),                          # activar «conservar bajas» en un catalogo ya creado
     ("DELETE", "/catalogs/{catalog_id}/reference-protection"): (SUPER_ADMIN, "", None),                # CAT-LOOKUP etapa 2: salida del modo protegido
     ("GET", "/catalogs/{catalog_id}/fields/{campo_id}/reference-options"): ("WRITE_RECORDS", "", None),   # CAT-LOOKUP etapa 3: selector (captura en el destino)
     ("GET", "/catalogs/{catalog_id}/references"): ("MANAGE_CATALOG", "", None),                          # CAT-LOOKUP etapa 3: referencias entrantes
@@ -262,7 +263,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 138)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 139)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -525,7 +526,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 47, "EDITOR": 67, "ADMIN": 101, "SUPER_ADMIN": 119})
+        self.assertEqual(allowed_by_role, {"VIEWER": 47, "EDITOR": 67, "ADMIN": 102, "SUPER_ADMIN": 120})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]
