@@ -2345,6 +2345,18 @@ def repair_reference_controls(
     return catalog_service.repair_reference_controls(catalog_id, current_user)
 
 
+@router.post("/{catalog_id}/retention")
+def enable_catalog_retention(
+    catalog_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Activa «conservar registros dados de baja» en un catalogo ya creado (irreversible). Mismo permiso que crearlo."""
+
+    authorize_catalog(current_user, catalog_id, Permission.MANAGE_CATALOG)
+
+    return catalog_service.enable_retention(catalog_id, current_user)
+
+
 @router.delete("/{catalog_id}/reference-protection", dependencies=[Depends(require_super_admin)])
 def disable_reference_protection(
     catalog_id: str,

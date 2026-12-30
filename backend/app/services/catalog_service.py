@@ -4682,6 +4682,13 @@ class CatalogService:
     def incoming_references(self, catalog: dict) -> dict:
         return reference_read.incoming_references(catalog)
 
+    def enable_retention(self, catalog_id: str, actor: dict) -> dict:
+        """Activa «conservar bajas» en un catalogo que ya existe (irreversible)."""
+
+        from app.services.reference_key_service import reference_key_service
+
+        return reference_key_service.enable_retention(catalog_id, actor)
+
     def disable_reference_protection(self, catalog_id: str, actor: dict) -> dict:
         """Salida auditada del modo protegido (solo SUPER_ADMIN)."""
 

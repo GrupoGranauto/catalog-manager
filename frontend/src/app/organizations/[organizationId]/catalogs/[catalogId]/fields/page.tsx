@@ -6,6 +6,7 @@ import CatalogFieldsTable from "@/components/CatalogFieldsTable";
 import CatalogSubNav from "@/components/CatalogSubNav";
 import CatalogUnavailable from "@/components/CatalogUnavailable";
 import CreateTableButton from "@/components/CreateTableButton";
+import EnableRetentionOption from "@/components/EnableRetentionOption";
 import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import Card from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
@@ -232,6 +233,13 @@ export default async function CatalogFieldsPage({
       {referencesEnabled(schema) && !isObjectivesCatalog(schema.catalog) && (
         <Can organizationId={organizationId} capability="MANAGE_CATALOG">
           <ReferenceDependencies catalogId={catalogId} />
+        </Can>
+      )}
+
+      {/* «Conservar registros dados de baja» en un catalogo ya creado (irreversible): requisito de la llave de referencia. */}
+      {referencesEnabled(schema) && !isObjectivesCatalog(schema.catalog) && !historic && schema.catalog.conserva_bajas !== true && !fields.some((field) => field.calculado) && (
+        <Can organizationId={organizationId} capability="MANAGE_CATALOG">
+          <EnableRetentionOption catalogId={catalogId} />
         </Can>
       )}
     </PageContainer>

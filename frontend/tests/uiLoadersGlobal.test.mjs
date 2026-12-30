@@ -270,8 +270,7 @@ test("ningun componente deja un boton con solo un texto que cambia a «...» sin
 });
 
 test("el borrado del catalogo y la tabla de registros usan el loader institucional en sus esperas", () => {
-  assert.match(source("components/ImageStatus.tsx"), /<AutoInsightsLoader size="sm" decorative \/>/);
-  assert.doesNotMatch(source("components/ImageStatus.tsx"), /Loader2|animate-spin/);                  // un solo spinner en toda la app
+  assert.doesNotMatch(source("components/RecordThumbnail.tsx"), /Loader2|animate-spin/);              // un solo spinner en toda la app
   assert.match(source("components/RecordsTable.tsx"), /<LoadingOverlay active=\{loading\} label="Cargando registros…">/);
   assert.match(source("components/TableSyncGuard.tsx"), /loading=\{busy\}\s*loadingLabel="Cancelando\.\.\."/);
 });

@@ -15,7 +15,7 @@ import DeleteRecordButton from "@/components/DeleteRecordButton";
 import RecordStatusButton from "@/components/RecordStatusButton";
 import EntityHistoryDrawer from "@/components/EntityHistoryDrawer";
 import { type EntityActionKind } from "@/components/EntityActionDialog";
-import ImageStatus from "@/components/ImageStatus";
+import RecordThumbnail from "@/components/RecordThumbnail";
 import VendorStatusToggle from "@/components/VendorStatusToggle";
 import { useRecordsView } from "@/components/RecordsViewProvider";
 import Badge from "@/components/ui/Badge";
@@ -447,6 +447,9 @@ export default function RecordsTable({
     saveListContext(window.sessionStorage, catalogId, { page: currentPage, viewKey });
   }, [catalogId, currentPage, viewKey]);
 
+  // La foto abre cada registro: los campos de imagen van como primeras columnas.
+  const columns = [...fields.filter((field) => field.tipo.toUpperCase() === "IMAGEN"), ...fields.filter((field) => field.tipo.toUpperCase() !== "IMAGEN")];
+
   const start = (currentPage - 1) * pageSize;
   const pageRecords = view.records;
 
@@ -518,7 +521,7 @@ export default function RecordsTable({
         <table className={tableClass} aria-label="Registros del catálogo">
           <thead>
             <tr>
-              {fields.map((field) => (
+              {columns.map((field) => (
                 <th key={field.campo_id} scope="col" className={`${thStickyClass} ${headerAlignClass(field.tipo)}`.trim()}>
                   {field.etiqueta}
 
@@ -608,7 +611,7 @@ export default function RecordsTable({
 
               return (
                 <tr key={hasIdentity ? registroId : index} className={trClass}>
-                  {fields.map((field, fieldIndex) => {
+                  {columns.map((field, fieldIndex) => {
                     const value = record[field.nombre_campo];
                     const fieldType = field.tipo.toUpperCase();
 
@@ -618,10 +621,11 @@ export default function RecordsTable({
                         className={`${fieldIndex === 0 ? `${tdClass} font-medium` : tdClass} ${cellAlignClass(field.tipo)}`.trim()}
                       >
                         {fieldType === "IMAGEN" ? (
-                          <ImageStatus
+                          <RecordThumbnail
                             catalogId={catalogId}
                             registroId={registroId}
                             fieldName={field.nombre_campo}
+                            filename={typeof value === "string" ? value : ""}
                           />
                         ) : (
                           <CellValue field={field} value={value} record={record} />
