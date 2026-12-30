@@ -289,14 +289,22 @@ class QueryGuard(unittest.TestCase):
 
         self.assertEqual(len(inner.calls), 2)
 
-    def test_proyecto_desconocido_se_bloquea_en_ambos_entornos(self):
-        for values in (DEV, PROD):
-            client, inner = governed(build(**values))
+    def test_proyecto_desconocido_se_bloquea_en_dev_y_pasa_en_production(self):
+        client, inner = governed(build(**DEV))
 
-            with self.assertRaises(env.EnvironmentViolation):
-                client.query("SELECT * FROM `proyecto-ajeno.raw_catalogos.x`")
+        with self.assertRaises(env.EnvironmentViolation):
+            client.query("SELECT * FROM `proyecto-ajeno.raw_catalogos.x`")
 
-            self.assertEqual(inner.calls, [])
+        self.assertEqual(inner.calls, [])
+
+        client, inner = governed(build(**PROD))
+
+        with self.assertRaises(env.EnvironmentViolation):
+            client.query("SELECT * FROM `proyecto-ajeno.catalog_manager.usuarios`")
+
+        self.assertEqual(inner.calls, [])
+        client.query("SELECT * FROM `proyecto-ajeno.raw_catalogos.x`")
+        self.assertEqual(len(inner.calls), 1)
 
     def test_auditoria_de_dev_nunca_escribe_en_la_de_produccion(self):
         dev = build(**DEV)
@@ -419,7 +427,8 @@ class CatalogDestinationBarrier(unittest.TestCase):
         self.assertTrue(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos_dev"))
         self.assertTrue(env.is_catalog_destination(build(**PROD), "base-maestra-huerpel", "raw_catalogos"))
         self.assertTrue(env.is_catalog_destination(build(**PROD), "granauto-ai", "raw_catalogos"))
-        self.assertFalse(env.is_catalog_destination(build(**PROD), "granauto-ai", "catalogos"))
+        self.assertTrue(env.is_catalog_destination(build(**PROD), "proyecto-nuevo", "catalogos"))   # production: sin lista de proyectos ni de datasets
+        self.assertFalse(env.is_catalog_destination(build(**DEV), "proyecto-nuevo", "catalogos"))
 
     def test_dev_y_prod_no_se_mezclan(self):
         self.assertFalse(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos"))
@@ -427,8 +436,16 @@ class CatalogDestinationBarrier(unittest.TestCase):
 
     def test_el_nombre_no_autoriza(self):
         for dataset in ("raw_nuevo", "int_catalogos", "bi_ventas", "raw_catalogos_backup"):
-            self.assertFalse(env.is_catalog_destination(build(**PROD), "base-maestra-gn", dataset), dataset)
             self.assertFalse(env.is_catalog_destination(build(**DEV), "base-maestra-gn", dataset), dataset)
+
+    def test_production_conserva_fuera_lo_interno_lo_de_dev_y_los_planes(self):
+        for dataset in ("catalog_manager", "CATALOG_MANAGER_BACKUPS", "catalog_manager_dev", "raw_catalogos_dev", "int_objetivos_dev", "raw_objetivos", "int_objetivos"):
+            self.assertFalse(env.is_catalog_destination(build(**PROD), "proyecto-nuevo", dataset), dataset)
+
+    def test_los_planes_publican_en_raw_objetivos_de_cualquier_proyecto(self):
+        self.assertTrue(env.is_plan_destination(build(**PROD), "proyecto-nuevo", "raw_objetivos"))
+        self.assertFalse(env.is_plan_destination(build(**PROD), "proyecto-nuevo", "raw_catalogos"))
+        self.assertFalse(env.is_plan_destination(build(**DEV), "proyecto-nuevo", "raw_objetivos"))
 
     def test_backups_nunca_es_destino(self):
         for values in (DEV, PROD):

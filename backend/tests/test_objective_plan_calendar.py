@@ -60,13 +60,14 @@ class CalendarTest(unittest.TestCase):
             with self.assertRaises(op.PlanError):
                 calendar.clean_table(bad)
 
-    def test_the_guard_only_opens_the_configured_table_in_production(self):
+    def test_the_guard_opens_the_table_in_production_but_not_in_development(self):
         sql = calendar.query(TABLE)
         check_sql(settings(Environment.PRODUCTION), sql, TABLE)
+        check_sql(settings(Environment.PRODUCTION), sql, None)
 
-        for env, source in ((Environment.PRODUCTION, None), (Environment.PRODUCTION, "otro-proyecto.otro.nis_dias"), (Environment.DEVELOPMENT, TABLE)):
+        for source in (None, TABLE):
             with self.assertRaises(EnvironmentViolation):
-                check_sql(settings(env), sql, source)
+                check_sql(settings(Environment.DEVELOPMENT), sql, source)
 
     def test_the_control_dataset_is_never_an_external_source(self):
         control = "otro-proyecto.catalog_manager.usuarios"

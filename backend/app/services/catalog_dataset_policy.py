@@ -51,12 +51,13 @@ class Barrier:
     destinations: frozenset = frozenset()
     forbidden: frozenset = frozenset()
     technical: frozenset = frozenset()
+    any_destination: bool = False      # sin lista: se admite todo par no prohibido
 
     def is_forbidden(self, project: str, dataset: str) -> bool:
         return str(dataset).strip().lower() in {name.lower() for name in self.forbidden} or (project, dataset) in self.technical
 
     def admits(self, project: str, dataset: str) -> bool:
-        return (project, dataset) in self.destinations and not self.is_forbidden(project, dataset)
+        return (self.any_destination or (project, dataset) in self.destinations) and not self.is_forbidden(project, dataset)
 
 
 @dataclass(frozen=True)

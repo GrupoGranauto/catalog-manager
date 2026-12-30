@@ -1197,7 +1197,8 @@ class EnvironmentGuard(unittest.TestCase):
         for settings, ref, allowed in ((dev, "base-maestra-huerpel.raw_catalogos.x", False), (dev, "base-maestra-gn.catalog_manager.usuarios", False),
                                        (dev, "base-maestra-gn.raw_catalogos_dev.demo", True),
                                        (prod, "base-maestra-gn.raw_catalogos_dev.demo", False), (prod, "base-maestra-mena.raw_catalogos.x", True),
-                                       (prod, "proyecto-ajeno.raw_catalogos.x", False)):
+                                       (prod, "proyecto-nuevo.raw_catalogos.x", True),
+                                       (prod, "proyecto-nuevo.catalog_manager.x", False)):
             inner = Inner()
             client = GovernedClient(inner, settings.catalog_manager_dataset, ref_guard=lambda r, s=settings: env.check_table_ref(s, r))
 

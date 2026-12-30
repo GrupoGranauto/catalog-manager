@@ -148,21 +148,21 @@ class Targets(unittest.TestCase):
 
     def test_la_barrera_omite_datasets_prohibidos_invalidos_o_fuera_del_entorno(self):
         client = FakeClient(
-            [(P, "catalog_manager_backups"), (P, "raw_zzz")],
-            allowlist=[(P, "catalog_manager_dev"), (P, "a b"), ("", "raw_catalogos"), (P, "bi_ventas")],
+            [(P, "catalog_manager_backups"), (P, "raw_catalogos_dev")],
+            allowlist=[(P, "catalog_manager_dev"), (P, "a b"), ("", "raw_catalogos"), (P, "raw_objetivos")],
         )
         targets = self.collect(client)
 
-        for ref in (f"{P}.catalog_manager_backups", f"{P}.raw_zzz", f"{P}.catalog_manager_dev", f"{P}.a b", f"{P}.bi_ventas"):
+        for ref in (f"{P}.catalog_manager_backups", f"{P}.raw_catalogos_dev", f"{P}.catalog_manager_dev", f"{P}.a b", f"{P}.raw_objetivos"):
             self.assertIsNotNone(targets[ref].skipped, ref)
 
         self.assertIsNotNone(targets[".raw_catalogos"].skipped)
         self.assertIsNone(targets[f"{P}.{META}"].skipped, "el acceso tecnico a metadata se mantiene (no es un destino)")
 
     def test_el_nombre_no_autoriza(self):
-        targets = self.collect(FakeClient([], allowlist=[(P, "raw_nuevo"), (P, "int_catalogos")]))
-        self.assertIsNotNone(targets[f"{P}.raw_nuevo"].skipped)
-        self.assertIsNotNone(targets[f"{P}.int_catalogos"].skipped)
+        targets = self.collect(FakeClient([], allowlist=[(P, "raw_nuevo"), (P, "int_objetivos")]))
+        self.assertIsNone(targets[f"{P}.raw_nuevo"].skipped, "production admite el dataset que registre la organizacion")
+        self.assertIsNotNone(targets[f"{P}.int_objetivos"].skipped)
 
     def test_un_error_de_lectura_distinto_de_tabla_inexistente_falla_cerrado(self):
         class Broken(FakeClient):
@@ -227,12 +227,12 @@ class Execution(unittest.TestCase):
         self.assertEqual(len(client.updated), 2, "solo los que faltan: raw_catalogos de gn y de mena")
 
     def test_un_destino_omitido_por_la_barrera_nunca_se_lee_ni_se_concede(self):
-        client = FakeClient(self.ORGS, allowlist=[(P, "catalog_manager_backups"), (P, "bi_ventas")])
+        client = FakeClient(self.ORGS, allowlist=[(P, "catalog_manager_backups"), (P, "raw_objetivos")])
         code, out = run(client, "--apply", "--environment", "production")
 
         self.assertEqual(code, 0)
         self.assertNotIn(f"{P}.catalog_manager_backups", client.got)
-        self.assertNotIn(f"{P}.bi_ventas", client.got)
+        self.assertNotIn(f"{P}.raw_objetivos", client.got)
         self.assertEqual({ds.access_entries[-1].entity_id for ds, _ in client.updated}, {SA})
         self.assertIn("OMITIDO", out)
         self.assertIn("omitidos por la barrera: 2", out)
