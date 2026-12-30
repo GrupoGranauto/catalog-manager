@@ -526,7 +526,7 @@ test("captura de valores: tipos estrictos, vacios a null, obligatorios", () => {
   assert.deepEqual(parseFieldText(bool, "true"), { ok: true, value: true });
   assert.deepEqual(parseFieldText(bool, "false"), { ok: true, value: false });
   assert.equal(parseFieldText({ ...text, obligatorio: true }, " ").ok, false);
-  assert.equal(parseFieldText(text, "x".repeat(61)).ok, false);
+  assert.equal(parseFieldText(text, "x".repeat(121)).ok, false);
 
   assert.deepEqual(parseAll([text, int], { A: "x", N: "5" }), { ok: true, values: { A: "x", N: 5 } });
   assert.equal(parseAll([text, int], { A: "x", N: "z" }).ok, false);

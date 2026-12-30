@@ -1,22 +1,22 @@
 # Validación de campos de catálogo
 
-> Límites vigentes: **STRING 60 caracteres** (60 válido, 61 rechazado) e **INT64/NUMERIC 12 dígitos** (12 válido, 13 rechazado). Antes eran 120 y 15; los datos existentes no se modifican.
+> Límites vigentes: **STRING 120 caracteres** (120 válido, 121 rechazado) e **INT64/NUMERIC 12 dígitos** (12 válido, 13 rechazado). El texto fue 60 hasta el 30-12-2026 (decisión del Owner); los datos existentes no se modifican.
 
 Límites globales de entrada para los **campos dinámicos de un catálogo**:
 
 | Tipo | Límite |
 |---|---|
-| `STRING` | **60 caracteres** |
+| `STRING` | **120 caracteres** |
 | `INT64` | **12 dígitos** |
 | `NUMERIC` | **12 dígitos totales** (enteros + decimales) |
 
 BOOL, DATE, DATETIME, TIMESTAMP e IMAGEN conservan sus validaciones actuales. Los alias `INTEGER` y `DECIMAL` **no existen** en la aplicación (los tipos soportados son los de `SQL_TYPES`), así que no se inventan. La regla vive en Catalog Manager: el esquema físico de BigQuery no cambia. No se aplica a tokens, correos del sistema, identificadores internos, rutas, URLs, JSON interno, configuración ni auditoría: solo a los valores de los campos editables de un catálogo.
 
-Se aplica a **alta, edición, importación y API directa**, con una sola función central: `validate_field_value` / `measure` en `backend/app/services/field_limits.py` (constantes `STRING_MAX_LENGTH = 60` y `NUMERIC_MAX_DIGITS = 12`). El frontend repite la misma regla (`frontend/src/lib/fieldLimits.ts`) para avisar antes de enviar, pero el backend es la fuente de verdad: un `curl` con 61 caracteres o 13 dígitos se rechaza igual.
+Se aplica a **alta, edición, importación y API directa**, con una sola función central: `validate_field_value` / `measure` en `backend/app/services/field_limits.py` (constantes `STRING_MAX_LENGTH = 120` y `NUMERIC_MAX_DIGITS = 12`). El frontend repite la misma regla (`frontend/src/lib/fieldLimits.ts`) para avisar antes de enviar, pero el backend es la fuente de verdad: un `curl` con 121 caracteres o 13 dígitos se rechaza igual.
 
 ## Cómo se mide
 
-- **Caracteres:** puntos de código Unicode (`len` de Python; `Array.from` en JavaScript), **no bytes**. Un texto más largo se rechaza: no se trunca ni se recorta nunca. `José Pérez` cuenta 10; 60 letras «é» (120 bytes) son válidas; 61 no. No se hace `trim` nuevo: se mide el valor tal como se almacenará (el sistema no recortaba espacios y sigue sin hacerlo).
+- **Caracteres:** puntos de código Unicode (`len` de Python; `Array.from` en JavaScript), **no bytes**. Un texto más largo se rechaza: no se trunca ni se recorta nunca. `José Pérez` cuenta 10; 120 letras «é» (480 bytes) son válidas; 121 no. No se hace `trim` nuevo: se mide el valor tal como se almacenará (el sistema no recortaba espacios y sigue sin hacerlo).
 - **Dígitos:** del valor numérico canónico. El signo (`-`) y el punto decimal **no cuentan**. Los **ceros a la izquierda** de la parte entera no cuentan (el valor guardado no los conserva: `000000000001` es el número 1, 1 dígito); los decimales escritos sí, ceros finales incluidos (`1.50` = 3 dígitos).
 
 | Valor | Dígitos | Resultado |
@@ -38,7 +38,7 @@ Se aplica a **alta, edición, importación y API directa**, con una sola funció
 
 Mensajes funcionales, sin valor, esquema, SQL, tabla ni dataset; el valor completo nunca se devuelve ni se registra (el log técnico lleva solo `campo` y `medida`):
 
-- `El campo "NOMBRE" permite un máximo de 60 caracteres.`
+- `El campo "NOMBRE" permite un máximo de 120 caracteres.`
 - `El campo "EDAD" permite un máximo de 12 dígitos.` (se dice *dígitos*, no *caracteres*: el signo y el punto no cuentan)
 
 Alta y edición responden **400** con ese texto en `detail`, el mismo contrato de las demás validaciones (`Campo obligatorio faltante: …`). La validación ocurre **antes** de armar o ejecutar cualquier escritura en BigQuery.
@@ -48,7 +48,7 @@ Alta y edición responden **400** con ese texto en `detail`, el mismo contrato d
 Las mismas reglas por la misma función. Se conserva la semántica existente: las filas con error se **omiten** y se informan una por una (fila, campo y motivo), las filas válidas se importan, y nunca se trunca nada:
 
 ```text
-Fila 2: NOMBRE: máximo 60 caracteres
+Fila 2: NOMBRE: máximo 120 caracteres
 Fila 4: EDAD: máximo 12 dígitos; SUELDO: máximo 12 dígitos
 ```
 
@@ -62,11 +62,11 @@ Aplica a la importación a un catálogo existente (modos «omitir» y «actualiz
 
 ## Frontend
 
-- **Texto:** no se puede capturar más del máximo. `clampInput` (`lib/fieldLimits.ts`) se aplica al **valor** del campo en cada cambio (escribir, **pegar** y autocompletar), de modo que el estado del formulario nunca supera 60 caracteres: escribir el 61 no tiene efecto y pegar 100 deja 60. Lo que sobra se quita del texto **insertado** (el que termina en el cursor), no del final del valor: escribir en medio de un valor lleno no borra su último carácter. Se mide en caracteres Unicode, igual que el backend, por eso **no se usa el atributo nativo `maxLength`** (cuenta unidades UTF-16 y rechazaría 60 emoji válidos). Al recortar se avisa con `n / 60 · Máximo 60 caracteres.`; el contador no se pone en rojo en `60 / 60`. Si un valor más largo llegara al estado por otra vía, se muestra el error y el formulario no se envía, y se valida otra vez al enviar. En una edición, un dato anterior al límite no se trunca: solo se impide que crezca. Las funciones aceptan un límite explícito (`maxLength`), por si algún campo llega a tener uno distinto; hoy el límite es global.
+- **Texto:** no se puede capturar más del máximo. `clampInput` (`lib/fieldLimits.ts`) se aplica al **valor** del campo en cada cambio (escribir, **pegar** y autocompletar), de modo que el estado del formulario nunca supera 120 caracteres: escribir el 121 no tiene efecto y pegar 200 deja 120. Lo que sobra se quita del texto **insertado** (el que termina en el cursor), no del final del valor: escribir en medio de un valor lleno no borra su último carácter. Se mide en caracteres Unicode, igual que el backend, por eso **no se usa el atributo nativo `maxLength`** (cuenta unidades UTF-16 y rechazaría 120 emoji válidos). Al recortar se avisa con `n / 120 · Máximo 120 caracteres.`; el contador no se pone en rojo en `120 / 120`. Si un valor más largo llegara al estado por otra vía, se muestra el error y el formulario no se envía, y se valida otra vez al enviar. En una edición, un dato anterior al límite no se trunca: solo se impide que crezca. Las funciones aceptan un límite explícito (`maxLength`), por si algún campo llega a tener uno distinto; hoy el límite es global.
 - **Carpeta de imágenes (alta de catálogo):** `maxLength` nativo (el nombre es solo ASCII, así que unidades UTF-16 y caracteres coinciden) y el estado también se acota con `clampInput`; el backend sigue siendo la validación definitiva.
 - **Número:** `maxLength` no funciona en `<input type="number">`; se cuentan los dígitos con la misma definición, sin bloquear `-` ni `.`, y no se convierte en silencio (no se acepta notación científica; el entero se envía como número exacto).
 - Los mensajes son los del backend en forma y texto.
-- **Constantes paralelas, no una única fuente:** hoy el límite existe dos veces, `STRING_MAX_LENGTH = 60` en `backend/app/services/field_limits.py` y `STRING_MAX_LENGTH = 60` en `frontend/src/lib/fieldLimits.ts` (y `FOLDER_MAX_LENGTH = 60` en `catalog_folders.py` y `lib/catalogFolder.ts`). No hay metadata ni endpoint que exponga los límites al frontend. **Si se cambia el límite global, hay que actualizar ambos lados** (y sus tests); el backend sigue siendo la validación definitiva y el frontend solo previene el error.
+- **Constantes paralelas, no una única fuente:** hoy el límite existe dos veces, `STRING_MAX_LENGTH = 120` en `backend/app/services/field_limits.py` y `STRING_MAX_LENGTH = 120` en `frontend/src/lib/fieldLimits.ts` (y `FOLDER_MAX_LENGTH = 60` en `catalog_folders.py` y `lib/catalogFolder.ts`). No hay metadata ni endpoint que exponga los límites al frontend. **Si se cambia el límite global, hay que actualizar ambos lados** (y sus tests); el backend sigue siendo la validación definitiva y el frontend solo previene el error.
 
 ## Campos obligatorios
 

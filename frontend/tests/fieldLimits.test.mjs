@@ -1,4 +1,4 @@
-// Limites de entrada de los campos de un catalogo (STRING 60 caracteres, INT64/NUMERIC 12 digitos): logica pura y comprobaciones del formulario (`npm test`).
+// Limites de entrada de los campos de un catalogo (STRING 120 caracteres, INT64/NUMERIC 12 digitos): logica pura y comprobaciones del formulario (`npm test`).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -32,47 +32,47 @@ const DIGIT_VECTORS = [
 ];
 
 test("las constantes son las acordadas", () => {
-  assert.equal(STRING_MAX_LENGTH, 60);
+  assert.equal(STRING_MAX_LENGTH, 120);
   assert.equal(NUMERIC_MAX_DIGITS, 12);
 });
 
 // --- STRING --------------------------------------------------------------------------------------------------------------
 
-test("STRING: 60 caracteres es valido y 61 no", () => {
-  assert.equal(limitExceeded("STRING", "a".repeat(60)), null);
-  assert.equal(limitExceeded("STRING", "a".repeat(61)), "length");
-  assert.equal(limitExceeded("string", "a".repeat(61)), "length");
+test("STRING: 120 caracteres es valido y 121 no", () => {
+  assert.equal(limitExceeded("STRING", "a".repeat(120)), null);
+  assert.equal(limitExceeded("STRING", "a".repeat(121)), "length");
+  assert.equal(limitExceeded("string", "a".repeat(121)), "length");
 });
 
 test("STRING: cuenta caracteres Unicode, no bytes ni unidades UTF-16", () => {
   assert.equal(stringLength("José Pérez"), 10);
-  assert.equal(limitExceeded("STRING", "é".repeat(60)), null);              // 120 bytes
-  assert.equal(limitExceeded("STRING", "é".repeat(61)), "length");
-  assert.equal(limitExceeded("STRING", "😀".repeat(60)), null);              // 120 unidades UTF-16, 60 caracteres
-  assert.equal(limitExceeded("STRING", "😀".repeat(61)), "length");
-  assert.equal(limitExceeded("STRING", "日本語".repeat(20)), null);
-  assert.equal(limitExceeded("STRING", "日本語".repeat(20) + "x"), "length");
+  assert.equal(limitExceeded("STRING", "é".repeat(120)), null);              // 240 bytes
+  assert.equal(limitExceeded("STRING", "é".repeat(121)), "length");
+  assert.equal(limitExceeded("STRING", "😀".repeat(120)), null);              // 240 unidades UTF-16, 120 caracteres
+  assert.equal(limitExceeded("STRING", "😀".repeat(121)), "length");
+  assert.equal(limitExceeded("STRING", "日本語".repeat(40)), null);
+  assert.equal(limitExceeded("STRING", "日本語".repeat(40) + "x"), "length");
   assert.equal(stringLength("😀"), 1);
 });
 
 test("STRING: no recorta ni normaliza espacios (misma medida que el backend)", () => {
-  assert.equal(limitExceeded("STRING", "  " + "a".repeat(59)), "length");
-  assert.equal(limitExceeded("STRING", " ".repeat(60)), null);
+  assert.equal(limitExceeded("STRING", "  " + "a".repeat(119)), "length");
+  assert.equal(limitExceeded("STRING", " ".repeat(120)), null);
 });
 
-test("STRING: el contador muestra n / 60", () => {
-  assert.equal(stringCounter("hola"), "4 / 60");
-  assert.equal(stringCounter("😀😀"), "2 / 60");
-  assert.equal(stringCounter("a".repeat(130)), "130 / 60");
+test("STRING: el contador muestra n / 120", () => {
+  assert.equal(stringCounter("hola"), "4 / 120");
+  assert.equal(stringCounter("😀😀"), "2 / 120");
+  assert.equal(stringCounter("a".repeat(130)), "130 / 120");
 });
 
 test("STRING: pegar un texto largo se detecta igual que escribirlo (la regla es sobre el valor)", () => {
-  const typed = "a".repeat(61);
+  const typed = "a".repeat(121);
   const pasted = "Lorem ipsum ".repeat(11);                                   // 132 caracteres, como desde el portapapeles
 
-  assert.equal(fieldInputError("Nombre", "STRING", typed), 'El campo "Nombre" permite un máximo de 60 caracteres.');
-  assert.equal(fieldInputError("Nombre", "STRING", pasted), 'El campo "Nombre" permite un máximo de 60 caracteres.');
-  assert.equal(fieldInputError("Nombre", "STRING", "a".repeat(60)), null);
+  assert.equal(fieldInputError("Nombre", "STRING", typed), 'El campo "Nombre" permite un máximo de 120 caracteres.');
+  assert.equal(fieldInputError("Nombre", "STRING", pasted), 'El campo "Nombre" permite un máximo de 120 caracteres.');
+  assert.equal(fieldInputError("Nombre", "STRING", "a".repeat(120)), null);
 });
 
 // --- digitos -------------------------------------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ test("pegar un numero largo se detecta igual que escribirlo", () => {
 test("el mensaje numerico dice digitos, no caracteres", () => {
   assert.equal(limitMessage("EDAD", "digits"), 'El campo "EDAD" permite un máximo de 12 dígitos.');
   assert.doesNotMatch(limitMessage("EDAD", "digits"), /caracteres/);
-  assert.equal(limitMessage("NOMBRE", "length"), 'El campo "NOMBRE" permite un máximo de 60 caracteres.');
+  assert.equal(limitMessage("NOMBRE", "length"), 'El campo "NOMBRE" permite un máximo de 120 caracteres.');
 });
 
 test("otros tipos no tienen limite", () => {
@@ -187,9 +187,9 @@ test("no se usa el atributo nativo maxLength en STRING: cuenta unidades UTF-16 y
 });
 
 test("el aviso local de maximo existe y el contador acepta otro limite", () => {
-  assert.equal(maxLengthNotice(), "Máximo 60 caracteres.");
+  assert.equal(maxLengthNotice(), "Máximo 120 caracteres.");
   assert.equal(maxLengthNotice(20), "Máximo 20 caracteres.");
-  assert.equal(stringCounter("abc"), "3 / 60");
+  assert.equal(stringCounter("abc"), "3 / 120");
   assert.equal(stringCounter("abc", 20), "3 / 20");
 });
 
@@ -197,40 +197,40 @@ test("el aviso local de maximo existe y el contador acepta otro limite", () => {
 
 const typeAtEnd = (previous, char, max) => clampInput(previous + char, previous, previous.length + char.length, max);
 
-test("59 caracteres: se puede escribir el 60", () => {
-  const result = typeAtEnd("a".repeat(59), "b");
+test("119 caracteres: se puede escribir el 120", () => {
+  const result = typeAtEnd("a".repeat(119), "b");
 
-  assert.equal(stringLength(result.value), 60);
+  assert.equal(stringLength(result.value), 120);
   assert.equal(result.clamped, false);
 });
 
-test("60 caracteres: se acepta el valor y NO se acepta el 61", () => {
-  assert.deepEqual(clampInput("a".repeat(60), "a".repeat(59), 60), { value: "a".repeat(60), caret: 60, clamped: false });
+test("120 caracteres: se acepta el valor y NO se acepta el 121", () => {
+  assert.deepEqual(clampInput("a".repeat(120), "a".repeat(119), 120), { value: "a".repeat(120), caret: 120, clamped: false });
 
-  const blocked = typeAtEnd("a".repeat(60), "x");
+  const blocked = typeAtEnd("a".repeat(120), "x");
 
-  assert.equal(blocked.value, "a".repeat(60));
+  assert.equal(blocked.value, "a".repeat(120));
   assert.equal(blocked.clamped, true);
 });
 
-test("pegar 100 caracteres en un campo vacio deja como maximo 60 (el estado, no solo lo que se ve)", () => {
-  const pasted = "p".repeat(100);
+test("pegar 200 caracteres en un campo vacio deja como maximo 120 (el estado, no solo lo que se ve)", () => {
+  const pasted = "p".repeat(200);
   const result = clampInput(pasted, "", pasted.length);
 
-  assert.equal(stringLength(result.value), 60);
-  assert.equal(result.value, "p".repeat(60));
+  assert.equal(stringLength(result.value), 120);
+  assert.equal(result.value, "p".repeat(120));
   assert.equal(result.clamped, true);
-  assert.equal(result.caret, 60);
+  assert.equal(result.caret, 120);
 });
 
-test("escribir 72 caracteres de uno en uno captura 60", () => {
+test("escribir 132 caracteres de uno en uno captura 120", () => {
   let value = "";
 
-  for (let i = 0; i < 72; i += 1) {
+  for (let i = 0; i < 132; i += 1) {
     value = typeAtEnd(value, "x").value;
   }
 
-  assert.equal(stringLength(value), 60);
+  assert.equal(stringLength(value), 120);
 });
 
 test("escribir en medio de un valor lleno no borra su ultimo caracter: se descarta lo insertado", () => {
@@ -243,39 +243,39 @@ test("escribir en medio de un valor lleno no borra su ultimo caracter: se descar
 });
 
 test("pegar en medio recorta solo el texto pegado y deja el cursor tras lo que cabe", () => {
-  const previous = "ab" + "c".repeat(50) + "yz";               // 54
+  const previous = "ab" + "c".repeat(110) + "yz";               // 114
   const pasted = "1234567890";                                 // cabe 6
-  const next = "ab" + pasted + "c".repeat(50) + "yz";          // 64 -> excede 4
+  const next = "ab" + pasted + "c".repeat(110) + "yz";          // 124 -> excede 4
   const result = clampInput(next, previous, 2 + pasted.length);
 
-  assert.equal(result.value, "ab" + "123456" + "c".repeat(50) + "yz");
-  assert.equal(stringLength(result.value), 60);
+  assert.equal(result.value, "ab" + "123456" + "c".repeat(110) + "yz");
+  assert.equal(stringLength(result.value), 120);
   assert.equal(result.caret, 2 + 6);
 });
 
 test("autocompletar (sustituye todo el valor) se recorta al maximo", () => {
-  const result = clampInput("autocompletado ".repeat(8), "", null);
+  const result = clampInput("autocompletado ".repeat(10), "", null);
 
-  assert.equal(stringLength(result.value), 60);
+  assert.equal(stringLength(result.value), 120);
   assert.equal(result.clamped, true);
 });
 
-test("el limite se mide en caracteres Unicode, como el backend: 60 emoji caben y el 61 no", () => {
-  const sixty = "😀".repeat(60);                               // 120 unidades UTF-16
+test("el limite se mide en caracteres Unicode, como el backend: 120 emoji caben y el 121 no", () => {
+  const sixty = "😀".repeat(120);                               // 240 unidades UTF-16
 
-  assert.equal(clampInput(sixty, "😀".repeat(59), sixty.length).clamped, false);
+  assert.equal(clampInput(sixty, "😀".repeat(119), sixty.length).clamped, false);
 
   const blocked = clampInput(sixty + "😀", sixty, sixty.length + 2);
 
   assert.equal(blocked.value, sixty);
   assert.equal(blocked.clamped, true);
-  assert.equal(Array.from(blocked.value).length, 60);
+  assert.equal(Array.from(blocked.value).length, 120);
 });
 
 test("un recorte nunca parte un par sustituto", () => {
-  const result = clampInput("a".repeat(59) + "😀😀", "a".repeat(59), 59 + 4);
+  const result = clampInput("a".repeat(119) + "😀😀", "a".repeat(119), 119 + 4);
 
-  assert.equal(result.value, "a".repeat(59) + "😀");
+  assert.equal(result.value, "a".repeat(119) + "😀");
   assert.doesNotMatch(result.value, /[\ud800-\udbff](?![\udc00-\udfff])/);
 });
 
@@ -293,20 +293,20 @@ test("campos con limites distintos respetan cada uno el suyo (no esta fijo en 60
 });
 
 test("edicion: un registro existente tiene el mismo limite al agregar texto", () => {
-  const stored = "e".repeat(55);
+  const stored = "e".repeat(115);
   const grow = clampInput(stored + "x".repeat(20), stored, stored.length + 20);
 
-  assert.equal(stringLength(grow.value), 60);
+  assert.equal(stringLength(grow.value), 120);
   assert.equal(grow.clamped, true);
   assert.equal(fieldInputError("Campo", "STRING", grow.value), null);
 });
 
 test("edicion: un dato anterior al limite no se trunca y solo se impide que crezca; reducirlo es libre", () => {
-  const legacy = "L".repeat(70);
+  const legacy = "L".repeat(130);
 
-  assert.equal(clampInput(legacy + "x", legacy, 71).value, legacy);                 // no crece
-  assert.equal(clampInput(legacy.slice(0, 65), legacy, 65).value, "L".repeat(65));   // reducir: sin tocar
-  assert.equal(clampInput(legacy, legacy, 70).clamped, false);                        // sin cambios
+  assert.equal(clampInput(legacy + "x", legacy, 131).value, legacy);                 // no crece
+  assert.equal(clampInput(legacy.slice(0, 125), legacy, 125).value, "L".repeat(125));   // reducir: sin tocar
+  assert.equal(clampInput(legacy, legacy, 130).clamped, false);                        // sin cambios
 });
 
 test("valor vacio: sin cambios de comportamiento", () => {
@@ -316,10 +316,10 @@ test("valor vacio: sin cambios de comportamiento", () => {
 });
 
 test("no se recortan espacios: se cuentan igual que el backend (sin trim)", () => {
-  const spaces = " ".repeat(60);
+  const spaces = " ".repeat(120);
 
-  assert.equal(clampInput(spaces, " ".repeat(59), 60).clamped, false);
-  assert.equal(clampInput(spaces + " ", spaces, 61).value, spaces);
+  assert.equal(clampInput(spaces, " ".repeat(119), 120).clamped, false);
+  assert.equal(clampInput(spaces + " ", spaces, 121).value, spaces);
 });
 
 test("numericos y otros tipos no se recortan en el formulario", () => {
@@ -373,7 +373,7 @@ test("el limite no se aplica a BOOL ni a fechas ni a imagenes en el formulario",
   assert.match(code, /const LIMITED_TYPES = \["STRING", "INT64", "NUMERIC"\]/);
 });
 
-test("el frontend no repite 60 ni 12 fuera del modulo de limites", () => {
+test("el frontend no repite 120 ni 12 fuera del modulo de limites", () => {
   for (const path of ["components/DynamicRecordForm.tsx"]) {
     assert.doesNotMatch(source(path), /\b60\b|\b12\b/, path);
   }

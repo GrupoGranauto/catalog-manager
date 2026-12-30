@@ -1872,7 +1872,7 @@ class CatalogService:
                         detail=f"Campo obligatorio vacio: {field_name}",
                     )
 
-        # Limites de entrada (STRING 60 caracteres, INT64/NUMERIC 12 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
+        # Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 12 digitos): se rechaza ANTES de armar o ejecutar cualquier escritura.
         data = dict(data)
 
         for field in fields:

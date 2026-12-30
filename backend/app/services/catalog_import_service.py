@@ -99,7 +99,7 @@ def cell_to_text(value) -> str | None:
 
 MSG_CHUNK_FAILED = "no se pudo guardar"
 
-# Limites de entrada (STRING 60 caracteres, INT64/NUMERIC 12 digitos): las mismas reglas y la misma funcion que el alta y la edicion manuales.
+# Limites de entrada (STRING 120 caracteres, INT64/NUMERIC 12 digitos): las mismas reglas y la misma funcion que el alta y la edicion manuales.
 from app.services.field_limits import measure as exceeded_limit, limit_reason as limit_reason_text
 
 
