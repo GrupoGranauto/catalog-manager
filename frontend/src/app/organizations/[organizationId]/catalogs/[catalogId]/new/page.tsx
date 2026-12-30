@@ -6,6 +6,7 @@ import { BreadcrumbLabel } from "@/components/shell/ShellContext";
 import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
+import { recordSurface } from "@/lib/recordSurface";
 import { safeReturnTo } from "@/lib/returnTo";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getCatalogs } from "@/services/catalogs";
@@ -49,9 +50,7 @@ export default async function NewRecordPage({
     redirect(`/organizations/${organizationId}/catalogs/${catalogId}`);
   }
 
-  // Superficie de trabajo (AI DS, sección 21): la tarjeta se dimensiona según su contenido y se alinea a la izquierda. Formulario corto (hasta 6 campos de datos): 720 px; extenso: hasta 960 px.
-  const dataFieldCount = schema.fields.filter((field) => field.tipo.toUpperCase() !== "IMAGEN").length;
-  const surfaceWidth = dataFieldCount <= 6 ? "max-w-180" : "max-w-240";
+  const surface = recordSurface(schema.fields);
 
   return (
     <PageContainer>
@@ -65,7 +64,7 @@ export default async function NewRecordPage({
         description={schema.catalog.nombre}
       />
 
-      <div className={surfaceWidth} data-record-surface={dataFieldCount <= 6 ? "narrow" : "work"}>
+      <div className={surface.className} data-record-surface={surface.kind}>
         <RecordCapture
           organizationId={organizationId}
           catalogId={catalogId}

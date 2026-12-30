@@ -128,8 +128,17 @@ test("las tres entradas de «Nuevo registro» abren la pagina completa; no queda
   assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/new/page.tsx"), /safeReturnTo\(\(await searchParams\)\.volver, organizationId\)/);
   // Superficie de trabajo (AI DS sección 21): tarjeta de 720 px hasta 6 campos de datos y de 960 px si hay más, alineada a la izquierda.
   const newPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/new/page.tsx");
-  assert.match(newPage, /dataFieldCount <= 6 \? "max-w-180" : "max-w-240"/);
-  assert.match(newPage, /<div className=\{surfaceWidth\}[^>]*>\s*<RecordCapture/);
+  const surfaceRule = source("lib/recordSurface.ts");
+  assert.match(surfaceRule, /NARROW_SURFACE_MAX_FIELDS = 6/);
+  assert.match(surfaceRule, /"max-w-180"/);
+  assert.match(surfaceRule, /"max-w-240"/);
+  assert.match(newPage, /recordSurface\(schema\.fields\)/);
+  assert.match(newPage, /<div className=\{surface\.className\}[^>]*>\s*<RecordCapture/);
+  // Editar registro (URL directa) usa la misma regla; la ventana de edición es ya una superficie y no lleva otra tarjeta.
+  const editPage = source("app/organizations/[organizationId]/catalogs/[catalogId]/records/[registroId]/edit/page.tsx");
+  assert.match(editPage, /recordSurface\(schema\.fields\)/);
+  assert.match(editPage, /<div className=\{surface\.className\}[^>]*>\s*<DynamicRecordForm/);
+  assert.doesNotMatch(editPage, /<PageContainer medium>/);
   assert.match(source("components/RecordCapture.tsx"), /router\.push\(form\.returnTo \?\? /);
   assert.match(source("components/DynamicRecordForm.tsx"), /router\.push\(returnTo \?\? /);                           // Cancelar vuelve al origen
 });
