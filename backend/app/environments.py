@@ -56,18 +56,11 @@ class EnvironmentViolation(RuntimeError):
 
 PROD_GCP_PROJECT = "base-maestra-gn"
 PROD_CONTROL_DATASET = "catalog_manager"
-# Destinos (proyecto, dataset) de las tablas de catalogo de las organizaciones productivas actuales.
-PROD_CATALOG_DESTINATIONS = frozenset(
-    (project, "raw_catalogos")
-    for project in (
-        "base-maestra-delbravo", "base-maestra-gn", "base-maestra-huerpel", "base-maestra-mena",
-        "base-maestra-sado", "base-maestra-sierra", "gasme-bi", "granauto-ai",
-    )
-)
-
-# CAT-OBJETIVOS (decision del Owner, 28-12-2026): cada organizacion publica en `raw_objetivos` de su proyecto. `int_objetivos` queda solo para leer el plan de prueba publicado antes.
+# Production no lleva lista de proyectos ni de datasets (decision del Owner, 30-12-2026): cada organizacion guarda sus tablas en el proyecto y dataset que tenga registrados, y el limite real son los
+# permisos IAM de la cuenta del servicio. Solo quedan fuera los datasets internos (FORBIDDEN_CATALOG_DATASETS) y los de DEV.
+# CAT-OBJETIVOS (28-12-2026): cada organizacion publica en `raw_objetivos` de su proyecto. `int_objetivos` queda solo para leer el plan de prueba publicado antes.
+PROD_PLAN_DATASET = "raw_objetivos"
 PROD_PLAN_LEGACY_LEDGER = ("base-maestra-gn", "int_objetivos")
-PROD_PLAN_DESTINATIONS = frozenset((project, "raw_objetivos") for project, _ in PROD_CATALOG_DESTINATIONS) | {PROD_PLAN_LEGACY_LEDGER}
 
 # DEV comparte hoy el proyecto de GCP (no existe uno dedicado: separacion parcial, ver docs/entornos-dev-prod.md)
 # pero usa datasets propios, con datos sinteticos.
@@ -137,6 +130,7 @@ class Profile:
     control_datasets: frozenset
     catalog_destinations: frozenset
     plan_destinations: frozenset = frozenset()     # CAT-OBJETIVOS: lista EXCLUSIVA de planes; nunca habilita un catalogo normal
+    open_destinations: bool = False                # production: cualquier proyecto/dataset que no sea interno ni de DEV
 
 
 # Bitacora que el consumidor de catalogos cuenta ademas de los eventos de publicacion (planes anteriores a anotar el catalogo en el evento; en DEV, su unica bitacora).
@@ -144,7 +138,7 @@ PLAN_COUNTED_LEDGERS = {Environment.PRODUCTION: PROD_PLAN_LEGACY_LEDGER, Environ
 
 PROFILES = {
     Environment.PRODUCTION: Profile(
-        frozenset({PROD_GCP_PROJECT}), frozenset({PROD_CONTROL_DATASET}), PROD_CATALOG_DESTINATIONS, PROD_PLAN_DESTINATIONS,
+        frozenset({PROD_GCP_PROJECT}), frozenset({PROD_CONTROL_DATASET}), frozenset(), frozenset({PROD_PLAN_LEGACY_LEDGER}), open_destinations=True,
     ),
     Environment.DEVELOPMENT: Profile(
         frozenset({DEV_GCP_PROJECT}), frozenset({DEV_CONTROL_DATASET}), DEV_CATALOG_DESTINATIONS, DEV_PLAN_DESTINATIONS,
@@ -159,11 +153,18 @@ def _env(settings) -> Environment:
 # --- Barrera de DESTINO de catalogo (Paso F-A) --------------------------------------------------------
 # Dos conceptos distintos que NO deben confundirse:
 #   * acceso TECNICO interno: el proceso lee/escribe sus propios metadatos (`_allowed_pair`);
-#   * DESTINO valido de un catalogo: solo `catalog_destinations` y nunca un dataset prohibido.
+#   * DESTINO valido de un catalogo: en DEV solo `catalog_destinations`; en production cualquiera. Nunca un dataset prohibido.
 # Ninguna regla usa prefijos/sufijos: raw_*, int_*, bi_* no autorizan nada. Lista real encontrada en el repo
 # (metadatos DEV/PROD y respaldos de scripts/backup_catalog_manager.py); cualquier otro dataset interno
 # nuevo debe agregarse AQUI de forma explicita.
 FORBIDDEN_CATALOG_DATASETS = frozenset({"catalog_manager", "catalog_manager_dev", "catalog_manager_backups"})
+# Con destinos abiertos, ademas: lo que es de DEV (production nunca lo toca) y, como destino de CATALOGO, los datasets de planes.
+DEV_ONLY_DATASETS = frozenset(dataset for _, dataset in DEV_CATALOG_DESTINATIONS | DEV_PLAN_DESTINATIONS)
+PLAN_DATASETS = frozenset({PROD_PLAN_DATASET, PROD_PLAN_LEGACY_LEDGER[1]})
+
+
+def _open_data_dataset(dataset: str) -> bool:
+    return str(dataset).strip().lower() not in FORBIDDEN_CATALOG_DATASETS | DEV_ONLY_DATASETS
 
 
 def catalog_barrier(env: Environment):
@@ -178,7 +179,12 @@ def catalog_barrier(env: Environment):
 
     technical = frozenset((project, dataset) for project in profile.gcp_projects for dataset in profile.control_datasets)
 
-    return Barrier(profile.catalog_destinations, FORBIDDEN_CATALOG_DATASETS, technical)
+    forbidden = FORBIDDEN_CATALOG_DATASETS
+
+    if profile.open_destinations:
+        forbidden = forbidden | DEV_ONLY_DATASETS | PLAN_DATASETS
+
+    return Barrier(profile.catalog_destinations, forbidden, technical, profile.open_destinations)
 
 
 def is_catalog_destination(settings, project: str, dataset: str) -> bool:
@@ -193,7 +199,12 @@ def is_plan_destination(settings, project: str, dataset: str) -> bool:
 
     env = _env(settings)
 
-    return env is not Environment.TEST and (project, dataset) in PROFILES[env].plan_destinations
+    if env is Environment.TEST:
+        return False
+
+    profile = PROFILES[env]
+
+    return (project, dataset) in profile.plan_destinations or (profile.open_destinations and bool(project) and dataset == PROD_PLAN_DATASET)
 
 
 def check_dataset_ref(settings, project: str, dataset: str) -> None:
@@ -283,6 +294,7 @@ def _allowed_pair(settings, project: str, dataset: str) -> bool:
     profile = PROFILES[env]
 
     return ((project, dataset) == (settings.google_cloud_project, settings.catalog_manager_dataset)
+            or (profile.open_destinations and _open_data_dataset(dataset))
             or (project, dataset) in profile.catalog_destinations
             or (project, dataset) in profile.plan_destinations)
 

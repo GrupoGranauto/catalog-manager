@@ -28,7 +28,7 @@ adivinar por el nombre: un dataset que termine en `_dev` pero no esté en la lis
 |---|---|---|---|
 | Proyecto GCP (BigQuery) | cualquiera (doble) | `base-maestra-gn` (**compartido**, sin proyecto DEV) | `base-maestra-gn` |
 | Dataset de control | doble | `catalog_manager_dev` | `catalog_manager` |
-| Catálogos (destinos) | doble | `base-maestra-gn.raw_catalogos_dev` | `raw_catalogos` de `base-maestra-delbravo`, `-gn`, `-huerpel`, `-mena`, `-sado`, `-sierra` y `gasme-bi` |
+| Catálogos (destinos) | doble | `base-maestra-gn.raw_catalogos_dev` | el proyecto y dataset que registre cada organización (sin lista fija, 30-12-2026); nunca los datasets internos, de DEV ni de planes. El límite son los permisos IAM de la cuenta del servicio. Planes: `raw_objetivos` del proyecto |
 | Auditoría | doble | `catalog_manager_dev.auditoria` | `catalog_manager.auditoria` |
 | Backups (A-20) | script con doble | no aplica | `catalog_manager_backups` (solo `--environment production`) |
 | Firebase Auth | doble | `base-maestra-gn` (**compartido con PROD**) | `base-maestra-gn` |
@@ -54,7 +54,8 @@ Convención sugerida para el despliegue futuro (no se crea nada ahora): `catalog
    `proyecto.dataset.tabla` entre comillas que mencione la consulta debe pertenecer al entorno activo; si no,
    `EnvironmentViolation` **antes** de salir al API. Como los destinos de los catálogos salen de la tabla
    `organizaciones` (datos), esta guardia es la que impide que un `catalog_id` o una organización DEV apunten a una
-   tabla PROD (y al revés). Las etiquetas `managed_by` de A-06 no bastan para considerar una tabla "de este entorno".
+   tabla PROD (y al revés).
+   En PROD la guardia admite cualquier proyecto y dataset salvo los internos y los de DEV; en DEV sigue limitada a su lista. Las etiquetas `managed_by` de A-06 no bastan para considerar una tabla "de este entorno".
 3. **Auditoría**: usa el dataset de control activo; DEV no puede escribir en `catalog_manager.auditoria`
    (bloqueado por la guardia del punto 2).
 4. **TEST**: `install_test_guards` hace que `bigquery.Client.query/get_table/...` y `ftplib.FTP.connect` reales lancen
