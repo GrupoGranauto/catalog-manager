@@ -126,6 +126,12 @@ def set_permissions(body: Grant, user: dict = User):
     return service.set_permissions(user, body.organizacion_id, body.usuario_id, body.plan_id, body.capacidades)
 
 
+@router.get("/{plan_id}/users")
+def plan_users(plan_id: str, user: dict = User):
+    authorize_organization(user, service.organization_of(plan_id), Permission.MANAGE_CATALOG)
+    return service.plan_users(user, plan_id)
+
+
 @router.get("")
 def list_plans(organizacion_id: str, user: dict = User):
     authorize_organization(user, organizacion_id, Permission.READ)
@@ -165,7 +171,7 @@ def dimension_members(plan_id: str, dimension: str, user: dict = User):
 @router.get("/{plan_id}/history")
 def history(plan_id: str, periodo: str | None = None, bloque: str | None = None, as_of: datetime | None = None,
             limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), user: dict = User):
-    authorize_organization(user, service.organization_of(plan_id), Permission.VIEW_HISTORY)
+    authorize_organization(user, service.organization_of(plan_id), Permission.READ)
     return service.history(user, plan_id, periodo, bloque, as_of, limit, offset)
 
 
@@ -176,9 +182,9 @@ def block_detail(plan_id: str, period: str, block: str, user: dict = User):
 
 
 @router.put("/{plan_id}/periods/{period}/blocks/{block}/draft")
-def save_draft(plan_id: str, period: str, block: str, body: DraftBody, user: dict = User):
+def save_draft(plan_id: str, period: str, block: str, body: DraftBody, user: dict = User, key: str | None = Header(default=None, alias="Idempotency-Key", max_length=200)):
     authorize_organization(user, service.organization_of(plan_id), Permission.READ)
-    return service.save_draft(user, plan_id, period, block, body.base_version, [item.model_dump() for item in body.changes], body.correction_reason, body.reasons)
+    return service.save_draft(user, plan_id, period, block, body.base_version, [item.model_dump() for item in body.changes], body.correction_reason, body.reasons, key)
 
 
 @router.get("/{plan_id}/periods/{period}/blocks/{block}/checks")
