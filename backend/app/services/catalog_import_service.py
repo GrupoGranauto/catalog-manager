@@ -627,6 +627,29 @@ def exact_part(value, field_type: str) -> str:
     return str(value)
 
 
+def assert_photo_names(data_rows: list, column: int, field_name: str) -> None:
+    """Con fotos compartidas, cada valor de la columna que nombra la imagen debe ser ya un nombre de archivo valido (o ir vacio)."""
+
+    invalid = []
+
+    for row_index, row in enumerate(data_rows, start=2):
+        text = cell_to_text(row[column]) if column < len(row) else None
+
+        if text is None or not text.strip():
+            continue
+
+        try:
+            safe_filename(text.strip())
+        except UnsafeFtpFilename:
+            invalid.append(f"fila {row_index} «{text.strip()[:60]}»")
+
+    if invalid:
+        raise HTTPException(status_code=400, detail=(
+            f"Para compartir fotos, {field_name} debe traer el nombre del archivo (letras, números, _ y -, con .jpg, .jpeg, .png o .webp). "
+            f"{len(invalid)} fila(s) no lo cumplen: {', '.join(invalid[:5])}."
+        ))
+
+
 class CatalogImportService:
 
     def build_template(self, catalog: dict, fields: list[dict]) -> bytes:
@@ -1499,6 +1522,7 @@ class CatalogImportService:
         dataset_bigquery: str | None = None,
         columns: list | None = None,
         source_zone: str | None = None,
+        fotos_compartidas: bool = False,
     ) -> dict:
         headers, data_rows = parse_file(filename, content)
 
@@ -1539,6 +1563,19 @@ class CatalogImportService:
 
         if chosen is None:
             timestamp_source.assert_readable(data_rows, instant_columns)
+
+        # Fotos compartidas (opcion del catalogo que se esta creando): FOTO se llena con el valor de la columna que nombra la imagen, para que varias filas usen
+        # el mismo archivo ya puesto en el almacenamiento. Se valida TODO antes de crear nada.
+        photo_index = None
+
+        if permite_imagenes and fotos_compartidas:
+            wanted = (campo_nombre_imagen or "").strip().upper()
+
+            if wanted not in field_names:
+                raise HTTPException(status_code=400, detail="Para compartir fotos, el campo que nombra la imagen debe ser una de las columnas que se importan.")
+
+            photo_index = field_names.index(wanted)
+            assert_photo_names(data_rows, chosen[photo_index]["indice"] if chosen is not None else photo_index, wanted)
 
         catalog_result = catalog_service.create_catalog(
             organization_id=organization_id,
@@ -1630,6 +1667,9 @@ class CatalogImportService:
 
         column_types = [resolved_types[name] for name in field_names]
 
+        if photo_index is not None:
+            data_field_names.append(catalog_service.validate_identifier(foto_name))
+
         columns_sql = ", ".join(
             ["`registro_id`"]
             + [quote_column(name) for name in data_field_names]
@@ -1648,10 +1688,10 @@ class CatalogImportService:
         for row_index, row in enumerate(data_rows, start=2):
             values = [cell_to_text(v) for v in row]
 
-            while len(values) < len(data_field_names):
+            while len(values) < len(field_names):
                 values.append(None)
 
-            values = values[:len(data_field_names)]
+            values = values[:len(field_names)]
 
             if all(v is None for v in values):
                 continue
@@ -1671,6 +1711,10 @@ class CatalogImportService:
                 continue
 
             valid_rows.append((row_index, [cast_value(value, kind) for value, kind in zip(values, column_types)]))
+
+        if photo_index is not None:
+            valid_rows = [(row_index, [*values, cast_value(None if values[photo_index][0] is None else str(values[photo_index][0]).strip(), "IMAGEN")])
+                          for row_index, values in valid_rows]
 
         inserted = 0
 

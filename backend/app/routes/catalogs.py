@@ -1576,6 +1576,7 @@ def update_catalog_record(
     # Plan de renombrado de fotos. TODO se valida ANTES de tocar BigQuery o el
     # FTP: un valor malicioso termina en 400 sin ninguna llamada al FTP.
     rename_plan = []
+    relink_plan = []
     folder = None
 
     if (
@@ -1608,6 +1609,19 @@ def update_catalog_record(
                 )
             except UnsafeFtpFilename:
                 # Valor guardado que no es un nombre valido: nunca se envia al FTP.
+                continue
+
+            # Foto enlazada por nombre (el campo trae el propio archivo, que otras filas pueden compartir): no se renombra nada en el
+            # almacenamiento; la fila pasa a apuntar al archivo que ahora indica.
+            if old_filename == str(old_name_value).strip():
+                try:
+                    relink_plan.append((image_field, ftp_service.safe_filename(str(new_name_value).strip())))
+                except UnsafeFtpFilename:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Este registro usa la foto por su nombre: escribe el nombre del archivo, con su extensión (por ejemplo FOTO.png)",
+                    )
+
                 continue
 
             # Misma regla que la subida (ftp_service.image_filename); la
@@ -1674,6 +1688,15 @@ def update_catalog_record(
 
     if rename_operation is not None and image_operations.finish_rename(rename_operation, current_user["usuario_id"]) == "pending":
         result = {**result, "image_rename": "pending"}                # los datos ya estan guardados; el cambio de nombre se completa despues
+
+    for image_field, new_filename in relink_plan:
+        catalog_service.update_image_filename(
+            catalog_id=catalog_id,
+            registro_id=registro_id,
+            field_name=image_field,
+            filename=new_filename,
+            user=current_user["usuario_id"],
+        )
 
     for image_field, old_filename, new_filename in rename_plan:
         try:
@@ -1959,6 +1982,8 @@ async def import_catalog_from_file(
     columns: str | None = Form(None),
     # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
     zona_origen: str | None = Form(None),
+    # Solo al crear: varias filas pueden usar la misma foto (FOTO se llena con la columna que nombra la imagen).
+    fotos_compartidas: bool = Form(False),
 ):
     try:
         authorize_organization(current_user, organization_id, Permission.IMPORT_FILE)
@@ -1988,6 +2013,7 @@ async def import_catalog_from_file(
                 dataset_bigquery=dataset_bigquery or None,
                 **({"columns": parsed_columns} if parsed_columns is not None else {}),
                 **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
+                **({"fotos_compartidas": True} if fotos_compartidas is True else {}),
             )
     except Exception as error:
         dataset_context = {"metadata": {"code": error.code}} if isinstance(error, CatalogDatasetRejection) else {}
