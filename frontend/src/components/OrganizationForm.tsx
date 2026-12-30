@@ -11,6 +11,7 @@ import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnSecondary } from "@/components/ui/buttons";
 import FormActions from "@/components/ui/FormActions";
 import LoadingButton from "@/components/ui/LoadingButton";
+import { parseApiError } from "@/lib/accessAdmin";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeHex, resolveIconColors } from "@/lib/orgColors";
 import { ORGANIZATIONS_CHANGED_EVENT } from "@/lib/sidebarMenu";
@@ -19,7 +20,6 @@ import { useFieldProblems } from "@/lib/useFieldProblems";
 import { useSubmitGuard } from "@/lib/useGuardedAction";
 import { useFormDirty, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 import Alert from "@/components/ui/Alert";
-import { userDetail } from "@/lib/friendlyMessages";
 
 interface OrganizationFormProps {
   organization?: Organization;
@@ -103,14 +103,11 @@ export default function OrganizationForm({
 
       if (!response.ok) {
         // Un fallo del servidor puede no traer JSON: se muestra el mensaje propio, no el error tecnico.
-        const errorData = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+        const errorData: unknown = await response.json().catch(() => null);
+        const fallback = isEdit ? "No se pudo actualizar la organización" : "No se pudo crear la organización";
 
-        throw new Error(
-          userDetail(
-            errorData?.detail,
-            isEdit ? "No se pudo actualizar la organización" : "No se pudo crear la organización"
-          )
-        );
+        // El rechazo puede venir como texto o como {code, message}: en ambos casos se muestra el motivo.
+        throw new Error(parseApiError(response.status, errorData, fallback).message);
       }
 
       // El menú lateral vuelve a leer las organizaciones para mostrar al instante los nuevos colores.
