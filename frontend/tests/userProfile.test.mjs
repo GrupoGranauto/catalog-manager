@@ -29,12 +29,16 @@ test("solo una vista previa data: PNG se convierte a blob (la CSP no admite data
   }
 });
 
-test("el perfil propio nunca manda el id de otra persona, no muestra el rol y deja puesto, usuario y organizaciones de solo lectura", () => {
+test("el perfil propio nunca manda el id de otra persona, no muestra el rol y solo un SUPER_ADMIN cambia puesto, usuario y organizaciones", () => {
   const service = source("services/me.ts");
   const dialog = source("components/shell/ProfileForm.tsx");
 
   assert.doesNotMatch(service, /usuario_id|\bfetch\(/);
-  assert.doesNotMatch(dialog, /id="profile_(title|role|username|organizations)"|\.rol\b|label="Rol"/);
+  assert.doesNotMatch(dialog, /id="profile_(role|organizations)"|\.rol\b|label="Rol"/);
+  assert.match(dialog, /const canEditAccount = appUser\?\.is_super_admin === true;/);
+  assert.match(dialog, /\{canEditAccount \? \([\s\S]*id="profile_username"[\s\S]*id="profile_title"[\s\S]*\) : \(/);
+  assert.match(dialog, /const usernameChanged = canEditAccount && /);
+  assert.match(dialog, /const puestoChanged = canEditAccount && /);
 
   for (const label of ["Usuario", "Puesto", "Organizaciones"]) {
     assert.match(dialog, new RegExp(`<ReadOnly label="${label}"`));
