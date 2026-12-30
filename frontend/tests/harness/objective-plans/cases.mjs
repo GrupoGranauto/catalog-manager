@@ -1,5 +1,5 @@
 // Casos V2 del plan de validacion (docs/prototipos/cat-objetivos-plan-validacion.md). Cada uno: [caso, titulo, consulta, guion que corre en la pagina].
-const GRID = 'await until(() => text().includes("Antes de publicar"), "la cuadricula");';
+const GRID = 'await until(() => text().includes("Antes de guardar"), "la cuadricula");';
 const MISSING = "Norte demo · Modelo B";
 const FIRST = "Centro demo · Modelo A";
 
@@ -58,53 +58,56 @@ export const CASES = [
     await until(() => text().includes("Otra sesión guardó una versión más reciente."), "el aviso de version vieja");
     check(field("ind-label-0").value === "Unidades nuevas" && calls("reconfigure").length === 1, "perdio lo escrito o reintento solo");
     await press("Guardar versión");
-    await until(() => calls("reconfigure").length === 2 && text().includes("Antes de publicar"), "el guardado");
+    await until(() => calls("reconfigure").length === 2 && text().includes("Antes de guardar"), "el guardado");
     const sent = calls("reconfigure")[1].args[1];
     check(sent.version === 2, "version enviada " + sent.version);
     check(sent.periods.every((item) => !("closed" in item)), "envia el campo closed");
   `],
 
-  ["V2.3", "nadie se anade como aprobador ni se concede permisos", "vista=plan&sesion=beto", `
+  ["V2.3", "quien administra agrega y quita usuarios; solo se ofrecen editores", "vista=plan&sesion=beto", `
     ${GRID}
-    await click(all('[role="radio"]').find((node) => label(node) === "Configuración"));
-    await until(() => field("grant-member")?.options.length > 1, "las personas");
-    const options = [...field("grant-member").options].map((item) => item.value);
-    check(!options.includes("beto"), "se ofrece a si mismo en permisos");
-    await type(field("grant-member"), "ana");
-    await click(checkbox("Capturar"));
-    await press("Guardar permisos");
-    await until(() => calls("setPermissions").length === 1, "la concesion");
-    check(JSON.stringify(calls("setPermissions")[0].args) === JSON.stringify(["org-demo", "ana", "plan-demo", ["capturar"]]), "concesion distinta");
-    // beto ya figura como aprobador del doble: solo por eso aparece, para poder quitarse.
-    check(Boolean(checkbox("Beto Demo")?.checked), "no puede quitarse");
+    ${TO("Configuración")}
+    await until(() => field("plan-user")?.options.length > 1, "las personas");
+    const options = () => [...field("plan-user").options].map((item) => item.value).filter(Boolean).join();
+    check(options() === "carla,pau", "se ofrece " + options());
+    check(!text().includes("Aprobadores") && !text().includes("Guardar permisos"), "sigue la seccion anterior");
+    await type(field("plan-user"), "carla");
+    await press("Agregar");
+    await until(() => calls("setPermissions").length === 1 && text().includes("Usuario agregado."), "el alta");
+    check(JSON.stringify(calls("setPermissions")[0].args) === JSON.stringify(["org-demo", "carla", "plan-demo", ["capturar", "publicar"]]), "alta distinta");
+    await press("Quitar a Ana Demo");
+    await until(() => calls("setPermissions").length === 2 && text().includes("Usuario quitado."), "la baja");
+    check(JSON.stringify(calls("setPermissions")[1].args) === JSON.stringify(["org-demo", "ana", "plan-demo", []]), "baja distinta");
+    check(options() === "ana,pau", "no actualiza la lista: " + options());
   `],
-  ["V2.3b", "quien no es aprobador no se ve en la lista de aprobadores", "vista=nuevo&sesion=mix", `
-    await until(() => checkbox("Ana Demo"), "las personas");
-    check(!all("fieldset label").some((node) => norm(node.textContent) === "mix"), "se ofrece a si mismo");
-  `],
-  ["V2.3c", "quien configura y no aprueba todavia no puede elegirse", "vista=nuevo&sesion=pau", `
-    await until(() => checkbox("Ana Demo"), "las personas");
-    check(!checkbox("Pau Demo"), "se ofrece a si mismo como aprobador");
+  ["V2.3b", "al crear el plan todavia no se agregan usuarios", "vista=nuevo&sesion=beto", `
+    await until(() => field("plan-name"), "el formulario");
+    check(text().includes("Agrega usuarios después de crear el plan.") && !field("plan-user"), "ofrece agregar sin plan");
   `],
 
-  ["V2.4", "quien captura: guarda, no aprueba ni publica", "sesion=ana&escenario=revision", `
+  ["V2.4", "editor agregado: un solo Guardar, sin publicar, anular ni configurar", "vista=plan&sesion=ana&escenario=revision", `
     ${GRID}
-    check(button("Guardar borrador") && !button("Aprobar") && !button("Publicar bloque"), "acciones de captura");
+    check(button("Guardar") && !button("Guardar borrador") && !button("Publicar bloque") && !button("Aprobar") && !button("Anular"), "acciones de captura");
+    check(!all('[role="radio"]').some((node) => label(node) === "Configuración"), "ofrece configurar");
   `],
-  ["V2.4b", "aprobador: no hay nada que aprobar antes de publicar", "sesion=beto&escenario=completo", `
+  ["V2.4b", "guardar publica de una vez, con clave de operacion", "sesion=ana&publicar=1", `
     ${GRID}
-    check(!button("Guardar borrador") && cells().length === 0, "puede capturar");
-    check(!buttons("Aprobar").length && !text().includes("Pendientes de tu aprobación") && calls("pending").length === 0, "sigue pidiendo aprobacion");
+    await type(cell("${FIRST}"), "41");
+    await press("Guardar");
+    await until(() => text().includes("Guardado y publicado."), "el aviso");
+    check(calls("saveDraft").length === 1 && calls("saveDraft")[0].args[4] && calls("publish").length === 0, "no guarda en un paso");
+    check(cell("${FIRST}").value === "41" && button("Guardar").disabled, "no queda publicado");
   `],
-  ["V2.4d", "publicador: publicar visible y bloqueado con su motivo", "sesion=pau&escenario=aprobado", `
+  ["V2.4c", "lo que quedo en borrador se puede publicar sin volver a editar", "sesion=ana&publicar=1&escenario=revision", `
     ${GRID}
-    const publish = button("Publicar bloque");
-    check(publish && publish.disabled && !button("Guardar borrador"), "publicacion habilitada o captura ofrecida");
-    check(/publicaci[oó]n/i.test(text()), "sin motivo del bloqueo");
+    check(text().includes("Borrador sin publicar") && !button("Guardar").disabled, "no permite publicar el borrador");
+    await press("Guardar");
+    await until(() => text().includes("Guardado y publicado."), "el aviso");
+    check(!text().includes("Borrador sin publicar"), "sigue como borrador");
   `],
   ["V2.4e", "sin permisos: solo lectura", "sesion=vera&escenario=revision", `
     ${GRID}
-    check(cells().length === 0 && !button("Guardar borrador") && !button("Publicar bloque") && !buttons("Aprobar").length && !button("Anular"), "ofrece acciones");
+    check(cells().length === 0 && !button("Guardar") && !button("Anular"), "ofrece acciones");
     check(text().includes("Solo lectura"), "no lo dice");
   `],
 
@@ -115,10 +118,10 @@ export const CASES = [
     await type(cell("${MISSING}"), "5");
     check(total().includes("70") && !total().includes("Incompleto: falta 1Incompleto"), "total con la llave faltante: " + total());
     await type(cell("${FIRST}"), "abc");
-    check(cell("${FIRST}").getAttribute("aria-invalid") === "true" && button("Guardar borrador").disabled, "admite un invalido");
+    check(cell("${FIRST}").getAttribute("aria-invalid") === "true" && button("Guardar").disabled, "admite un invalido");
     check(!total().includes("110") && total().includes("Incompleto"), "suma el invalido: " + total());
     await type(cell("${FIRST}"), "41");
-    await press("Guardar borrador");
+    await press("Guardar");
     await until(() => calls("saveDraft").length === 1, "el guardado");
     const changes = calls("saveDraft")[0].args[3].changes;
     check(changes.length === 2 && changes.map((item) => item.value).sort().join() === "41,5", "viajan " + JSON.stringify(changes));
@@ -127,7 +130,7 @@ export const CASES = [
     ${GRID}
     check(cell("${FIRST}").value === "70", "sin borrador sembrado");
     await type(cell("${FIRST}"), "");
-    await press("Guardar borrador");
+    await press("Guardar");
     await until(() => calls("saveDraft").length === 1, "el guardado");
     check(calls("saveDraft")[0].args[3].changes.length === 1 && calls("saveDraft")[0].args[3].changes[0].value === null, "no retira");
   `],
@@ -135,32 +138,33 @@ export const CASES = [
   ["V2.6", "409 de dos sesiones: conserva la edicion y marca el conflicto", "sesion=ana&escenario=conflicto", `
     ${GRID}
     await type(cell("${FIRST}"), "45");
-    await press("Guardar borrador");
+    await press("Guardar");
     await until(() => text().includes("Hay una versión más reciente"), "el aviso");
     check(cell("${FIRST}").value === "45", "perdio la edicion");
     await press("Revisar versión actual");
     await until(() => text().includes("también cambiaron en otra sesión"), "la marca");
     check(text().includes("Otra sesión guardó 55") && cell("${FIRST}").value === "45", "no muestra lo ajeno o pierde lo propio");
-    await press("Guardar borrador");
+    await press("Guardar");
     await until(() => calls("saveDraft").length === 2, "el segundo guardado");
     check(calls("saveDraft")[1].args[3].base_version === 1, "base distinta");
   `],
 
-  ["V2.7", "periodo cerrado con permiso: editable y con motivo", "sesion=ana&escenario=cerrado", `
+  ["V2.7", "periodo cerrado, quien administra: editable y con motivo", "sesion=beto&escenario=cerrado", `
     ${GRID}
     check(cells().length > 0 && text().includes("Periodo cerrado"), "no editable");
     await type(cell("${FIRST}"), "41");
+    check(button("Guardar").disabled, "guarda sin motivo");
     await type(field("grid-correction"), "Correccion inventada");
-    await press("Guardar borrador");
+    await press("Guardar");
     await until(() => calls("saveDraft").length === 1, "el guardado");
     check(calls("saveDraft")[0].args[3].correction_reason === "Correccion inventada", "sin motivo");
   `],
   ["V2.7b", "periodo cerrado sin permiso: solo lectura", "sesion=carla&escenario=cerrado", `
     ${GRID}
-    check(cells().length === 0 && !button("Guardar borrador") && field("grid-correction").disabled, "editable sin permiso");
+    check(cells().length === 0 && !button("Guardar") && field("grid-correction").disabled, "editable sin permiso");
   `],
 
-  ["V2.8", "salir con cambios al cambiar de periodo o bloque pide confirmacion", "sesion=ana", `
+  ["V2.8", "salir con cambios al cambiar de periodo o bloque pide confirmacion", "sesion=beto", `
     ${GRID}
     for (const [id, value] of [["grid-period", "2029-12"], ["grid-block", "canal"]]) {
       await type(cell("${FIRST}"), "45");
@@ -210,52 +214,35 @@ export const CASES = [
   ["V2.8f", "sin cambios, o ya guardados, se cambia de vista sin preguntar", "vista=plan&sesion=mix", `
     ${GRID}
     ${TO("Configuración")}
-    await until(() => field("grant-member")?.options.length > 1, "la configuracion");
+    await until(() => field("plan-user")?.options.length > 1, "la configuracion");
     ${TO("Captura")}
     check(!dialog(), "pregunta sin cambios");
     await until(() => cell("${FIRST}"), "la cuadricula");
     ${TO("Configuración")}
-    await until(() => field("grant-member")?.options.length > 1, "la configuracion");
-    await type(field("grant-member"), "ana");
-    await click(checkbox("Capturar"));
-    await press("Guardar permisos");
-    await until(() => calls("setPermissions").length === 1, "la concesion");
+    await until(() => field("plan-user")?.options.length > 1, "la configuracion");
+    await type(field("plan-user"), "carla");
+    await press("Agregar");
+    await until(() => text().includes("Usuario agregado."), "el alta");
     ${TO("Captura")}
-    check(!dialog(), "pregunta tras guardar los permisos");
-  `],
-  ["V2.8g", "permisos marcados sin guardar tambien piden confirmacion", "vista=plan&sesion=mix", `
-    ${GRID}
-    ${TO("Configuración")}
-    await until(() => field("grant-member")?.options.length > 1, "la configuracion");
-    await type(field("grant-member"), "ana");
-    await click(checkbox("Capturar"));
-    ${TO("Captura")}
-    check(dialog(), "sin confirmacion");
+    check(!dialog(), "pregunta tras agregar un usuario");
   `],
 
-  ["V2.9", "historial solo para quien administra", "vista=plan&sesion=beto", `
+  ["V2.9", "historial con quien hizo cada cambio", "vista=plan&sesion=beto", `
+    ${GRID}
+    await click(buttons("Historial de")[0]);
+    await until(() => text().includes("Versión 1 · 40"), "el historial");
+    check(text().includes("publicó Pau Demo"), "no dice quien");
+  `],
+  ["V2.9b", "el editor agregado tambien ve el historial", "vista=plan&sesion=ana", `
     ${GRID}
     await click(buttons("Historial de")[0]);
     await until(() => text().includes("Versión 1 · 40"), "el historial");
   `],
-  ["V2.9b", "sin historial para quien no administra", "vista=plan&sesion=ana", `
-    ${GRID}
-    check(!button("Historial"), "se ofrece el historial");
-  `],
-  ["V2.9c", "reapertura: aprobar, por quien aprueba, con motivo", "sesion=beto&escenario=cerrado", `
+  ["V2.9d", "reapertura: quien administra, con motivo y sin aprobacion", "sesion=beto&escenario=cerrado", `
     ${GRID}
     await type(field("grid-period"), "2029-11");
     await until(() => field("grid-reopen"), "la tarjeta de reapertura");
-    check(button("Aprobar reapertura").disabled && !button("Reabrir periodo"), "sin motivo o con reabrir");
-    await type(field("grid-reopen"), "Calendario ampliado");
-    await press("Aprobar reapertura");
-    await until(() => calls("approveReopen").length === 1, "la aprobacion");
-  `],
-  ["V2.9d", "reapertura: reabrir, por quien corrige cerrados", "sesion=ana&escenario=cerrado", `
-    ${GRID}
-    await type(field("grid-period"), "2029-11");
-    await until(() => field("grid-reopen"), "la tarjeta de reapertura");
-    check(!button("Aprobar reapertura"), "ofrece aprobar");
+    check(!button("Aprobar reapertura") && button("Reabrir periodo").disabled, "pide aprobacion o reabre sin motivo");
     await type(field("grid-reopen"), "Calendario ampliado");
     await press("Reabrir periodo");
     await until(() => calls("reopen").length === 1, "la reapertura");

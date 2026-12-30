@@ -24,21 +24,22 @@ Estado: **implementado en local, sin ejecutar** (`app/routes/objective_plans.py`
 | `PUT /{plan}/configuration` | configurar | configuración con `version` = vigente + 1 |
 | `GET /{plan}/dimensions/{dimension}/members` | ver | — (llaves vigentes y su presentación; sin lista completa, 409) |
 | `GET /{plan}/pending-approvals` | aprobador | — |
-| `GET /{plan}/history` | ver y ADMIN o SUPER_ADMIN | periodo, bloque, `as_of`, página |
+| `GET /{plan}/history` | ver | periodo, bloque, `as_of`, página; cada fila trae `publicado_por_nombre` |
+| `GET /{plan}/users` | configurar | — (personas agregadas al plan: `usuario_id`, `todos`) |
 | `GET /{plan}/periods/{p}/blocks/{b}` · `.../checks` | ver | — |
 | `GET /people?organizacion_id` | configurar | personas activas de la organización: `usuario_id` y `nombre` |
-| `PUT .../draft` | capturar; en periodo cerrado, además corregir_cerrado | `base_version`, cambios, motivos |
+| `PUT .../draft` | capturar; en periodo cerrado, además corregir_cerrado | `base_version`, cambios, motivos; con `Idempotency-Key` guarda y publica en la misma escritura |
 | `POST .../approval` | aprobador que no capturó | `draft_version` y `digest` revisados |
 | `POST .../publish` | publicar (sin aprobación previa) | `Idempotency-Key`; `draft_version` y `digest` revisados |
 | `POST /{plan}/periods/{p}/reopen-approval` | aprobador | motivo |
-| `POST /{plan}/periods/{p}/reopen` | corregir_cerrado, distinto del aprobador | motivo |
+| `POST /{plan}/periods/{p}/reopen` | corregir_cerrado | motivo |
 | `POST /{plan}/void-approvals` · `/voids` | aprobador · anular | celda, motivo; anular exige `Idempotency-Key` |
 
-Desde el 29-12 (decisión del Owner) publicar no necesita aprobación: una persona con `publicar` carga sola. `approval` y `pending-approvals` se conservan sin uso en la web; la aprobación de otra persona solo se exige para anular o reabrir un periodo cerrado.
+Desde el 29-12 (decisión del Owner) nada necesita aprobación y «Guardar» publica directo: faltantes solo avisan; una diferencia de cuadre sin motivo o una celda inválida no guardan nada. Responde `{draft_version, publicado, celdas}`; con la publicación apagada queda como borrador. Las rutas `approval`, `publish`, `pending-approvals`, `reopen-approval` y `void-approvals` se conservan sin uso en la web.
 
-Autorización en dos capas: la central por rol en la organización real del plan (`authorize_organization`: configurar exige MANAGE_CATALOG, historial VIEW_HISTORY, el resto READ; un plan de otra organización es 403) y, en el servicio, la concesión o ser aprobador. Capturar, anular y corregir periodos cerrados son concesiones explícitas; aprueban los administradores de la organización, los superadministradores y las personas de la lista de aprobadores.
+Autorización en dos capas: la central por rol en la organización real del plan (`authorize_organization`: configurar exige MANAGE_CATALOG, el resto READ; un plan de otra organización es 403) y, en el servicio, el rol: ADMIN o superior ve, captura, configura, anula y corrige periodos cerrados sin agregarse; un EDITOR necesita estar agregado al plan y solo ve, captura y consulta el historial; un VIEWER no se agrega.
 
-**Nadie se concede permisos.** No puedes añadirte capacidades ni entrar en la lista de aprobadores (ni al crear o reconfigurar un plan): lo hace otro administrador. Solo se designa a quien tiene acceso activo a la organización, y un ADMIN no cambia los permisos de un SUPER_ADMIN.
+Solo se agrega a quien tiene rol de editor o superior con acceso activo a la organización, y un ADMIN no cambia los permisos de un SUPER_ADMIN.
 
 **Publicar y anular están bloqueados** (`PLAN_PUBLICATION_BLOCKED`) mientras `OBJECTIVE_PLANS_PUBLICATION_ENABLED` siga apagado.
 
@@ -61,5 +62,5 @@ Autorización en dos capas: la central por rol en la organización real del plan
 - El nombre es único por organización sin distinguir mayúsculas, espacios ni formas Unicode; los acentos sí distinguen.
 - Retirar a un superadministrador (lista de entorno) no queda cubierto por la transacción.
 - Si quien publica pierde su **rol** (no su concesión) durante la operación, la publicación en curso puede confirmarse.
-- RF-17: `capturar` y `publicar` son concesiones distintas; ninguna implica la otra y ambas las concede otra persona.
+- RF-17 (sustituido el 29-12): agregar a un editor le permite capturar y publicar; no hay concesiones separadas.
 - CAT-LOOKUP sigue apagado: capturar y publicar dependen de F09.

@@ -424,17 +424,11 @@ def reopen_period(plan: Plan, period: str, reason: str, actor: Actor, now: datet
     No fija fechas: el calendario vigente ya debe cubrir `now` (lo amplia quien configura) y el periodo vuelve a cerrarse solo al terminar."""
     actor.require(CORRECT_CLOSED)
     current_period = _reopenable(plan, period, reason, now)
-    expected = (period, reason.strip(), plan.configuration.version)
-    approval = next((item for item in plan.reopen_approvals if (item.period, item.reason, item.config_version) == expected), None)
-
-    if approval is None or approval.approved_by == actor.user_id or approval.approved_by not in effective_approvers(plan):
-        _reject("PLAN_NOT_APPROVED", "Reabrir un periodo necesita la aprobación de otra persona.")
-
     drafts = {key: replace(draft, approved_by="", approved_digest="", approved_after_close=False) if key[0] == period else draft for key, draft in plan.drafts.items()}
     remaining = tuple(item for item in plan.reopen_approvals if item.period != period)
     return _event(replace(plan, drafts=drafts, closed_periods=plan.closed_periods - {period}, reopen_approvals=remaining), "period_reopened", actor,
                   organization_id=plan.organization_id, period=period, end=current_period.end.isoformat(), reason=reason.strip(),
-                  approved_by=approval.approved_by, configuration_version=plan.configuration.version)
+                  configuration_version=plan.configuration.version)
 
 
 def parse_value(indicator: Indicator, raw) -> Decimal:
@@ -580,7 +574,7 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
     published = current(plan)
     merged = {key: cell.value for key, cell in published.items() if key.period == draft.period}
     merged.update(values)
-    issues = [{"code": "MISSING", "blocking": True, "cell": key} for key in required if key not in merged]
+    issues = [{"code": "MISSING", "blocking": False, "cell": key} for key in required if key not in merged]          # decision del Owner (29-12): solo avisa
     issues += [{"code": "INVALID_CELL", "blocking": True, "cell": key} for key, value in draft.values if not _still_valid(plan, draft, key, value)]
 
     for rule in plan.configuration.reconciliations:
@@ -714,21 +708,12 @@ def void_cell(plan: Plan, key: CellKey, reason: str, idempotency_key: str, actor
     if cell is None:
         _reject("PLAN_CELL_WITHOUT_VALUE", "La celda no tiene un valor vigente.")
 
-    approved_by = ""
-
     if _closed(plan, cell.period, now):
         actor.require(CORRECT_CLOSED)
-        expected = (key, cell.version, reason.strip(), plan.configuration.version)
-        match = next((item for item in plan.void_approvals if (item.key, item.version, item.reason, item.config_version) == expected), None)
-
-        if match is None or match.approved_by == actor.user_id or match.approved_by not in effective_approvers(plan) or not match.approved_after_close:
-            _reject("PLAN_NOT_APPROVED", "Anular en un periodo cerrado necesita la aprobación de otra persona.")
-
-        approved_by = match.approved_by
 
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((key.period, key.block), 0) + 1
-    batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, approved_by, 1)
+    batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, "", 1)
     voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone, cell.snapshots, cell.names)
     updated = replace(plan, cells=plan.cells + (voided,), batches=plan.batches + (batch,), block_versions={**plan.block_versions, (key.period, key.block): block_version},
                       void_approvals=tuple(item for item in plan.void_approvals if item.key != key))

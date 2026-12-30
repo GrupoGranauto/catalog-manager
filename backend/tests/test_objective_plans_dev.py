@@ -505,6 +505,7 @@ class Sim(Base):
         self.repo = Recorder()
         self.repo.mem.control = {run_mod.ORGANIZATION: 0, run_mod.OTHER_ORGANIZATION: 0}
         self.repo.mem.members = {(run_mod.ORGANIZATION, run_mod.PEOPLE[name]): {"super_admin": False} for name in ("admin", "admin2", "ana", "beto", "carla")}
+        self.repo.mem.admins = {run_mod.ORGANIZATION: {run_mod.PEOPLE["admin"], run_mod.PEOPLE["admin2"]}}
         dev = ("base-maestra-gn", "int_objetivos_dev")
         self.repo.mem.destinations = lambda organization: [dev]
 

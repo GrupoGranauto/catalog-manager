@@ -123,12 +123,6 @@ class Closing(Rejections):
         self.assertCode("PLAN_REASON_REQUIRED", publish, again, CLOSED, "k2")
         self.assertCode("PLAN_REASON_REQUIRED", publish, approved(again, moment=CLOSED), CLOSED, "k2")
 
-    def test_aprobacion_de_anulacion_previa_al_cierre_no_sirve_despues(self):
-        state, _ = publish(approved(drafted(plan())))
-        state = op.approve_void(state, KEY, "demo", beto, OPEN)
-
-        self.assertCode("PLAN_NOT_APPROVED", op.void_cell, state, KEY, "demo", "v1", ana, CLOSED)
-
     def test_zona_por_omision_configurable_y_validada(self):
         self.assertEqual(plan().configuration.calendar_timezone, "America/Hermosillo")
         tijuana = op.reconfigure(plan(), replace(configuration(2), calendar_timezone="America/Tijuana"), ana, OPEN)
@@ -137,21 +131,13 @@ class Closing(Rejections):
         self.assertTrue(op.is_closed(plan(), JANUARY, datetime(2030, 2, 1, 7, 30, tzinfo=timezone.utc)))
         self.assertCode("PLAN_CONFIGURATION_INVALID", op.reconfigure, plan(), replace(configuration(2), calendar_timezone="Marte/Base"), ana, OPEN)
 
-    def test_anular_en_periodo_cerrado_necesita_aprobacion_ligada_al_motivo(self):
+    def test_anular_en_periodo_cerrado_exige_el_permiso_de_corregir_y_motivo(self):
         state, _ = publish(approved(drafted(plan())))
+        limited = op.Actor("ana", ALL - {op.CORRECT_CLOSED})
 
-        self.assertCode("PLAN_NOT_APPROVED", op.void_cell, state, KEY, "error demo", "v1", ana, CLOSED)
-
-        state = op.approve_void(state, KEY, "error demo", beto, CLOSED)
-
-        self.assertCode("PLAN_NOT_APPROVED", op.void_cell, state, KEY, "otro motivo", "v1", ana, CLOSED)
-        self.assertCode("PLAN_NOT_APPROVED", op.void_cell, state, KEY, "error demo", "v1", beto, CLOSED)
-
-        state = op.void_cell(state, KEY, "error demo", "v1", ana, CLOSED)
-
-        self.assertNotIn(KEY, op.current(state))
-        self.assertEqual(state.batches[-1].approved_by, "beto")
-        self.assertEqual(state.void_approvals, ())
+        self.assertCode("PLAN_FORBIDDEN", op.void_cell, state, KEY, "error demo", "v1", limited, CLOSED)
+        self.assertCode("PLAN_REASON_REQUIRED", op.void_cell, state, KEY, " ", "v1", ana, CLOSED)
+        self.assertNotIn(KEY, op.current(op.void_cell(state, KEY, "error demo", "v1", ana, CLOSED)))
 
     def test_en_periodo_abierto_se_anula_con_motivo(self):
         state, _ = publish(approved(drafted(plan())))
@@ -280,8 +266,6 @@ class Bypasses(Rejections):
 
         self.assertFalse(op.is_closed(moved, JANUARY, moment))
         self.assertCode("PLAN_FORBIDDEN", op.void_cell, moved, KEY, "demo", "v1", limited, moment)
-        self.assertCode("PLAN_NOT_APPROVED", op.void_cell, moved, KEY, "demo", "v1", ana, moment)
-
         again = approved(drafted(moved, "12"), moment=moment)
 
         self.assertCode("PLAN_FORBIDDEN", publish, again, moment, "k2", limited)
@@ -455,16 +439,13 @@ class RulesOf2312(Rejections):
         self.assertEqual(op.pending_approvals(drafted(plan(), actor=beto), beto), [])
         self.assertCode("PLAN_APPROVER_NOT_CONFIGURED", op.pending_approvals, drafted(plan()), carla)
 
-    def test_reabrir_un_cerrado_exige_la_aprobacion_de_otra_persona(self):
+    def test_reabrir_un_cerrado_no_pide_aprobacion_pero_si_permiso_y_motivo(self):
         extended = replace(configuration(2), periods=(replace(JANUARY, end=date(2030, 2, 15)),))
         state = op.reconfigure(plan(), extended, ana, CLOSED)
+        limited = op.Actor("ana", ALL - {op.CORRECT_CLOSED})
 
-        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, state, "2030-01", "motivo demo", ana, CLOSED)
-        approved_state = op.approve_reopen(state, "2030-01", "motivo demo", beto, CLOSED)
-        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, approved_state, "2030-01", "motivo demo", beto, CLOSED)
-        self.assertCode("PLAN_NOT_APPROVED", op.reopen_period, approved_state, "2030-01", "otro motivo", ana, CLOSED)
-        self.assertNotIn("2030-01", op.reopen_period(approved_state, "2030-01", "motivo demo", ana, CLOSED).closed_periods)
-
+        self.assertCode("PLAN_FORBIDDEN", op.reopen_period, state, "2030-01", "motivo demo", limited, CLOSED)
+        self.assertNotIn("2030-01", op.reopen_period(state, "2030-01", "motivo demo", ana, CLOSED).closed_periods)
 
 if __name__ == "__main__":
     unittest.main()

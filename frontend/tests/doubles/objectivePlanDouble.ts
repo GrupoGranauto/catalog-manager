@@ -1,24 +1,26 @@
 // Doble SINTETICO del puerto de planes, solo para la evidencia visual y las pruebas locales. No se importa desde `src/`, asi que no entra en la aplicacion. No replica el modelo del
 // backend: responde lo suficiente para dibujar los flujos. `members` sustituye la lectura de CAT-LOOKUP con llaves inventadas.
 
-import { PlanApiError, type ObjectivePlansPort } from "@/lib/objectivePlanApi";
+import { PlanApiError, type HistoryRow, type ObjectivePlansPort } from "@/lib/objectivePlanApi";
 import { cellId, type BlockState, type Capability, type CellValue, type PlanDetail } from "@/lib/objectivePlans";
 
 export const PEOPLE = [
-  { id: "ana", label: "Ana Demo" },
-  { id: "beto", label: "Beto Demo" },
-  { id: "carla", label: "Carla Demo" },
-  { id: "pau", label: "Pau Demo" },
+  { id: "ana", label: "Ana Demo", editor: true },
+  { id: "beto", label: "Beto Demo", editor: false },
+  { id: "carla", label: "Carla Demo", editor: true },
+  { id: "pau", label: "Pau Demo", editor: true },
 ];
 
-export const SESSIONS: Record<string, { capabilities: Capability[]; history: boolean }> = {
-  ana: { capabilities: ["ver", "capturar", "anular", "corregir_cerrado"], history: false },
-  beto: { capabilities: ["ver", "aprobar", "configurar"], history: true },
-  pau: { capabilities: ["ver", "publicar", "corregir_cerrado"], history: false },
-  // Perfiles de las pruebas de comportamiento: captura sin periodos cerrados, solo lectura y quien ademas aprueba y configura.
-  carla: { capabilities: ["ver", "capturar"], history: false },
-  vera: { capabilities: ["ver"], history: false },
-  mix: { capabilities: ["ver", "capturar", "aprobar", "configurar"], history: true },
+const EDITOR: Capability[] = ["ver", "capturar", "publicar"];
+const ADMIN: Capability[] = [...EDITOR, "configurar", "anular", "corregir_cerrado"];
+
+export const SESSIONS: Record<string, { capabilities: Capability[]; admin: boolean }> = {
+  // Editores agregados al plan (ven y capturan), administradores (todo) y una persona de solo lectura.
+  ana: { capabilities: EDITOR, admin: false },
+  carla: { capabilities: EDITOR, admin: false },
+  beto: { capabilities: ADMIN, admin: true },
+  mix: { capabilities: ADMIN, admin: true },
+  vera: { capabilities: ["ver"], admin: false },
 };
 
 const MEMBERS: Record<string, { key: string; label: string }[]> = {
@@ -34,7 +36,7 @@ const cell = (period: string, block: string, member1: string, member2: string, v
 
 export interface DoubleOptions {
   session: string;
-  // "captura": sin borrador · "revision": borrador de Ana por aprobar · "completo": borrador sin llaves faltantes · "aprobado" · "conflicto": el primer guardado devuelve 409.
+  // "captura": sin borrador · "revision": borrador de Ana sin publicar · "completo": borrador sin llaves faltantes · "conflicto": el primer guardado devuelve 409.
   scenario?: string;
   publicationEnabled?: boolean;
 }
@@ -90,23 +92,30 @@ export function createPlanDouble({ session, scenario = "captura", publicationEna
     let found = drafts.get(id);
 
     if (!found) {
-      const seeded = block === "sucursal" && period === "2030-01" && ["revision", "aprobado", "completo"].includes(scenario);
+      const seeded = block === "sucursal" && period === "2030-01" && ["revision", "completo"].includes(scenario);
 
       found = {
         draft_version: seeded ? 1 : 0,
         digest: "0".repeat(64),
-        approved_by: seeded && scenario === "aprobado" ? "beto" : "",
+        approved_by: "",
         capturers: seeded ? ["ana"] : [],
         correction_reason: "",
         reasons: seeded ? { unidades: "Traspaso inventado entre canales" } : {},
         values: seeded ? [cell(period, block, "s1", "m1", "70"), ...(scenario === "completo" ? [cell(period, block, "s2", "m2", "5")] : [])] : [],
-        published: published(period, block),
+        published: committed.get(id) ?? published(period, block),
       };
       drafts.set(id, found);
     }
 
     return structuredClone(found);
   };
+
+  const added = new Set(["ana"]);
+  const committed = new Map<string, CellValue[]>();
+  const log: HistoryRow[] = [{
+    lote_id: "l1", periodo: "2030-01", bloque: "sucursal", miembro_1: "s1", miembro_2: "m1", indicador: "unidades", version: 1, estado: "PUBLICADA", valor: "40", motivo: "",
+    publicado_por: "pau", publicado_por_nombre: "Pau Demo", aprobado_por: "", fecha_publicacion: "2030-01-02T18:00:00+00:00",
+  }];
 
   const fail = (code: string, text: string, status = 409) => {
     throw new PlanApiError(code, text, status);
@@ -129,7 +138,11 @@ export function createPlanDouble({ session, scenario = "captura", publicationEna
 
       return { version: configuration.version };
     },
-    setPermissions: async () => {},
+    setPermissions: async (_organization, userId, _plan, capabilities) => {
+      if (capabilities.length) added.add(userId);
+      else added.delete(userId);
+    },
+    planUsers: async () => [...added].map((usuario_id) => ({ usuario_id, todos: false })),
     block: async (_plan, period, block) => state(period, block),
     checks: async (_plan, period, block) => {
       const current = state(period, block);
@@ -143,13 +156,7 @@ export function createPlanDouble({ session, scenario = "captura", publicationEna
 
       return current.values.length && !current.approved_by ? [{ period: "2030-01", block: "sucursal", draft_version: current.draft_version, digest: current.digest, capturers: current.capturers }] : [];
     },
-    history: async () => ({
-      total: 1,
-      versiones: [{
-        lote_id: "l1", periodo: "2030-01", bloque: "sucursal", miembro_1: "s1", miembro_2: "m1", indicador: "unidades", version: 1, estado: "PUBLICADA", valor: "40", motivo: "",
-        publicado_por: "pau", aprobado_por: "beto", fecha_publicacion: "2030-01-02T18:00:00+00:00",
-      }],
-    }),
+    history: async () => ({ total: log.length, versiones: structuredClone(log) }),
     saveDraft: async (_plan, period, block, input) => {
       const current = state(period, block);
 
@@ -173,9 +180,28 @@ export function createPlanDouble({ session, scenario = "captura", publicationEna
       const next = { ...current, draft_version: current.draft_version + 1, approved_by: "", capturers: [...new Set([...current.capturers, session])], values: [...values.values()],
         reasons: input.reasons ?? current.reasons, correction_reason: input.correction_reason ?? current.correction_reason };
 
-      drafts.set(`${period}|${block}`, next);
+      if (!publicationEnabled) {
+        drafts.set(`${period}|${block}`, next);
 
-      return { draft_version: next.draft_version };
+        return { draft_version: next.draft_version, publicado: false, celdas: 0 };
+      }
+
+      const live = new Map(current.published.map((item) => [cellId(item.key), item]));
+
+      for (const item of next.values) live.set(cellId(item.key), { ...item, version: (live.get(cellId(item.key))?.version ?? 0) + 1 });
+
+      committed.set(`${period}|${block}`, [...live.values()]);
+
+      for (const item of next.values) {
+        log.unshift({
+          lote_id: `l${log.length + 1}`, periodo: period, bloque: block, miembro_1: item.key.members[0], miembro_2: item.key.members[1], indicador: item.key.indicator,
+          version: live.get(cellId(item.key))!.version!, estado: "PUBLICADA", valor: item.value, motivo: next.correction_reason, publicado_por: session,
+          publicado_por_nombre: PEOPLE.find((person) => person.id === session)?.label ?? session, aprobado_por: "", fecha_publicacion: new Date().toISOString(),
+        });
+      }
+      drafts.set(`${period}|${block}`, { ...next, values: [], published: [...live.values()] });
+
+      return { draft_version: next.draft_version, publicado: true, celdas: next.values.length };
     },
     approve: async (_plan, period, block) => {
       drafts.set(`${period}|${block}`, { ...state(period, block), approved_by: session });

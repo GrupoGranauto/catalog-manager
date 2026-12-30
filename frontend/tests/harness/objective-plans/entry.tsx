@@ -1,4 +1,4 @@
-// Pagina de evidencia visual: los componentes reales de planes con el doble sintetico. ?vista=grid|config&sesion=ana|beto|pau&escenario=...&tema=dark&periodo=2029-12
+// Pagina de evidencia visual: los componentes reales de planes con el doble sintetico. ?vista=grid|config&sesion=ana|beto|carla&escenario=...&tema=dark&periodo=2029-12
 import { createRoot } from "react-dom/client";
 
 // Para las pruebas de comportamiento (run.mjs): ?vista=plan|nuevo|catalogo montan las pantallas reales; window.__calls registra lo que se pide al puerto.
@@ -15,7 +15,7 @@ import { PEOPLE, SESSIONS, createPlanDouble } from "../../doubles/objectivePlanD
 
 const params = new URLSearchParams(location.search);
 const session = params.get("sesion") ?? "ana";
-const port = createPlanDouble({ session, scenario: params.get("escenario") ?? "captura" });
+const port = createPlanDouble({ session, scenario: params.get("escenario") ?? "captura", publicationEnabled: params.get("publicar") === "1" });
 
 type Harness = Window & { __calls: { name: string; args: unknown[] }[]; __fail: Record<string, [string, string, number]>; __port: unknown; __user: unknown };
 const harness = window as unknown as Harness;
@@ -42,7 +42,7 @@ for (const [name, method] of Object.entries(port)) {
 harness.__port = port;
 harness.__user = {
   usuario_id: session, nombre: PEOPLE.find((person) => person.id === session)?.label ?? session, is_super_admin: false,
-  roles: [{ organizacion_id: "org-demo", rol: SESSIONS[session].history ? "ADMIN" : "EDITOR" }],
+  roles: [{ organizacion_id: "org-demo", rol: SESSIONS[session].admin ? "ADMIN" : "EDITOR" }],
 };
 
 if (params.get("bandera") === "1") process.env.NEXT_PUBLIC_OBJECTIVE_PLANS_UI = "1";
@@ -89,9 +89,9 @@ async function main() {
     <main className="mx-auto max-w-5xl space-y-4 px-4 py-4 sm:px-6">
       <h1 className="text-xl font-semibold text-ink">Plan de objetivos · datos sintéticos ({PEOPLE.find((person) => person.id === session)?.label})</h1>
       {params.get("vista") === "config" ? (
-        <PlanConfigForm port={port} organizationId="org-demo" userId={session} plan={plan} onSaved={() => {}} />
+        <PlanConfigForm port={port} organizationId="org-demo" plan={plan} onSaved={() => {}} />
       ) : (
-        <PlanWorkspace port={port} planId="plan-demo" userId={session} canViewHistory={SESSIONS[session].history} personName={(id) => PEOPLE.find((person) => person.id === id)?.label ?? id} />
+        <PlanWorkspace port={port} planId="plan-demo" userId={session} personName={(id) => PEOPLE.find((person) => person.id === id)?.label ?? id} />
       )}
     </main>,
   );

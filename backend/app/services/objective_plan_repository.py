@@ -108,7 +108,7 @@ def _approver_guard(index: int, user_id: str, super_admin: bool, designated: boo
 
 
 def _publisher_guard(publisher: dict, plan_id: str) -> tuple[str, list]:
-    """S12: quien publica o anula conserva identidad activa, acceso a la organizacion y cada concesion que usa, al CONFIRMAR. Mismo UPDATE sin cambio de valor que el aprobador.
+    """S12: quien publica o anula conserva identidad activa, acceso a la organizacion y su rol (o el seguir agregado al plan), al CONFIRMAR. Mismo UPDATE sin cambio de valor que el aprobador.
     Las concesiones solo se leen: quien las cambia desde la app avanza el control de la organizacion (`_lock`)."""
 
     raised = f"""
@@ -122,20 +122,21 @@ def _publisher_guard(publisher: dict, plan_id: str) -> tuple[str, list]:
 
     if not publisher["super_admin"]:
         links = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuario_organizacion")
-        roles = ", ".join(f"'{role.value}'" for role in Role)
+        # El rol que se uso: quien administra debe seguir siendolo; quien captura por estar agregado, conservar un rol que escribe.
+        allowed = (Role.ADMIN,) if publisher["admin"] else (Role.EDITOR, Role.ADMIN)
+        roles = ", ".join(f"'{role.value}'" for role in allowed)
         script += f"""
     UPDATE `{links}` SET activo = activo WHERE usuario_id = @publicador AND activo = TRUE AND organizacion_id = @organizacion AND UPPER(rol) IN ({roles});{raised}"""
 
     parameters = [_p("publicador", publisher["usuario_id"])]
 
-    for index, capability in enumerate(sorted(publisher["capabilities"])):
+    if not publisher["admin"]:          # quien no administra debe seguir agregado al plan
         script += f"""
-    IF NOT EXISTS (SELECT 1 FROM `{_meta('permissions')}` WHERE organizacion_id = @organizacion AND usuario_id = @publicador AND capacidad = @capacidad_{index}
+    IF NOT EXISTS (SELECT 1 FROM `{_meta('permissions')}` WHERE organizacion_id = @organizacion AND usuario_id = @publicador
       AND activo = TRUE AND (plan_id IS NULL OR plan_id = @plan)) THEN
       RAISE USING MESSAGE = '{PUBLISHER_REVOKED}';
     END IF;
     """
-        parameters.append(_p(f"capacidad_{index}", capability))
 
     return script, parameters
 
@@ -183,24 +184,26 @@ def control_revision(organization_id: str) -> int:
 
 
 def people(organization_id: str) -> list[dict]:
-    """Usuarios activos con vinculo activo a la organizacion, con cualquier rol (tambien quien solo tiene acceso a algun catalogo). Solo identificador y nombre."""
+    """Usuarios activos con vinculo activo a la organizacion, con cualquier rol (tambien quien solo tiene acceso a algun catalogo). Identificador, nombre y si es editor."""
 
     users = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuarios")
     links = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuario_organizacion")
     return _read(
-        f"SELECT u.usuario_id, u.nombre FROM `{users}` u WHERE u.activo = TRUE AND EXISTS "
+        f"SELECT u.usuario_id, u.nombre, EXISTS (SELECT 1 FROM `{links}` e WHERE e.usuario_id = u.usuario_id AND e.organizacion_id = @organizacion AND e.activo = TRUE "
+        f"AND UPPER(e.rol) = '{Role.EDITOR.value}') AS es_editor FROM `{users}` u WHERE u.activo = TRUE AND EXISTS "
         f"(SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE) ORDER BY u.nombre, u.usuario_id",
         [_p("organizacion", organization_id)], organization_id)
 
 
 def member(organization_id: str, user_id: str) -> dict | None:
-    """{"super_admin": bool, "admin": bool} si el usuario esta activo y tiene acceso a la organizacion; si no, None."""
+    """{"super_admin": bool, "admin": bool, "captures": bool} si el usuario esta activo y tiene acceso a la organizacion; si no, None."""
 
     users = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuarios")
     links = table_ref(settings.google_cloud_project, settings.catalog_manager_dataset, "usuario_organizacion")
     rows = _read(
         f"SELECT u.email, EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE) AS vinculado, "
-        f"EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE AND UPPER(o.rol) = '{Role.ADMIN.value}') AS es_admin "
+        f"EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE AND UPPER(o.rol) = '{Role.ADMIN.value}') AS es_admin, "
+        f"EXISTS (SELECT 1 FROM `{links}` o WHERE o.usuario_id = u.usuario_id AND o.organizacion_id = @organizacion AND o.activo = TRUE AND UPPER(o.rol) = '{Role.EDITOR.value}') AS es_editor "
         f"FROM `{users}` u WHERE u.usuario_id = @usuario AND u.activo = TRUE",
         [_p("organizacion", organization_id), _p("usuario", user_id)], organization_id)
 
@@ -209,7 +212,9 @@ def member(organization_id: str, user_id: str) -> dict | None:
 
     super_admin = str(rows[0]["email"] or "").strip().lower() in settings.super_admin_emails_list
 
-    return {"super_admin": super_admin, "admin": super_admin or bool(rows[0].get("es_admin"))} if super_admin or rows[0]["vinculado"] else None
+    admin = super_admin or bool(rows[0].get("es_admin"))
+
+    return {"super_admin": super_admin, "admin": admin, "captures": admin or bool(rows[0].get("es_editor"))} if super_admin or rows[0]["vinculado"] else None
 
 
 def grants_at(organization_id: str, plan_id: str | None, user_id: str) -> frozenset:
@@ -274,6 +279,16 @@ def granted_plans(organization_id: str, user_id: str) -> frozenset:
     rows = _read(f"SELECT DISTINCT plan_id FROM `{_meta('permissions')}` WHERE organizacion_id = @organizacion AND usuario_id = @usuario AND activo = TRUE",
                  [_p("organizacion", organization_id), _p("usuario", user_id)], organization_id)
     return frozenset(row["plan_id"] for row in rows)
+
+
+def plan_users(organization_id: str, plan_id: str) -> list[dict]:
+    """Quienes estan agregados al plan; `todos` = la concesion es de toda la organizacion."""
+
+    rows = _read(
+        f"SELECT usuario_id, LOGICAL_OR(plan_id IS NULL) AS todos FROM `{_meta('permissions')}` WHERE organizacion_id = @organizacion AND activo = TRUE "
+        "AND (plan_id IS NULL OR plan_id = @plan) GROUP BY usuario_id",
+        [_p("organizacion", organization_id), _p("plan", plan_id)], organization_id)
+    return [{"usuario_id": row["usuario_id"], "todos": bool(row["todos"])} for row in rows]
 
 
 def list_headers(organization_id: str) -> list[dict]:

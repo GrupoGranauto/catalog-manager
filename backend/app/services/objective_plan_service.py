@@ -196,14 +196,14 @@ class ObjectivePlanService:
         if found is None:
             raise op.PlanError(repository.PUBLISHER_REVOKED, "Ya no tienes permiso para publicar en este plan.", 403)
 
-        voids = updated.cells[len(plan.cells):]
+        written = updated.cells[len(plan.cells):]
+        # Anular y corregir un periodo cerrado (motivo) son de quien administra; capturar, de quien sigue agregado.
+        admin = found["admin"]
 
-        if voids and all(cell.status == op.VOIDED for cell in voids):
-            capabilities = {op.VOID} | ({op.CORRECT_CLOSED} if added[0].approved_by else set())
-        else:
-            capabilities = {op.PUBLISH} | ({op.CORRECT_CLOSED} if any(cell.reason for cell in voids) else set())          # motivo = periodo cerrado
+        if not admin and any(cell.status == op.VOIDED or cell.reason for cell in written):
+            raise op.PlanError(repository.PUBLISHER_REVOKED, "Ya no tienes permiso para publicar en este plan.", 403)
 
-        return {"usuario_id": user_id, "super_admin": found["super_admin"], "capabilities": frozenset(capabilities)}
+        return {"usuario_id": user_id, "super_admin": found["super_admin"], "admin": admin}
 
     def _mutate(self, user: dict, plan_id: str, operation, action: AuditAction, **metadata):
         """Lee, decide y escribe; si otra escritura entro antes, vuelve a empezar para decidir con el estado nuevo."""
@@ -338,20 +338,24 @@ class ObjectivePlanService:
         """Personas a quienes quien configura puede designar aprobadoras o conceder permisos."""
 
         self._configurer(user, organization_id)
-        return [{"usuario_id": item["usuario_id"], "nombre": item["nombre"]} for item in self._repo.people(organization_id)]
+        return [{"usuario_id": item["usuario_id"], "nombre": item["nombre"], "editor": bool(item.get("es_editor"))} for item in self._repo.people(organization_id)]
+
+    def plan_users(self, user: dict, plan_id: str) -> list[dict]:
+        organization_id = self.organization_of(plan_id)
+        self._configurer(user, organization_id)
+        return self._repo.plan_users(organization_id, plan_id)
 
     def list_plans(self, user: dict, organization_id: str) -> list[dict]:
         self._require_enabled()
-        configure = can(self._role(user, organization_id), Permission.MANAGE_CATALOG)
+        role = self._role(user, organization_id)
 
-        if configure:
-            headers = self._repo.list_headers(organization_id)          # quien configura ve todos: no hace falta mirar aprobadores
+        if can(role, Permission.MANAGE_CATALOG):
+            headers = self._repo.list_headers(organization_id)          # quien administra ve todos
+        elif can(role, Permission.WRITE_RECORDS):
+            headers, granted = gather(lambda: self._repo.list_headers(organization_id), lambda: self._repo.granted_plans(organization_id, str(user["usuario_id"])))
+            headers = headers if None in granted else [header for header in headers if header["plan_id"] in granted]          # None = toda la organizacion
         else:
-            headers, approvers = gather(lambda: self._repo.list_headers(organization_id), lambda: self._repo.approvers(organization_id))
-
-            if str(user["usuario_id"]) not in approvers:
-                granted = self._repo.granted_plans(organization_id, str(user["usuario_id"]))          # None = concesion de toda la organizacion
-                headers = headers if None in granted else [header for header in headers if header["plan_id"] in granted]
+            headers = []
 
         return [{"plan_id": header["plan_id"], "nombre": header["nombre"]} for header in headers]
 
@@ -441,8 +445,8 @@ class ObjectivePlanService:
                     raise op.PlanError("PLAN_PERMISSION_INVALID", "El usuario no tiene acceso activo a la organización.", 400)
 
                 # Sobre uno mismo solo se puede QUITAR; y un administrador no toca los permisos de un SUPER_ADMIN.
-                if target == str(user["usuario_id"]) and not selected <= self._repo.grants_at(organization_id, plan_id, target):
-                    raise op.PlanError("PLAN_SELF_GRANT", "Otro administrador debe concederte ese permiso.", 403)
+                if not member["captures"]:
+                    raise op.PlanError("PLAN_PERMISSION_INVALID", "Solo se agregan usuarios con rol de editor o superior.", 400)
 
             if member is not None and member["super_admin"] and not user.get("is_super_admin"):
                 raise op.PlanError("PLAN_FORBIDDEN", "Solo un superadministrador cambia los permisos de otro.", 403)
@@ -535,13 +539,9 @@ class ObjectivePlanService:
             raise self._http(error, user, plan.organization_id, plan_id) from None
 
     def history(self, user: dict, plan_id: str, period: str | None, block_key: str | None, as_of: datetime | None, limit: int, offset: int) -> dict:
-        """Versiones anteriores: solo quien puede ver historicos (ADMIN y SUPER_ADMIN)."""
+        """Versiones anteriores: quien puede ver el plan ve quien cambio que (decision del Owner, 29-12)."""
 
         _, plan, _ = self._reader(user, plan_id)
-
-        if not can(role_for(user, plan.organization_id), Permission.VIEW_HISTORY):
-            self._rejected(user, plan.organization_id, plan_id, "PLAN_FORBIDDEN")
-            raise fail(403, "PLAN_FORBIDDEN", "No tienes permiso para consultar el historial.")
 
         if as_of is not None and as_of.tzinfo is None:
             raise fail(400, "PLAN_TIME_WITHOUT_ZONE", "La fecha de la consulta no indica zona horaria.")
@@ -552,13 +552,28 @@ class ObjectivePlanService:
                 and (as_of is None or published_at[cell.batch_id].published_at <= as_of)]
         rows.sort(key=lambda row: row["fecha_publicacion"], reverse=True)
 
-        return {"total": len(rows), "versiones": rows[offset:offset + limit]}
+        page = rows[offset:offset + limit]
+        # El editor no puede listar personas: el nombre de quien publico viaja con cada fila.
+        names = {item["usuario_id"]: item["nombre"] for item in self._repo.people(plan.organization_id)} if page else {}
+
+        return {"total": len(rows), "versiones": [{**row, "publicado_por_nombre": names.get(row["publicado_por"])} for row in page]}
 
     # --- captura, aprobacion, publicacion -------------------------------------------------------------------------------------
 
     def save_draft(self, user: dict, plan_id: str, period: str, block_key: str, base_version: int, changes: list[dict], correction_reason: str | None,
-                   reasons: dict | None) -> dict:
+                   reasons: dict | None, idempotency_key: str | None = None) -> dict:
+        """Guardar publica en la misma escritura (decision del Owner, 29-12). Con la publicacion apagada o sin clave de operacion solo queda el borrador."""
+
+        publishing = bool(idempotency_key) and settings.objective_plans_publication_enabled
+
         def operation(plan, actor):
+            if publishing:
+                repeated = next((batch for batch in plan.batches if batch.idempotency_key == idempotency_key and (batch.period, batch.block) == (period, block_key)), None)
+
+                if repeated is not None:          # reintento de algo ya publicado: sin filas nuevas
+                    draft = plan.drafts.get((period, block_key), op.Draft(period, block_key))
+                    return plan, {"draft_version": draft.version, "publicado": True, "celdas": repeated.cells}
+
             values = {op.CellKey(period, block_key, tuple(item["members"]), item["indicator"]): item.get("value") for item in changes}
             written = [key for key, value in values.items() if value is not None and str(value).strip() != ""]
 
@@ -569,10 +584,31 @@ class ObjectivePlanService:
                     raise op.PlanError("PLAN_CELL_INVALID", "La celda usa una llave que no está vigente.", 400)
 
             updated = op.save_draft(plan, period, block_key, values, base_version, actor, correction_reason, reasons, now=self._now())
-            return updated, updated.drafts[(period, block_key)].version
+            draft = updated.drafts[(period, block_key)]
+            saved = {"draft_version": draft.version, "publicado": False, "celdas": 0}
 
-        _, version = self._mutate(user, plan_id, operation, AuditAction.OBJECTIVE_PLAN_DRAFT_SAVED, periodo=period, bloque=block_key)
-        return {"draft_version": version}
+            if not publishing or not draft.values:
+                return updated, saved
+
+            known = next((item for item in plan.configuration.periods if item.key == period), None)
+
+            if known is None:
+                raise op.PlanError("PLAN_PERIOD_UNKNOWN", "El periodo no existe en el calendario del plan.", 400)
+
+            try:
+                published, batch = op.publish(updated, known, block_key, idempotency_key, self._required(updated, period, block_key), actor, self._now(),
+                                              self._snapshots(updated))
+            except op.PlanError as error:
+                if error.code == "PLAN_NO_CHANGES":          # lo capturado ya es lo publicado
+                    return updated, saved
+
+                raise
+
+            return published, {**saved, "publicado": True, "celdas": batch.cells}
+
+        action = AuditAction.OBJECTIVE_PLAN_PUBLISHED if publishing else AuditAction.OBJECTIVE_PLAN_DRAFT_SAVED
+        _, result = self._mutate(user, plan_id, operation, action, periodo=period, bloque=block_key)
+        return result
 
     def approve(self, user: dict, plan_id: str, period: str, block_key: str, draft_version: int, digest: str) -> dict:
         def operation(plan, actor):

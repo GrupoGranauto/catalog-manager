@@ -17,14 +17,14 @@ const radio = (name) => `all('[role="radio"]').find((node) => label(node) === "$
 // [clave, consulta, preparacion, es un dialogo]
 const SCREENS = [
   ["captura", "vista=plan&sesion=ana", `${GRID} await type(${FIRST}, "45");`],
-  ["aprobacion", "vista=plan&sesion=beto&escenario=revision", GRID],
+  ["borrador", "vista=plan&sesion=beto&escenario=revision", GRID],
   ["cerrado", "vista=plan&sesion=ana&escenario=cerrado", GRID],
   ["configuracion", "vista=plan&sesion=mix", `${GRID} await click(${radio("Configuración")}); await until(() => field("dim-field-0")?.options.length > 1, "config");`],
   ["alta_plan", "vista=nuevo&sesion=beto", `await until(() => field("plan-dataset")?.options.length > 1, "alta"); await press("Crear plan");`],
   ["selector", "vista=catalogo&sesion=ana&bandera=1", `await until(() => ${radio("Objetivos")}, "alta"); await click(${radio("Objetivos")});`],
   ["dialogo_sin_guardar", "vista=plan&sesion=mix", `${GRID} await type(${FIRST}, "45"); await click(${radio("Configuración")});`, true],
   ["dialogo_historial", "vista=plan&sesion=beto", `${GRID} await click(buttons("Historial de")[0]); await until(() => text().includes("Versión 1"), "historial");`, true],
-  ["dialogo_anulacion", "vista=plan&sesion=beto&escenario=cerrado", `${GRID} await click(buttons("Aprobar anulación de")[0]);`, true],
+  ["dialogo_anulacion", "vista=plan&sesion=beto&escenario=cerrado&publicar=1", `${GRID} await click(buttons("Anular")[0]);`, true],
 ];
 
 const OVERFLOW = `
@@ -160,7 +160,7 @@ try {
     // Dialogos: se abren con Intro desde su disparador, retienen el foco, Escape los cierra y el foco vuelve.
     const dialogs = [
       ["historial", "vista=plan&sesion=beto", `${GRID} buttons("Historial de")[0].focus();`, "Historial de"],
-      ["anulacion", "vista=plan&sesion=beto&escenario=cerrado", `${GRID} buttons("Aprobar anulación de")[0].focus();`, "Aprobar anulación de"],
+      ["anulacion", "vista=plan&sesion=beto&escenario=cerrado&publicar=1", `${GRID} buttons("Anular")[0].focus();`, "Anular"],
       ["sin guardar (cambio de periodo)", "vista=plan&sesion=ana", `${GRID} await type(${FIRST}, "45"); field("grid-period").focus();`, "grid-period"],
       ["sin guardar (cambio de vista)", "vista=plan&sesion=mix", `${GRID} await type(${FIRST}, "45"); ${radio("Captura")}.focus();`, "radio"],
     ];
