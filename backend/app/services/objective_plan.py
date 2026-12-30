@@ -424,17 +424,11 @@ def reopen_period(plan: Plan, period: str, reason: str, actor: Actor, now: datet
     No fija fechas: el calendario vigente ya debe cubrir `now` (lo amplia quien configura) y el periodo vuelve a cerrarse solo al terminar."""
     actor.require(CORRECT_CLOSED)
     current_period = _reopenable(plan, period, reason, now)
-    expected = (period, reason.strip(), plan.configuration.version)
-    approval = next((item for item in plan.reopen_approvals if (item.period, item.reason, item.config_version) == expected), None)
-
-    if approval is None or approval.approved_by == actor.user_id or approval.approved_by not in effective_approvers(plan):
-        _reject("PLAN_NOT_APPROVED", "Reabrir un periodo necesita la aprobación de otra persona.")
-
     drafts = {key: replace(draft, approved_by="", approved_digest="", approved_after_close=False) if key[0] == period else draft for key, draft in plan.drafts.items()}
     remaining = tuple(item for item in plan.reopen_approvals if item.period != period)
     return _event(replace(plan, drafts=drafts, closed_periods=plan.closed_periods - {period}, reopen_approvals=remaining), "period_reopened", actor,
                   organization_id=plan.organization_id, period=period, end=current_period.end.isoformat(), reason=reason.strip(),
-                  approved_by=approval.approved_by, configuration_version=plan.configuration.version)
+                  configuration_version=plan.configuration.version)
 
 
 def parse_value(indicator: Indicator, raw) -> Decimal:
@@ -580,7 +574,7 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
     published = current(plan)
     merged = {key: cell.value for key, cell in published.items() if key.period == draft.period}
     merged.update(values)
-    issues = [{"code": "MISSING", "blocking": True, "cell": key} for key in required if key not in merged]
+    issues = [{"code": "MISSING", "blocking": False, "cell": key} for key in required if key not in merged]          # decision del Owner (29-12): solo avisa
     issues += [{"code": "INVALID_CELL", "blocking": True, "cell": key} for key, value in draft.values if not _still_valid(plan, draft, key, value)]
 
     for rule in plan.configuration.reconciliations:
@@ -609,11 +603,12 @@ def check_publication(plan: Plan, draft: Draft, required: Iterable[CellKey]) -> 
 
 
 def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, required: Iterable[CellKey], actor: Actor,
-            now: datetime, snapshot: Callable[[CellKey], tuple[str, ...]] | None = None) -> tuple[Plan, Batch]:
-    """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada."""
+            now: datetime, snapshot: Callable[[CellKey], tuple[str, ...]] | None = None, digest: str | None = None) -> tuple[Plan, Batch]:
+    """RF-08/09/10, CA-04/05/07/08. Todo o nada: o se devuelve el plan con el lote completo, o se lanza y no cambia nada.
+    Publicar no necesita aprobacion (decision del Owner, 29-12); `digest` es la huella de lo que reviso quien publica."""
     actor.require(PUBLISH)                        # RF-17: capturar no concede publicar
     draft = plan.drafts.get((period.key, block_key))
-    fingerprint = f"{period.key}|{block_key}|{draft.approved_digest if draft else ''}"
+    fingerprint = f"{period.key}|{block_key}|{draft_digest(plan, draft) if draft else ''}"
 
     for batch in plan.batches:                    # repetir la misma operacion devuelve el mismo lote, sin filas nuevas
         if batch.idempotency_key == idempotency_key:
@@ -624,14 +619,11 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
             return plan, batch
 
-    if draft is None or not draft.approved_by:
-        _reject("PLAN_NOT_APPROVED", "El borrador necesita aprobación antes de publicarse.")
+    if draft is None or not draft.values:
+        _reject("PLAN_NO_CHANGES", "No hay cambios por publicar.")
 
-    if draft.approved_digest != draft_digest(plan, draft):   # cambio el borrador, la configuracion o un bloque del que depende
-        _reject("PLAN_APPROVAL_STALE", "Lo aprobado cambió; se necesita una nueva revisión.")
-
-    if draft.approved_by not in effective_approvers(plan):   # la lista de la organizacion puede cambiar sin pasar por este plan
-        _reject("PLAN_APPROVAL_STALE", "Quien aprobó ya no es aprobador; se necesita una nueva revisión.")
+    if digest is not None and digest != draft_digest(plan, draft):   # cambio el borrador, la configuracion o un bloque del que depende
+        _reject("PLAN_DRAFT_CONFLICT", "Lo que revisaste cambió; vuelve a cargar el borrador.")
 
     closed = _closed(plan, _period(plan, period), now)
 
@@ -640,9 +632,6 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
         if not draft.correction_reason:
             _reject("PLAN_REASON_REQUIRED", "El periodo está cerrado: indica el motivo de la corrección.", 400)
-
-        if not draft.approved_after_close:
-            _reject("PLAN_APPROVAL_STALE", "El periodo se cerró después de aprobar: la corrección necesita una nueva aprobación.")
 
     blocking = [issue for issue in check_publication(plan, draft, required) if issue["blocking"]]
 
@@ -662,7 +651,7 @@ def publish(plan: Plan, period: Period, block_key: str, idempotency_key: str, re
 
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((period.key, block_key), 0) + 1
-    batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, draft.approved_by, len(changed), draft.capturers, draft.reasons)
+    batch = Batch(batch_id, idempotency_key, fingerprint, period.key, block_key, block_version, now, actor.user_id, "", len(changed), draft.capturers, draft.reasons)
     reason = draft.correction_reason if closed else ""
     block_name = next((item.label for item in plan.configuration.blocks if item.key == block_key), "")
     indicator_names = {item.key: item.label for item in plan.configuration.indicators}
@@ -719,21 +708,12 @@ def void_cell(plan: Plan, key: CellKey, reason: str, idempotency_key: str, actor
     if cell is None:
         _reject("PLAN_CELL_WITHOUT_VALUE", "La celda no tiene un valor vigente.")
 
-    approved_by = ""
-
     if _closed(plan, cell.period, now):
         actor.require(CORRECT_CLOSED)
-        expected = (key, cell.version, reason.strip(), plan.configuration.version)
-        match = next((item for item in plan.void_approvals if (item.key, item.version, item.reason, item.config_version) == expected), None)
-
-        if match is None or match.approved_by == actor.user_id or match.approved_by not in effective_approvers(plan) or not match.approved_after_close:
-            _reject("PLAN_NOT_APPROVED", "Anular en un periodo cerrado necesita la aprobación de otra persona.")
-
-        approved_by = match.approved_by
 
     batch_id = hashlib.sha256(f"{plan.plan_id}|{idempotency_key}".encode()).hexdigest()[:32]
     block_version = plan.block_versions.get((key.period, key.block), 0) + 1
-    batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, approved_by, 1)
+    batch = Batch(batch_id, idempotency_key, fingerprint, key.period, key.block, block_version, now, actor.user_id, "", 1)
     voided = CellVersion(key, cell.version + 1, VOIDED, None, batch_id, cell.period, reason.strip(), cell.timezone, cell.snapshots, cell.names)
     updated = replace(plan, cells=plan.cells + (voided,), batches=plan.batches + (batch,), block_versions={**plan.block_versions, (key.period, key.block): block_version},
                       void_approvals=tuple(item for item in plan.void_approvals if item.key != key))

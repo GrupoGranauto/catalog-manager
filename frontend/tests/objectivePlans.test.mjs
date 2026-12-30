@@ -28,7 +28,7 @@ import {
 const integer = { key: "u", label: "Unidades", value_type: "entero", minimum: "0", maximum: null };
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const block = { draft_version: 1, digest: "d", approved_by: "", capturers: ["ana"], correction_reason: "", reasons: {}, values: [{ key: {}, value: "1" }], published: [] };
-const context = { capabilities: ["ver", "aprobar"], userId: "beto", closed: false, block, unsaved: false, conflicted: false, invalid: false, blockingIssues: false, publicationEnabled: false };
+const context = { capabilities: ["ver", "aprobar"], userId: "beto", closed: false, block, unsaved: false, conflicted: false, invalid: false, publicationEnabled: false, pendingDraft: false, missingCorrection: false };
 
 test("los decimales se suman sin coma flotante", () => {
   assert.equal(total(["0.1", "0.2"]).value, "0.3");
@@ -71,19 +71,22 @@ test("cuadre con tolerancia y bloque de referencia ausente", () => {
   assert.deepEqual([reconcile(rule, ["10"], ["5"]).state, reconcile(rule, ["5"], ["10"]).difference], ["diferencia", "-5"]);
 });
 
-test("RF-17: capturar, aprobar y publicar van por separado", () => {
+test("hay una sola accion de guardar, que tambien publica", () => {
+  assert.deepEqual(Object.keys(blockActions(context)), ["save"]);
   assert.equal(blockActions(context).save.visible, false);
-  assert.equal(blockActions(context).approve.reason, null);
-  assert.equal(blockActions(context).publish.visible, false);
-  assert.match(blockActions({ ...context, userId: "ana" }).approve.reason, /Quien captura/);
-  assert.equal(blockActions({ ...context, capabilities: ["capturar"] }).approve.visible, false);
+
+  const editor = { ...context, capabilities: ["ver", "capturar", "publicar"] };
+
+  assert.equal(blockActions({ ...editor, unsaved: true }).save.reason, null);
+  assert.equal(blockActions({ ...editor, unsaved: true, invalid: true }).save.reason, "Corrige las celdas inválidas.");
+  assert.equal(blockActions({ ...editor, unsaved: true, conflicted: true }).save.reason, "Revisa el conflicto antes de guardar.");
 });
 
 test("publicar y anular siguen bloqueados", () => {
-  const publisher = { ...context, capabilities: ["publicar"], block: { ...block, approved_by: "beto" } };
+  const editor = { ...context, capabilities: ["ver", "capturar", "publicar"], pendingDraft: true };
 
-  assert.equal(blockActions(publisher).publish.reason, MSG_PUBLICATION_BLOCKED);
-  assert.equal(blockActions({ ...publisher, publicationEnabled: true }).publish.reason, null);
+  assert.equal(blockActions(editor).save.reason, "No hay cambios sin guardar.");
+  assert.equal(blockActions({ ...editor, publicationEnabled: true }).save.reason, null);
   assert.equal(voidActions(["anular"], false, false).void.reason, MSG_PUBLICATION_BLOCKED);
   assert.match(read("../src/lib/objectivePlanApi.ts"), /publicationEnabled: false,/);
 });
@@ -92,8 +95,8 @@ test("un periodo cerrado exige el permiso de correccion", () => {
   assert.equal(canCapture(["capturar"], true), false);
   assert.equal(canCapture(["capturar", "corregir_cerrado"], true), true);
   assert.equal(voidActions(["anular"], true, true).void.visible, false);
-  assert.equal(voidActions(["aprobar"], true, true).approve.visible, true);
-  assert.equal(blockActions({ ...context, capabilities: ["publicar"], closed: true }).publish.visible, false);
+  assert.equal("approve" in voidActions(["anular", "corregir_cerrado"], true, true), false);
+  assert.equal(blockActions({ ...context, capabilities: ["capturar", "corregir_cerrado"], closed: true, unsaved: true, missingCorrection: true }).save.reason, "Escribe el motivo de la corrección.");
 });
 
 test("periodicidad: genera periodos sin traslapes", () => {

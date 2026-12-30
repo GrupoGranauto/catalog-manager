@@ -1,11 +1,11 @@
 """CAT-OBJETIVOS (RF-17, S12): capacidades de un usuario sobre los planes de una organizacion. Puro: sin BigQuery ni red.
 
-  * Sin rol en la organizacion no hay ninguna capacidad, aunque exista una concesion guardada.
-  * Configurar y ver salen del rol (quien administra catalogos).
-  * Capturar, publicar (RF-17: por separado), anular y corregir periodos cerrados son concesiones EXPLICITAS: tampoco SUPER_ADMIN las tiene por serlo.
-  * Aprobar sale de estar en la lista de aprobadores (de la organizacion o del plan); nunca de una concesion aparte.
+Decision del Owner (29-12-2026): el rol decide.
+  * ADMIN y SUPER_ADMIN (quien administra catalogos): ven, capturan, configuran, anulan y corrigen periodos cerrados sin agregarse.
+  * EDITOR: ve y captura SOLO los planes a los que se le agrego (una concesion guardada, cualquiera); no configura, anula ni corrige.
+  * VIEWER y quien no tiene rol en la organizacion: nada, aunque exista una concesion guardada.
+  * Guardar una captura publica: capturar y publicar van juntos.
 """
-
 from collections.abc import Iterable
 
 from app.services import objective_plan as op
@@ -20,15 +20,14 @@ def capabilities(user: dict, organization_id: str, granted: Iterable[str], appro
     if role is None:
         return frozenset()
 
-    result = set(granted) & GRANTABLE
-
     if can(role, Permission.MANAGE_CATALOG):
-        result |= {op.CONFIGURE, op.VIEW}
+        result = {op.VIEW, op.CAPTURE, op.PUBLISH, op.CONFIGURE, op.VOID, op.CORRECT_CLOSED}
+    elif set(granted) & GRANTABLE and can(role, Permission.WRITE_RECORDS):
+        result = {op.VIEW, op.CAPTURE, op.PUBLISH}
+    else:
+        return frozenset()
 
     if str(user["usuario_id"]) in set(approvers):
-        result |= {op.APPROVE, op.VIEW}
-
-    if result:
-        result.add(op.VIEW)
+        result.add(op.APPROVE)
 
     return frozenset(result)

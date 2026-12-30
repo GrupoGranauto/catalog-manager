@@ -505,6 +505,7 @@ class Sim(Base):
         self.repo = Recorder()
         self.repo.mem.control = {run_mod.ORGANIZATION: 0, run_mod.OTHER_ORGANIZATION: 0}
         self.repo.mem.members = {(run_mod.ORGANIZATION, run_mod.PEOPLE[name]): {"super_admin": False} for name in ("admin", "admin2", "ana", "beto", "carla")}
+        self.repo.mem.admins = {run_mod.ORGANIZATION: {run_mod.PEOPLE["admin"], run_mod.PEOPLE["admin2"]}}
         dev = ("base-maestra-gn", "int_objetivos_dev")
         self.repo.mem.destinations = lambda organization: [dev]
 
@@ -556,7 +557,7 @@ class Sim(Base):
 
 class Script(Sim):
     def test_fase_1_completa_cabe_en_el_presupuesto(self):
-        self.full_phase(1, cases=3 + 14, concurrent=3 + 7)
+        self.full_phase(1, cases=3 + 8, concurrent=3 + 4)
 
     def test_fase_2_completa_cabe_en_el_presupuesto(self):
         self.full_phase(2, cases=2 + 5 + 4, concurrent=2 + 3)
@@ -787,7 +788,7 @@ class RevocationWins(Sim):
         failed = {item["caso"] for item in scenarios.results if item["veredicto"] == "FALLO"}
 
         self.assertIn("ana baja durante publicar", failed)
-        self.assertIn("beto sin_organizacion durante publicar", failed)
+        self.assertIn("ana sin_organizacion durante publicar", failed)
 
 
 class Execution(Base):

@@ -11,9 +11,9 @@ import SectionCard from "@/components/ui/SectionCard";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnRowDanger, btnSecondary, btnSmall } from "@/components/ui/buttons";
+import { tableClass, tbodyClass, tdClass, thClass } from "@/components/ui/table";
 import type { CalendarSplit, Destination, ObjectivePlansPort, Option } from "@/lib/objectivePlanApi";
 import {
-  GRANTABLE,
   MAX_DIMENSIONS,
   VALUE_TYPE_LABELS,
   configurationProblems,
@@ -23,7 +23,6 @@ import {
   freshKey,
   nextKey,
   toPercent,
-  type Capability,
   type Configuration,
   type Periodicity,
   type PlanDetail,
@@ -34,8 +33,6 @@ import { registerLeaveGuard } from "@/lib/unsavedChanges";
 interface PlanConfigFormProps {
   port: ObjectivePlansPort;
   organizationId: string;
-  // Persona autenticada: nunca se concede facultades a si misma (S12).
-  userId: string;
   // Sin plan = alta.
   plan?: PlanDetail | null;
   onSaved: (planId: string) => void;
@@ -74,14 +71,15 @@ function Add({ children, onClick }: { children: string; onClick: () => void }) {
   );
 }
 
-export default function PlanConfigForm({ port, organizationId, userId, plan = null, onSaved }: PlanConfigFormProps) {
+export default function PlanConfigForm({ port, organizationId, plan = null, onSaved }: PlanConfigFormProps) {
   const [name, setName] = useState(plan?.nombre ?? "");
   const [dataset, setDataset] = useState(plan?.destino.dataset ?? "");
   const [config, setConfig] = useState<Configuration>(() => initialConfiguration(plan));
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [catalogs, setCatalogs] = useState<Option[]>([]);
   const [fields, setFields] = useState<Record<string, Option[]>>({});
-  const [people, setPeople] = useState<Option[]>([]);
+  const [people, setPeople] = useState<(Option & { editor: boolean })[]>([]);
+  const [added, setAdded] = useState<{ usuario_id: string; todos: boolean }[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
@@ -94,11 +92,9 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   const [from, setFrom] = useState("");
   const [count, setCount] = useState("12");
   const [member, setMember] = useState("");
-  const [grants, setGrants] = useState<Capability[]>([]);
-  const [grantNotice, setGrantNotice] = useState<string | null>(null);
-
-  // Permisos marcados tal como se guardaron por ultima vez para la persona elegida.
-  const [savedGrants, setSavedGrants] = useState("[]");
+  const [userNotice, setUserNotice] = useState<string | null>(null);
+  // Persona cuyo alta o baja se esta guardando.
+  const [savingUser, setSavingUser] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<{ run: () => void } | null>(null);
 
   const set = (change: Partial<Configuration>) => setConfig((current) => ({ ...current, ...change }));
@@ -106,13 +102,14 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   const dirty =
     name !== (plan?.nombre ?? "") ||
     dataset !== (plan?.destino.dataset ?? "") ||
-    JSON.stringify(config) !== JSON.stringify(initialConfiguration(plan)) ||
-    JSON.stringify([...grants].sort()) !== savedGrants;
-  const leaveState = useRef({ dirty, saving });
+    JSON.stringify(config) !== JSON.stringify(initialConfiguration(plan));
+  // Las dos escrituras avanzan el mismo control de la organizacion: mientras una esta en curso no se lanza la otra ni se sale.
+  const busy = saving || savingUser !== null;
+  const leaveState = useRef({ dirty, saving: busy });
 
   useEffect(() => {
-    leaveState.current = { dirty, saving };
-  }, [dirty, saving]);
+    leaveState.current = { dirty, saving: busy };
+  }, [dirty, busy]);
 
   // Quien cierre o cambie esta vista pregunta antes con `requestLeave`. Guardando no se sale: su resultado debe verse.
   useEffect(
@@ -129,12 +126,13 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
   useEffect(() => {
     let live = true;
 
-    Promise.all([plan ? Promise.resolve([plan.destino]) : port.destinations(organizationId), port.catalogs(organizationId), port.people(organizationId)]).then(
-      ([nextDestinations, nextCatalogs, nextPeople]) => {
+    Promise.all([plan ? Promise.resolve([plan.destino]) : port.destinations(organizationId), port.catalogs(organizationId), port.people(organizationId), plan ? port.planUsers(plan.plan_id) : Promise.resolve([])]).then(
+      ([nextDestinations, nextCatalogs, nextPeople, nextAdded]) => {
         if (!live) return;
         setDestinations(nextDestinations);
         setCatalogs(nextCatalogs);
         setPeople(nextPeople);
+        setAdded(nextAdded);
       },
       (failure) => live && setLoadError(message(failure)),
     );
@@ -215,27 +213,31 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
     }
   }
 
-  async function saveGrants() {
-    if (!plan || !member) return;
-    setGrantNotice(null);
+  async function setPlanUser(userId: string, adding: boolean) {
+    if (!plan) return;
+    setUserNotice(null);
     setError(null);
+    setSavingUser(userId);
 
     try {
-      await port.setPermissions(organizationId, member, plan.plan_id, grants);
-      setSavedGrants(JSON.stringify([...grants].sort()));
-      setGrantNotice("Permisos guardados.");
+      await port.setPermissions(organizationId, userId, plan.plan_id, adding ? ["capturar", "publicar"] : []);
+      setAdded(await port.planUsers(plan.plan_id));
+      if (adding) setMember("");
+      setUserNotice(adding ? "Usuario agregado." : "Usuario quitado.");
     } catch (failure) {
       setError(message(failure));
+    } finally {
+      setSavingUser(null);
     }
   }
 
-  // S12: nadie se anade a si mismo; quien ya estaba puede quitarse.
-  const approverOptions = people.filter((person) => person.id !== userId || config.approvers.includes(userId));
+  // Solo se agregan editores: quien administra ya puede ver, capturar y configurar.
+  const candidates = people.filter((person) => person.editor && !added.some((item) => item.usuario_id === person.id));
 
   return (
     <form className={BOX} onSubmit={submit} noValidate>
       {loadError && <Alert tone="danger">{loadError}</Alert>}
-      {plan && <Alert tone="info">Guardar crea la versión {plan.configuracion.version + 1}. Los borradores pendientes pierden su aprobación y lo publicado no cambia.</Alert>}
+      {plan && <Alert tone="info">Guardar crea la versión {plan.configuracion.version + 1}. Lo publicado no cambia.</Alert>}
 
       <SectionCard title="Plan" layout="stack">
         <div className="grid gap-4 md:grid-cols-2">
@@ -312,7 +314,7 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
         </div>
       </SectionCard>
 
-      <SectionCard title="Bloques" description="Cada bloque se captura, aprueba y publica por separado." layout="stack">
+      <SectionCard title="Bloques" description="Cada bloque se captura y publica por separado." layout="stack">
         <div className="space-y-3">
           {config.blocks.map((item, index) => (
             <div key={item.key} className={ITEM}>
@@ -426,55 +428,66 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
         </div>
       </SectionCard>
 
-      <SectionCard title="Aprobadores y permisos" description="Los administradores pueden aprobar siempre; aquí puedes añadir a otras personas. Quien captura nunca aprueba lo suyo. Nadie se concede facultades." layout="stack">
-        <div className="space-y-4">
-          <fieldset>
-            <legend className="mb-1 text-[13px] font-medium text-secondary">Aprobadores de este plan</legend>
-            <div className="flex flex-wrap gap-x-4">
-              {approverOptions.map((person) => (
-                <label key={person.id} className={CHECK}>
-                  <input type="checkbox" checked={config.approvers.includes(person.id)} onChange={(event) => set({ approvers: event.target.checked ? [...config.approvers, person.id] : config.approvers.filter((id) => id !== person.id) })} />
-                  {person.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {plan ? (
-            <div className="space-y-3">
-              <FormField label="Permisos de una persona en este plan" htmlFor="grant-member" hint="Guardar reemplaza sus permisos en el plan; la API todavía no permite leer los vigentes." className="max-w-md">
-                <select
-                  id="grant-member"
-                  className={inputClass}
-                  value={member}
-                  onChange={(event) => {
-                    setMember(event.target.value);
-                    setGrants([]);
-                    setSavedGrants("[]");
-                    setGrantNotice(null);
-                  }}
-                >
+      <SectionCard title="Usuarios" description="Los editores agregados ven el plan y capturan. Los administradores ya pueden ver, capturar y configurar sin agregarse." layout="stack">
+        {plan ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <FormField label="Agregar usuario" htmlFor="plan-user" className="w-full max-w-md">
+                <select id="plan-user" className={inputClass} value={member} disabled={savingUser !== null} onChange={(event) => { setMember(event.target.value); setUserNotice(null); }}>
                   <option value="">Elige una persona</option>
-                  {people.filter((person) => person.id !== userId).map((person) => (
+                  {candidates.map((person) => (
                     <option key={person.id} value={person.id}>{person.label}</option>
                   ))}
                 </select>
               </FormField>
-              <div className="flex flex-wrap gap-x-4">
-                {GRANTABLE.map((grant) => (
-                  <label key={grant.key} className={CHECK}>
-                    <input type="checkbox" disabled={!member} checked={grants.includes(grant.key)} onChange={(event) => setGrants(event.target.checked ? [...grants, grant.key] : grants.filter((key) => key !== grant.key))} />
-                    {grant.label}
-                  </label>
-                ))}
-              </div>
-              <button type="button" className={btnSecondary} disabled={!member} onClick={saveGrants}>Guardar permisos</button>
-              {grantNotice && <Alert tone="success">{grantNotice}</Alert>}
+              <LoadingButton variant="secondary" icon={<Plus className="h-4 w-4" aria-hidden="true" />} loading={savingUser !== null && savingUser === member} loadingLabel="Agregando" disabled={!member || busy} onClick={() => setPlanUser(member, true)}>
+                Agregar
+              </LoadingButton>
             </div>
-          ) : (
-            <p className="text-sm text-muted">Los permisos de captura, publicación y anulación se conceden después de crear el plan.</p>
-          )}
-        </div>
+            {added.length === 0 ? (
+              <p className="text-sm text-muted">Todavía no hay usuarios agregados.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className={`${tableClass} w-full`}>
+                  <thead>
+                    <tr>
+                      <th scope="col" className={thClass}>Persona</th>
+                      <th scope="col" className={thClass}>Rol</th>
+                      <th scope="col" className={thClass}>Puede</th>
+                      <th scope="col" className={thClass}><span className="sr-only">Acciones</span></th>
+                    </tr>
+                  </thead>
+                  <tbody className={tbodyClass}>
+                    {added.map((item) => {
+                      const person = people.find((option) => option.id === item.usuario_id);
+                      const label = person?.label ?? "Persona sin acceso vigente";
+
+                      return (
+                        <tr key={item.usuario_id}>
+                          <td className={tdClass}>{label}</td>
+                          <td className={tdClass}>{person?.editor ? "Editor" : "—"}</td>
+                          <td className={tdClass}>{person?.editor ? "Ver y capturar" : "Según su rol"}</td>
+                          <td className={`${tdClass} text-right`}>
+                            {item.todos ? (
+                              <span className="text-xs text-muted">Agregado a todos los planes</span>
+                            ) : (
+                              <LoadingButton variant="secondary" loading={savingUser === item.usuario_id} loadingLabel="Quitando" disabled={busy} onClick={() => setPlanUser(item.usuario_id, false)}>
+                                Quitar<span className="sr-only"> a {label}</span>
+                              </LoadingButton>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {userNotice && <Alert tone="success">{userNotice}</Alert>}
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Agrega usuarios después de crear el plan.</p>
+        )}
       </SectionCard>
 
       {problems.length > 0 && (
@@ -489,14 +502,14 @@ export default function PlanConfigForm({ port, organizationId, userId, plan = nu
       {error && <Alert tone="danger">{error}</Alert>}
 
       <FormActions sticky>
-        <LoadingButton type="submit" variant="primary" loading={saving} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
+        <LoadingButton type="submit" variant="primary" loading={saving} disabled={savingUser !== null} loadingLabel="Guardando" icon={<Save className="h-4 w-4" aria-hidden="true" />}>
           {plan ? "Guardar versión" : "Crear plan"}
         </LoadingButton>
       </FormActions>
 
       <UnsavedChangesDialog
         open={leaving !== null}
-        busy={saving}
+        busy={busy}
         onLeave={() => {
           setLeaving(null);
           leaving?.run();

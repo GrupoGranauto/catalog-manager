@@ -11,7 +11,6 @@ import { useAuth } from "@/context/AuthContext";
 import { objectivePlansApi } from "@/lib/objectivePlanApi";
 import { can, type PlanDetail } from "@/lib/objectivePlans";
 import { requestLeave } from "@/lib/unsavedChanges";
-import { effectiveRole } from "@/lib/uiPermissions";
 
 export function NewPlan({ organizationId }: { organizationId: string }) {
   const router = useRouter();
@@ -23,7 +22,6 @@ export function NewPlan({ organizationId }: { organizationId: string }) {
     <PlanConfigForm
       port={objectivePlansApi}
       organizationId={organizationId}
-      userId={appUser.usuario_id}
       onSaved={(planId) => router.push(`/organizations/${organizationId}/objective-plans/${planId}`)}
     />
   );
@@ -71,7 +69,6 @@ export function Plan({ organizationId, planId }: { organizationId: string; planI
 
   if (!appUser) return null;
 
-  const role = effectiveRole(appUser, organizationId);
   const personName = (id: string) => (id === appUser.usuario_id ? appUser.nombre : (names.get(id) ?? "otra persona"));
 
   return (
@@ -91,15 +88,18 @@ export function Plan({ organizationId, planId }: { organizationId: string; planI
           key={detail.configuracion.version}
           port={objectivePlansApi}
           organizationId={organizationId}
-          userId={appUser.usuario_id}
           plan={detail}
           onSaved={() => {
+            // La version anterior no se reutiliza en la cuadricula: se vuelve a leer el plan.
+            setDetail(null);
             setVersion((current) => current + 1);
             setView("captura");
           }}
         />
+      ) : detail ? (
+        <PlanWorkspace key={version} port={objectivePlansApi} planId={planId} userId={appUser.usuario_id} personName={personName} initialDetail={detail} onDetail={setDetail} />
       ) : (
-        <PlanWorkspace key={version} port={objectivePlansApi} planId={planId} userId={appUser.usuario_id} canViewHistory={role === "ADMIN" || role === "SUPER_ADMIN"} personName={personName} />
+        !error && <p className="text-sm text-muted" role="status">Cargando el plan…</p>
       )}
     </div>
   );

@@ -179,12 +179,13 @@ ROUTE_SECURITY = {
     ("PUT", "/objective-plans/{plan_id}/configuration"): ("MANAGE_CATALOG", "", "objective"),
     ("GET", "/objective-plans/{plan_id}/dimensions/{dimension}/members"): ("READ", "", None),
     ("GET", "/objective-plans/{plan_id}/pending-approvals"): ("READ", "", None),
-    ("GET", "/objective-plans/{plan_id}/history"): ("VIEW_HISTORY", "", None),
+    ("GET", "/objective-plans/{plan_id}/history"): ("READ", "", None),
+    ("GET", "/objective-plans/{plan_id}/users"): ("MANAGE_CATALOG", "", None),
     ("GET", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}"): ("READ", "", None),
     ("PUT", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/draft"): ("READ", "", "objective"),
     ("GET", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/checks"): ("READ", "", None),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/approval"): ("READ", "", "objective"),
-    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/publish"): ("READ", "", None),
+    ("POST", "/objective-plans/{plan_id}/periods/{period}/blocks/{block}/publish"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen-approval"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/periods/{period}/reopen"): ("READ", "", "objective"),
     ("POST", "/objective-plans/{plan_id}/void-approvals"): ("READ", "", "objective"),
@@ -261,7 +262,7 @@ class RouteInventoryGuard(unittest.TestCase):
     def test_el_inventario_encuentra_la_superficie_completa(self):
         api, automatic = discover()
 
-        self.assertEqual(len(api), 137)                     # si cambia, hay que revisar el manifiesto a conciencia
+        self.assertEqual(len(api), 138)                     # si cambia, hay que revisar el manifiesto a conciencia
         self.assertEqual(automatic, set(AUTOMATIC_ROUTES))  # en desarrollo la documentacion automatica existe
 
     def test_una_ruta_nueva_sin_clasificar_rompe_la_guardia(self):
@@ -524,7 +525,7 @@ class RoleMatrixAllRoutes(AuthzBase):
                 allowed_by_role[role] += self.expected_allowed(klass, role)
 
         # Las cuentas dependen solo del manifiesto y de A-17; si alguien mueve una ruta de clase, cambia aqui.
-        self.assertEqual(allowed_by_role, {"VIEWER": 46, "EDITOR": 66, "ADMIN": 100, "SUPER_ADMIN": 118})
+        self.assertEqual(allowed_by_role, {"VIEWER": 47, "EDITOR": 67, "ADMIN": 101, "SUPER_ADMIN": 119})
 
     def test_cada_delete_real_requiere_su_rol_minimo(self):
         deletes = [(m, t, s[0]) for m, t, s in protected_routes() if m == "DELETE"]

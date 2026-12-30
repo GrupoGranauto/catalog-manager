@@ -24,11 +24,11 @@ ROLES = {"admin": "ADMIN", "admin2": "ADMIN", "ana": "EDITOR", "beto": "EDITOR",
 MEMBER = "centro"
 PERIOD = "2030-01"
 REPETITIONS = 3
-REVOCATIONS = (("beto", "lista"), ("beto", "baja"), ("beto", "sin_organizacion"),
-               ("ana", "concesion"), ("ana", "baja"), ("ana", "sin_organizacion"), ("ana", "borrado"))
+# Publicar no necesita aprobacion (29-12): solo importa que quien publica conserve su acceso.
+REVOCATIONS = (("ana", "concesion"), ("ana", "baja"), ("ana", "sin_organizacion"), ("ana", "borrado"))
 REJECTED = {"PLAN_APPROVAL_STALE", "PLAN_PUBLISHER_REVOKED", "PLAN_FORBIDDEN"}
-PUBLISHER_GRANTS = ["capturar", "publicar", "anular"]
-VOID_REVOCATIONS = (("ana", "concesion"), ("ana", "baja"))
+PUBLISHER_GRANTS = ["capturar", "publicar"]                              # estar agregado al plan; anular es de quien administra (29-12)
+VOID_REVOCATIONS = (("admin", "sin_organizacion"), ("admin", "baja"))
 OK, FAIL, INCONCLUSIVE = "OK", "FALLO", "INCONCLUSA"
 # Coste maximo de cada caso completo (sentencias, MiB, metadatos, sondeos), con sus preparativos y restauracion. Sale de la simulacion con margen; las autopruebas lo vigilan.
 CASE_COST = {
@@ -82,6 +82,7 @@ class Scenarios:
     def __init__(self, service, accounts, enter=lambda block: None, admit=lambda case, cost: None):
         self.service, self.accounts, self.enter, self._admit = service, accounts, enter, admit
         self.results, self._plans = [], 0
+        self._digests: dict = {}
 
     def admit(self, kind: str) -> None:
         self._admit(kind, CASE_COST[kind])
@@ -100,12 +101,14 @@ class Scenarios:
         service.set_approvers(admin, ORGANIZATION, [PEOPLE["beto"]])
         service.set_permissions(admin, ORGANIZATION, PEOPLE["ana"], None, PUBLISHER_GRANTS)
         service.set_permissions(admin, ORGANIZATION, PEOPLE["carla"], None, ["capturar"])
+        service.set_permissions(admin, ORGANIZATION, PEOPLE["beto"], None, ["capturar"])
 
     def approve(self, plan_id: str, block: str = "sucursal", value: str = "10") -> None:
         cell = [{"members": [MEMBER], "indicator": "unidades", "value": value}]
         self.service.save_draft(person("carla"), plan_id, PERIOD, block, 0, cell, None, None)
         digest = self.service.block(person("beto"), plan_id, PERIOD, block)["digest"]
         self.service.approve(person("beto"), plan_id, PERIOD, block, 1, digest)
+        self._digests[(plan_id, block)] = digest                # lo que revisa quien publica
 
     def approved_plan(self, reconciled: bool = False, blocks: tuple = ("sucursal", "total")) -> str:
         """Captura carla, aprueba beto y publica ana: tres personas distintas."""
@@ -118,11 +121,12 @@ class Scenarios:
         return plan_id
 
     def publish_call(self, plan_id: str, key: str, block: str = "sucursal"):
-        return lambda: code_of(lambda: self.service.publish(person("ana"), plan_id, PERIOD, block, key))
+        digest = self._digests.get((plan_id, block))
+        return lambda: code_of(lambda: self.service.publish(person("ana"), plan_id, PERIOD, block, key, digest))
 
     def void_call(self, plan_id: str, key: str):
         cell = {"period": PERIOD, "block": "sucursal", "members": [MEMBER], "indicator": "unidades"}
-        return lambda: code_of(lambda: self.service.void(person("ana"), plan_id, cell, "prueba sintetica", key))
+        return lambda: code_of(lambda: self.service.void(person("admin"), plan_id, cell, "prueba sintetica", key))
 
     def publish(self, plan_id: str, key: str, block: str = "sucursal"):
         return self.publish_call(plan_id, key, block)()
@@ -228,7 +232,7 @@ class Scenarios:
         self.approve(plan_id, "total")                          # despues de publicar: aprobado antes ya estaria caducado
         got, evidence = self.accounts.race(self.void_call(plan_id, "anular-cruce"), self.publish_call(plan_id, "total-cruce", "total"))
         self.check("anular y publicar dependientes a la vez", "historial igual a lo aceptado", [first, *got],
-                   first == "OK" and "OK" in got and set(got) <= {"OK", "PLAN_APPROVAL_STALE", "PLAN_CONCURRENT_UPDATE"} and self.published(plan_id) == 1 + got.count("OK"),
+                   first == "OK" and "OK" in got and set(got) <= {"OK", "PLAN_DRAFT_CONFLICT", "PLAN_CONCURRENT_UPDATE"} and self.published(plan_id) == 1 + got.count("OK"),
                    evidence)
 
     def access(self) -> None:
@@ -236,9 +240,10 @@ class Scenarios:
         plan_id = self.approved_plan()
         cases = (
             ("otra organizacion", {"PLAN_NOT_FOUND"}, lambda: self.service.detail(person("otro"), plan_id)),
-            ("autoasignacion", {"PLAN_SELF_GRANT"}, lambda: self.service.set_permissions(person("admin"), ORGANIZATION, PEOPLE["admin"], None, ["publicar"])),
-            ("capturar no publica", {"PLAN_FORBIDDEN"}, lambda: self.service.publish(person("carla"), plan_id, PERIOD, "sucursal", "sin-permiso")),
-            ("historial sin rol", {"PLAN_FORBIDDEN"}, lambda: self.service.history(person("carla"), plan_id, None, None, None, 10, 0)),
+            ("editor no agrega usuarios", {"PLAN_FORBIDDEN"}, lambda: self.service.set_permissions(person("carla"), ORGANIZATION, PEOPLE["ana"], None, ["capturar"])),
+            ("editor no anula", {"PLAN_FORBIDDEN"}, lambda: self.service.void(person("carla"), plan_id, {"period": PERIOD, "block": "sucursal", "members": [MEMBER], "indicator": "unidades"},
+                                                                              "prueba sintetica", "sin-permiso")),
+            ("historial de otra organizacion", {"PLAN_NOT_FOUND"}, lambda: self.service.history(person("otro"), plan_id, None, None, None, 10, 0)),
         )
 
         for name, expected, call in cases:
@@ -351,7 +356,7 @@ class DevAccounts:
         if how == "lista":
             self.service.set_approvers(person("admin"), ORGANIZATION, [])
         elif how == "concesion":
-            self.service.set_permissions(person("admin"), ORGANIZATION, user, None, ["capturar"])
+            self.service.set_permissions(person("admin"), ORGANIZATION, user, None, [])
         elif how == "baja":
             self.run(f"UPDATE {_table('usuarios')} SET activo = FALSE WHERE usuario_id = @usuario_id", usuario_id=user)
         elif how == "sin_organizacion":

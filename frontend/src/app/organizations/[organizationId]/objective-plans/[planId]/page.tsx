@@ -12,7 +12,7 @@ export default async function ObjectivePlanPage({ params }: { params: Promise<{ 
 
   return (
     <PageContainer medium>
-      <PageHeader title="Plan de objetivos" description="Captura, aprobación y publicación por bloque y periodo." />
+      <PageHeader title="Plan de objetivos" description="Captura y publicación por bloque y periodo." />
       <Plan organizationId={organizationId} planId={planId} />
     </PageContainer>
   );

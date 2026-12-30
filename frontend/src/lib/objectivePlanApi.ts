@@ -39,6 +39,7 @@ export interface HistoryRow {
   instantanea_1?: string | null;
   instantanea_2?: string | null;
   indicador_nombre?: string | null;
+  publicado_por_nombre?: string | null;
 }
 
 export interface DraftInput {
@@ -54,7 +55,7 @@ export interface ObjectivePlansPort {
   destinations(organizationId: string): Promise<Destination[]>;
   catalogs(organizationId: string): Promise<Option[]>;
   catalogFields(catalogId: string): Promise<Option[]>;
-  people(organizationId: string): Promise<Option[]>;
+  people(organizationId: string): Promise<(Option & { editor: boolean })[]>;
   // Tabla de dias de la organizacion y los periodos que salen de ella. `from` = "AAAA-MM".
   calendarTable(organizationId: string): Promise<CalendarTable>;
   saveCalendarTable(organizationId: string, table: string): Promise<CalendarTable>;
@@ -69,9 +70,12 @@ export interface ObjectivePlansPort {
   checks(planId: string, period: string, block: string): Promise<PlanIssue[]>;
   pending(planId: string): Promise<PendingApproval[]>;
   history(planId: string, period: string, block: string): Promise<{ total: number; versiones: HistoryRow[] }>;
-  saveDraft(planId: string, period: string, block: string, input: DraftInput): Promise<{ draft_version: number }>;
+  // Guardar publica en la misma escritura; `publicado` es falso si la publicacion esta apagada o no habia nada nuevo.
+  saveDraft(planId: string, period: string, block: string, input: DraftInput, idempotencyKey: string): Promise<{ draft_version: number; publicado: boolean; celdas: number }>;
+  // Personas agregadas a este plan; `todos` = agregada a todos los planes de la organizacion.
+  planUsers(planId: string): Promise<{ usuario_id: string; todos: boolean }[]>;
   approve(planId: string, period: string, block: string, draftVersion: number, digest: string): Promise<void>;
-  publish(planId: string, period: string, block: string, idempotencyKey: string): Promise<void>;
+  publish(planId: string, period: string, block: string, idempotencyKey: string, draftVersion: number, digest: string): Promise<void>;
   approveReopen(planId: string, period: string, reason: string): Promise<void>;
   reopen(planId: string, period: string, reason: string): Promise<void>;
   approveVoid(planId: string, cell: CellKey, reason: string): Promise<void>;
@@ -114,9 +118,10 @@ export const objectivePlansApi: ObjectivePlansPort = {
     })),
   // Solo para quien configura: identificador y nombre de las personas con acceso a la organizacion.
   people: async (organizationId) =>
-    (await call<{ usuario_id: string; nombre: string | null }[]>(`/objective-plans/people?organizacion_id=${part(organizationId)}`)).map((item) => ({
+    (await call<{ usuario_id: string; nombre: string | null; editor?: boolean }[]>(`/objective-plans/people?organizacion_id=${part(organizationId)}`)).map((item) => ({
       id: item.usuario_id,
       label: item.nombre || item.usuario_id,
+      editor: item.editor === true,
     })),
   calendarTable: (organizationId) => call(`/objective-plans/calendar-table?organizacion_id=${part(organizationId)}`),
   saveCalendarTable: (organizationId, table) => call("/objective-plans/calendar-table", "PUT", { organizacion_id: organizationId, tabla: table }),
@@ -133,12 +138,13 @@ export const objectivePlansApi: ObjectivePlansPort = {
   checks: (planId, period, block) => call(`${blockPath(planId, period, block)}/checks`),
   pending: (planId) => call(`${plan(planId)}/pending-approvals`),
   history: (planId, period, block) => call(`${plan(planId)}/history?periodo=${part(period)}&bloque=${part(block)}&limit=500`),
-  saveDraft: (planId, period, block, input) => call(`${blockPath(planId, period, block)}/draft`, "PUT", input),
+  saveDraft: (planId, period, block, input, idempotencyKey) => call(`${blockPath(planId, period, block)}/draft`, "PUT", input, { "Idempotency-Key": idempotencyKey }),
+  planUsers: (planId) => call(`${plan(planId)}/users`),
   approve: async (planId, period, block, draftVersion, digest) => {
     await call(`${blockPath(planId, period, block)}/approval`, "POST", { draft_version: draftVersion, digest });
   },
-  publish: async (planId, period, block, idempotencyKey) => {
-    await call(`${blockPath(planId, period, block)}/publish`, "POST", undefined, { "Idempotency-Key": idempotencyKey });
+  publish: async (planId, period, block, idempotencyKey, draftVersion, digest) => {
+    await call(`${blockPath(planId, period, block)}/publish`, "POST", { draft_version: draftVersion, digest }, { "Idempotency-Key": idempotencyKey });
   },
   approveReopen: async (planId, period, reason) => {
     await call(`${plan(planId)}/periods/${part(period)}/reopen-approval`, "POST", { reason });

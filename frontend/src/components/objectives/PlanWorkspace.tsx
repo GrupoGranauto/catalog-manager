@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Check, History, Lock, RefreshCw, Save, ThumbsUp, Upload } from "lucide-react";
+import { Ban, History, Lock, RefreshCw, Save } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import Alert from "@/components/ui/Alert";
@@ -13,7 +13,7 @@ import Modal from "@/components/ui/Modal";
 import UnsavedChangesDialog from "@/components/ui/UnsavedChangesDialog";
 import { btnRowDanger, btnRowPrimary, btnSecondary, btnSmall } from "@/components/ui/buttons";
 import { numClass, tableClass, tbodyClass, tdClass, tdWrapClass, thClass } from "@/components/ui/table";
-import { PlanApiError, type HistoryRow, type ObjectivePlansPort, type PendingApproval } from "@/lib/objectivePlanApi";
+import { PlanApiError, type HistoryRow, type ObjectivePlansPort } from "@/lib/objectivePlanApi";
 import {
   blockActions,
   canCapture,
@@ -41,14 +41,15 @@ interface PlanWorkspaceProps {
   port: ObjectivePlansPort;
   planId: string;
   userId: string;
-  // Historial: solo ADMIN y SUPER_ADMIN (VIEW_HISTORY). El backend lo vuelve a comprobar.
-  canViewHistory: boolean;
   // Nombres para mostrar; quien no puede conocerlos ve «otra persona», nunca un identificador.
   personName?: (id: string) => string;
+  // El plan ya leido por quien monta la cuadricula: evita pedirlo dos veces. `onDetail` le devuelve las relecturas.
+  initialDetail?: PlanDetail;
+  onDetail?: (detail: PlanDetail) => void;
 }
 
 interface Row { members: string[]; labels: string[] }
-interface VoidRequest { cell: CellKey; label: string; mode: "anular" | "aprobar" }
+interface VoidRequest { cell: CellKey; label: string }
 
 const STALE_CODES = new Set(["PLAN_DRAFT_CONFLICT", "PLAN_CONCURRENT_UPDATE", "PLAN_APPROVAL_STALE", "PLAN_CONFIGURATION_CONFLICT"]);
 
@@ -78,7 +79,7 @@ function TotalValue({ value }: { value: Total }) {
   );
 }
 
-export default function PlanWorkspace({ port, planId, userId, canViewHistory, personName = () => "otra persona" }: PlanWorkspaceProps) {
+export default function PlanWorkspace({ port, planId, userId, personName = () => "otra persona", initialDetail, onDetail }: PlanWorkspaceProps) {
   const [detail, setDetail] = useState<PlanDetail | null>(null);
   const [dimensions, setDimensions] = useState<Member[][] | null>(null);
   const [periodKey, setPeriodKey] = useState("");
@@ -86,7 +87,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   const [block, setBlock] = useState<BlockState | null>(null);
   const [others, setOthers] = useState<Record<string, Map<string, string>>>({});
   const [issues, setIssues] = useState<PlanIssue[]>([]);
-  const [pending, setPending] = useState<PendingApproval[]>([]);
   const [edits, setEdits] = useState<Map<string, string>>(new Map());
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [correction, setCorrection] = useState("");
@@ -102,6 +102,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   // Misma operacion = misma clave: un reintento tras un fallo de red no publica dos veces.
   const operationKeys = useRef(new Map<string, string>());
   const sequence = useRef(0);
+  const first = useRef(initialDetail);
 
   const operationKey = (operation: string) => {
     const found = operationKeys.current.get(operation) ?? crypto.randomUUID();
@@ -121,7 +122,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
     (async () => {
       try {
-        const next = await port.detail(planId);
+        const next = first.current ?? (await port.detail(planId));
 
         if (!live) return;
         setDetail(next);
@@ -142,7 +143,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     };
   }, [port, planId]);
 
-  // Lee el bloque, los bloques de referencia, las comprobaciones y los pendientes. Una respuesta atrasada se descarta.
+  // Lee el bloque, los bloques de referencia y las comprobaciones. Una respuesta atrasada se descarta.
   const load = useCallback(async (): Promise<BlockState | null> => {
     if (!detail || !periodKey || !blockKey) return null;
 
@@ -150,11 +151,10 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     const related = [...new Set(detail.configuracion.reconciliations.flatMap((rule) => (rule.block === blockKey ? [rule.against_block] : rule.against_block === blockKey ? [rule.block] : [])))];
 
     try {
-      const [next, nextIssues, nextPending, ...references] = await Promise.all([
+      const [next, nextIssues, ...references] = await Promise.all([
         port.block(planId, periodKey, blockKey),
         // Sin llaves completas las comprobaciones fallan cerradas: la publicacion queda pendiente, la lectura no.
         port.checks(planId, periodKey, blockKey).catch(() => [{ code: "UNAVAILABLE", blocking: true }]),
-        can(detail.capacidades, "aprobar") ? port.pending(planId).catch(() => []) : Promise.resolve([]),
         ...related.map((key) => port.block(planId, periodKey, key)),
       ]);
 
@@ -162,7 +162,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
       setBlock(next);
       setIssues(nextIssues);
-      setPending(nextPending);
       setOthers(Object.fromEntries(related.map((key, index) => [key, toMap(references[index].published)])));
 
       return next;
@@ -242,8 +241,8 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
   const publicationEnabled = port.publicationEnabled || detail?.publicacion_habilitada === true;
   const actions = block
     ? blockActions({
-        capabilities, userId, closed, block, unsaved: unsavedChanges, conflicted: stale !== null, invalid,
-        blockingIssues: issues.some((issue) => issue.blocking), publicationEnabled,
+        capabilities, userId, closed, block, unsaved: unsavedChanges, conflicted: stale !== null, invalid, publicationEnabled,
+        pendingDraft: [...draft].some(([id, value]) => published.get(id) !== value), missingCorrection: closed && !correction.trim(),
       })
     : null;
   const voids = voidActions(capabilities, closed, publicationEnabled);
@@ -262,14 +261,14 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     return { rule, status: reconcile(rule, side(rule.block), side(rule.against_block)) };
   });
 
-  async function run(name: string, operation: () => Promise<unknown>, done: string) {
+  async function run(name: string, operation: () => Promise<unknown>, done: string | (() => string)) {
     setBusy(name);
     setError(null);
     setNotice(null);
 
     try {
       await operation();
-      setNotice(done);
+      setNotice(typeof done === "string" ? done : done());
 
       return true;
     } catch (failure) {
@@ -304,13 +303,20 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
         return value === undefined ? [] : [{ members: row.members, indicator: indicator.key, value: value === "" ? null : value.trim() }];
       }),
     );
+    const input = { base_version: block.draft_version, changes, correction_reason: closed ? correction : null, reasons };
+    const operation = `guardar|${periodKey}|${blockKey}|${JSON.stringify(input)}`;
+    let published = false;
     const saved = await run(
       "guardar",
-      () => port.saveDraft(planId, periodKey, blockKey, { base_version: block.draft_version, changes, correction_reason: closed ? correction : null, reasons }),
-      "Borrador guardado. No es visible para BI.",
+      async () => {
+        published = (await port.saveDraft(planId, periodKey, blockKey, input, operationKey(operation))).publicado;
+      },
+      () => (published ? "Guardado y publicado." : publicationEnabled ? "Guardado. No había valores nuevos que publicar." : "Borrador guardado. No es visible para BI."),
     );
 
     if (saved) {
+      // Lo ya confirmado no se reutiliza: repetir despues los mismos valores es otra operacion.
+      operationKeys.current.delete(operation);
       setEdits(new Map());
       setConflictMap(new Map());
       await refresh();
@@ -328,24 +334,12 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     }
   }
 
-  async function approve() {
-    if (block && (await run("aprobar", () => port.approve(planId, periodKey, blockKey, block.draft_version, block.digest), `Aprobada la versión ${block.draft_version}.`))) await refresh();
-  }
-
-  async function publish() {
-    if (block && (await run("publicar", () => port.publish(planId, periodKey, blockKey, operationKey(`publicar|${periodKey}|${blockKey}|${block.digest}`)), "Bloque publicado."))) await refresh();
-  }
-
   async function confirmVoid() {
     if (!voiding) return;
 
-    const { cell, mode } = voiding;
+    const { cell } = voiding;
     const reason = voidReason.trim();
-    const done = await run(
-      "anular",
-      () => (mode === "aprobar" ? port.approveVoid(planId, cell, reason) : port.voidCell(planId, cell, reason, operationKey(`anular|${JSON.stringify(cell)}|${reason}`))),
-      mode === "aprobar" ? "Anulación aprobada." : "Celda anulada.",
-    );
+    const done = await run("anular", () => port.voidCell(planId, cell, reason, operationKey(`anular|${JSON.stringify(cell)}|${reason}`)), "Celda anulada.");
 
     setVoiding(null);
     setVoidReason("");
@@ -366,15 +360,13 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     }
   }
 
-  async function reopenOperation(mode: "aprobar" | "reabrir") {
-    const reason = reopenReason.trim();
-    const done = await run(
-      mode,
-      () => (mode === "aprobar" ? port.approveReopen(planId, periodKey, reason) : port.reopen(planId, periodKey, reason)),
-      mode === "aprobar" ? "Reapertura aprobada." : "Periodo reabierto.",
-    );
+  async function reopen() {
+    if (!(await run("reabrir", () => port.reopen(planId, periodKey, reopenReason.trim()), "Periodo reabierto."))) return;
 
-    if (done && mode === "reabrir") setDetail(await port.detail(planId));
+    const next = await port.detail(planId);
+
+    setDetail(next);
+    onDetail?.(next);
   }
 
   const switchTo = (apply: () => void) => leaving.request(() => {
@@ -410,7 +402,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
     }
   };
 
-  const showReopen = closed && block !== null && block.published.length === 0 && (can(capabilities, "aprobar") || can(capabilities, "corregir_cerrado"));
+  const showReopen = closed && block !== null && block.published.length === 0 && can(capabilities, "corregir_cerrado");
   const reasonCell = (text: string | null) => (text ? <span className="block text-xs text-muted">{text}</span> : null);
   const reviewAction = (
     <button type="button" className={`${btnSecondary} ${btnSmall}`} onClick={review}>
@@ -421,23 +413,6 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
   return (
     <div className="space-y-4">
-      {can(capabilities, "aprobar") && (
-        <Card className="space-y-2">
-          <h2 className="text-base font-semibold text-ink">Pendientes de tu aprobación</h2>
-          {pending.length === 0 && <p className="text-sm text-muted">No hay borradores pendientes.</p>}
-          <ul className="space-y-2">
-            {pending.map((item) => (
-              <li key={`${item.period}|${item.block}`} className="flex flex-wrap items-center gap-2 text-sm text-ink">
-                <span>
-                  {blockLabel(item.block)} · {item.period} · versión {item.draft_version} · capturó {item.capturers.map(personName).join(", ")}
-                </span>
-                <button type="button" className={btnRowPrimary} onClick={() => (item.period === periodKey && item.block === blockKey ? void refresh() : switchTo(() => { setPeriodKey(item.period); setBlockKey(item.block); }))}>Revisar</button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       <Card className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2">
@@ -458,18 +433,16 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {period && <Badge tone={closed ? "warning" : "info"}>{`${closed ? "Cerrado" : "En curso"} · ${period.start} a ${period.end}`}</Badge>}
-            {block && <Badge>{`Borrador compartido · v${block.draft_version}${block.approved_by ? " · aprobado" : ""}`}</Badge>}
+            {block && block.values.length > 0 && <Badge>Borrador sin publicar</Badge>}
             {!editable && <Badge>Solo lectura</Badge>}
-            {canViewHistory && (
-              <button type="button" className={`${btnSecondary} ${btnSmall}`} onClick={() => openHistory(`Historial del bloque ${blockLabel(blockKey)}`, null)}>
-                <History className="h-4 w-4" aria-hidden="true" />
-                Historial
-              </button>
-            )}
+            <button type="button" className={`${btnSecondary} ${btnSmall}`} onClick={() => openHistory(`Historial del bloque ${blockLabel(blockKey)}`, null)}>
+              <History className="h-4 w-4" aria-hidden="true" />
+              Historial
+            </button>
           </div>
         </div>
 
-        {closed && <Alert tone="warning" role="note" icon={Lock}>Periodo cerrado. Las correcciones y anulaciones necesitan permiso, motivo y la aprobación de otra persona.</Alert>}
+        {closed && <Alert tone="warning" role="note" icon={Lock}>Periodo cerrado. Las correcciones y las anulaciones necesitan permiso y motivo.</Alert>}
         {stale && (
           <Alert
             tone="danger"
@@ -586,20 +559,12 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
                                   </td>
                                   <td className={`${tdClass} ${numClass}`}>
                                     <span className="inline-flex flex-wrap justify-end gap-1">
-                                      {canViewHistory && (
-                                        <button type="button" className={btnRowPrimary} aria-label={`Historial de ${name}`} onClick={() => openHistory(name, id)}>
-                                          <History className="h-4 w-4" aria-hidden="true" />
-                                          <span className="hidden lg:inline">Historial</span>
-                                        </button>
-                                      )}
-                                      {current !== undefined && voids.approve.visible && (
-                                        <button type="button" className={btnRowPrimary} aria-label={`Aprobar anulación de ${name}`} onClick={() => setVoiding({ cell, label: name, mode: "aprobar" })}>
-                                          <Check className="h-4 w-4" aria-hidden="true" />
-                                          <span className="hidden lg:inline">Aprobar anulación</span>
-                                        </button>
-                                      )}
+                                      <button type="button" className={btnRowPrimary} aria-label={`Historial de ${name}`} onClick={() => openHistory(name, id)}>
+                                        <History className="h-4 w-4" aria-hidden="true" />
+                                        <span className="hidden lg:inline">Historial</span>
+                                      </button>
                                       {current !== undefined && voids.void.visible && (
-                                        <button type="button" className={btnRowDanger} aria-label={`Anular ${name}`} title={voids.void.reason ?? undefined} disabled={voids.void.reason !== null} onClick={() => setVoiding({ cell, label: name, mode: "anular" })}>
+                                        <button type="button" className={btnRowDanger} aria-label={`Anular ${name}`} title={voids.void.reason ?? undefined} disabled={voids.void.reason !== null} onClick={() => setVoiding({ cell, label: name })}>
                                           <Ban className="h-4 w-4" aria-hidden="true" />
                                           <span className="hidden lg:inline">Anular</span>
                                         </button>
@@ -631,18 +596,11 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
       {showReopen && (
         <Card className="space-y-3">
           <h2 className="text-base font-semibold text-ink">Reapertura del periodo</h2>
-          <p className="text-sm text-secondary">Solo un periodo sin publicaciones y con el calendario ya ampliado. Requiere la aprobación de otra persona.</p>
+          <p className="text-sm text-secondary">Solo un periodo sin publicaciones y con el calendario ya ampliado.</p>
           <FormField label="Motivo de la reapertura" htmlFor="grid-reopen">
             <textarea id="grid-reopen" rows={2} maxLength={500} className={inputClass} value={reopenReason} onChange={(event) => setReopenReason(event.target.value)} />
           </FormField>
-          <div className="flex flex-wrap gap-2">
-            {can(capabilities, "aprobar") && (
-              <LoadingButton variant="secondary" loading={busy === "aprobar"} disabled={!reopenReason.trim() || busy !== null} onClick={() => reopenOperation("aprobar")}>Aprobar reapertura</LoadingButton>
-            )}
-            {can(capabilities, "corregir_cerrado") && (
-              <LoadingButton variant="secondary" loading={busy === "reabrir"} disabled={!reopenReason.trim() || busy !== null} onClick={() => reopenOperation("reabrir")}>Reabrir periodo</LoadingButton>
-            )}
-          </div>
+          <LoadingButton variant="secondary" loading={busy === "reabrir"} disabled={!reopenReason.trim() || busy !== null} onClick={reopen}>Reabrir periodo</LoadingButton>
         </Card>
       )}
 
@@ -680,8 +638,8 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
 
       {block && actions && (
         <Card className="space-y-3">
-          <h2 className="text-base font-semibold text-ink">Antes de publicar</h2>
-          <p className="text-xs text-muted">Se calcula sobre el borrador guardado{unsavedChanges ? "; hay cambios sin guardar" : ""}.</p>
+          <h2 className="text-base font-semibold text-ink">Antes de guardar</h2>
+          <p className="text-xs text-muted">Se calcula sobre lo ya guardado{unsavedChanges ? "; hay cambios sin guardar" : ""}. Guardar publica para BI.</p>
           <ul className="space-y-1 text-sm text-ink">
             {issues.length === 0 && <li className="text-success">Sin puntos pendientes en los datos.</li>}
             {issues.slice(0, 8).map((issue, index) => (
@@ -691,31 +649,22 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
               </li>
             ))}
             {issues.length > 8 && <li className="text-muted">Y {issues.length - 8} punto(s) más.</li>}
-            <li className={block.approved_by ? "text-success" : "text-secondary"}>
-              {block.approved_by ? `Aprobado por ${personName(block.approved_by)}` : "Pendiente: aprobación de alguien que no capturó"}
-            </li>
           </ul>
           <div className="flex flex-wrap justify-end gap-2">
             {actions.save.visible && (
-              <LoadingButton variant="secondary" icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={busy === "guardar"} disabled={actions.save.reason !== null || busy !== null} onClick={save}>Guardar borrador</LoadingButton>
-            )}
-            {actions.approve.visible && (
-              <LoadingButton variant="secondary" icon={<ThumbsUp className="h-4 w-4" aria-hidden="true" />} loading={busy === "aprobar"} disabled={actions.approve.reason !== null || busy !== null} onClick={approve}>Aprobar</LoadingButton>
-            )}
-            {actions.publish.visible && (
-              <LoadingButton icon={<Upload className="h-4 w-4" aria-hidden="true" />} loading={busy === "publicar"} disabled={actions.publish.reason !== null || busy !== null} onClick={publish}>Publicar bloque</LoadingButton>
+              <LoadingButton icon={<Save className="h-4 w-4" aria-hidden="true" />} loading={busy === "guardar"} disabled={actions.save.reason !== null || busy !== null} onClick={save}>Guardar</LoadingButton>
             )}
           </div>
-          {[actions.approve, actions.publish, voids.void].map((action, index) => (action.visible && action.reason ? <Fragment key={index}>{reasonCell(action.reason)}</Fragment> : null))}
+          {[actions.save, voids.void].map((action, index) => (action.visible && action.reason ? <Fragment key={index}>{reasonCell(action.reason)}</Fragment> : null))}
         </Card>
       )}
 
       <ConfirmDialog
         open={voiding !== null}
-        title={voiding?.mode === "aprobar" ? "Aprobar anulación" : "Anular celda"}
+        title="Anular celda"
         description={voiding ? `${voiding.label}. La celda queda sin valor vigente; no se recupera una versión anterior.` : undefined}
-        confirmLabel={voiding?.mode === "aprobar" ? "Aprobar anulación" : "Anular"}
-        tone={voiding?.mode === "aprobar" ? "primary" : "danger"}
+        confirmLabel="Anular"
+        tone="danger"
         confirmDisabled={!voidReason.trim()}
         loading={busy === "anular"}
         onConfirm={confirmVoid}
@@ -738,7 +687,7 @@ export default function PlanWorkspace({ port, planId, userId, canViewHistory, pe
                 {history.cell === null && <span>{rowLabel(row.miembro_2 === null ? [row.miembro_1] : [row.miembro_1, row.miembro_2])} · {indicatorLabel(row.indicador)}</span>}
               </p>
               <p className="mt-1 text-xs text-muted">
-                {new Date(row.fecha_publicacion).toLocaleString("es-MX", { timeZone: configuration.calendar_timezone })} · publicó {personName(row.publicado_por)}
+                {new Date(row.fecha_publicacion).toLocaleString("es-MX", { timeZone: configuration.calendar_timezone })} · publicó {row.publicado_por_nombre || personName(row.publicado_por)}
                 {row.aprobado_por && ` · aprobó ${personName(row.aprobado_por)}`}
                 {row.motivo && ` · ${row.motivo}`}
               </p>

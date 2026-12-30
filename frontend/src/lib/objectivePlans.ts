@@ -7,13 +7,6 @@ export type ValueType = "entero" | "decimal" | "porcentaje" | "importe";
 export type Capability = "configurar" | "capturar" | "publicar" | "aprobar" | "anular" | "corregir_cerrado" | "ver";
 
 export const VALUE_TYPE_LABELS: Record<ValueType, string> = { entero: "Entero", decimal: "Decimal", porcentaje: "Porcentaje", importe: "Importe" };
-export const GRANTABLE: readonly { key: Capability; label: string }[] = [
-  { key: "capturar", label: "Capturar" },
-  { key: "publicar", label: "Publicar" },
-  { key: "anular", label: "Anular" },
-  { key: "corregir_cerrado", label: "Corregir periodos cerrados" },
-  { key: "ver", label: "Ver" },
-];
 
 export interface Dimension { key: string; label: string; catalog_id: string; label_field_id: string }
 export interface Indicator { key: string; label: string; value_type: ValueType; minimum: string | null; maximum: string | null }
@@ -230,8 +223,10 @@ export interface ActionContext {
   unsaved: boolean;
   conflicted: boolean;
   invalid: boolean;
-  blockingIssues: boolean;
   publicationEnabled: boolean;
+  // Hay un borrador guardado antes que aun no se publica.
+  pendingDraft: boolean;
+  missingCorrection: boolean;
 }
 
 // Para cada accion: `visible` (la persona tiene el permiso) y `reason` (por que esta deshabilitada; null = disponible). Sin permiso la accion no se dibuja (decision V1).
@@ -245,41 +240,25 @@ export function canCapture(capabilities: readonly Capability[], closed: boolean)
 
 const firstReason = (...reasons: [boolean, string][]): string | null => reasons.find(([applies]) => applies)?.[1] ?? null;
 
-export function blockActions(context: ActionContext): { save: Action; approve: Action; publish: Action } {
-  const { capabilities, userId, closed, block } = context;
+// Un solo «Guardar» que publica. El cuadre sin motivo lo rechaza el servidor, que conoce lo que se va a guardar.
+export function blockActions(context: ActionContext): { save: Action } {
+  const { capabilities, closed } = context;
 
   return {
     save: {
       visible: canCapture(capabilities, closed),
-      reason: firstReason([context.invalid, "Corrige las celdas inválidas."], [!context.unsaved, "No hay cambios sin guardar."]),
-    },
-    approve: {
-      visible: can(capabilities, "aprobar"),
       reason: firstReason(
-        [context.conflicted, "Revisa el conflicto antes de aprobar."],
-        [context.unsaved, "Hay cambios sin guardar."],
-        [block.values.length === 0, "No hay un borrador con cambios."],
-        [block.capturers.includes(userId), "Quien captura no puede aprobar el mismo lote."],
-        [Boolean(block.approved_by), "Esta versión ya está aprobada."],
-        [context.blockingIssues, "Hay puntos pendientes."],
-      ),
-    },
-    publish: {
-      visible: can(capabilities, "publicar") && (!closed || can(capabilities, "corregir_cerrado")),
-      reason: firstReason(
-        [!context.publicationEnabled, MSG_PUBLICATION_BLOCKED],
-        [context.conflicted, "Revisa el conflicto antes de publicar."],
-        [context.unsaved, "Hay cambios sin guardar."],
-        [!block.approved_by, "Falta la aprobación de otra persona sobre esta versión."],
-        [context.blockingIssues, "Hay puntos pendientes."],
+        [context.invalid, "Corrige las celdas inválidas."],
+        [context.conflicted, "Revisa el conflicto antes de guardar."],
+        [!context.unsaved && !(context.pendingDraft && context.publicationEnabled), "No hay cambios sin guardar."],
+        [context.missingCorrection, "Escribe el motivo de la corrección."],
       ),
     },
   };
 }
 
-export function voidActions(capabilities: readonly Capability[], closed: boolean, publicationEnabled: boolean): { approve: Action; void: Action } {
+export function voidActions(capabilities: readonly Capability[], closed: boolean, publicationEnabled: boolean): { void: Action } {
   return {
-    approve: { visible: closed && can(capabilities, "aprobar"), reason: null },
     void: {
       visible: can(capabilities, "anular") && (!closed || can(capabilities, "corregir_cerrado")),
       reason: publicationEnabled ? null : MSG_PUBLICATION_BLOCKED,

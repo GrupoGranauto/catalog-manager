@@ -111,6 +111,7 @@ class Contract(unittest.TestCase):
         configuration = REQUESTS["create"]["body"]["configuracion"]
         self.plan = self.service.create(ADMIN, ORG_A, "Plan demo", op.PROPOSED_DATASET, configuration)["plan_id"]
         self.service.set_permissions(ADMIN, ORG_A, "u-editor", None, ["capturar", "publicar", "anular"])
+        self.service.set_permissions(ADMIN, ORG_A, "u-approver", None, ["capturar"])          # agregado al plan: sin eso un editor no lo ve
         self.service.set_permissions(ADMIN, ORG_A, "u-corrector", None, ["capturar", "anular", "corregir_cerrado"])
 
     def send(self, name, actor="ADMIN", replace=(), headers=None, body=None):
@@ -188,20 +189,18 @@ class Shapes(Contract):
         self.assertEqual(self.ok("calendarTable"), {"disponible": True, "tabla": "otro-proyecto.calendarios.dias"})
         self.assertEqual(self.ok("calendarPeriods")[0], {"key": "2027-01 SEMANA 1", "start": "2027-01-01", "end": "2027-01-03"})
 
-    def test_captura_aprobacion_publicacion_e_historial(self):
-        block = self.capture()
+    def test_borrador_con_la_publicacion_apagada(self):
+        with mock.patch.object(settings, "objective_plans_publication_enabled", False):
+            block = self.capture()
+
         self.assertKeys(block, ("draft_version", "digest", "approved_by", "capturers", "correction_reason", "reasons", "values", "published"))
         self.assertKeys(block["values"][0], ("key", "value"))
         self.assertKeys(block["values"][0]["key"], ("period", "block", "members", "indicator"))
         self.assertIsInstance(self.ok("checks"), list)
-        pending = self.ok("pending", "EDITOR_APROBADOR", body=None)
 
-        self.assertTrue(pending)
-        if pending:
-            self.assertKeys(pending[0], ("period", "block", "draft_version", "digest", "capturers"))
-
-        self.approve(block)
-        self.ok("publish", "EDITOR_CON_PERMISOS")
+    def test_guardar_publica_y_queda_en_el_historial(self):
+        self.assertEqual(self.ok("saveDraft", "EDITOR_CON_PERMISOS"), {"draft_version": 1, "publicado": True, "celdas": 1})
+        self.assertEqual(self.ok("planUsers")[0].keys(), {"usuario_id", "todos"})
         published = self.ok("block")["published"][0]
         self.assertKeys(published, ("key", "value", "version", "member_labels", "block_label", "indicator_label"))
         self.assertTrue(all(published["member_labels"]), published)
@@ -209,13 +208,13 @@ class Shapes(Contract):
         history = self.ok("history")
         self.assertKeys(history, ("total", "versiones"))
         self.assertKeys(history["versiones"][0], ("lote_id", "periodo", "bloque", "miembro_1", "miembro_2", "indicador", "version", "estado", "valor", "motivo",
-                                                  "publicado_por", "aprobado_por", "fecha_publicacion"))
+                                                  "publicado_por", "publicado_por_nombre", "aprobado_por", "fecha_publicacion"))
 
 
 class Roles(Contract):
     """V1.3: lo que la interfaz no ofrece, la API no lo concede; lo que ofrece, no responde 403."""
 
-    CONFIGURE = ("destinations", "people", "create", "reconfigure", "setPermissions", "calendarTable", "calendarPeriods")
+    CONFIGURE = ("destinations", "people", "create", "reconfigure", "setPermissions", "planUsers", "calendarTable", "calendarPeriods")
 
     def offered(self, actor):
         """Lo que la interfaz ofrece, calculado igual que ella: capacidades del detalle y rol para el historial."""
@@ -226,14 +225,13 @@ class Roles(Contract):
             return set()
 
         capabilities, role = set(data["capacidades"]), {"SUPER_ADMIN": "SUPER_ADMIN", "ADMIN": "ADMIN"}.get(actor)
-        offered = {"detail", "block", "checks", "members"}
+        offered = {"detail", "block", "checks", "members", "history"}
         offered |= set(self.CONFIGURE) if "configurar" in capabilities else set()
         offered |= {"saveDraft"} if "capturar" in capabilities else set()
         offered |= {"publish"} if "publicar" in capabilities else set()
         offered |= {"voidCell"} if "anular" in capabilities else set()
         offered |= {"pending", "approve", "approveReopen", "approveVoid"} if "aprobar" in capabilities else set()
         offered |= {"reopen"} if "corregir_cerrado" in capabilities else set()
-        offered |= {"history"} if role else set()
         offered |= {"saveCalendarTable"} if role == "SUPER_ADMIN" else set()          # la ruta de la tabla de dias exige superadministrador
 
         return offered

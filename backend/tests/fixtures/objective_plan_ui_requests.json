@@ -200,7 +200,8 @@
     "method": "PUT",
     "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/draft",
     "headers": {
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      "Idempotency-Key": "clave-0"
     },
     "body": {
       "base_version": 0,
@@ -217,6 +218,12 @@
       "reasons": null
     }
   },
+  "planUsers": {
+    "method": "GET",
+    "path": "/objective-plans/PLAN/users",
+    "headers": {},
+    "body": null
+  },
   "approve": {
     "method": "POST",
     "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/approval",
@@ -232,9 +239,13 @@
     "method": "POST",
     "path": "/objective-plans/PLAN/periods/2030-01/blocks/sucursal/publish",
     "headers": {
+      "Content-Type": "application/json",
       "Idempotency-Key": "clave-1"
     },
-    "body": null
+    "body": {
+      "draft_version": 1,
+      "digest": "DIGEST0000000000000000000000000000000000000000000000000000000000"
+    }
   },
   "approveReopen": {
     "method": "POST",
