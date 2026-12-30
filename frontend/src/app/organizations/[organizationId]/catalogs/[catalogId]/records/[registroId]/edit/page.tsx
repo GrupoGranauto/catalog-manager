@@ -5,6 +5,7 @@ import PageContainer from "@/components/ui/PageContainer";
 import PageHeader from "@/components/ui/PageHeader";
 import { isHistoricCatalog } from "@/lib/catalogVigencia";
 import { settle } from "@/lib/catalogAvailability";
+import { recordSurface } from "@/lib/recordSurface";
 import { lookupCatalogSchema } from "@/services/catalogAvailability";
 import { getRecord } from "@/services/records";
 
@@ -54,9 +55,10 @@ export default async function EditRecordPage({
 
   const schema = lookup.schema;
   const record = recordResult.value;
+  const surface = recordSurface(schema.fields);
 
   return (
-    <PageContainer medium>
+    <PageContainer>
       <BreadcrumbLabel
         labelKey={`catalog:${catalogId}`}
         label={schema.catalog.nombre}
@@ -67,18 +69,20 @@ export default async function EditRecordPage({
         description={schema.catalog.nombre}
       />
 
-      <DynamicRecordForm
-        organizationId={
-          organizationId
-        }
-        catalogId={catalogId}
-        fields={schema.fields}
-        mode="edit"
-        registroId={registroId}
-        initialData={record}
-        historic={isHistoricCatalog(schema.catalog)}
-        autoStartField={schema.catalog.campo_fecha_inicio}
-      />
+      <div className={surface.className} data-record-surface={surface.kind}>
+        <DynamicRecordForm
+          organizationId={
+            organizationId
+          }
+          catalogId={catalogId}
+          fields={schema.fields}
+          mode="edit"
+          registroId={registroId}
+          initialData={record}
+          historic={isHistoricCatalog(schema.catalog)}
+          autoStartField={schema.catalog.campo_fecha_inicio}
+        />
+      </div>
     </PageContainer>
   );
 }
