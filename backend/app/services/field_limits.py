@@ -30,7 +30,7 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-STRING_MAX_LENGTH = 60
+STRING_MAX_LENGTH = 120
 NUMERIC_MAX_DIGITS = 12
 
 LENGTH = "length"

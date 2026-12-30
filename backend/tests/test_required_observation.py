@@ -416,7 +416,7 @@ class RecordServiceParityTests(unittest.TestCase):
         {"TEXTO": "   ", "NUMERO": 1, "BANDERA": True},
         {"TEXTO": None, "NUMERO": 1, "BANDERA": True},
         {"NUMERO": 1, "BANDERA": True},
-        {"TEXTO": "x" * 61, "NUMERO": 1, "BANDERA": True},              # validacion existente: sigue rechazando
+        {"TEXTO": "x" * 121, "NUMERO": 1, "BANDERA": True},              # validacion existente: sigue rechazando
         {"TEXTO": "x", "NUMERO": 1, "BANDERA": True, "AJENO": 1},
         {},
     ]

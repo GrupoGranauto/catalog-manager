@@ -358,7 +358,7 @@ class Change(Base):
         self.ctx["fields"].append(f("CALC", calculado=True, calculo={"op": "X"}, orden=9))
         self.assertEqual(self.reject(self.change, {"CALC": "x"}).status_code, 400)
         self.assertEqual(self.reject(self.change, {"ZZ": "x"}).status_code, 400)
-        self.assertEqual(self.reject(self.change, {"AGENCIA": "x" * 100}).status_code, 400, "limite de 60 caracteres")
+        self.assertEqual(self.reject(self.change, {"AGENCIA": "x" * 200}).status_code, 400, "limite de 120 caracteres")
 
 
 class Close(Base):
