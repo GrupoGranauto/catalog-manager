@@ -734,6 +734,21 @@ class LegitimateOperations(ApiBase):
         self.assertEqual(len(self.updated), 2)
         self.assertNoFtpActivity()
 
+    def test_foto_enlazada_por_nombre_no_se_renombra_en_el_almacenamiento(self):
+        # Varias filas pueden usar el mismo archivo: la fila solo pasa a apuntar al nombre nuevo.
+        self.record = {"registro_id": "r1", "APV_IMG": "KICKS.png", "FOTO": "KICKS.png"}
+
+        self.put({"APV_IMG": "VERSA.png"})
+
+        self.assertNoFtpActivity()
+        self.assertEqual([(u["field_name"], u["filename"]) for u in self.image_updates], [("FOTO", "VERSA.png")])
+
+    def test_foto_enlazada_por_nombre_exige_un_nombre_de_archivo(self):
+        self.record = {"registro_id": "r1", "APV_IMG": "KICKS.png", "FOTO": "KICKS.png"}
+
+        self.assertRejected400(lambda: self.put({"APV_IMG": "Versa nuevo"}))
+        self.assertNothingHappened()
+
     def test_cambiar_el_nombre_renombra_la_foto_con_el_mismo_criterio_que_la_subida(self):
         self.put({"APV_IMG": "Maria Lopez"})
 

@@ -99,6 +99,7 @@ export default function NewCatalogForm({
   const [vigenciaMode, setVigenciaMode] = useState<VigenciaMode>("actual");
   // Nombre (no ruta) de la carpeta de imagenes de ESTE catalogo; el backend arma la ruta dentro de la carpeta FTP de la organizacion.
   const [carpetaImagenes, setCarpetaImagenes] = useState("");
+  const [fotosCompartidas, setFotosCompartidas] = useState(false);
   const [conservaBajas, setConservaBajas] = useState(false);
   // Historico automatico: nombres de los dos campos predefinidos. Ambos vacios = historico con vigencia manual.
   const [startField, setStartField] = useState("");
@@ -351,6 +352,9 @@ export default function NewCatalogForm({
         }
         if (imagesOn) {
           uploadData.append("carpeta_imagenes", carpetaImagenes);
+        }
+        if (imagesOn && fotosCompartidas) {
+          uploadData.append("fotos_compartidas", "true");
         }
         // Crear desde archivo es siempre un catalogo normal: no se envia ningun tipo (el backend rechaza `objetivos` en este flujo).
         uploadData.append("columns", JSON.stringify(columnsPayload(columns)));
@@ -852,6 +856,26 @@ export default function NewCatalogForm({
                     />
                   </FormField>
                 </div>
+
+                {hasFile && (
+                  <div className="mt-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="fotos_compartidas"
+                        type="checkbox"
+                        checked={fotosCompartidas}
+                        onChange={(event) => setFotosCompartidas(event.target.checked)}
+                        className="h-4 w-4 rounded border-line accent-primary"
+                      />
+                      <label htmlFor="fotos_compartidas" className="text-sm font-medium text-ink">
+                        Varias filas pueden compartir la misma foto
+                      </label>
+                    </div>
+                    <p className={`mt-1 ${HELP}`}>
+                      FOTO se llena con el nombre de archivo que trae el campo que nombra la imagen (por ejemplo AUTO.png). Sube cada foto una sola vez a la carpeta del catálogo.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

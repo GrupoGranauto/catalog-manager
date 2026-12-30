@@ -127,7 +127,8 @@ test("NewCatalogForm: ningun control funcional nuevo", () => {
   assert.equal(count(/<SegmentedControl</g), 3);
   assert.equal(count(/<UploadZone\b/g), 1);
   // Gestion de registros (autorizado por el Owner): casilla «Conservar registros dados de baja» y los dos nombres de campo del historico automatico.
-  assert.equal(count(/<input\b/g), 8, "nombre, tabla, permite_imagenes, campo_nombre_imagen, carpeta, conserva_bajas, campo_fecha_inicio y campo_disparador");
+  // La novena, autorizada por el Owner (30-12): «Varias filas pueden compartir la misma foto», solo al crear desde archivo.
+  assert.equal(count(/<input\b/g), 9, "nombre, tabla, permite_imagenes, campo_nombre_imagen, carpeta, fotos_compartidas, conserva_bajas, campo_fecha_inicio y campo_disparador");
   assert.equal(count(/<textarea\b/g), 1);
   assert.equal(count(/<select\b/g), 0, "las columnas del archivo se configuran en ImportPreview (importador avanzado)");
   assert.equal(count(/<button\b/g), 2, "continuar (vista de exito) y cancelar");
