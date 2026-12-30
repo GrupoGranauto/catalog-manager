@@ -61,7 +61,7 @@ PROD_CATALOG_DESTINATIONS = frozenset(
     (project, "raw_catalogos")
     for project in (
         "base-maestra-delbravo", "base-maestra-gn", "base-maestra-huerpel", "base-maestra-mena",
-        "base-maestra-sado", "base-maestra-sierra", "gasme-bi",
+        "base-maestra-sado", "base-maestra-sierra", "gasme-bi", "granauto-ai",
     )
 )
 

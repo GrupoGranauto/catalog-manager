@@ -418,6 +418,8 @@ class CatalogDestinationBarrier(unittest.TestCase):
     def test_destinos_validos_por_entorno(self):
         self.assertTrue(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos_dev"))
         self.assertTrue(env.is_catalog_destination(build(**PROD), "base-maestra-huerpel", "raw_catalogos"))
+        self.assertTrue(env.is_catalog_destination(build(**PROD), "granauto-ai", "raw_catalogos"))
+        self.assertFalse(env.is_catalog_destination(build(**PROD), "granauto-ai", "catalogos"))
 
     def test_dev_y_prod_no_se_mezclan(self):
         self.assertFalse(env.is_catalog_destination(build(**DEV), "base-maestra-gn", "raw_catalogos"))
