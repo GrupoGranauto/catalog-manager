@@ -179,11 +179,12 @@ class Create(DomainCase):
 
         self.assertEqual(self.repo.active(A), ["empresa-huerpel.com.mx", "grupohuerpel.mx"])
 
-    def test_un_dominio_activo_no_puede_ser_de_dos_organizaciones(self):
+    def test_un_dominio_se_comparte_entre_organizaciones(self):
         self.service.create_domain(SUPER, A, "grupohuerpel.mx")
 
-        self.assertEqual(self.code(409, self.service.create_domain, SUPER, B, "GRUPOHUERPEL.MX"), "DOMAIN_ALREADY_ASSIGNED")
-        self.assertEqual(self.repo.active(B), [])
+        self.assertTrue(self.service.create_domain(SUPER, B, "GRUPOHUERPEL.MX")["principal"])
+        self.assertEqual(self.repo.active(A), ["grupohuerpel.mx"])
+        self.assertEqual(self.repo.active(B), ["grupohuerpel.mx"])
 
     def test_el_mismo_dominio_en_la_misma_organizacion_no_se_duplica(self):
         self.service.create_domain(SUPER, A, "grupohuerpel.mx")
@@ -210,12 +211,13 @@ class Create(DomainCase):
 
         self.assertEqual(self.repo.active(B), ["grupohuerpel.mx"])
 
-    def test_reactivar_un_dominio_que_otra_organizacion_ya_tiene_activo_es_409(self):
+    def test_reactivar_un_dominio_que_otra_organizacion_tiene_activo_se_permite(self):
         first = self.service.create_domain(SUPER, A, "grupohuerpel.mx")
         self.service.disable_domain(SUPER, A, first["domain_id"])
         self.service.create_domain(SUPER, B, "grupohuerpel.mx")
 
-        self.assertEqual(self.code(409, self.service.create_domain, SUPER, A, "grupohuerpel.mx"), "DOMAIN_ALREADY_ASSIGNED")
+        self.assertEqual(self.service.create_domain(SUPER, A, "grupohuerpel.mx")["domain_id"], first["domain_id"])
+        self.assertEqual(self.repo.active(A), ["grupohuerpel.mx"])
 
     def test_formato_invalido_y_organizacion_inexistente(self):
         self.assertEqual(self.code(400, self.service.create_domain, SUPER, A, "usuario@x.mx"), "INVALID_DOMAIN")
@@ -324,12 +326,14 @@ class Update(DomainCase):
         self.assertEqual(self.actions()[-1], AuditAction.ORG_DOMAIN_UPDATED)
         self.assertEqual(self.events[-1][1]["metadata"], {"anterior": "viejo.mx"})
 
-    def test_no_se_puede_cambiar_a_un_dominio_de_otra_organizacion(self):
+    def test_se_puede_cambiar_a_un_dominio_que_usa_otra_organizacion(self):
         self.service.create_domain(SUPER, B, "ajeno.mx")
         row = self.service.create_domain(SUPER, A, "mio.mx")
 
-        self.assertEqual(self.code(409, self.service.update_domain, SUPER, A, row["domain_id"], {"dominio": "ajeno.mx"}), "DOMAIN_ALREADY_ASSIGNED")
-        self.assertEqual(self.repo.active(A), ["mio.mx"])
+        self.service.update_domain(SUPER, A, row["domain_id"], {"dominio": "ajeno.mx"})
+
+        self.assertEqual(self.repo.active(A), ["ajeno.mx"])
+        self.assertEqual(self.repo.active(B), ["ajeno.mx"])
 
     def test_no_se_puede_cambiar_a_uno_que_ya_tiene_la_misma_organizacion(self):
         self.service.create_domain(SUPER, A, "uno.mx")
@@ -631,10 +635,10 @@ class Http(unittest.TestCase):
 
         self.assertEqual(self.repo.active(A), ["grupohuerpel.mx"])
 
-    def test_409_por_http_cuando_el_dominio_es_de_otra_organizacion(self):
-        status, payload = self.call("POST", f"/organizations/{B}/domains", SUPER, {"dominio": "grupohuerpel.mx"})
+    def test_por_http_dos_organizaciones_comparten_el_dominio(self):
+        status, _ = self.call("POST", f"/organizations/{B}/domains", SUPER, {"dominio": "grupohuerpel.mx"})
 
-        self.assertEqual((status, payload["detail"]["code"]), (409, "DOMAIN_ALREADY_ASSIGNED"))
+        self.assertEqual(status, 200)
 
     def test_400_por_http_con_un_formato_invalido(self):
         status, payload = self.call("POST", f"/organizations/{A}/domains", SUPER, {"dominio": "usuario@empresa.mx"})
@@ -843,7 +847,7 @@ class Docs(unittest.TestCase):
     def test_la_documentacion_cubre_el_modelo(self):
         text = (ROOT / "docs" / "dominios-organizacion.md").read_text(encoding="utf-8")
 
-        for needle in ("ALLOWED_EMAIL_DOMAINS", "organizacion_dominios", "Normalización", "principal", "DOMAIN_ALREADY_ASSIGNED", "SUPER_ADMIN", "ADMIN", "solo lectura",
+        for needle in ("ALLOWED_EMAIL_DOMAINS", "organizacion_dominios", "Normalización", "principal", "DOMAIN_EXISTS", "SUPER_ADMIN", "ADMIN", "solo lectura",
                        "Authorized domains", "ORG_DOMAIN_CREATED", "ORG_DOMAIN_PRIMARY_CHANGED", "invalidate_user_access", "No se infiere", "has_platform_access",
                        "Un dominio permitido nunca concede acceso automáticamente a Catalog Manager."):
             self.assertIn(needle, text)
