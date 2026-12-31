@@ -225,16 +225,27 @@ export const REFERENCE_TYPE = "REFERENCIA";
 export interface ReferenceFieldDraft {
   nombre_campo: string;
   etiqueta: string;
-  obligatorio: boolean;
+  localId: string;
   origenId: string;
-  presentacionId: string;
+  llaveId: string;
+  valorId: string;
 }
 
-export type ReferenceDraftProblems = Partial<Record<"nombre_campo" | "etiqueta" | "origenId" | "presentacionId", string>>;
+export type ReferenceDraftProblems = Partial<Record<"nombre_campo" | "etiqueta" | "localId" | "origenId" | "llaveId" | "valorId", string>>;
 
 const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-export function validateReferenceDraft(draft: ReferenceFieldDraft, originFields: CatalogField[] | null): ReferenceDraftProblems {
+// Los mismos tipos que admite el servidor: con que se puede comparar y que se puede traer.
+const MATCH_TYPES = ["STRING", "INT64", "NUMERIC", "DATE"];
+const VALUE_TYPES = ["STRING", "INT64", "NUMERIC", "DATE", "DATETIME", "TIMESTAMP", "BOOL"];
+
+const usable = (fields: CatalogField[], types: string[]) =>
+  fields.filter((field) => field.activo !== false && field.calculado !== true && field.es_referencia !== true && types.includes(field.tipo.toUpperCase()));
+
+export const matchCandidates = (fields: CatalogField[]) => usable(fields, MATCH_TYPES);
+export const valueCandidates = (fields: CatalogField[]) => usable(fields, VALUE_TYPES);
+
+export function validateReferenceDraft(draft: ReferenceFieldDraft): ReferenceDraftProblems {
   const problems: ReferenceDraftProblems = {};
 
   if (!NAME_PATTERN.test(draft.nombre_campo.trim())) {
@@ -245,33 +256,45 @@ export function validateReferenceDraft(draft: ReferenceFieldDraft, originFields:
     problems.etiqueta = "Escribe la etiqueta del campo.";
   }
 
-  if (draft.origenId === "") {
-    problems.origenId = "Elige el catálogo de origen.";
-  } else if (originFields !== null && declaredKey(originFields) === null) {
-    problems.origenId = MSG_NO_KEY_IN_ORIGIN;
+  if (draft.localId === "") {
+    problems.localId = "Elige el campo de esta tabla que identifica el registro.";
   }
 
-  if (draft.presentacionId === "") {
-    problems.presentacionId = "Elige el campo que se mostrará.";
+  if (draft.origenId === "") {
+    problems.origenId = "Elige el catálogo de origen.";
+  }
+
+  if (draft.llaveId === "") {
+    problems.llaveId = "Elige el campo con el que se compara.";
+  }
+
+  if (draft.valorId === "") {
+    problems.valorId = "Elige el campo que quieres traer.";
   }
 
   return problems;
 }
 
-// Cuerpo de `POST /catalogs/{id}/fields` para un campo REFERENCIA (contrato `referencia` v1). Sin llave declarada en el origen no hay cuerpo.
+// Cuerpo de `POST /catalogs/{id}/fields` para un campo que trae datos de otro catalogo (un campo calculado de cruce). El tipo lo fija el servidor.
 export function buildReferencePayload(draft: ReferenceFieldDraft, originFields: CatalogField[], order: number): Record<string, unknown> | null {
-  const key = declaredKey(originFields);
+  const value = valueCandidates(originFields).find((field) => field.campo_id === draft.valorId);
 
-  if (key === null) {
+  if (!value) {
     return null;
   }
 
   return {
     nombre_campo: draft.nombre_campo.trim(),
     etiqueta: draft.etiqueta.trim(),
-    obligatorio: draft.obligatorio,
+    obligatorio: false,
     orden: order,
-    referencia: { v: 1, catalogo_id: draft.origenId, campo_llave_id: key.campo_id, campo_presentacion_id: draft.presentacionId },
+    calculo: {
+      v: 1,
+      op: "LOOKUP",
+      args: [{ field: draft.localId }],
+      origen: { catalogo_id: draft.origenId, llave_id: draft.llaveId, valor_id: draft.valorId },
+      tipo: value.tipo.toUpperCase(),
+    },
   };
 }
 

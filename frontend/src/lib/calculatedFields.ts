@@ -60,7 +60,17 @@ export interface ArithmeticFormula {
   args: (FieldOperand | NumberOperand)[];
 }
 
-export type CalculatedFormula = AgeFormula | DateDiffFormula | ConcatFormula | ArithmeticFormula;
+// Cruce con otro catalogo: se define en «Referencia», no en el editor de formulas.
+export interface LookupFormula {
+  v: 1;
+  op: "LOOKUP";
+  args: FieldOperand[];
+  origen: { catalogo_id: string; llave_id: string; valor_id: string };
+  tipo: string;
+}
+
+export type CalculatedFormula = AgeFormula | DateDiffFormula | ConcatFormula | ArithmeticFormula | LookupFormula;
+export type EditableFormula = Exclude<CalculatedFormula, LookupFormula>;
 
 export type CalculatedResultType = "INT64" | "NUMERIC" | "STRING";
 
@@ -175,7 +185,7 @@ export function emptyDraft(op: CalculatedOperation = "AGE"): FormulaDraft {
   };
 }
 
-export function draftFromFormula(formula: CalculatedFormula): FormulaDraft {
+export function draftFromFormula(formula: EditableFormula): FormulaDraft {
   const draft = emptyDraft(formula.op);
 
   switch (formula.op) {
@@ -317,7 +327,7 @@ export function validateDraft(draft: FormulaDraft, fields: readonly CalculableFi
 // --- formula a enviar y tipo a mostrar --------------------------------------------------------------------------------
 
 // Arma la formula del contrato a partir de un borrador YA validado.
-export function buildFormula(draft: FormulaDraft): CalculatedFormula {
+export function buildFormula(draft: FormulaDraft): EditableFormula {
   switch (draft.op) {
     case "AGE":
     case "DATE_DIFF": {
@@ -395,6 +405,10 @@ export function resultTypeOf(draft: FormulaDraft, fields: readonly CalculableFie
 
 // Resumen legible de una formula existente (solo ADMIN la recibe): "Edad desde fecha: FECHA_NACIMIENTO".
 export function formulaSummary(formula: CalculatedFormula, nameOf: (campoId: string) => string): string {
+  if (formula.op === "LOOKUP") {
+    return `Trae un dato de otro catálogo comparando ${nameOf(formula.args[0].field)}`;
+  }
+
   const label = OPERATION_LABELS[formula.op];
 
   if (formula.op === "CONCAT") {

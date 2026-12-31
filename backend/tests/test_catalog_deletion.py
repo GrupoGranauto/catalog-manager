@@ -216,6 +216,10 @@ class World:
 
             return Job(rows=[Row(self.display(self.row, text))] if match else [])
 
+        # Cruces entrantes desde otros catalogos: en este mundo no hay ninguno.
+        if text.startswith("SELECT COUNT(*) AS total") and "$.origen.catalogo_id" in text:
+            return Job(rows=[Row({"total": 0})])
+
         raise AssertionError(f"sentencia inesperada: {text[:80]}")
 
 

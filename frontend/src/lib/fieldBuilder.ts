@@ -34,7 +34,9 @@ export interface FieldRow {
   obligatorio: boolean;
   orden: number;
   // Solo de un campo REFERENCIA: catalogo de origen y campo que se muestra.
+  localId?: string;
   origenId?: string;
+  llaveId?: string;
   presentacionId?: string;
   status: RowStatus;
   // Error del servidor o de la formula. Con `errorField` se muestra junto a ese control; sin el, como error del campo.

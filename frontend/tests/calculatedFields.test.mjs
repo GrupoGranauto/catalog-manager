@@ -59,7 +59,8 @@ test("las operaciones, separadores y limites son los del motor del backend", () 
   const operations = [...engine.match(/OPERATIONS = \(([^)]*)\)/)[1].matchAll(/OP_[A-Z_]+/g)].map((m) => engine.match(new RegExp(`${m[0]} = "([A-Z_]+)"`))[1]);
   const separators = Object.keys(JSON.parse(`{${engine.match(/SEPARATOR_SQL = \{(.*)\}/)[1].replace(/"([^"]*)": "[^"]*"/g, '"$1": 0')}}`));
 
-  assert.deepEqual([...CALCULATED_OPERATIONS], operations);
+  // LOOKUP no se ofrece en el editor de formulas: se define en «Referencia».
+  assert.deepEqual([...CALCULATED_OPERATIONS], operations.filter((op) => op !== "LOOKUP"));
   assert.deepEqual([...CONCAT_SEPARATORS].sort(), separators.sort());
   assert.equal(MAX_CONCAT_PARTS, Number(engine.match(/MAX_CONCAT_PARTS = (\d+)/)[1]));
   assert.equal(MIN_CONCAT_PARTS, Number(engine.match(/MIN_CONCAT_PARTS = (\d+)/)[1]));
@@ -342,8 +343,9 @@ test("la formula solo la editan quienes la reciben: sin `calculo` se avisa y no 
   const edit = source("components/EditCatalogFieldForm.tsx");
   const list = source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/page.tsx");
 
-  assert.match(edit, /const formula = field\.calculo \?\? null;/);
+  assert.match(edit, /const formula = field\.calculo && field\.calculo\.op !== "LOOKUP" \? field\.calculo : null;/);
   assert.match(edit, /La fórmula solo la ven y la editan los administradores\./);
+  assert.match(edit, /Para cambiar el cruce, quita este campo y créalo de nuevo\./);
   assert.match(list, /formulaText: field\.calculo \? formulaSummary\(field\.calculo, nameOf\) : null/);
 });
 

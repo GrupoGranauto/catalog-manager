@@ -81,7 +81,38 @@ def _label(value, what: str) -> str:
     return text
 
 
-def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], physical_columns, ownership_labels: dict, technical_columns=()) -> ViewPlan:
+@dataclass(frozen=True)
+class LookupSource:
+    """Catalogo de origen de un cruce, ya resuelto y autorizado por el servicio."""
+
+    table_ref: str           # proyecto.dataset.tabla
+    key_column: str          # columna con la que se compara
+    value_column: str        # columna que se trae
+    value_type: str
+    only_active: bool        # el origen conserva bajas: las filas dadas de baja no cuentan
+
+
+MANY_MATCHES = "Varias coincidencias"
+
+
+def _matching(expression: str) -> str:
+    """Como se comparan dos valores al cruzar: sin mayusculas, acentos ni espacios sobrantes."""
+
+    return f"REGEXP_REPLACE(REGEXP_REPLACE(NORMALIZE(LOWER(TRIM(CAST({expression} AS STRING))), NFD), r'\\pM', ''), r'\\s+', ' ')"
+
+
+def _lookup_join(alias: str, source: LookupSource, local_column: str) -> str:
+    key, value = quote_column(source.key_column), quote_column(source.value_column)
+    ref = ".".join(validate_resource_part(part) for part in source.table_ref.split("."))
+    # Varias filas con valores distintos: no se elige una. En texto se avisa; en otro tipo queda vacio.
+    several = f"'{MANY_MATCHES}'" if source.value_type == "STRING" else "NULL"
+    active = " AND `_activo` IS NOT FALSE" if source.only_active else ""
+
+    return (f"LEFT JOIN (\n  SELECT {_matching(key)} AS `llave`, IF(COUNT(DISTINCT {value}) > 1, {several}, ANY_VALUE({value})) AS `valor`\n"
+            f"  FROM `{ref}`\n  WHERE {_matching(key)} != ''{active}\n  GROUP BY 1\n) AS `{alias}` ON `{alias}`.`llave` = {_matching(f'`__t`.{quote_column(local_column)}')}")
+
+
+def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], physical_columns, ownership_labels: dict, technical_columns=(), lookups=None) -> ViewPlan:
     """Plan de la vista para un catalogo. `fields`: campos ACTIVOS (con calculado/calculo); `physical_columns`: nombres de las columnas fisicas de la tabla;
     `ownership_labels`: etiquetas de propiedad (managed_by, catalogo_id). `technical_columns`: columnas tecnicas de vigencia (catalogo historico) que se conservan tras `registro_id` si la tabla las tiene.
     Sin ningun campo calculado activo no hay vista que planear (CalculatedViewError)."""
@@ -101,6 +132,7 @@ def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], 
 
     columns = [("registro_id", quote_column("registro_id"))]
     seen = {"REGISTRO_ID"}
+    joins: dict[str, str] = {}
 
     for technical in technical_columns:
         if technical.upper() in physical:
@@ -128,6 +160,15 @@ def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], 
                     "table_out_of_sync",
                 )
 
+            if compiled.formula.op == calculated_fields.OP_LOOKUP:
+                source_info = (lookups or {}).get(field["campo_id"])
+
+                if source_info is None:
+                    raise CalculatedViewError(f'No se puede leer el catalogo de origen del campo "{name}".', "lookup_unavailable")
+
+                alias = calculated_fields.lookup_alias(compiled.formula)
+                joins[alias] = _lookup_join(alias, source_info, next(iter(compiled.columns.values()))[0])
+
             columns.append((name, f"{expression} AS {quote_column(name)}"))
         elif name.upper() in physical:
             columns.append((name, quote_column(name)))
@@ -140,7 +181,7 @@ def build_view_plan(project: str, dataset: str, table: str, fields: list[dict], 
         if internal.upper() in physical:
             columns.append((internal, quote_column(internal)))
 
-    select_sql = "SELECT\n" + ",\n".join(f"  {expression}" for _, expression in columns) + f"\nFROM `{source}`"
+    select_sql = "SELECT\n" + ",\n".join(f"  {expression}" for _, expression in columns) + f"\nFROM `{source}`" + "".join([" AS `__t`", *(f"\n{join}" for join in joins.values())] if joins else [])
     signature = hashlib.sha256(select_sql.encode("utf-8")).hexdigest()[:SIGNATURE_LENGTH]
 
     labels = tuple(

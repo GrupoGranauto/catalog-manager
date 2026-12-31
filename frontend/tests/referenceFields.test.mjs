@@ -108,38 +108,37 @@ test("llave: declarada (true) y reservada (false) se distinguen; los candidatos 
   assert.deepEqual(presentationCandidates([...fields, field("g", "G", "IMAGEN")]).map((item) => item.campo_id), ["b", "c", "e"]);
 });
 
-test("borrador de campo de referencia: validaciones de UX y cuerpo del contrato v1", () => {
-  const origin = [field("k", "CLAVE", "STRING", { clave_referencia: true }), field("n", "NOMBRE")];
-  const draft = { nombre_campo: " cliente ", etiqueta: " Cliente ", obligatorio: true, origenId: "11111111-1111-4111-8111-111111111111", presentacionId: "n" };
+test("borrador de campo de referencia: tres campos y cuerpo del cruce", () => {
+  const origin = [field("k", "CLAVE"), field("n", "NOMBRE"), field("f", "FOTO", "IMAGEN")];
+  const draft = { nombre_campo: " gama ", etiqueta: " Gama ", localId: "auto", origenId: "11111111-1111-4111-8111-111111111111", llaveId: "k", valorId: "n" };
 
-  assert.deepEqual(validateReferenceDraft(draft, origin), {});
+  assert.deepEqual(validateReferenceDraft(draft), {});
   assert.deepEqual(buildReferencePayload(draft, origin, 4), {
-    nombre_campo: "cliente",
-    etiqueta: "Cliente",
-    obligatorio: true,
+    nombre_campo: "gama",
+    etiqueta: "Gama",
+    obligatorio: false,
     orden: 4,
-    referencia: { v: 1, catalogo_id: draft.origenId, campo_llave_id: "k", campo_presentacion_id: "n" },
+    calculo: { v: 1, op: "LOOKUP", args: [{ field: "auto" }], origen: { catalogo_id: draft.origenId, llave_id: "k", valor_id: "n" }, tipo: "STRING" },
   });
 
-  // Sin llave en el origen: no hay cuerpo ni se puede continuar.
-  assert.equal(buildReferencePayload(draft, [field("n", "NOMBRE")], 1), null);
-  assert.ok(validateReferenceDraft(draft, [field("n", "NOMBRE")]).origenId);
+  // Una imagen no se puede traer: no hay cuerpo.
+  assert.equal(buildReferencePayload({ ...draft, valorId: "f" }, origin, 1), null);
 
-  const empty = validateReferenceDraft({ nombre_campo: "1x", etiqueta: " ", obligatorio: false, origenId: "", presentacionId: "" }, null);
+  const empty = validateReferenceDraft({ nombre_campo: "1x", etiqueta: " ", localId: "", origenId: "", llaveId: "", valorId: "" });
 
-  assert.deepEqual(Object.keys(empty).sort(), ["etiqueta", "nombre_campo", "origenId", "presentacionId"]);
+  assert.deepEqual(Object.keys(empty).sort(), ["etiqueta", "llaveId", "localId", "nombre_campo", "origenId", "valorId"]);
 });
 
-test("el cuerpo coincide con el contrato validado por el backend", () => {
-  const keys = backend("services/reference_keys.py").match(/CONTRACT_KEYS = frozenset\(\{([^}]*)\}\)/);
+test("el cuerpo coincide con el contrato del cruce que valida el backend", () => {
+  const keys = backend("services/calculated_fields.py").match(/LOOKUP_SOURCE_KEYS = \(([^)]*)\)/);
 
-  assert.ok(keys, "no se encontro CONTRACT_KEYS");
+  assert.ok(keys, "no se encontro LOOKUP_SOURCE_KEYS");
 
   const expected = [...keys[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
-  const draft = { nombre_campo: "a", etiqueta: "A", obligatorio: false, origenId: "o", presentacionId: "p" };
-  const body = buildReferencePayload(draft, [field("k", "K", "STRING", { clave_referencia: true })], 1);
+  const draft = { nombre_campo: "a", etiqueta: "A", localId: "l", origenId: "o", llaveId: "k", valorId: "n" };
+  const body = buildReferencePayload(draft, [field("n", "N")], 1);
 
-  assert.deepEqual(Object.keys(body.referencia).sort(), expected);
+  assert.deepEqual(Object.keys(body.calculo.origen).sort(), expected);
 });
 
 test("dependencias entrantes: se nombran solo las visibles; el resto, conteo", () => {
@@ -207,7 +206,8 @@ test("la llave se declara y retira desde la fila, con confirmacion, y el rechazo
 test("Referencia es un tipo de «Nuevo campo»: un solo campo, alta individual y solo con la funcion habilitada", () => {
   const form = source("components/NewCatalogFieldForm.tsx");
 
-  assert.match(form, /references && rows\.length === 1 && selected\.kind === "normal" && selected\.tipo === REFERENCE_TYPE/);
+  assert.match(form, /referenceAvailable = references && calculatedEnabled;/);
+  assert.match(form, /referenceAvailable && rows\.length === 1 && selected\.kind === "normal" && selected\.tipo === REFERENCE_TYPE/);
   assert.match(source("components/ReferenceFieldSettings.tsx"), /\/fields`, \{[\s\S]*?referenceFailureMessage\(/);
   assert.match(source("components/CatalogFieldEditor.tsx"), /referenceAllowed && <option value=\{REFERENCE_TYPE\}>Referencia<\/option>/);
   assert.match(source("app/organizations/[organizationId]/catalogs/[catalogId]/fields/new/page.tsx"), /references=\{referencesEnabled\(schema\)\}/);
