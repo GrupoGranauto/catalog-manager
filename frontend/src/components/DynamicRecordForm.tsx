@@ -828,8 +828,9 @@ export default function DynamicRecordForm({
     return isRequiredImageRejection(message, requiredImages) ? MSG_REQUIRED_IMAGE_SERVER : message;
   }
 
+  // En un historico la foto no se captura: sale del nombre de archivo que trae su campo.
   const imageFields = fields.filter(
-    (field) => field.tipo.toUpperCase() === "IMAGEN"
+    (field) => !historic && field.tipo.toUpperCase() === "IMAGEN"
   );
 
   const dataFields = fields.filter(

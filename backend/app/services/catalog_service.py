@@ -2559,6 +2559,10 @@ class CatalogService:
         conserva_bajas = self._validate_retention(conserva_bajas, tipo_catalogo, modo_vigencia)
         history_names = self._validate_history_auto(historico_auto, modo_vigencia)
 
+        # Un historico no admite subir fotos: se toman por el nombre de archivo, asi que el campo que las nombra es obligatorio.
+        if permite_imagenes and catalog_vigencia.is_historic({"modo_vigencia": modo_vigencia}) and not str(campo_nombre_imagen or "").strip():
+            raise HTTPException(status_code=400, detail="En un catálogo histórico con imágenes indica el campo que trae el nombre de cada foto.")
+
         organization = self.get_organization(
             organization_id
         )

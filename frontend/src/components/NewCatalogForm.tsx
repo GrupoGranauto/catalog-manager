@@ -40,7 +40,7 @@ import {
   VIGENCIA_MODE_LABELS,
   effectiveVigenciaMode,
   historicUnavailableReason,
-  imagesUnavailableReason,
+  MSG_HISTORIC_IMAGES_BY_NAME,
   objectivesUnavailableReason,
   MSG_RETENTION_HELP,
   type VigenciaMode,
@@ -128,11 +128,10 @@ export default function NewCatalogForm({
   const effectiveType = effectiveCreationType(catalogType, hasFile);
   const effectiveMode = effectiveVigenciaMode(vigenciaMode, { type: effectiveType, hasFile });
   const historic = effectiveMode === "historico";
-  const allowImages = imagesAllowed(effectiveType) && !historic;
+  const allowImages = imagesAllowed(effectiveType);
   const allowRetention = effectiveType === "normal" && !historic && !hasFile;
   const historicBlockedReason = historicUnavailableReason({ type: effectiveType, hasFile });
   const objectivesBlockedReason = objectivesUnavailableReason(effectiveMode);
-  const imagesBlockedReason = imagesUnavailableReason(effectiveMode);
 
   const fieldProblems = useFieldProblems(formRef);
   const formDirty = useFormDirty(formRef);
@@ -170,12 +169,6 @@ export default function NewCatalogForm({
 
   function handleVigenciaChange(next: VigenciaMode) {
     setVigenciaMode(next);
-
-    // Historico no admite imagenes: se apagan y se limpia lo que se hubiera escrito antes de cambiar el modo.
-    if (next === "historico") {
-      setPermiteImagenes(false);
-      setCarpetaImagenes("");
-    }
   }
 
   function handleTypeChange(next: CatalogType) {
@@ -801,7 +794,7 @@ export default function NewCatalogForm({
 
             {!allowImages && (
               <p data-objectives-no-images className={HELP}>
-                {imagesBlockedReason ?? MSG_OBJECTIVES_NO_IMAGES}
+                {MSG_OBJECTIVES_NO_IMAGES}
               </p>
             )}
 
@@ -814,10 +807,17 @@ export default function NewCatalogForm({
                     : ", y también el campo de texto que nombra la imagen (si escribes su nombre abajo). Podrás editarlos después."}
                 </p>
 
+                {historic && (
+                  <p data-historic-images role="note" className={`mb-3 ${HELP}`}>
+                    {MSG_HISTORIC_IMAGES_BY_NAME}
+                  </p>
+                )}
+
                 <div className={IMAGE_FIELDS}>
                   <FormField
                     label="Campo usado para nombrar la imagen"
                     htmlFor="campo_nombre_imagen"
+                    required={historic}
                     hint={
                       hasFile
                         ? "Debe coincidir exactamente con el nombre de una columna del archivo (en mayúsculas)."
@@ -829,6 +829,7 @@ export default function NewCatalogForm({
                       name="campo_nombre_imagen"
                       type="text"
                       placeholder="ASESOR_IMG"
+                      required={historic}
                       className={inputClass}
                     />
                   </FormField>

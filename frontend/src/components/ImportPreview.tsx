@@ -2,14 +2,56 @@
 
 import Alert from "@/components/ui/Alert";
 import MoveButtons from "@/components/ui/MoveButtons";
+import StatCard from "@/components/ui/StatCard";
 import { tableCompactClass, tbodyClass, tdCompactClass, thCompactClass, trClass } from "@/components/ui/table";
 import { FIELD_NAME_MAX_LENGTH } from "@/lib/fieldNames";
 import { moveItem } from "@/lib/fieldOrder";
 import { FIELD_TYPES, fieldTypeShort } from "@/lib/fieldTypes";
 import { zoneLabel } from "@/lib/importZone";
-import { columnProblem, type ImportColumn, type ImportValidation, type Sample } from "@/lib/importPreview";
+import { columnProblem, SYNC_LABELS, type ImportColumn, type ImportValidation, type Sample, type SyncDetail, type SyncKind } from "@/lib/importPreview";
 
 const CONTROL = "rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60";
+
+// Lo que haria (o hizo) una actualizacion de un historico con el archivo.
+export function SyncSummary({ detail }: { detail: SyncDetail }) {
+  const kinds = Object.keys(SYNC_LABELS) as (SyncKind | "sin_cambios")[];
+
+  return (
+    <div data-sync-summary className="space-y-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {kinds.map((kind) => (
+          <StatCard key={kind} label={SYNC_LABELS[kind]} value={detail.cuentas[kind]} tone={kind === "baja" ? "warning" : kind === "alta" ? "success" : "primary"} />
+        ))}
+      </div>
+
+      {detail.filas.length > 0 && (
+        <div className="relative max-h-80 overflow-auto rounded-lg border border-line">
+          <table className={tableCompactClass}>
+            <thead>
+              <tr>
+                {["Movimiento", "Fila", "Registro", "Detalle"].map((title) => (
+                  <th key={title} className={thCompactClass}>{title}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className={tbodyClass}>
+              {detail.filas.map((item, index) => (
+                <tr key={index} className={trClass}>
+                  <td className={tdCompactClass}>{SYNC_LABELS[item.tipo]}</td>
+                  <td className={tdCompactClass}>{item.fila ?? "—"}</td>
+                  <td className={tdCompactClass}>{item.registro}</td>
+                  <td className={tdCompactClass}>{item.detalle}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {detail.total_filas_detalle > detail.filas.length && <p className="text-sm text-muted">Se muestran {detail.filas.length} de {detail.total_filas_detalle} movimientos.</p>}
+    </div>
+  );
+}
 
 export function ColumnsEditor({ columns, disabled, onChange }: { columns: ImportColumn[]; disabled: boolean; onChange: (columns: ImportColumn[]) => void }) {
   const update = (index: number, patch: Partial<ImportColumn>) => onChange(columns.map((column, i) => (i === index ? { ...column, ...patch } : column)));

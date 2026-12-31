@@ -81,9 +81,13 @@ test("Objetivos + Historico y Historico + archivo se impiden antes del envio", (
   assert.equal(V.objectivesUnavailableReason("actual"), null);
 });
 
-test("imagenes: deshabilitadas con vigencia historica y con su explicacion", () => {
-  assert.equal(V.imagesUnavailableReason("historico"), V.MSG_HISTORIC_NO_IMAGES);
-  assert.equal(V.imagesUnavailableReason("actual"), null);
+test("imagenes: un historico las admite por nombre de archivo, con su explicacion y el campo que las nombra obligatorio", () => {
+  const form = source("components/NewCatalogForm.tsx");
+
+  assert.match(V.MSG_HISTORIC_IMAGES_BY_NAME, /no se suben desde la app/);
+  assert.match(form, /const allowImages = imagesAllowed\(effectiveType\);/);
+  assert.match(form, /data-historic-images/);
+  assert.match(form, /required=\{historic\}/);
 });
 
 test("el formulario de creacion usa un control separado del tipo y lo bloquea con motivo visible", () => {
@@ -96,7 +100,7 @@ test("el formulario de creacion usa un control separado del tipo y lo bloquea co
   assert.match(form, /modoVigencia: effectiveMode/);
   assert.match(form, /data-historic-blocked/);
   assert.match(form, /setVigenciaMode\("actual"\)/);                                    // elegir un archivo vuelve a Actual
-  assert.match(form, /imagesBlockedReason \?\? MSG_OBJECTIVES_NO_IMAGES/);
+  assert.match(form, /\{MSG_OBJECTIVES_NO_IMAGES\}/);
   assert.match(form, /disabled=\{!allowImages\}/);
 });
 
