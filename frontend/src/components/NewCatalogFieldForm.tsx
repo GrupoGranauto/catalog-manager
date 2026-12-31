@@ -106,14 +106,17 @@ export default function NewCatalogFieldForm({
   const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
   const listFields = referenceFields(rows, fields);
   // Un campo REFERENCIA se guarda con el alta individual (`POST /fields`): el lote no lo admite.
-  const isReference = references && rows.length === 1 && selected.kind === "normal" && selected.tipo === REFERENCE_TYPE;
+  // El cruce se guarda como campo calculado: hacen falta las dos funciones.
+  const referenceAvailable = references && calculatedEnabled;
+  const isReference = referenceAvailable && rows.length === 1 && selected.kind === "normal" && selected.tipo === REFERENCE_TYPE;
   const { catalogs, originFields } = useReferenceSources(isReference, organizationId, catalogId, selected.origenId ?? "");
   const referenceDraft = {
     nombre_campo: selected.nombre_campo,
     etiqueta: selected.etiqueta,
-    obligatorio: selected.obligatorio,
+    localId: selected.localId ?? "",
     origenId: selected.origenId ?? "",
-    presentacionId: selected.presentacionId ?? "",
+    llaveId: selected.llaveId ?? "",
+    valorId: selected.presentacionId ?? "",
   };
   const reorder = useListReorder<number>({
     ids: rows.map((row) => row.id),
@@ -171,17 +174,17 @@ export default function NewCatalogFieldForm({
 
   async function createReference() {
     const invalid = firstInvalidRow(rows, fields);
-    const found = validateReferenceDraft(referenceDraft, originFields);
+    const found = validateReferenceDraft(referenceDraft);
     const payload = originFields && buildReferencePayload(referenceDraft, originFields, fields.reduce((max, field) => Math.max(max, field.orden), 0) + 1);
 
-    if (invalid || found.origenId || found.presentacionId || !payload) {
+    if (invalid || Object.keys(found).length > 0 || !payload) {
       setShowProblems(true);
       setGeneralError(MSG_FIX_FIELDS);
 
       if (invalid && invalid.control !== "formula") {
         requestFocus(invalid.row.id, invalid.control);
       } else {
-        document.getElementById(found.origenId ? "reference-origin" : "reference-shown")?.focus();
+        document.getElementById(found.localId ? "reference-local" : found.origenId ? "reference-origin" : found.llaveId ? "reference-key" : "reference-shown")?.focus();
       }
 
       return;
@@ -368,15 +371,18 @@ export default function NewCatalogFieldForm({
             disabled={locked}
             problems={problems}
             onChange={(changes) => changeRow(selected.id, applyChanges(selected, changes))}
-            referenceAllowed={references && rows.length === 1}
+            referenceAllowed={referenceAvailable && rows.length === 1}
             referenceSettings={
               isReference ? (
                 <ReferenceFieldSettings
+                  localFields={fields}
                   catalogs={catalogs}
                   originFields={originFields}
+                  localId={referenceDraft.localId}
                   origenId={referenceDraft.origenId}
-                  presentacionId={referenceDraft.presentacionId}
-                  problems={showProblems ? validateReferenceDraft(referenceDraft, originFields) : {}}
+                  llaveId={referenceDraft.llaveId}
+                  valorId={referenceDraft.valorId}
+                  problems={showProblems ? validateReferenceDraft(referenceDraft) : {}}
                   disabled={locked}
                   onChange={(changes) => changeRow(selected.id, changes)}
                 />

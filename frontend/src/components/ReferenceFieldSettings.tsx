@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-import Alert from "@/components/ui/Alert";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import { authFetch } from "@/lib/authFetch";
-import { MSG_NO_KEY_IN_ORIGIN, declaredKey, presentationCandidates, referenceFailureMessage, type ReferenceDraftProblems } from "@/lib/referenceFields";
+import { matchCandidates, referenceFailureMessage, valueCandidates, type ReferenceDraftProblems } from "@/lib/referenceFields";
 import type { CatalogField } from "@/services/catalogSchema";
 import type { Catalog } from "@/types/catalog";
 
@@ -71,63 +70,46 @@ export async function createReferenceField(catalogId: string, payload: Record<st
 }
 
 interface ReferenceFieldSettingsProps {
+  localFields: CatalogField[];
   catalogs: Catalog[] | null;
   originFields: CatalogField[] | null;
+  localId: string;
   origenId: string;
-  presentacionId: string;
+  llaveId: string;
+  valorId: string;
   problems: ReferenceDraftProblems;
   disabled?: boolean;
-  onChange: (changes: { origenId?: string; presentacionId?: string }) => void;
+  onChange: (changes: { localId?: string; origenId?: string; llaveId?: string; presentacionId?: string }) => void;
 }
 
-// Bloque propio de un campo REFERENCIA en «Nuevo campo»: catalogo de origen y campo que se muestra.
-export default function ReferenceFieldSettings({ catalogs, originFields, origenId, presentacionId, problems, disabled = false, onChange }: ReferenceFieldSettingsProps) {
-  const shown = originFields ? presentationCandidates(originFields) : [];
-  const originWithoutKey = origenId !== "" && originFields !== null && declaredKey(originFields) === null;
+// Bloque propio de un campo de referencia en «Nuevo campo»: con que se identifica el registro, contra que se compara y que se trae.
+export default function ReferenceFieldSettings({ localFields, catalogs, originFields, localId, origenId, llaveId, valorId, problems, disabled = false, onChange }: ReferenceFieldSettingsProps) {
+  const originPending = disabled || originFields === null;
+
+  const select = (id: string, label: string, value: string, error: string | undefined, options: { id: string; text: string }[], off: boolean, apply: (next: string) => void, hint?: string) => (
+    <FormField label={label} htmlFor={id} required error={error} hint={hint}>
+      <select id={id} value={value} disabled={off} onChange={(event) => apply(event.target.value)} aria-invalid={error !== undefined} className={inputClass}>
+        <option value="">Seleccionar</option>
+        {options.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.text}
+          </option>
+        ))}
+      </select>
+    </FormField>
+  );
+  const asOptions = (items: CatalogField[]) => items.map((field) => ({ id: field.campo_id, text: field.etiqueta }));
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted">Apunta a registros de otro catálogo de la organización. Se captura eligiendo un registro y se muestra con su nombre.</p>
+      <p className="text-xs text-muted">Trae un dato de otro catálogo cuando coincide con un campo de esta tabla. Se llena solo y no se captura.</p>
 
       <div className="grid gap-5 sm:grid-cols-2">
-        <FormField label="Catálogo de origen" htmlFor="reference-origin" required error={originWithoutKey ? undefined : problems.origenId}>
-          <select
-            id="reference-origin"
-            value={origenId}
-            disabled={disabled || catalogs === null}
-            onChange={(event) => onChange({ origenId: event.target.value, presentacionId: "" })}
-            aria-invalid={problems.origenId !== undefined}
-            className={inputClass}
-          >
-            <option value="">{catalogs === null ? "Cargando…" : "Seleccionar"}</option>
-            {(catalogs ?? []).map((item) => (
-              <option key={item.catalogo_id} value={item.catalogo_id}>
-                {item.nombre}
-              </option>
-            ))}
-          </select>
-        </FormField>
-
-        <FormField label="Campo que se muestra" htmlFor="reference-shown" required error={problems.presentacionId} hint="Es el nombre que verá el usuario junto a la llave.">
-          <select
-            id="reference-shown"
-            value={presentacionId}
-            disabled={disabled || originFields === null || originWithoutKey}
-            onChange={(event) => onChange({ presentacionId: event.target.value })}
-            aria-invalid={problems.presentacionId !== undefined}
-            className={inputClass}
-          >
-            <option value="">Seleccionar</option>
-            {shown.map((field) => (
-              <option key={field.campo_id} value={field.campo_id}>
-                {field.etiqueta}
-              </option>
-            ))}
-          </select>
-        </FormField>
+        {select("reference-local", "Campo de esta tabla", localId, problems.localId, asOptions(matchCandidates(localFields)), disabled, (next) => onChange({ localId: next }), "El que identifica cada registro.")}
+        {select("reference-origin", "Catálogo de origen", origenId, problems.origenId, (catalogs ?? []).map((item) => ({ id: item.catalogo_id, text: item.nombre })), disabled || catalogs === null, (next) => onChange({ origenId: next, llaveId: "", presentacionId: "" }))}
+        {select("reference-key", "Se compara con", llaveId, problems.llaveId, asOptions(matchCandidates(originFields ?? [])), originPending, (next) => onChange({ llaveId: next }), "Campo del catálogo de origen.")}
+        {select("reference-shown", "Campo que se trae", valorId, problems.valorId, asOptions(valueCandidates(originFields ?? [])), originPending, (next) => onChange({ presentacionId: next }), "Lo que se mostrará cuando coincidan.")}
       </div>
-
-      {originWithoutKey && <Alert tone="warning">{MSG_NO_KEY_IN_ORIGIN}</Alert>}
     </div>
   );
 }

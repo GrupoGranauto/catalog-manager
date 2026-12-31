@@ -574,7 +574,7 @@ class ModulePurityTests(unittest.TestCase):
         self.assertEqual(cf.MAX_CONCAT_PARTS, 5)
         self.assertEqual(cf.ARITHMETIC_OPERANDS, 2)
         self.assertEqual(cf.DEFAULT_TIMEZONE, "America/Hermosillo")
-        self.assertEqual(cf.OPERATIONS, ("AGE", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"))
+        self.assertEqual(cf.OPERATIONS, ("AGE", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "LOOKUP"))
 
     def test_el_limite_de_20_campos_por_catalogo_no_pertenece_al_motor(self):
         self.assertFalse(hasattr(cf, "MAX_CALCULATED_FIELDS"))

@@ -23,12 +23,15 @@ Semantica (NULL en cualquier entrada -> NULL, igual que BigQuery; la aritmetica 
     CONCAT(2 a 5 partes)                 STRING  separadores {" ", "-", "/", ", ", ""}; null_as_empty=true cambia NULL por "".
     ADD / SUBTRACT / MULTIPLY (2)        INT64 si todos los operandos son INT64 estrictos (campo INT64 o literal entero); si no, NUMERIC.
     DIVIDE (2)                           NUMERIC (division entre cero -> NULL).
+    LOOKUP(campo propio)                 el valor de un campo de OTRO catalogo en la fila cuya columna coincide con la de aqui. Lleva ademas "origen" (catalogo_id,
+                                         llave_id, valor_id) y "tipo" (el del campo traido, que fija el servidor). La union la arma calculated_view.
 
 Un campo calculado solo puede depender de campos NORMALES (profundidad 1): los ciclos son imposibles por construccion.
 """
 
 import decimal
 import functools
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -56,7 +59,9 @@ OP_SUBTRACT = "SUBTRACT"
 OP_MULTIPLY = "MULTIPLY"
 OP_DIVIDE = "DIVIDE"
 
-OPERATIONS = (OP_AGE, OP_DATE_DIFF, OP_CONCAT, OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE)
+OP_LOOKUP = "LOOKUP"
+
+OPERATIONS = (OP_AGE, OP_DATE_DIFF, OP_CONCAT, OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE, OP_LOOKUP)
 DATE_OPERATIONS = frozenset({OP_AGE, OP_DATE_DIFF})
 ARITHMETIC_OPERATIONS = frozenset({OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE})
 
@@ -77,7 +82,11 @@ KIND_FIELD = "field"
 KIND_SEP = "sep"
 KIND_NUMBER = "number"
 
-_TOP_LEVEL_KEYS = frozenset({"v", "op", "args", "timezone", "null_as_empty"})
+_TOP_LEVEL_KEYS = frozenset({"v", "op", "args", "timezone", "null_as_empty", "origen", "tipo"})
+LOOKUP_SOURCE_KEYS = ("catalogo_id", "llave_id", "valor_id")
+# Tipos que se pueden comparar al cruzar y tipos que se pueden traer (nunca una imagen ni una referencia).
+LOOKUP_MATCH_TYPES = frozenset({"STRING", "INT64", "NUMERIC", "DATE"})
+LOOKUP_VALUE_TYPES = frozenset({"STRING", "INT64", "NUMERIC", "DATE", "DATETIME", "TIMESTAMP", "BOOL"})
 
 # NUMERIC de BigQuery: 29 digitos enteros y 9 decimales. Sin signo +, sin exponente, sin espacios.
 _NUMBER_TEXT = re.compile(r"-?[0-9]{1,29}(\.[0-9]{1,9})?")
@@ -114,6 +123,8 @@ class Formula:
     args: tuple
     timezone: str | None = None           # solo AGE / DATE_DIFF (siempre explicita)
     null_as_empty: bool | None = None     # solo CONCAT
+    source: tuple | None = None           # solo LOOKUP: (catalogo_id, llave_id, valor_id)
+    result_type: str | None = None        # solo LOOKUP
 
     def to_dict(self) -> dict:
         data: dict[str, Any] = {"v": FORMULA_VERSION, "op": self.op, "args": [operand.to_dict() for operand in self.args]}
@@ -123,6 +134,10 @@ class Formula:
 
         if self.null_as_empty is not None:
             data["null_as_empty"] = self.null_as_empty
+
+        if self.source is not None:
+            data["origen"] = dict(zip(LOOKUP_SOURCE_KEYS, self.source))
+            data["tipo"] = self.result_type
 
         return data
 
@@ -246,6 +261,12 @@ def _check_arity(op: str, args: tuple) -> None:
     kinds = [operand.kind for operand in args]
     field_ids = [operand.value for operand in args if operand.kind == KIND_FIELD]
 
+    if op == OP_LOOKUP:
+        if len(args) != 1 or kinds != [KIND_FIELD]:
+            _fail("El cruce requiere un solo campo de este catalogo.", "invalid_arguments")
+
+        return
+
     if op in DATE_OPERATIONS:
         if not 1 <= len(args) <= 2 or any(kind != KIND_FIELD for kind in kinds):
             _fail(f"{op} requiere 1 o 2 campos de fecha.", "invalid_arguments")
@@ -331,7 +352,21 @@ def parse_formula(raw) -> Formula:
     if op == OP_CONCAT:
         null_as_empty = raw.get("null_as_empty", False)
 
-    return Formula(op=op, args=args, timezone=timezone, null_as_empty=null_as_empty)
+    if op != OP_LOOKUP:
+        if "origen" in raw or "tipo" in raw:
+            _fail("La fórmula contiene claves no permitidas.", "unknown_key")
+
+        return Formula(op=op, args=args, timezone=timezone, null_as_empty=null_as_empty)
+
+    source = raw.get("origen")
+
+    if not isinstance(source, dict) or set(source) != set(LOOKUP_SOURCE_KEYS) or not all(isinstance(v, str) and 0 < len(v) <= MAX_FIELD_ID_LENGTH for v in source.values()):
+        _fail("El cruce requiere el catálogo de origen, el campo con el que se compara y el campo que se trae.", "invalid_arguments")
+
+    if raw.get("tipo") not in LOOKUP_VALUE_TYPES:
+        _fail("El campo que se trae no tiene un tipo admitido.", "field_type")
+
+    return Formula(op=op, args=args, source=tuple(source[key] for key in LOOKUP_SOURCE_KEYS), result_type=raw["tipo"])
 
 
 # --- validacion contra los campos del catalogo ----------------------------------------------------------------------
@@ -373,11 +408,17 @@ def _allowed_types(op: str) -> frozenset:
     if op == OP_CONCAT:
         return CONCAT_TYPES
 
+    if op == OP_LOOKUP:
+        return LOOKUP_MATCH_TYPES
+
     return NUMBER_TYPES
 
 
 def _output_type(formula: Formula, columns: Mapping) -> str:
     op = formula.op
+
+    if op == OP_LOOKUP:
+        return formula.result_type
 
     if op in DATE_OPERATIONS:
         return TYPE_INT64
@@ -570,4 +611,15 @@ def render_sql(formula, fields: Iterable[Mapping] | None = None) -> str:
     if op == OP_CONCAT:
         return _render_concat(compiled)
 
+    if op == OP_LOOKUP:
+        return f"{_quote(lookup_alias(compiled.formula))}.{_quote('valor')}"
+
     return _render_arithmetic(compiled)
+
+
+def lookup_alias(formula: Formula) -> str:
+    """Alias de la union de un cruce: sale solo de identificadores ya validados, pasados por un hash."""
+
+    text = "|".join((*formula.source, formula.args[0].value))
+
+    return f"__c_{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"

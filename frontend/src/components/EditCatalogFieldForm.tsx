@@ -91,7 +91,8 @@ export default function EditCatalogFieldForm({
   // Un campo calculado se edita (etiqueta, orden y formula) pero NO se convierte en normal ni al reves: el backend lo bloquea con 409. VIEWER y EDITOR no llegan aqui; la formula
   // solo la reciben ADMIN y SUPER_ADMIN.
   const isCalculated = field.calculado === true;
-  const formula = field.calculo ?? null;
+  // El cruce con otro catalogo no se edita aqui (se quita y se vuelve a crear): solo etiqueta y orden.
+  const formula = field.calculo && field.calculo.op !== "LOOKUP" ? field.calculo : null;
   const [draft, setDraft] = useState(() => (formula ? draftFromFormula(formula) : emptyDraft()));
   const formulaChanged = formula !== null && JSON.stringify(buildFormula(draft)) !== JSON.stringify(buildFormula(draftFromFormula(formula)));
   const nameOf = (campoId: string) => fields.find((item) => item.campo_id === campoId)?.nombre_campo ?? campoId;
@@ -290,12 +291,14 @@ export default function EditCatalogFieldForm({
           {isCalculated && (
             <SectionCard
               title="Fórmula"
-              description={formula ? `Actual: ${formulaSummary(formula, nameOf)}` : undefined}
+              description={field.calculo ? `Actual: ${formulaSummary(field.calculo, nameOf)}` : undefined}
             >
               {formula ? (
                 <CalculatedFormulaEditor fields={fields} draft={draft} onChange={setDraft} disabled={locked} idPrefix="edit-calc" />
               ) : (
-                <p className="text-sm text-muted">La fórmula solo la ven y la editan los administradores.</p>
+                <p className="text-sm text-muted">
+                  {field.calculo?.op === "LOOKUP" ? "Para cambiar el cruce, quita este campo y créalo de nuevo." : "La fórmula solo la ven y la editan los administradores."}
+                </p>
               )}
 
               <p className="mt-3 text-xs text-muted">{MSG_CALCULATED_CONVERSION}</p>

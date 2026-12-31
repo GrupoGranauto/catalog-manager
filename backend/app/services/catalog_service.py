@@ -3027,6 +3027,9 @@ class CatalogService:
         compiled = None
 
         if calculated:
+            if isinstance(calculo, dict) and calculo.get("op") == calculated_fields.OP_LOOKUP:
+                calculo = {**calculo, "tipo": self._lookup_source(catalog, calculo)[0]}
+
             compiled = self._compile_calculation(calculo, existing_fields)
 
             if sum(1 for existing in existing_fields if is_calculated(existing)) >= MAX_CALCULATED_FIELDS:
@@ -3631,6 +3634,62 @@ class CatalogService:
         except calculated_fields.CalculatedFieldValidationError as error:
             raise CalculatedFieldRejection(400, str(error), error.code) from error
 
+    def _lookup_source(self, catalog: dict, calculo) -> tuple[str, calculated_view.LookupSource]:
+        """(tipo del campo traido, origen) de un cruce. Es la UNICA puerta por la que otro catalogo entra a una vista: misma organizacion, catalogo normal y dos campos
+        activos con columna propia. Lo que mande el cliente como tipo no cuenta."""
+
+        def reject(message: str):
+            raise CalculatedFieldRejection(400, message, "lookup_invalid")
+
+        source = calculo.get("origen") if isinstance(calculo, dict) else None
+
+        if not isinstance(source, dict):
+            reject("El cruce requiere el catálogo de origen, el campo con el que se compara y el campo que se trae.")
+
+        try:
+            origin = self.get_catalog(str(source.get("catalogo_id")))
+        except HTTPException:
+            origin = None
+
+        if origin is None or origin.get("organizacion_id") != catalog.get("organizacion_id") or origin["catalogo_id"] == catalog["catalogo_id"]:
+            reject("El catálogo de origen debe ser otro catálogo de la misma organización.")
+
+        if catalog_vigencia.is_historic(origin):
+            reject("Todavía no se puede cruzar contra un catálogo con historial por vigencia.")
+
+        fields = {field["campo_id"]: field for field in self.get_catalog_fields(origin["catalogo_id"])}
+
+        def column_of(key: str, allowed) -> dict:
+            field = fields.get(source.get(key))
+
+            if field is None or not field.get("activo", True) or is_calculated(field) or field.get("es_referencia") is True or str(field["tipo"]).upper() not in allowed:
+                reject("El campo elegido del catálogo de origen no se puede usar en un cruce.")
+
+            return field
+
+        key_field = column_of("llave_id", calculated_fields.LOOKUP_MATCH_TYPES)
+        value_field = column_of("valor_id", calculated_fields.LOOKUP_VALUE_TYPES)
+        value_type = str(value_field["tipo"]).upper()
+        table_ref = ".".join(self.validate_identifier(origin[part]) for part in ("proyecto_bigquery", "dataset_bigquery", "tabla_bigquery"))
+
+        return value_type, calculated_view.LookupSource(
+            table_ref, key_field["nombre_campo"], value_field["nombre_campo"], value_type, origin.get("conserva_bajas") is True,
+        )
+
+    def _assert_not_looked_up(self, catalog_id: str) -> None:
+        """409 si otro catalogo cruza datos contra este: eliminarlo dejaria su tabla sin poder leerse."""
+
+        base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
+        query = f"""
+        SELECT COUNT(*) AS total
+        FROM `{base}.catalogos_campos`
+        WHERE activo = TRUE AND catalogo_id != @catalogo_id AND JSON_VALUE(calculo, '$.origen.catalogo_id') = @catalogo_id
+        """
+        config = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("catalogo_id", "STRING", catalog_id)])
+
+        if any(dict(row.items())["total"] for row in bigquery_service.client.query(query, job_config=config).result()):
+            raise HTTPException(status_code=409, detail="Otro catálogo trae datos de este con un campo de referencia: quita antes ese campo.")
+
     @staticmethod
     def _assert_declared_type_matches(declared, inferred: str) -> None:
         """El tipo de un campo calculado lo decide la formula; si el cliente manda otro, 400 (no se ignora en silencio)."""
@@ -3707,6 +3766,11 @@ class CatalogService:
                 [column.name for column in physical_table.schema],
                 ownership_labels(catalog["catalogo_id"]),
                 technical_columns=temporal_versions.TECHNICAL_COLUMNS if catalog_vigencia.is_historic(catalog) else RETENTION_COLUMNS,
+                lookups={
+                    field["campo_id"]: self._lookup_source(catalog, field["calculo"])[1]
+                    for field in fields
+                    if field.get("activo", True) and is_calculated(field) and field["calculo"].get("op") == calculated_fields.OP_LOOKUP
+                },
             )
         except calculated_view.CalculatedViewError as error:
             raise CalculatedFieldRejection(409, str(error), error.code) from error
@@ -4549,6 +4613,9 @@ class CatalogService:
             compiled = self._compile_calculation(formula, existing_fields)        # la formula guardada debe seguir siendo valida
             formula_json = None
         else:
+            if isinstance(calculo, dict) and calculo.get("op") == calculated_fields.OP_LOOKUP:
+                calculo = {**calculo, "tipo": self._lookup_source(catalog, calculo)[0]}
+
             compiled = self._compile_calculation(calculo, existing_fields)
             formula_json = json.dumps(compiled.to_dict(), ensure_ascii=False, separators=(",", ":"))
 
@@ -5261,6 +5328,10 @@ class CatalogService:
         if reference_keys:
             step("validar_referencias_entrantes")
             reference_key_service.assert_catalog_deletable(catalog_id)
+
+        if calculated_fields_enabled():
+            step("validar_cruces_entrantes")
+            self._assert_not_looked_up(catalog_id)
 
         state = catalog.get("borrado_estado") or None
         table_ref = self._table_ref(catalog)       # valida proyecto / dataset / tabla; nunca vienen del cliente
