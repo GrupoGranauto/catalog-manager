@@ -368,6 +368,20 @@ class ConfigurationEndpointService(HistoricBase):
         self.assertIn("versionado = campo_id IN UNNEST(@versioned_ids)", sql)
         self.assertEqual((params["key_ids"], params["versioned_ids"], params["catalogo_id"]), (["id"], ["agencia"], CAT_A))
 
+    def test_historico_automatico_admite_varios_campos_que_generan_versiones(self):
+        self.catalog["campo_fecha_inicio"] = "FECHA_ALTA"
+        self.current_fields = [fld("ID", 1), fld("PUESTO", 2), fld("AGENCIA", 3), fld("FECHA_ALTA", 4)]
+
+        result = catalog_service.set_vigencia_config(CAT_A, ["ID"], ["PUESTO", "AGENCIA"])
+
+        self.assertEqual(result["versionado"], ["PUESTO", "AGENCIA"])
+
+        for key, versioned in ((["ID"], []), (["ID"], ["FECHA_ALTA"]), (["FECHA_ALTA"], ["PUESTO"])):
+            with self.subTest(key=key, versioned=versioned):
+                self.assertEqual(code_of(catalog_service.set_vigencia_config, CAT_A, key, versioned)[1], vig.TEMPORAL_CONFIGURATION_INVALID)
+
+        self.assertEqual(len(self.updates), 1)
+
     def test_clave_compuesta(self):
         result = catalog_service.set_vigencia_config(CAT_A, ["ID", "NOMBRE"], [])
         self.assertEqual(result["clave_negocio"], ["ID", "NOMBRE"])
