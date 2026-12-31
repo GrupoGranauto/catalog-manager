@@ -453,6 +453,14 @@ class Filters(unittest.TestCase):
         # Cada ORDER BY es texto fijo del servidor: ningun f-string interpola una variable tras ORDER BY.
         for path in (mod.__file__, record_filters.__file__, import_mod.__file__):
             source = read_source(path)
+
+            # La unica excepcion es el orden por columna de la lista: la expresion la construye `order_clause` (campo del catalogo y sentido validados), nunca el texto del cliente.
+            allowed = 'ORDER BY {f"{ordering}, " if ordering else ""}'
+            if path == mod.__file__:
+                self.assertEqual(source.count(allowed), 1)
+                self.assertEqual(re.findall(r"\bordering(?:, \w+)? = (\S+)", source), ["None", "order_clause(reference_read.annotate_fields(self.get_catalog_fields(catalog_id),"])
+                source = source.replace(allowed, "ORDER BY ")
+
             self.assertIsNone(re.search(r"ORDER BY\s*\{", source), path)
 
 

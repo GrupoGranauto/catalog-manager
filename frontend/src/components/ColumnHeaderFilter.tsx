@@ -29,7 +29,12 @@ interface ColumnHeaderFilterProps {
   estado?: string | null;
   // Historico: alcance de la lista (bajas o todas las versiones) para que los valores salgan de las mismas filas.
   vigencia?: string | null;
+  // Orden de la lista por esta columna (null = no ordena por ella) y como cambiarlo.
+  sort?: SortDirection | null;
+  onSort?: (direction: SortDirection | null) => void;
 }
+
+export type SortDirection = "asc" | "desc";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -47,6 +52,8 @@ export default function ColumnHeaderFilter({
   onApply,
   estado = null,
   vigencia = null,
+  sort = null,
+  onSort,
 }: ColumnHeaderFilterProps) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
@@ -81,12 +88,12 @@ export default function ColumnHeaderFilter({
         ref={buttonRef}
         type="button"
         onClick={toggle}
-        data-tooltip={active ? "Filtro activo" : "Filtrar esta columna"}
+        data-tooltip={active ? "Filtro activo" : sort ? "Lista ordenada por esta columna" : "Filtrar u ordenar esta columna"}
         aria-label={active ? `Filtrar ${column.etiqueta} (filtro activo)` : `Filtrar ${column.etiqueta}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={`ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded align-middle transition ${
-          active
+          active || sort
             ? "bg-primary text-on-primary"
             : "text-muted/60 hover:bg-primary/10 hover:text-primary"
         }`}
@@ -105,6 +112,11 @@ export default function ColumnHeaderFilter({
             catalogId={catalogId}
             filter={filter}
             position={position}
+            sort={sort}
+            onSort={onSort && ((direction) => {
+              onSort(direction);
+              setOpen(false);
+            })}
             onClose={() => setOpen(false)}
             onApply={(next) => {
               onApply(next);
@@ -126,6 +138,15 @@ interface FilterPopoverProps {
   onApply: (filter: ColumnFilter | null) => void;
   estado: string | null;
   vigencia: string | null;
+  sort: SortDirection | null;
+  onSort: ((direction: SortDirection | null) => void) | undefined;
+}
+
+function sortLabel(direction: SortDirection, isDate: boolean, isNumber: boolean): string {
+  if (isDate) return direction === "asc" ? "Antiguas primero" : "Recientes primero";
+  if (isNumber) return direction === "asc" ? "Menor a mayor" : "Mayor a menor";
+
+  return direction === "asc" ? "A → Z" : "Z → A";
 }
 
 function FilterPopover({
@@ -137,6 +158,8 @@ function FilterPopover({
   onApply,
   estado,
   vigencia,
+  sort,
+  onSort,
 }: FilterPopoverProps) {
   // Un campo REFERENCIA se filtra por su presentacion, que es texto aunque la llave sea un entero.
   const reference = column.es_referencia === true;
@@ -403,6 +426,23 @@ function FilterPopover({
         className="fixed z-50 overflow-y-auto rounded-lg border border-line bg-surface p-3 text-left text-ink shadow-ai-2"
       >
         <p className="text-xs font-semibold text-ink">{column.etiqueta}</p>
+
+        {onSort && (
+          <div role="group" aria-label={`Ordenar por ${column.etiqueta}`} className="mt-2 grid grid-cols-2 gap-2">
+            {(["asc", "desc"] as const).map((direction) => (
+              <button
+                key={direction}
+                type="button"
+                aria-pressed={sort === direction}
+                // Pulsar el orden activo lo quita: vuelven los mas recientes primero.
+                onClick={() => onSort(sort === direction ? null : direction)}
+                className={`rounded-lg border px-2 py-1 text-xs ${sort === direction ? "border-primary bg-primary text-on-primary" : "border-line text-ink hover:bg-primary/10"}`}
+              >
+                {sortLabel(direction, isDate, isNumber)}
+              </button>
+            ))}
+          </div>
+        )}
 
         {isDate && (
           <div className="mt-2 grid grid-cols-2 gap-2">

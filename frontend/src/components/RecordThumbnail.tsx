@@ -1,5 +1,6 @@
 "use client";
 
+import { CameraOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { authFetch } from "@/lib/authFetch";
@@ -9,7 +10,17 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 type State = { kind: "waiting" } | { kind: "ready"; url: string } | { kind: "missing" } | { kind: "error" };
 
-const MESSAGES = { waiting: "Cargando…", missing: "No encontrada", error: "No disponible" };
+// Un fallo al pedirla se dice con texto: no es lo mismo que no tener foto.
+const MESSAGES = { waiting: "Cargando…", error: "No disponible" };
+
+// Imagen predeterminada: la fila no tiene nombre de imagen o el archivo no esta.
+function NoPhoto({ label }: { label: string }) {
+  return (
+    <span role="img" aria-label={label} className="inline-flex h-10 w-14 items-center justify-center rounded border border-danger-border bg-surface text-muted">
+      <CameraOff className="h-4 w-4" aria-hidden="true" />
+    </span>
+  );
+}
 
 // Miniatura de la foto al inicio de cada registro. Solo se pide cuando la fila se ve, de pocas en pocas, y una vez por archivo (varias filas pueden compartirlo).
 export default function RecordThumbnail({ catalogId, registroId, fieldName, filename }: { catalogId: string; registroId: string; fieldName: string; filename: string }) {
@@ -50,14 +61,20 @@ export default function RecordThumbnail({ catalogId, registroId, fieldName, file
   }, [visible, key, catalogId, registroId, fieldName, filename]);
 
   if (!filename) {
-    return <span className="text-xs text-muted">Sin foto</span>;
+    return (
+      <span className="inline-flex" data-tooltip="Sin foto">
+        <NoPhoto label="Sin foto" />
+      </span>
+    );
   }
 
   return (
-    <span ref={holder} className="inline-flex h-10 w-14 items-center justify-center" data-tooltip={filename}>
+    <span ref={holder} className="inline-flex h-10 w-14 items-center justify-center" data-tooltip={state.kind === "missing" ? `No encontrada: ${filename}` : filename}>
       {state.kind === "ready" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={state.url} alt={`Foto: ${filename}`} className="h-10 w-14 rounded border border-line object-contain" />
+      ) : state.kind === "missing" ? (
+        <NoPhoto label={`Foto no encontrada: ${filename}`} />
       ) : (
         <span className="text-xs text-muted">{MESSAGES[state.kind]}</span>
       )}

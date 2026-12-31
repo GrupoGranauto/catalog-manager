@@ -39,7 +39,7 @@ from app.services.bq_policy import (
     limits,
 )
 from app.services.ftp_service import UnsafeFtpFilename, safe_filename
-from app.services.record_filters import FILTER_BY, build_condition, key_expression, referenced_fields, where_clause
+from app.services.record_filters import FILTER_BY, build_condition, key_expression, referenced_fields, where_clause, order_clause
 from app.services.field_limits import prepare_field_value
 from app.services.record_filters import column as column_sql
 from app.utils import parallel, perf
@@ -1387,7 +1387,7 @@ class CatalogService:
 
         return self._page_rows(catalog, table_ref, condition, referenced, limit, offset, state=self._state_scope(catalog, self._vigencia_scope(catalog, vigencia), estado))
 
-    def _page_rows(self, catalog: dict, table_ref: str, condition, referenced, limit: int, offset: int, fetches=None, state: str | None = None) -> list[dict]:
+    def _page_rows(self, catalog: dict, table_ref: str, condition, referenced, limit: int, offset: int, fetches=None, state: str | None = None, ordering: str | None = None) -> list[dict]:
         """UNA pagina (comprobacion previa + consulta). Es la mitad de `get_records` que no depende de nada mas que de lo ya resuelto, para poder lanzarla junto al conteo."""
 
         self._assert_readable(catalog, referenced, internal=("registro_id", "fecha_creacion"), **({"fetches": fetches} if fetches is not None else {}))      # el ORDER BY usa las dos
@@ -1396,7 +1396,7 @@ class CatalogService:
         SELECT *
         FROM `{table_ref}`
         {self._scoped_where(condition, state)}
-        ORDER BY fecha_creacion DESC, registro_id DESC
+        ORDER BY {f"{ordering}, " if ordering else ""}fecha_creacion DESC, registro_id DESC
         LIMIT @page_limit OFFSET @page_offset
         """
 
@@ -1462,6 +1462,8 @@ class CatalogService:
         filters: list | None = None,
         vigencia: str | None = None,
         estado: str | None = None,
+        orden: str | None = None,
+        direccion: str = "asc",
     ) -> dict:
         """Pagina + conteos. Si el offset ya queda fuera del resultado la pagina no forma parte de la respuesta.
 
@@ -1487,13 +1489,18 @@ class CatalogService:
         where = self._combine(where, state)
         fetches = TableFetches(self._fetch_table)
         speculative = {}
+        ordering = None
+
+        if orden:
+            ordering, ordered = order_clause(reference_read.annotate_fields(self.get_catalog_fields(catalog_id), reference_read.specs(catalog)), orden, direccion)
+            referenced = [*referenced, *([] if ordered["nombre_campo"] in {f["nombre_campo"] for f in referenced} else [ordered])]
 
         def launch_page():
             # Un catalogo que se sabe (probablemente) vacio no lanza la pagina a ciegas: solo se pide despues del conteo y solo si el conteo encuentra filas.
             if self._probably_empty(catalog, fetches):
                 return
 
-            speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches, state)
+            speculative["page"] = parallel.submit(self._page_rows, catalog, table_ref, condition, referenced, limit, offset, fetches, state, ordering)
 
         try:
             counts = self._count_rows(catalog, count_ref, condition, referenced, fetches, after_preflight=launch_page if (offset == 0 and not condition) else None, where=where)
@@ -1502,7 +1509,7 @@ class CatalogService:
             data = []
 
             if offset < counts["matching"]:
-                data = speculative["page"].get() if "page" in speculative else self._page_rows(catalog, table_ref, condition, referenced, limit, offset, fetches, state)
+                data = speculative["page"].get() if "page" in speculative else self._page_rows(catalog, table_ref, condition, referenced, limit, offset, fetches, state, ordering)
         finally:
             if "page" in speculative:
                 speculative["page"].wait()          # ninguna lectura lanzada sobrevive a la peticion (sus escrituras en la cache de metadatos podrian llegar despues de una invalidacion)
