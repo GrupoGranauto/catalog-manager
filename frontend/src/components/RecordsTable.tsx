@@ -4,7 +4,7 @@ import { Archive, History, Pencil, SearchX, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import ColumnHeaderFilter from "@/components/ColumnHeaderFilter";
+import ColumnHeaderFilter, { type SortDirection } from "@/components/ColumnHeaderFilter";
 import InfoHint from "@/components/ui/InfoHint";
 import { fieldFunction } from "@/lib/fieldFunction";
 import ReferenceStatusBadge from "@/components/ReferenceStatusBadge";
@@ -206,6 +206,8 @@ export default function RecordsTable({
     [filters]
   );
   const activeFilterCount = activeFilters.length;
+  // Orden por una columna, a peticion de la persona; sin el, mas recientes primero.
+  const [sort, setSort] = useState<{ field: string; direction: SortDirection } | null>(null);
 
   // A-09: búsqueda, filtros y paginación los ejecuta el servidor (BigQuery). La
   // búsqueda se envía una vez que el usuario deja de escribir.
@@ -214,7 +216,7 @@ export default function RecordsTable({
 
   // La página pedida solo vale para la búsqueda y los filtros con los que se
   // eligió: si cambian, se vuelve a la página 1.
-  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}${listScope === "actual" ? "" : `\u0000${listScope}`}${estadoParam ? `\u0000${estadoParam}` : ""}`;
+  const viewKey = `${debouncedSearch}\u0000${JSON.stringify(activeFilters)}${listScope === "actual" ? "" : `\u0000${listScope}`}${estadoParam ? `\u0000${estadoParam}` : ""}${sort ? `\u0000${sort.field} ${sort.direction}` : ""}`;
   const defaultViewKey = `\u0000${JSON.stringify([])}`;
   const [pageState, setPageState] = useState({ page: 1, key: viewKey });
   const currentPage = pageState.key === viewKey ? pageState.page : 1;
@@ -312,6 +314,11 @@ export default function RecordsTable({
 
     if (estadoParam) {
       params.set("estado", estadoParam);
+    }
+
+    if (sort) {
+      params.set("orden", sort.field);
+      params.set("direccion", sort.direction);
     }
 
     setLoading(true);
@@ -540,6 +547,8 @@ export default function RecordsTable({
                         (f) => f.field === field.nombre_campo
                       )}
                       onApply={(next) => applyFilter(field.nombre_campo, next)}
+                      sort={sort?.field === field.nombre_campo ? sort.direction : null}
+                      onSort={(direction) => setSort(direction && { field: field.nombre_campo, direction })}
                     />
                   )}
                 </th>

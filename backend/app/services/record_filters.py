@@ -109,6 +109,23 @@ def _numeric(value, label: str) -> decimal.Decimal | None:
     return number
 
 
+def order_clause(fields: list[dict], name: str, direction: str) -> tuple[str, dict]:
+    """(expresion de ORDER BY, campo) para ordenar la lista por UNA columna. El nombre solo puede ser el de un campo del catalogo; el texto ignora mayusculas y acentos."""
+
+    field = next((f for f in fields if f["nombre_campo"].upper() == str(name).upper()), None)
+
+    if field is None or field["tipo"].upper() == "IMAGEN" or direction not in ("asc", "desc"):
+        raise HTTPException(status_code=400, detail="El orden solicitado no es valido")
+
+    shown = field.get("_presentacion") or {"columna": field["nombre_campo"], "tipo": field["tipo"]}          # una referencia se ordena por lo que se ve
+    expression = column(shown["columna"])
+
+    if shown["tipo"].upper() in ("STRING", "TEXT"):
+        expression = f"REGEXP_REPLACE(NORMALIZE(LOWER({expression}), NFD), r'\\pM', '')"
+
+    return f"{expression} {direction.upper()} NULLS LAST", field
+
+
 def validate_search(search) -> str:
     text = (search or "").strip()
 
@@ -247,6 +264,6 @@ def where_clause(condition: Condition) -> str:
 
 
 __all__ = [
-    "Condition", "build_condition", "column", "key_expression", "referenced_fields", "validate_search", "where_clause",
+    "Condition", "build_condition", "column", "key_expression", "order_clause", "referenced_fields", "validate_search", "where_clause",
     "DATE_TYPES", "NUMBER_TYPES",
 ]

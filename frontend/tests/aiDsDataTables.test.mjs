@@ -127,11 +127,15 @@ test("semántica de tabla: todo <th> con scope=\"col\" y toda tabla de datos con
   }
 });
 
-test("NO hay ordenamiento ni selección masiva (NO APLICA): sin aria-sort ni casillas de fila", () => {
+test("sin selección masiva; el ordenamiento solo existe en la lista de registros (pedido del Owner)", () => {
   for (const file of TABLE_FILES) {
     const code = source(file);
 
-    assert.doesNotMatch(code, /aria-sort|sortable|onSort|type="checkbox"/, file);
+    assert.doesNotMatch(code, /sortable|type="checkbox"/, file);
+
+    if (!file.endsWith("RecordsTable.tsx")) {
+      assert.doesNotMatch(code, /aria-sort|onSort/, file);
+    }
   }
 });
 

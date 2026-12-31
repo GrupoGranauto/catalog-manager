@@ -794,6 +794,9 @@ def get_catalog_records(
     vigencia: str | None = None,
     # Normal con «conservar bajas»: `activos` (por omision), `inactivos` o `todos`.
     estado: str | None = None,
+    # Orden por una columna (`asc` o `desc`); sin `orden`, mas recientes primero.
+    orden: str | None = None,
+    direccion: str = "asc",
     current_user: dict = Depends(get_current_user),
 ):
     organization_id = authorize_catalog(current_user, catalog_id, Permission.READ).organization_id
@@ -814,6 +817,7 @@ def get_catalog_records(
                 filters=parsed_filters,
                 vigencia=vigencia,
                 **({"estado": estado} if isinstance(estado, str) else {}),
+                **({"orden": names.inn(orden), "direccion": direccion} if isinstance(orden, str) and orden else {}),
             )
 
         if names.restricted:
