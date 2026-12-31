@@ -2818,6 +2818,7 @@ class CatalogService:
                 )
 
                 campo_imagen_creado = True
+                next_orden += 1
 
             if history_names:
                 self._create_history_auto_fields(catalog_id, history_names, next_orden, user)

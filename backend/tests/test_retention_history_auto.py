@@ -77,6 +77,32 @@ class Creation(unittest.TestCase):
             self.assertEqual(caught.exception.status_code, 400)
 
 
+def _column(name):
+    column = mock.Mock()
+    column.name = name
+
+    return column
+
+
+class CreationFieldOrder(unittest.TestCase):
+    def test_historico_automatico_con_imagenes_no_repite_el_orden(self):
+        orders = []
+
+        with mock.patch.object(catalog_service, "get_organization", return_value={}), \
+             mock.patch.object(catalog_service_module.catalog_dataset_service, "resolve", return_value=("p", "d")), \
+             mock.patch.object(catalog_service_module.catalog_folder_service, "prepare", return_value=mock.MagicMock()), \
+             mock.patch.object(catalog_service_module.bigquery_service, "client", **{"get_table.return_value.schema": [_column("campo_fecha_inicio")]}), \
+             mock.patch.object(catalog_service_module.catalog_identity, "classify_precheck_rows", return_value=None), \
+             mock.patch.object(catalog_service, "assert_table_name_free"), \
+             mock.patch.object(catalog_service, "_image_catalogs", return_value=[]), \
+             mock.patch.object(catalog_service, "_run_identity_transaction"), \
+             mock.patch.object(catalog_service, "create_catalog_field", side_effect=lambda **kw: orders.append((kw["nombre_campo"], kw["orden"]))):
+            catalog_service.create_catalog("org", "n", "d", "t", True, "nombre_imagen", user="u1", carpeta_imagenes="c", modo_vigencia="historico",
+                                           historico_auto={"campo_fecha_inicio": "fecha_alta", "campo_disparador": "puesto"})
+
+        self.assertEqual([order for _, order in orders], [1, 2, 3, 4], orders)
+
+
 class RetentionRoutes(RouteBase):
     historic = False
 
