@@ -104,6 +104,13 @@ test("el formulario de creacion usa un control separado del tipo y lo bloquea co
   assert.match(form, /disabled=\{!allowImages\}/);
 });
 
+test("en el historico automatico se pueden marcar varios campos que generan vigencia", () => {
+  const panel = source("components/VigenciaConfigPanel.tsx");
+
+  assert.match(panel, /setList\(\[\.\.\.list, name\]\);/);
+  assert.doesNotMatch(panel, /autoStartField && list === versioned/);
+});
+
 // ------------------------------------------------------------------ 3) configuracion de clave y versionados
 test("campos configurables: sin calculados, imagenes ni columnas tecnicas", () => {
   assert.deepEqual(V.configurableFields([...FIELDS, { nombre_campo: "_version", tipo: "INT64" }, { nombre_campo: "_entidad_id", tipo: "STRING" }]).map((f) => f.nombre_campo), ["ID", "NOMBRE", "AGENCIA"]);

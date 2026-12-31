@@ -30,7 +30,7 @@ interface VigenciaConfigPanelProps {
   tableExists: boolean;
   // Solo quien administra campos (MANAGE_FIELDS) puede cambiarla; los demas la ven en lectura.
   canEdit: boolean;
-  // Historico automatico: la fecha inicial no entra en la configuracion y exactamente UN campo genera versiones.
+  // Historico automatico: la fecha inicial no entra en la configuracion.
   autoStartField?: string | null;
 }
 
@@ -67,8 +67,7 @@ export default function VigenciaConfigPanel({ catalogId, fields, tableExists, ca
       return;
     }
 
-    // Historico automatico: un solo campo genera versiones (marcar otro sustituye al anterior).
-    setList(autoStartField && list === versioned ? [name] : [...list, name]);
+    setList([...list, name]);
     // Un campo no puede ser clave y generar nueva vigencia a la vez: marcar uno desmarca el otro.
     setOther(other.filter((item) => item !== name));
   }

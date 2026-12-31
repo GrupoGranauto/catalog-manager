@@ -4805,11 +4805,11 @@ class CatalogService:
         catalog_vigencia.validate_configuration(candidate)
         start = str(catalog.get("campo_fecha_inicio") or "").upper()
 
-        # Historico automatico: UN campo genera versiones y la fecha inicial no es clave ni lo genera.
-        if start and (len(versioned) != 1 or start in keys or start in versioned):
+        # Historico automatico: al menos un campo genera versiones y la fecha inicial no es clave ni lo genera.
+        if start and (not versioned or start in keys or start in versioned):
             raise catalog_vigencia.TemporalRejection(
                 catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID,
-                "El histórico automático usa exactamente un campo que genera versiones, distinto de la fecha inicial; la fecha inicial tampoco puede ser clave.", reason="history_auto",
+                "El histórico automático necesita al menos un campo que genere versiones, distinto de la fecha inicial; la fecha inicial tampoco puede ser clave.", reason="history_auto",
             )
 
         base = f"{settings.google_cloud_project}.{settings.catalog_manager_dataset}"
