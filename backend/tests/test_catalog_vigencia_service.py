@@ -450,12 +450,17 @@ class Creation(unittest.TestCase):
         cases = (
             (dict(modo_vigencia="otro"), vig.TEMPORAL_MODE_INVALID),
             (dict(modo_vigencia="historico", tipo_catalogo="objetivos"), vig.TEMPORAL_OBJECTIVES_NOT_SUPPORTED),
-            (dict(modo_vigencia="historico", permite_imagenes=True, carpeta_imagenes="x"), vig.TEMPORAL_IMAGES_NOT_SUPPORTED),
         )
 
         for kwargs, code in cases:
             with self.subTest(code=code):
                 self.assertEqual(code_of(self.create, **kwargs)[1], code)
+
+        # Con imagenes, un historico necesita el campo que nombra cada foto (no se suben una por una).
+        with self.assertRaises(HTTPException) as sin_nombre:
+            self.create(modo_vigencia="historico", permite_imagenes=True, carpeta_imagenes="x")
+
+        self.assertEqual(400, sin_nombre.exception.status_code)
 
         self.assertEqual((self.world.inserts, self.world.writes, self.ftp.connections), ([], [], 0))
 

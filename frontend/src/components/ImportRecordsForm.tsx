@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useRole } from "@/components/Can";
-import { SampleTable, ValidationSummary } from "@/components/ImportPreview";
+import { SampleTable, SyncSummary, ValidationSummary } from "@/components/ImportPreview";
 import ImportZoneField from "@/components/ImportZoneField";
 import { isSourceZoneRequired, mappingUsesInstant, MSG_CHOOSE_SOURCE_ZONE, zoneLabel } from "@/lib/importZone";
 import { canViewCatalogAdminMetadata } from "@/lib/uiPermissions";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import SectionCard from "@/components/ui/SectionCard";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import StatCard from "@/components/ui/StatCard";
 import Stepper from "@/components/ui/Stepper";
 import UploadZone from "@/components/ui/UploadZone";
@@ -19,7 +20,7 @@ import { btnPrimary, btnSecondary } from "@/components/ui/buttons";
 import { authFetch } from "@/lib/authFetch";
 import { MSG_IMPORT_CALCULATED_NOTE } from "@/lib/calculatedFields";
 import { MSG_HISTORIC_IMPORT_LIMIT, MSG_HISTORIC_IMPORT_ONLY_NEW, EFFECTIVE_DATE_MAX, EFFECTIVE_DATE_MIN, formatBusinessDate, importDateError } from "@/lib/catalogVigencia";
-import { canImport, confirmationTotals, mappingProblem, mappingSample, type ColumnMapping, type ImportValidation, type Sample } from "@/lib/importPreview";
+import { canImport, confirmationTotals, mappingProblem, mappingSample, suggestLeaveColumn, type ColumnMapping, type ImportValidation, type Sample, type SyncDetail } from "@/lib/importPreview";
 import { readTemporalFailure, rowsText } from "@/lib/temporalErrors";
 import FormField, { inputClass } from "@/components/ui/FormField";
 import FormActions from "@/components/ui/FormActions";
@@ -59,6 +60,7 @@ interface ImportResult {
   duplicados?: string[];
   errores?: string[];
   fecha_efectiva?: string;
+  sincronizacion?: SyncDetail;
 }
 
 interface Analysis {
@@ -97,6 +99,12 @@ export default function ImportRecordsForm({
   // Importacion historica: fecha efectiva COMUN y explicita (sin valor por omision) y detalle del rechazo (filas / errores por fila).
   const [effectiveDate, setEffectiveDate] = useState("");
   const [errorDetails, setErrorDetails] = useState<string[]>([]);
+  // Historico: «Solo altas» (carga de entidades nuevas) o «Actualizar con el archivo» (altas, cambios, bajas y reingresos contra lo guardado).
+  const [historicMode, setHistoricMode] = useState<"alta" | "sync">("alta");
+  const historicModeRef = useRef<"alta" | "sync">("alta");
+  const [leaveColumn, setLeaveColumn] = useState<number | null>(null);
+  const [closeAbsent, setCloseAbsent] = useState("");
+  const sync = historic && historicMode === "sync";
   // Importador avanzado: columnas del archivo, su asignacion a los campos y el resultado de la revision. Cualquier cambio obliga a revisar de nuevo antes de importar.
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -140,6 +148,13 @@ export default function ImportRecordsForm({
 
     if (historic) {
       uploadData.append("fecha_efectiva", effectiveDate);          // vacia = sin fecha comun (solo historico automatico)
+
+      if (historicModeRef.current === "sync") {
+        uploadData.append("on_duplicate", "sync");
+
+        if (leaveColumn !== null) uploadData.append("columna_baja", String(leaveColumn));
+        if (closeAbsent) uploadData.append("bajas_ausentes", closeAbsent);
+      }
     } else if (keyFields.length > 0) {
       uploadData.append("key_fields", JSON.stringify(keyFields.filter((name) => !calculatedNames.has(name))));
       uploadData.append("on_duplicate", onDuplicate);
@@ -183,6 +198,8 @@ export default function ImportRecordsForm({
     setReview(null);
     setZoneNeeded(false);
     setSourceZone("");
+    setLeaveColumn(null);
+    setCloseAbsent("");
   }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -224,6 +241,7 @@ export default function ImportRecordsForm({
 
       setAnalysis(result);
       setMapping(result.mapeo_sugerido);
+      setLeaveColumn(historicModeRef.current === "sync" ? suggestLeaveColumn(result.encabezados) : null);
     } catch (err) {
       if (request === analysisRequest.current) {
         setError(err instanceof Error ? err.message : "Ocurrió un error inesperado");
@@ -233,6 +251,17 @@ export default function ImportRecordsForm({
         setAnalyzing(false);
       }
     }
+  }
+
+  function handleModeChange(mode: "alta" | "sync") {
+    setHistoricMode(mode);
+    historicModeRef.current = mode;
+    setError(null);
+    setErrorDetails([]);
+    resetPreview();
+
+    // Cambia que columnas son obligatorias: el archivo se vuelve a leer.
+    if (chosenFile.current) void analyze(chosenFile.current, "");
   }
 
   async function runReview(file: File) {
@@ -274,7 +303,7 @@ export default function ImportRecordsForm({
       return;
     }
 
-    if (historic && !(autoStartField && effectiveDate === "")) {
+    if (historic && (sync || !(autoStartField && effectiveDate === ""))) {
       const dateProblem = importDateError(effectiveDate);
 
       if (dateProblem) {
@@ -448,12 +477,16 @@ export default function ImportRecordsForm({
               )}
             </dl>
 
+            {review.sincronizacion ? (
+              <SyncSummary detail={review.sincronizacion} />
+            ) : (
             <div className="grid grid-cols-2 gap-2">
               <StatCard label="Nuevos" value={review.registros_a_insertar} tone="success" />
               <StatCard label="Por actualizar" value={review.registros_a_actualizar} tone="primary" />
               <StatCard label="Duplicados" value={review.duplicados_omitidos} tone="warning" />
               <StatCard label="Con errores" value={review.filas_omitidas} tone="danger" />
             </div>
+            )}
 
             <Alert tone="info">
               <p>
@@ -516,6 +549,18 @@ export default function ImportRecordsForm({
           <LoadingOverlay active={saving && pendingFile === null} label={!review ? "Revisando archivo…" : historic ? "Importando entidades…" : "Importando registros…"} description="Puede tardar unos segundos. No cierres esta página.">
           <form onSubmit={handleSubmit}>
             <div className="space-y-6 p-5 sm:p-6">
+            {historic && (
+              <SectionCard title="1. Qué hacer con el archivo" description={sync ? "Compara el archivo con lo guardado por la clave de negocio: altas, cambios, bajas y reingresos. Antes de aplicar verás cada movimiento." : MSG_HISTORIC_IMPORT_ONLY_NEW}>
+                <SegmentedControl<"alta" | "sync">
+                  ariaLabel="Qué hacer con el archivo"
+                  value={historicMode}
+                  onChange={handleModeChange}
+                  disabled={saving || analyzing}
+                  options={[{ value: "alta", label: "Solo altas" }, { value: "sync", label: "Actualizar con el archivo" }]}
+                />
+              </SectionCard>
+            )}
+
             <SectionCard title="2. Sube el archivo" description="Acepta CSV y XLSX. Se valida al enviarlo.">
               <label htmlFor="archivo" className="sr-only">
                 Archivo (.csv o .xlsx)
@@ -564,20 +609,63 @@ export default function ImportRecordsForm({
                     ))}
                   </div>
 
+                  {sync && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <FormField label="Columna con la fecha de baja" htmlFor="columna_baja" hint="Opcional. La fecha es el último día en vigor.">
+                        <select
+                          id="columna_baja"
+                          value={leaveColumn ?? ""}
+                          disabled={saving}
+                          onChange={(event) => {
+                            setReview(null);
+                            setLeaveColumn(event.target.value === "" ? null : Number(event.target.value));
+                          }}
+                          className={inputClass}
+                        >
+                          <option value="">No importar</option>
+                          {analysis.encabezados.map((header, index) => (
+                            <option key={index} value={index}>{header || `Columna ${index + 1}`}</option>
+                          ))}
+                        </select>
+                      </FormField>
+
+                      <FormField label="Los que no vienen en el archivo" htmlFor="bajas_ausentes" hint="Su último día en vigor es la fecha efectiva.">
+                        <select
+                          id="bajas_ausentes"
+                          value={closeAbsent}
+                          disabled={saving}
+                          onChange={(event) => {
+                            setReview(null);
+                            setCloseAbsent(event.target.value);
+                          }}
+                          className={inputClass}
+                        >
+                          <option value="">Se quedan como están</option>
+                          <option value="*">Se dan de baja todos</option>
+                          {analysis.campos.map((field) => (
+                            <option key={field.nombre_campo} value={field.nombre_campo}>
+                              Baja solo dentro de los valores de «{field.etiqueta || field.nombre_campo}» que trae el archivo
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+                    </div>
+                  )}
+
                   <SampleTable {...mappingSample(analysis.campos.map((field) => field.nombre_campo), mapping, analysis.muestra)} />
                 </div>
               )}
             </SectionCard>
 
             {historic ? (
-              <SectionCard title="3. Fecha efectiva" description={autoStartField ? `Cada fila empieza en su columna «${autoStartField}». La fecha de abajo solo se usa en las filas que no la traen.` : "Primer día de vigencia de todas las entidades que se creen con este archivo."}>
+              <SectionCard title="3. Fecha efectiva" description={sync ? "Desde este día valen los cambios; también es el último día en vigor de quien se dé de baja por no venir." : autoStartField ? `Cada fila empieza en su columna «${autoStartField}». La fecha de abajo solo se usa en las filas que no la traen.` : "Primer día de vigencia de todas las entidades que se creen con este archivo."}>
                 <div className="space-y-3" data-historic-import>
-                  <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required={!autoStartField} hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. ${autoStartField ? "Opcional; vacía = hoy." : "Es una sola fecha para todo el archivo."}`}>
+                  <FormField label="Fecha efectiva" htmlFor="fecha_efectiva" required={sync || !autoStartField} hint={`Entre ${EFFECTIVE_DATE_MIN} y ${EFFECTIVE_DATE_MAX}. ${sync ? "Obligatoria." : autoStartField ? "Opcional; vacía = hoy." : "Es una sola fecha para todo el archivo."}`}>
                     <input
                       id="fecha_efectiva"
                       name="fecha_efectiva"
                       type="date"
-                      required={!autoStartField}
+                      required={sync || !autoStartField}
                       min={EFFECTIVE_DATE_MIN}
                       max={EFFECTIVE_DATE_MAX}
                       value={effectiveDate}
@@ -590,9 +678,11 @@ export default function ImportRecordsForm({
                     />
                   </FormField>
 
-                  <p role="note" className="text-sm text-ink">
-                    {MSG_HISTORIC_IMPORT_ONLY_NEW}
-                  </p>
+                  {!sync && (
+                    <p role="note" className="text-sm text-ink">
+                      {MSG_HISTORIC_IMPORT_ONLY_NEW}
+                    </p>
+                  )}
                   <p className="text-sm text-muted">{MSG_HISTORIC_IMPORT_LIMIT}. Si algo falla no se importa nada (todo o nada).</p>
                 </div>
               </SectionCard>
@@ -716,6 +806,8 @@ export default function ImportRecordsForm({
               Este es el resumen de lo que se hizo con el archivo.
             </p>
           </div>
+
+          {result.sincronizacion && <SyncSummary detail={result.sincronizacion} />}
 
           {historic && result.fecha_efectiva && (
             <p className="text-sm text-ink">Fecha efectiva aplicada: {formatBusinessDate(result.fecha_efectiva)}.</p>

@@ -28,6 +28,7 @@ from app.services import reference_guard
 from app.services.bq_policy import OP_DETAIL, OP_IMPORT_INSERT, OP_RECORD_INSERT
 from app.services.catalog_service import INTERNAL_COLUMNS, catalog_service, is_calculated, sql_type
 from app.services.field_limits import prepare_field_value
+from app.services.ftp_service import UnsafeFtpFilename, safe_filename
 from app.utils.sql_identifiers import quote_column
 
 HERMOSILLO = timezone(timedelta(hours=-7), "America/Hermosillo")
@@ -123,6 +124,26 @@ def rejection_for(rejection: tv.Rejection) -> vig.TemporalRejection:
     """Rechazo estructurado del modulo puro -> codigo estable HTTP."""
 
     return vig.TemporalRejection(REJECTION_CODES.get(rejection.reason, vig.TEMPORAL_INVARIANT_VIOLATION), reason=rejection.reason)
+
+
+def with_photo(catalog: dict, fields: list[dict], values: dict) -> dict:
+    """Fotos en un historico: FOTO nunca se captura ni se sube; es el nombre de archivo que trae el campo que nombra la imagen (el archivo se coloca directo en la carpeta del catalogo)."""
+
+    naming = str(catalog.get("campo_nombre_imagen") or "").upper()
+    image = next((f["nombre_campo"] for f in fields if str(f["tipo"]).upper() == "IMAGEN"), None)
+    source = next((name for name in values if str(name).upper() == naming), None)
+
+    if not catalog.get("permite_imagenes") or image is None or source is None:
+        return values
+
+    text = str(values[source] or "").strip()
+
+    try:
+        photo = safe_filename(text) if text else None
+    except UnsafeFtpFilename:
+        photo = None
+
+    return {**values, image: photo}
 
 
 class TemporalService:
@@ -317,6 +338,7 @@ class TemporalService:
             raise vig.TemporalRejection(vig.TEMPORAL_ENTITY_EXISTS)
 
         plan = tv.plan_create(str(uuid.uuid4()), desde)
+        values = with_photo(ctx["catalog"], ctx["normal"], values)
         columns, names, params = self._biz_sql(ctx, values)
         sql = temporal_sql.create_script(ctx["table"], columns, names, matches, self._lock_table())
         base = [
@@ -365,6 +387,7 @@ class TemporalService:
             raise vig.TemporalRejection(vig.TEMPORAL_INPUT_INVALID, "Un cambio de vigencia debe modificar al menos un campo versionado.", reason=tv.REJECT_NO_CHANGES)
 
         merged = {f["nombre_campo"]: values.get(f["nombre_campo"], current.get(f["nombre_campo"])) for f in ctx["normal"]}
+        merged = with_photo(ctx["catalog"], ctx["normal"], merged)
         columns, names, params = self._biz_sql(ctx, merged)
         sql = temporal_sql.change_script(ctx["table"], columns, names)
         base = [
@@ -467,6 +490,7 @@ class TemporalService:
             # El reingreso vuelve a activar la entidad: TODAS sus referencias (las heredadas tambien) deben existir y estar activas.
             merged, _, refs = self._guard_values(guard_plan, merged, creating=False)
 
+        merged = with_photo(ctx["catalog"], ctx["normal"], merged)
         columns, names, params = self._biz_sql(ctx, merged)
         sql = temporal_sql.reactivate_script(ctx["table"], columns, names)
         base = [
@@ -537,6 +561,7 @@ class TemporalService:
             return {"entities": len(rows), "effective_date": effective_date.isoformat()}
 
         for index, values in enumerate(rows):
+            values = with_photo(ctx["catalog"], ctx["normal"], values)
             fields = [self._param("entidad_id", "STRING", str(uuid.uuid4())), self._param("registro_id", "STRING", str(uuid.uuid4()))]
             fields += [self._param(f"f{i}", kinds[i], values.get(name)) for i, name in enumerate(names)]
 
@@ -558,6 +583,51 @@ class TemporalService:
         self._execute_script(ctx, guard.text() if guard else sql, params, operation=OP_IMPORT_INSERT, guard=guard)
 
         return {"entities": len(rows), "effective_date": effective_date.isoformat()}
+
+    def all_versions(self, ctx: dict) -> list[dict]:
+        return [dict(row.items()) for row in self._query(ctx, f"SELECT * FROM {ctx['table']}", []).result()]
+
+    def sync_entities(self, ctx: dict, plan: dict, user: str) -> None:
+        """Escribe el plan de `historic_sync.plan_sync` en UNA transaccion (todo o nada)."""
+
+        if reference_guard.involved_plan(ctx["catalog"]) is not None:
+            raise vig.TemporalRejection(vig.TEMPORAL_IMPORT_NOT_SUPPORTED)
+
+        if not (plan["rows"] or plan["closes"] or plan["fixes"]):
+            return
+
+        names = [f["nombre_campo"] for f in ctx["normal"]]
+        kinds = [sql_type(str(f["tipo"]).upper()) for f in ctx["normal"]]
+        columns = [quote_column(name) for name in names]
+
+        def values_of(item):
+            values = with_photo(ctx["catalog"], ctx["normal"], item["values"])
+
+            return [self._param(f"f{i}", kinds[i], values.get(name)) for i, name in enumerate(names)]
+
+        params = [self._param("usuario", "STRING", user), self._param("catalogo_id", "STRING", ctx["catalog"]["catalogo_id"])]
+
+        if plan["rows"]:
+            params.append(bigquery.ArrayQueryParameter("rows", "STRUCT", [bigquery.StructQueryParameter(
+                None, self._param("entidad_id", "STRING", item["entidad_id"]), self._param("registro_id", "STRING", str(uuid.uuid4())),
+                self._param("version", "INT64", item["version"]), self._param("desde", "DATE", item["desde"]), self._param("hasta", "DATE", item["hasta"]), *values_of(item),
+            ) for item in plan["rows"]]))
+
+        if plan["closes"]:
+            params.append(bigquery.ArrayQueryParameter("closes", "STRUCT", [bigquery.StructQueryParameter(
+                None, self._param("entidad_id", "STRING", item["entidad_id"]), self._param("version", "INT64", item["version"]), self._param("hasta", "DATE", item["hasta"]),
+            ) for item in plan["closes"]]))
+
+        if plan["fixes"]:
+            params.append(bigquery.ArrayQueryParameter("fixes", "STRUCT", [bigquery.StructQueryParameter(
+                None, self._param("registro_id", "STRING", item["registro_id"]), *values_of(item),
+            ) for item in plan["fixes"]]))
+
+        sql = temporal_sql.sync_script(
+            ctx["table"], columns, [quote_column(f["nombre_campo"]) for f in ctx["keys"]], self._lock_table(),
+            has_rows=bool(plan["rows"]), has_closes=bool(plan["closes"]), has_fixes=bool(plan["fixes"]),
+        )
+        self._execute_script(ctx, sql, params, operation=OP_IMPORT_INSERT)
 
     def _execute_script(self, ctx: dict, sql: str, params: list, operation: str | None = None, guard=None) -> None:
         def run():
@@ -621,6 +691,13 @@ class TemporalService:
             return {"status": "ok", "message": "Sin cambios", "registro_id": registro_id, "changed_fields": []}
 
         row = classified["row"]
+        ctx_catalog = classified["ctx"]["catalog"]
+        naming = str(ctx_catalog.get("campo_nombre_imagen") or "").upper()
+
+        if any(name.upper() == naming for name in classified["changed"]) and not classified.get("new_version"):          # al corregir el nombre, la foto lo sigue
+            photo = with_photo(ctx_catalog, classified["ctx"]["normal"], dict(classified["data"]))
+            added = [name for name in photo if name not in classified["data"]]
+            classified = {**classified, "data": photo, "changed": [*classified["changed"], *added]}
 
         if classified.get("new_version"):
             changes = {name: classified["data"][name] for name in classified["changed"]}

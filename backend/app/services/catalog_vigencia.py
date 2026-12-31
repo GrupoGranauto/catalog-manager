@@ -143,16 +143,13 @@ def is_historic(catalog: Mapping | None) -> bool:
 
 
 def validate_creation(modo, tipo_catalogo, permite_imagenes) -> str:
-    """Validacion de la CREACION (antes de tocar BigQuery o el FTPS). v1: `objetivos` + `historico` y `historico` + imagenes se rechazan de forma explicita."""
+    """Validacion de la CREACION (antes de tocar BigQuery o el FTPS). v1: `objetivos` + `historico` se rechaza de forma explicita. Las imagenes se permiten por nombre de archivo (ver temporal_service.with_photo)."""
 
     mode = validate_mode(modo)
 
     if mode == MODE_HISTORIC:
         if str(tipo_catalogo or "").strip().lower() == "objetivos":
             raise TemporalRejection(TEMPORAL_OBJECTIVES_NOT_SUPPORTED)
-
-        if bool(permite_imagenes):
-            raise TemporalRejection(TEMPORAL_IMAGES_NOT_SUPPORTED)
 
     return mode
 

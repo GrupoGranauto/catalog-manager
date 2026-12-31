@@ -20,6 +20,7 @@ from app.services import required_enforcement, required_observation
 from app.services import hermosillo
 from app.services import timestamp_source
 from app.services import reference_guard
+from app.services import historic_sync
 from app.services import import_config
 from app.services import reference_import
 from app.services import reference_read, reference_view
@@ -341,6 +342,7 @@ def cast_value(text: str | None, field_type: str):
 
 
 MAX_HISTORIC_IMPORT_ROWS = 5000        # una sola transaccion todo-o-nada: un tope menor que el de la importacion normal
+SYNC_DETAIL_ROWS = 300                  # filas del detalle que se devuelven al revisar una actualizacion
 RESERVED_HEADERS = frozenset({"ENTIDAD_ID", "VERSION", "VIGENCIA_DESDE", "VIGENCIA_HASTA", "REGISTRO_ID", "FECHA_CREACION", "FECHA_ACTUALIZACION", "CREADO_POR", "ACTUALIZADO_POR"})
 
 
@@ -777,6 +779,117 @@ class CatalogImportService:
 
         return buffer.getvalue()
 
+    def sync_historic_catalog(
+        self, catalog_id: str, filename: str, content: bytes, user: str, effective_date: str | None, mapping: dict | None,
+        dry_run: bool = False, source_zone: str | None = None, leave_column: int | None = None, close_absent: str = "",
+    ) -> dict:
+        """Actualiza un catalogo HISTORICO contra un archivo: altas, nuevas vigencias, correcciones, bajas y reingresos (reglas en `historic_sync`). `dry_run`: solo dice que haria."""
+
+        from app.services.temporal_service import parse_date, temporal_service
+
+        rejection = catalog_vigencia.TemporalRejection
+        catalog = catalog_service.get_catalog(catalog_id)
+
+        if not catalog_vigencia.is_historic(catalog):
+            raise HTTPException(status_code=400, detail="Actualizar con el archivo solo aplica a catalogos con historial por vigencia")
+
+        image_operations.assert_importable(catalog_service.get_catalog_fields(catalog_id))
+
+        if not catalog_service.table_exists(catalog_id):
+            raise HTTPException(status_code=400, detail="La tabla fisica de este catalogo aun no existe. Creala primero.")
+
+        ctx = temporal_service.context(catalog_id)
+        fields = ctx["normal"]
+
+        if not ctx["keys"]:
+            raise rejection(catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID, "El catálogo no tiene clave de negocio configurada: defínela antes de importar.")
+
+        if mapping is None:
+            raise HTTPException(status_code=400, detail="Asigna las columnas del archivo a los campos del catálogo.")
+
+        try:
+            effective = parse_date(effective_date, "fecha_efectiva")
+        except HTTPException as error:
+            raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva es obligatoria (AAAA-MM-DD).") from error
+
+        if not catalog_vigencia.EFFECTIVE_DATE_MIN <= effective <= catalog_vigencia.EFFECTIVE_DATE_MAX:
+            raise rejection(catalog_vigencia.TEMPORAL_INVALID_EFFECTIVE_DATE, "La fecha efectiva está fuera del rango permitido.")
+
+        names = [f["nombre_campo"] for f in fields]
+
+        if close_absent not in ("", "*") and close_absent not in names:
+            raise HTTPException(status_code=400, detail="El campo que limita las bajas no existe en este catálogo.")
+
+        headers, data_rows = parse_file(filename, content)
+        key_names = [f["nombre_campo"] for f in ctx["keys"]]
+        column_of_field = import_config.resolve_mapping(fields, headers, mapping, set(key_names))
+
+        if close_absent not in ("", "*") and column_of_field[names.index(close_absent)] is None:
+            raise HTTPException(status_code=400, detail="El archivo debe traer la columna del campo que limita las bajas.")
+
+        if leave_column is not None and not 0 <= leave_column < len(headers):
+            raise HTTPException(status_code=400, detail="La columna de fecha de baja no existe en el archivo.")
+
+        data_rows, source = timestamp_source.localize(data_rows, timestamp_columns(fields, column_of_field), filename, content, source_zone)
+
+        # La fecha de baja viaja como una columna mas, con las mismas reglas de lectura que cualquier campo DATE.
+        parse_fields = [*fields, {"nombre_campo": "fecha_baja", "tipo": "DATE", "obligatorio": False}]
+        valid_rows, errors, _ = parse_rows(parse_fields, [*column_of_field, leave_column], data_rows)
+
+        if errors or not valid_rows:
+            failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_INVALID_ROWS)
+            failure.detail["errors"] = errors[:50]
+            failure.detail["error_count"] = len(errors)
+            raise failure
+
+        if len(valid_rows) > MAX_HISTORIC_IMPORT_ROWS:
+            raise rejection(catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE, f"{catalog_vigencia.MESSAGES[catalog_vigencia.TEMPORAL_IMPORT_TOO_LARGE]} (máximo {MAX_HISTORIC_IMPORT_ROWS}).")
+
+        rows = []
+
+        for row_index, parsed in valid_rows:
+            values = {name: (value.strip() if isinstance(value, str) else value) for name, (value, _) in zip(names, parsed)}
+            leave = parsed[len(names)][0]
+            rows.append((row_index, values, historic_sync.as_date(leave)))
+
+        label = next((name for name in names if name.upper() == "NOMBRE"), None)
+        plan = historic_sync.plan_sync(
+            fields=fields, provided={name for name, column in zip(names, column_of_field) if column is not None}, rows=rows, versions=temporal_service.all_versions(ctx),
+            key_names=key_names, versioned_names=[f["nombre_campo"] for f in ctx["versioned"]], start_field=catalog.get("campo_fecha_inicio"),
+            effective=effective, close_absent=close_absent, label_field=label,
+        )
+
+        if plan["problems"]:
+            failure = rejection(catalog_vigencia.TEMPORAL_IMPORT_INVALID_ROWS)
+            failure.detail["errors"] = plan["problems"][:50]
+            failure.detail["error_count"] = len(plan["problems"])
+            raise failure
+
+        counts = plan["counts"]
+        updated = counts[historic_sync.CHANGE] + counts[historic_sync.FIX] + counts[historic_sync.REJOIN] + counts[historic_sync.CLOSE]
+        detail = {"cuentas": counts, "filas": plan["details"][:SYNC_DETAIL_ROWS], "total_filas_detalle": len(plan["details"])}
+
+        if dry_run:
+            summary = import_summary(insert=counts[historic_sync.NEW], update=updated)
+            summary["sincronizacion"] = detail
+
+            return with_source_notice(summary, source)
+
+        temporal_service.sync_entities(ctx, plan, user)
+
+        return with_source_notice({
+            "status": "ok",
+            "message": "Actualizacion terminada",
+            "modo_vigencia": catalog_vigencia.MODE_HISTORIC,
+            "fecha_efectiva": effective.isoformat(),
+            "registros_insertados": counts[historic_sync.NEW],
+            "registros_actualizados": updated,
+            "duplicados_omitidos": 0,
+            "filas_omitidas": 0,
+            "errores": [],
+            "sincronizacion": detail,
+        }, source)
+
     def import_historic_entities(
         self, catalog: dict, filename: str, content: bytes, user: str, key_fields: list[str] | None, on_duplicate: str, effective_date: str | None,
         mapping: dict | None = None, dry_run: bool = False, source_zone: str | None = None,
@@ -818,7 +931,7 @@ class CatalogImportService:
         if not ctx["keys"]:
             raise rejection(catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID, "El catálogo no tiene clave de negocio configurada: defínela antes de importar.")
 
-        if any(str(f["tipo"]).upper() == "IMAGEN" for f in fields):
+        if any(str(f["tipo"]).upper() == "IMAGEN" for f in fields) and not catalog.get("permite_imagenes"):
             raise rejection(catalog_vigencia.TEMPORAL_IMAGES_NOT_SUPPORTED)
 
         headers, data_rows = parse_file(filename, content)
@@ -950,7 +1063,12 @@ class CatalogImportService:
         mapping: dict | None = None,
         dry_run: bool = False,
         source_zone: str | None = None,
+        leave_column: int | None = None,
+        close_absent: str = "",
     ) -> dict:
+        if on_duplicate == "sync":
+            return self.sync_historic_catalog(catalog_id, filename, content, user, effective_date, mapping, dry_run=dry_run, source_zone=source_zone, leave_column=leave_column, close_absent=close_absent)
+
         if on_duplicate not in ("skip", "update"):
             raise HTTPException(
                 status_code=400,
@@ -1347,6 +1465,7 @@ class CatalogImportService:
     def preview_records(
         self, catalog_id: str, filename: str, content: bytes, user: str, mapping: dict | None = None,
         key_fields: list[str] | None = None, on_duplicate: str = "skip", effective_date: str | None = None, source_zone: str | None = None,
+        leave_column: int | None = None, close_absent: str = "",
     ) -> dict:
         """Vista previa para un catalogo existente: columnas del archivo, campos destino y, con `mapping`, lo que haria la importacion (misma ruta de codigo, sin escribir)."""
 
@@ -1360,7 +1479,9 @@ class CatalogImportService:
         headers, data_rows = parse_file(filename, content)
         texts = [[cell_to_text(value) for value in row] for row in data_rows]
         filled = [row for row in texts if any(value is not None for value in row)]
-        mandatory = self.mandatory_fields(catalog, fields)
+        # Al actualizar un historico con el archivo solo la clave tiene que venir: lo que no viene se conserva.
+        mandatory = ({f["nombre_campo"] for f in fields if f.get("clave_negocio") is True} if on_duplicate == "sync"
+                     else self.mandatory_fields(catalog, fields))
 
         result = {
             "encabezados": [str(header or "").strip() for header in headers],
@@ -1377,6 +1498,7 @@ class CatalogImportService:
             result["validacion"] = self.import_records_into_catalog(
                 catalog_id, filename, content, user, key_fields=key_fields, on_duplicate=on_duplicate,
                 effective_date=effective_date, mapping=mapping, dry_run=True, source_zone=source_zone,
+                **({"leave_column": leave_column, "close_absent": close_absent} if on_duplicate == "sync" else {}),
             )
 
         return result

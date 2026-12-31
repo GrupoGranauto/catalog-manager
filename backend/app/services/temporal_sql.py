@@ -104,6 +104,52 @@ def import_script(table: str, biz_columns: list[str], row_values: list[str], key
     ])
 
 
+def sync_script(table: str, biz_columns: list[str], key_columns: list[str], lock_table: str, *, has_rows: bool, has_closes: bool, has_fixes: bool) -> str:
+    """Actualizacion contra un archivo (historic_sync) en UNA transaccion. `@closes`: (entidad_id, version, hasta); `@rows`: (entidad_id, registro_id, version, desde, hasta, f0..fn);
+    `@fixes`: (registro_id, f0..fn). Solo se incluyen las partes que tienen datos. `ASSERT`: las versiones a cerrar seguian abiertas, ninguna clave en dos entidades y sin solapes."""
+
+    statements = [
+        f"UPDATE {lock_table} SET `fecha_actualizacion` = CURRENT_TIMESTAMP() WHERE `catalogo_id` = @catalogo_id;",
+        "SET n = @@row_count;",
+        _assert("n = 1", ASSERT_CONFLICT),
+    ]
+
+    if has_closes:
+        statements += [
+            f"UPDATE {table} t SET {TO} = c.hasta, `fecha_actualizacion` = CURRENT_TIMESTAMP(), `actualizado_por` = @usuario FROM UNNEST(@closes) c\n"
+            f"WHERE t.{ENTITY} = c.entidad_id AND t.{VERSION} = c.version AND t.{TO} IS NULL;",
+            "SET n = @@row_count;",
+            _assert("n = ARRAY_LENGTH(@closes)", ASSERT_CONFLICT),
+        ]
+
+    if has_fixes:
+        sets = ", ".join(f"t.{column} = r.f{index}" for index, column in enumerate(biz_columns))
+        statements += [
+            f"UPDATE {table} t SET {sets}, `fecha_actualizacion` = CURRENT_TIMESTAMP(), `actualizado_por` = @usuario FROM UNNEST(@fixes) r WHERE t.`registro_id` = r.registro_id;",
+            "SET n = @@row_count;",
+            _assert("n = ARRAY_LENGTH(@fixes)", ASSERT_CONFLICT),
+        ]
+
+    if has_rows:
+        columns = ["`registro_id`", ENTITY, VERSION, FROM, TO, *biz_columns, "`fecha_creacion`", "`fecha_actualizacion`", "`creado_por`", "`actualizado_por`"]
+        values = ["r.registro_id", "r.entidad_id", "r.version", "r.desde", "r.hasta", *[f"r.f{index}" for index in range(len(biz_columns))], "CURRENT_TIMESTAMP()", "CURRENT_TIMESTAMP()", "@usuario", "@usuario"]
+        statements.append(f"INSERT INTO {table} ({', '.join(columns)})\nSELECT {', '.join(values)} FROM UNNEST(@rows) r;")
+
+    keys = ", ".join(key_columns)
+    statements += [
+        _assert(f"(SELECT COUNT(*) FROM (SELECT 1 FROM {table} GROUP BY {keys} HAVING COUNT(DISTINCT {ENTITY}) > 1)) = 0", ASSERT_ENTITY_EXISTS),
+        _assert(f"(SELECT COUNT(*) FROM (SELECT {ENTITY} FROM {table} WHERE {TO} IS NULL GROUP BY {ENTITY} HAVING COUNT(*) > 1)) = 0", ASSERT_OPEN_COUNT),
+        _assert(f"(SELECT COUNT(*) FROM {table} WHERE {TO} IS NOT NULL AND {FROM} >= {TO}) = 0", ASSERT_EMPTY_RANGE),
+        _assert(
+            f"(SELECT COUNT(*) FROM {table} a JOIN {table} b ON a.{ENTITY} = b.{ENTITY} AND a.{VERSION} < b.{VERSION} "
+            f"AND a.{FROM} < COALESCE(b.{TO}, {FAR_FUTURE}) AND b.{FROM} < COALESCE(a.{TO}, {FAR_FUTURE})) = 0",
+            ASSERT_OVERLAP,
+        ),
+    ]
+
+    return _script(statements)
+
+
 def change_script(table: str, biz_columns: list[str], biz_params: list[str]) -> str:
     """Cambio efectivo: cierra la version abierta en `@effective_date` SOLO si sigue siendo `@expected_version` y empieza antes de la fecha, e inserta la version siguiente."""
 

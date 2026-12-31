@@ -30,7 +30,32 @@ export interface ImportValidation {
   errores: string[];
   // MOT-03: solo llega si las fechas sin zona se leyeron como UTC por ser una exportacion anterior.
   zona_origen?: { zona: string; origen: string };
+  // Solo al actualizar un historico con el archivo.
+  sincronizacion?: SyncDetail;
 }
+
+export type SyncKind = "alta" | "cambio" | "correccion" | "reingreso" | "baja";
+
+export interface SyncDetail {
+  cuentas: Record<SyncKind | "sin_cambios", number>;
+  filas: { tipo: SyncKind; fila: number | null; registro: string; detalle: string }[];
+  total_filas_detalle: number;
+}
+
+export const SYNC_LABELS: Record<SyncKind | "sin_cambios", string> = {
+  alta: "Altas",
+  cambio: "Cambios de vigencia",
+  correccion: "Correcciones",
+  reingreso: "Reingresos",
+  baja: "Bajas",
+  sin_cambios: "Sin cambios",
+};
+
+// La columna de fecha de baja se propone sola cuando su encabezado la nombra.
+export const suggestLeaveColumn = (headers: string[]): number | null => {
+  const index = headers.findIndex((header) => /^fecha[ _]*(de[ _]*)?baja$/i.test(header.trim()));
+  return index < 0 ? null : index;
+};
 
 export type Sample = (string | null)[][];
 

@@ -1818,6 +1818,20 @@ def download_import_template(
     )
 
 
+def sync_import_options(names, on_duplicate, columna_baja, bajas_ausentes) -> dict:
+    """Opciones de «actualizar con el archivo»; vacio para las demas importaciones (tambien en una llamada directa sin Form)."""
+
+    if on_duplicate != "sync":
+        return {}
+
+    absent = bajas_ausentes if isinstance(bajas_ausentes, str) else ""
+
+    return {
+        "leave_column": columna_baja if isinstance(columna_baja, int) else None,
+        "close_absent": names.inn(absent) if absent not in ("", "*") else absent,
+    }
+
+
 @router.post("/{catalog_id}/import-records")
 async def import_records_into_catalog(
     catalog_id: str,
@@ -1830,6 +1844,9 @@ async def import_records_into_catalog(
     mapping: str | None = Form(None),
     # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
     zona_origen: str | None = Form(None),
+    # Actualizar un historico con el archivo (on_duplicate=sync): columna con la fecha de baja y campo que limita las bajas de quien no viene ("*" = todos).
+    columna_baja: int | None = Form(None),
+    bajas_ausentes: str | None = Form(None),
 ):
     organization_id = None
     parsed_key_fields: list = []
@@ -1847,6 +1864,7 @@ async def import_records_into_catalog(
         names = field_view(current_user, organization_id, catalog_id)
         parsed_key_fields = names.in_list(parsed_key_fields)
         parsed_mapping = names.values_in(parsed_mapping)
+        sync_options = sync_import_options(names, on_duplicate, columna_baja, bajas_ausentes)
 
         # A-08: lectura por bloques con limite (413); no se vuelve a confiar en un preview previo:
         # el archivo recibido aqui se valida de nuevo (parse_file) con los mismos controles.
@@ -1865,6 +1883,7 @@ async def import_records_into_catalog(
                 **({"effective_date": fecha_efectiva} if fecha_efectiva not in (None, "") else {}),
                 **({"mapping": parsed_mapping} if parsed_mapping is not None else {}),
                 **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
+                **sync_options,
             )
     except Exception as error:
         # A-16: constancia del rechazo/fallo de la importacion (un solo evento; sin contenido del archivo).
@@ -1889,6 +1908,7 @@ async def import_records_into_catalog(
             "key_fields": parsed_key_fields,
             "on_duplicate": on_duplicate,
             **({"effective_date": result["fecha_efectiva"], "mode": result["modo_vigencia"]} if result.get("modo_vigencia") else {}),
+            **({"sync": result["sincronizacion"]["cuentas"]} if result.get("sincronizacion") else {}),
         },
     )
 
@@ -1906,6 +1926,8 @@ async def preview_records_import(
     current_user: dict = Depends(get_current_user),
     # MOT-03: zona de las fechas SIN desfase del archivo ("America/Hermosillo" | "UTC"); solo hace falta si el archivo no la acredita.
     zona_origen: str | None = Form(None),
+    columna_baja: int | None = Form(None),
+    bajas_ausentes: str | None = Form(None),
 ):
     """Vista previa de la importacion a un catalogo existente. Mismos permisos y validaciones que importar; no escribe nada (ni auditoria)."""
 
@@ -1934,6 +1956,7 @@ async def preview_records_import(
                 on_duplicate=on_duplicate if isinstance(on_duplicate, str) else "skip",
                 effective_date=fecha_efectiva if isinstance(fecha_efectiva, str) else None,
                 **({"source_zone": zona_origen} if isinstance(zona_origen, str) and zona_origen else {}),
+                **sync_import_options(names, on_duplicate, columna_baja, bajas_ausentes),
             )
 
     return names.import_preview_out(preview)

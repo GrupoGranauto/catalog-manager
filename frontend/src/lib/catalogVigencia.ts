@@ -23,7 +23,7 @@ export const VIGENCIA_MODE_HELP: Record<VigenciaMode, string> = {
 };
 
 export const MSG_HISTORIC_NO_OBJECTIVES = "Un catálogo de objetivos no puede tener historial por vigencia.";
-export const MSG_HISTORIC_NO_IMAGES = "Un catálogo con historial por vigencia no admite imágenes.";
+export const MSG_HISTORIC_IMAGES_BY_NAME = "En un catálogo con historial las fotos no se suben desde la app: cada una se toma por el nombre de archivo que trae el campo de abajo, desde la carpeta del catálogo.";
 export const MSG_HISTORIC_NO_FILE = "Crear un catálogo desde un archivo siempre genera un catálogo con vigencia actual. Para un histórico, créalo vacío y usa la importación inicial.";
 export const MSG_VIGENCIA_IMMUTABLE = "El modo de vigencia se elige al crear el catálogo y no se puede cambiar.";
 export const MSG_CONFIG_IMMUTABLE = "La clave de negocio y los campos que generan nueva vigencia se definen antes de crear la tabla física y después no se pueden cambiar.";
@@ -72,10 +72,6 @@ export function historicUnavailableReason(input: { type: string; hasFile: boolea
 // Con modo historico no se pueden elegir objetivos ni imagenes.
 export function objectivesUnavailableReason(mode: VigenciaMode): string | null {
   return mode === "historico" ? MSG_HISTORIC_NO_OBJECTIVES : null;
-}
-
-export function imagesUnavailableReason(mode: VigenciaMode): string | null {
-  return mode === "historico" ? MSG_HISTORIC_NO_IMAGES : null;
 }
 
 // Modo efectivo en la creacion: con un archivo, o con tipo objetivos, nunca es historico (la interfaz lo impide antes del envio).

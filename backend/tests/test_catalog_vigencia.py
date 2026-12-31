@@ -44,16 +44,13 @@ class Modes(unittest.TestCase):
         self.assertEqual(vig.validate_creation(None, "objetivos", False), "actual")
         self.assertEqual(vig.validate_creation("actual", "normal", True), "actual")
 
-    def test_v1_rechaza_explicitamente_objetivos_e_imagenes_con_historico(self):
+    def test_v1_rechaza_objetivos_con_historico_y_admite_imagenes(self):
         with self.assertRaises(vig.TemporalRejection) as objetivos:
             vig.validate_creation("historico", "objetivos", False)
 
         self.assertEqual((objetivos.exception.code, objetivos.exception.status_code), (vig.TEMPORAL_OBJECTIVES_NOT_SUPPORTED, 400))
 
-        with self.assertRaises(vig.TemporalRejection) as imagenes:
-            vig.validate_creation("historico", "normal", True)
-
-        self.assertEqual(imagenes.exception.code, vig.TEMPORAL_IMAGES_NOT_SUPPORTED)
+        self.assertEqual(vig.validate_creation("historico", "normal", True), "historico")
 
     def test_el_tipo_no_se_valida_aqui(self):
         # un tipo desconocido lo decide catalog_type; este modulo no lo reinterpreta

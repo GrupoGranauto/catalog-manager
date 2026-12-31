@@ -387,8 +387,8 @@ def read_record_image(
     if field_name not in {field["nombre_campo"] for field in fields if field["tipo"].upper() == "IMAGEN"}:
         raise HTTPException(status_code=400, detail="Campo de imagen no valido")
 
-    # Un historico no tiene fotografias; asi tampoco se expone por aqui una version ya sustituida.
-    if catalog_vigencia.is_historic(catalog):
+    # Un historico solo muestra fotos (tomadas por nombre de archivo) si nacio con imagenes.
+    if catalog_vigencia.is_historic(catalog) and not catalog.get("permite_imagenes"):
         raise HTTPException(status_code=404, detail=MSG_PHOTO_MISSING)
 
     filename = catalog_service.get_record(catalog_id=catalog_id, registro_id=registro_id).get(field_name)
