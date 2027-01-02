@@ -1,8 +1,11 @@
 import unittest
 from datetime import date
+from unittest import mock
 
-from app.services import temporal_sql
+from app.services import catalog_vigencia as vig
+from app.services import reference_guard, temporal_sql
 from app.services.historic_sync import plan_sync
+from app.services.temporal_service import temporal_service
 
 FIELDS = [
     {"nombre_campo": "CURP", "etiqueta": "Curp", "tipo": "STRING", "obligatorio": True},
@@ -86,6 +89,42 @@ class SyncScriptTests(unittest.TestCase):
         full = temporal_sql.sync_script("`p.d.t`", ["`A`"], ["`A`"], "`p.d.c`", has_rows=True, has_closes=True, has_fixes=True)
         self.assertIn("t.`A` = r.f0", full)
         self.assertIn("ARRAY_LENGTH(@closes)", full)
+
+
+class SyncProtectedCatalogTests(unittest.TestCase):
+    """Los catalogos nuevos nacen en modo protegido: la actualizacion por archivo escribe bajo su control; con llave o referencias se rechaza."""
+
+    CAT = "11111111-1111-4111-8111-111111111111"
+
+    def guard_plan(self, **changes):
+        base = {"catalog": {"catalogo_id": self.CAT, "proyecto_bigquery": "p", "dataset_bigquery": "d", "tabla_bigquery": "t"}, "key": None, "refs": [], "incoming": [],
+                "fingerprint": "[]", "historic": True, "has_active_column": False, "state": {"proteccion_estado": reference_guard.PROTECTED, "activo": True}}
+
+        return reference_guard.Plan(**{**base, **changes})
+
+    def write(self, guard_plan):
+        ctx = {"catalog": {"catalogo_id": self.CAT}, "normal": FIELDS, "table": "`p.d.t`", "keys": [FIELDS[0]]}
+        plan = run([({"CURP": "A", "PUESTO": "Vendedor"}, None)])
+
+        with mock.patch.object(reference_guard, "involved_plan", return_value=guard_plan), mock.patch.object(temporal_service, "_lock_table", return_value="`p.d.c`"), \
+             mock.patch.object(temporal_service, "_execute_script") as execute:
+            temporal_service.sync_entities(ctx, plan, "u1")
+
+        return execute.call_args
+
+    def test_protected_catalog_writes_under_its_control(self):
+        call = self.write(self.guard_plan())
+
+        self.assertIsNotNone(call.kwargs["guard"])
+        self.assertIn("REFERENCE_CONFIG_CHANGED", call.args[1])
+        self.assertIn("INSERT INTO `p.d.t`", call.args[1])
+
+    def test_unprotected_catalog_writes_without_guard(self):
+        self.assertIsNone(self.write(None).kwargs["guard"])
+
+    def test_catalog_with_references_is_rejected(self):
+        with self.assertRaises(vig.TemporalRejection):
+            self.write(self.guard_plan(refs=[mock.Mock()]))
 
 
 if __name__ == "__main__":
