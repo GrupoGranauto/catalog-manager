@@ -453,6 +453,7 @@ export default function ImportRecordsForm({
         confirmLabel="Confirmar importación"
         confirmIcon={<UploadCloud className="h-4 w-4" aria-hidden="true" />}
         tone="primary"
+        wide={Boolean(review?.sincronizacion)}
         loading={saving}
         loadingLabel="Importando..."
         onConfirm={() => pendingFile && runImport(pendingFile)}

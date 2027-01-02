@@ -30,6 +30,8 @@ interface ConfirmDialogProps {
   // Contenido extra (p. ej. escribir el nombre para confirmar). Un campo con
   // data-autofocus recibe el foco al abrir.
   children?: ReactNode;
+  // Resumen con tabla (p. ej. la revision de una actualizacion desde archivo): dialogo ancho, con el contenido desplazable y los botones siempre a la vista.
+  wide?: boolean;
 }
 
 const FOCUSABLE =
@@ -51,6 +53,7 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   children,
+  wide = false,
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -152,11 +155,11 @@ export default function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className="relative w-full max-w-100 rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2"
+        className={`relative flex max-h-[calc(100dvh-2rem)] w-full flex-col ${wide ? "max-w-200" : "max-w-100"} rounded-ai-lg border border-line bg-surface p-6 shadow-ai-2`}
       >
-        <div className="flex items-start gap-4">
+        <div className="flex min-h-0 items-start gap-4 overflow-y-auto">
           <span
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+            className={`${wide ? "hidden sm:flex" : "flex"} h-10 w-10 shrink-0 items-center justify-center rounded-full ${
               tone === "danger"
                 ? "bg-danger-soft text-danger"
                 : "bg-primary-soft text-primary"
@@ -183,7 +186,7 @@ export default function ConfirmDialog({
           </div>
         </div>
 
-        <ButtonGroup className="mt-6">
+        <ButtonGroup className="mt-6 shrink-0">
           <button
             ref={cancelRef}
             type="button"
