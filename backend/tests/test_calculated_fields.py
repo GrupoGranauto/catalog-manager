@@ -166,6 +166,22 @@ class AgeTests(unittest.TestCase):
         rejected(self, formula("AGE"), "invalid_arguments")
 
 
+class YearsMonthsTests(unittest.TestCase):
+
+    def test_texto_de_anos_y_meses_hasta_hoy_o_hasta_otro_campo(self):
+        sql = cf.render_sql(formula("YEARS_MONTHS", f("f-nac")), FIELDS)
+
+        self.assertIn(f"DATE_DIFF({TODAY}, `FECHA_NACIMIENTO`, MONTH)", sql)
+        self.assertIn("' Año ', ' Años '", sql)
+        self.assertIn("' Mes', ' Meses'", sql)
+        self.assertEqual(cf.infer_output_type(formula("YEARS_MONTHS", f("f-nac")), FIELDS), "STRING")
+        self.assertIn("DATE_DIFF(`FECHA_REFERENCIA`, `FECHA_NACIMIENTO`, MONTH)", cf.render_sql(formula("YEARS_MONTHS", f("f-nac"), f("f-ref")), FIELDS))
+
+    def test_solo_fechas(self):
+        rejected(self, formula("YEARS_MONTHS", f("f-nom")), "field_type")
+        rejected(self, formula("YEARS_MONTHS"), "invalid_arguments")
+
+
 class DateDiffTests(unittest.TestCase):
 
     def test_dos_campos_date_es_fin_menos_inicio(self):
@@ -574,7 +590,7 @@ class ModulePurityTests(unittest.TestCase):
         self.assertEqual(cf.MAX_CONCAT_PARTS, 5)
         self.assertEqual(cf.ARITHMETIC_OPERANDS, 2)
         self.assertEqual(cf.DEFAULT_TIMEZONE, "America/Hermosillo")
-        self.assertEqual(cf.OPERATIONS, ("AGE", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "LOOKUP"))
+        self.assertEqual(cf.OPERATIONS, ("AGE", "YEARS_MONTHS", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "LOOKUP"))
 
     def test_el_limite_de_20_campos_por_catalogo_no_pertenece_al_motor(self):
         self.assertFalse(hasattr(cf, "MAX_CALCULATED_FIELDS"))

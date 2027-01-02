@@ -7,7 +7,7 @@ Modelo de formula (JSON, version 1). Las claves desconocidas se RECHAZAN; nada s
 
     {"v": 1, "op": "AGE", "args": [{"field": "<campo_id>"}], "timezone": "America/Hermosillo"}
 
-    op        AGE | DATE_DIFF | CONCAT | ADD | SUBTRACT | MULTIPLY | DIVIDE
+    op        AGE | YEARS_MONTHS | DATE_DIFF | CONCAT | ADD | SUBTRACT | MULTIPLY | DIVIDE
     args      operandos: {"field": campo_id} | {"sep": " "} (solo CONCAT) | {"number": "1.16"} (solo aritmetica)
     timezone  solo AGE y DATE_DIFF (zona IANA; por defecto America/Hermosillo). El resultado normalizado siempre la lleva explicita.
     null_as_empty  solo CONCAT (bool, por defecto false)
@@ -19,6 +19,7 @@ la zona horaria se valida contra la base IANA y la operacion es una constante.
 Semantica (NULL en cualquier entrada -> NULL, igual que BigQuery; la aritmetica usa SAFE_* para que una fila defectuosa de NULL en lugar de romper la consulta):
 
     AGE(nacimiento[, referencia])        INT64   anos CUMPLIDOS; sin referencia, CURRENT_DATE(zona). Una fecha futura da un resultado negativo.
+    YEARS_MONTHS(inicio[, fin])          STRING  «N Años M Meses» cumplidos; sin fin, hoy. NULL si el inicio es posterior al fin.
     DATE_DIFF(inicio[, fin])             INT64   dias = fin - inicio; sin fin, CURRENT_DATE(zona). Solo DAY en V1.
     CONCAT(2 a 5 partes)                 STRING  separadores {" ", "-", "/", ", ", ""}; null_as_empty=true cambia NULL por "".
     ADD / SUBTRACT / MULTIPLY (2)        INT64 si todos los operandos son INT64 estrictos (campo INT64 o literal entero); si no, NUMERIC.
@@ -53,6 +54,7 @@ MAX_FIELD_ID_LENGTH = 128
 
 OP_AGE = "AGE"
 OP_DATE_DIFF = "DATE_DIFF"
+OP_YEARS_MONTHS = "YEARS_MONTHS"
 OP_CONCAT = "CONCAT"
 OP_ADD = "ADD"
 OP_SUBTRACT = "SUBTRACT"
@@ -61,8 +63,8 @@ OP_DIVIDE = "DIVIDE"
 
 OP_LOOKUP = "LOOKUP"
 
-OPERATIONS = (OP_AGE, OP_DATE_DIFF, OP_CONCAT, OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE, OP_LOOKUP)
-DATE_OPERATIONS = frozenset({OP_AGE, OP_DATE_DIFF})
+OPERATIONS = (OP_AGE, OP_YEARS_MONTHS, OP_DATE_DIFF, OP_CONCAT, OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE, OP_LOOKUP)
+DATE_OPERATIONS = frozenset({OP_AGE, OP_YEARS_MONTHS, OP_DATE_DIFF})
 ARITHMETIC_OPERATIONS = frozenset({OP_ADD, OP_SUBTRACT, OP_MULTIPLY, OP_DIVIDE})
 
 DATE_LIKE_TYPES = frozenset({"DATE", "DATETIME", "TIMESTAMP"})
@@ -337,7 +339,7 @@ def parse_formula(raw) -> Formula:
 
     if "timezone" in raw:
         if op not in DATE_OPERATIONS:
-            _fail("La zona horaria solo aplica a AGE y DATE_DIFF.", "unknown_key")
+            _fail("La zona horaria solo aplica a AGE, YEARS_MONTHS y DATE_DIFF.", "unknown_key")
 
     if op in DATE_OPERATIONS:
         timezone = validate_timezone(raw["timezone"] if "timezone" in raw else DEFAULT_TIMEZONE)
@@ -420,11 +422,11 @@ def _output_type(formula: Formula, columns: Mapping) -> str:
     if op == OP_LOOKUP:
         return formula.result_type
 
+    if op in (OP_CONCAT, OP_YEARS_MONTHS):
+        return TYPE_STRING
+
     if op in DATE_OPERATIONS:
         return TYPE_INT64
-
-    if op == OP_CONCAT:
-        return TYPE_STRING
 
     if op == OP_DIVIDE:
         return TYPE_NUMERIC
@@ -550,6 +552,22 @@ def _render_age(compiled: CompiledFormula) -> str:
     )
 
 
+def _render_years_months(compiled: CompiledFormula) -> str:
+    operands = _date_operands(compiled)
+    start = operands[0]
+    end = operands[1] if len(operands) == 2 else _today_sql(compiled.formula.timezone)
+
+    # Meses CUMPLIDOS: DATE_DIFF(MONTH) cuenta cambios de mes calendario, asi que se resta 1 si el dia del mes aun no llega.
+    months = f"(DATE_DIFF({end}, {start}, MONTH) - IF(DATE_ADD({start}, INTERVAL DATE_DIFF({end}, {start}, MONTH) MONTH) > {end}, 1, 0))"
+
+    # Sin fecha, o con la fecha inicial posterior a la final: sin valor (CONCAT ya devuelve NULL si falta una fecha).
+    return (
+        f"IF({start} > {end}, NULL, CONCAT("
+        f"CAST(DIV({months}, 12) AS STRING), IF(DIV({months}, 12) = 1, ' Año ', ' Años '), "
+        f"CAST(MOD({months}, 12) AS STRING), IF(MOD({months}, 12) = 1, ' Mes', ' Meses')))"
+    )
+
+
 def _render_date_diff(compiled: CompiledFormula) -> str:
     operands = _date_operands(compiled)
     start = operands[0]
@@ -604,6 +622,9 @@ def render_sql(formula, fields: Iterable[Mapping] | None = None) -> str:
 
     if op == OP_AGE:
         return _render_age(compiled)
+
+    if op == OP_YEARS_MONTHS:
+        return _render_years_months(compiled)
 
     if op == OP_DATE_DIFF:
         return _render_date_diff(compiled)

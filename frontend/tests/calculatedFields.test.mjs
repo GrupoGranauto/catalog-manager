@@ -64,7 +64,7 @@ test("las operaciones, separadores y limites son los del motor del backend", () 
   assert.deepEqual([...CONCAT_SEPARATORS].sort(), separators.sort());
   assert.equal(MAX_CONCAT_PARTS, Number(engine.match(/MAX_CONCAT_PARTS = (\d+)/)[1]));
   assert.equal(MIN_CONCAT_PARTS, Number(engine.match(/MIN_CONCAT_PARTS = (\d+)/)[1]));
-  assert.equal(CALCULATED_OPERATIONS.length, 7);
+  assert.equal(CALCULATED_OPERATIONS.length, 8);
 });
 
 test("los tipos de operando aceptados son los del backend", () => {
@@ -195,7 +195,7 @@ test("DATE_DIFF: solo dias, inicial obligatoria y final opcional (hoy)", () => {
   const editor = source("components/CalculatedFormulaEditor.tsx");
 
   assert.match(editor, /<option value="DAY">Días<\/option>/);
-  assert.doesNotMatch(editor, /MONTH|YEAR|HOUR/);
+  assert.doesNotMatch(editor, /value="(MONTH|YEAR|HOUR)"/);          // la unidad de «Días entre fechas» sigue siendo solo DAY
 });
 
 // --- CONCAT -------------------------------------------------------------------------------------------------------------
@@ -265,6 +265,9 @@ test("el tipo resultante se infiere para mostrarlo y el usuario no lo elige", ()
   const n = (text) => ({ kind: "number", text });
 
   assert.equal(resultTypeOf(draft("AGE"), FIELDS), "INT64");
+  assert.equal(resultTypeOf(draft("YEARS_MONTHS"), FIELDS), "STRING");
+  assert.deepEqual(buildFormula(draft("YEARS_MONTHS", { source: "nac" })), { v: 1, op: "YEARS_MONTHS", args: [{ field: "nac" }] });
+  assert.deepEqual(validateDraft(draft("YEARS_MONTHS", { source: "nac" }), FIELDS), []);
   assert.equal(resultTypeOf(draft("DATE_DIFF"), FIELDS), "INT64");
   assert.equal(resultTypeOf(draft("CONCAT"), FIELDS), "STRING");
   assert.equal(resultTypeOf(draft("DIVIDE"), FIELDS), "NUMERIC");
