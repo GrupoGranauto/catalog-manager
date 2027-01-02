@@ -188,6 +188,18 @@ export default function CalculatedFormulaEditor({
         </div>
       )}
 
+      {draft.op === "YEARS_MONTHS" && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField label="Fecha inicial" htmlFor={`${idPrefix}-source`} required>
+            {fieldSelect(`${idPrefix}-source`, draft.source, (source) => onChange({ ...draft, source }), "Elige un campo de fecha")}
+          </FormField>
+
+          <FormField label="Fecha final" htmlFor={`${idPrefix}-reference`} hint="Si no eliges un campo, se usa hoy. Se calcula al consultar.">
+            {fieldSelect(`${idPrefix}-reference`, draft.reference, (reference) => onChange({ ...draft, reference }), "Hasta hoy")}
+          </FormField>
+        </div>
+      )}
+
       {draft.op === "DATE_DIFF" && (
         <div className="grid gap-4 sm:grid-cols-3">
           <FormField label="Fecha inicial" htmlFor={`${idPrefix}-source`} required>

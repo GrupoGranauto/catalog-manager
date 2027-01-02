@@ -8,7 +8,7 @@
 
 // --- contrato -------------------------------------------------------------------------------------------------------
 
-export const CALCULATED_OPERATIONS = ["AGE", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"] as const;
+export const CALCULATED_OPERATIONS = ["AGE", "YEARS_MONTHS", "DATE_DIFF", "CONCAT", "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"] as const;
 
 export type CalculatedOperation = (typeof CALCULATED_OPERATIONS)[number];
 export type ArithmeticOperation = "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE";
@@ -36,6 +36,13 @@ export interface NumberOperand {
 export interface AgeFormula {
   v: 1;
   op: "AGE";
+  args: FieldOperand[];
+  timezone?: string;
+}
+
+export interface YearsMonthsFormula {
+  v: 1;
+  op: "YEARS_MONTHS";
   args: FieldOperand[];
   timezone?: string;
 }
@@ -69,7 +76,7 @@ export interface LookupFormula {
   tipo: string;
 }
 
-export type CalculatedFormula = AgeFormula | DateDiffFormula | ConcatFormula | ArithmeticFormula | LookupFormula;
+export type CalculatedFormula = AgeFormula | YearsMonthsFormula | DateDiffFormula | ConcatFormula | ArithmeticFormula | LookupFormula;
 export type EditableFormula = Exclude<CalculatedFormula, LookupFormula>;
 
 export type CalculatedResultType = "INT64" | "NUMERIC" | "STRING";
@@ -87,6 +94,7 @@ export interface CalculableField {
 
 export const OPERATION_LABELS: Record<CalculatedOperation, string> = {
   AGE: "Edad desde fecha",
+  YEARS_MONTHS: "Años y meses desde fecha",
   DATE_DIFF: "Días entre fechas",
   CONCAT: "Concatenar texto",
   ADD: "Sumar",
@@ -126,8 +134,10 @@ const DATE_TYPES: readonly string[] = ["DATE", "DATETIME", "TIMESTAMP"];
 const CONCAT_TYPES: readonly string[] = ["STRING", "INT64", "NUMERIC"];
 const NUMBER_TYPES: readonly string[] = ["INT64", "NUMERIC"];
 
+export const isDateOperation = (op: string): op is "AGE" | "YEARS_MONTHS" | "DATE_DIFF" => op === "AGE" || op === "YEARS_MONTHS" || op === "DATE_DIFF";
+
 export function allowedTypesFor(op: CalculatedOperation): readonly string[] {
-  if (op === "AGE" || op === "DATE_DIFF") {
+  if (isDateOperation(op)) {
     return DATE_TYPES;
   }
 
@@ -190,6 +200,7 @@ export function draftFromFormula(formula: EditableFormula): FormulaDraft {
 
   switch (formula.op) {
     case "AGE":
+    case "YEARS_MONTHS":
     case "DATE_DIFF":
       return {
         ...draft,
@@ -220,9 +231,9 @@ export function draftFromFormula(formula: EditableFormula): FormulaDraft {
 export function transitionDraft(draft: FormulaDraft, op: CalculatedOperation, fields: readonly CalculableField[]): FormulaDraft {
   const allowed = new Set(eligibleFields(op, fields).map((field) => field.campo_id));
   const keep = (campoId: string) => (allowed.has(campoId) ? campoId : "");
-  const next: FormulaDraft = { ...draft, op, timezone: op === "AGE" || op === "DATE_DIFF" ? draft.timezone : undefined };
+  const next: FormulaDraft = { ...draft, op, timezone: isDateOperation(op) ? draft.timezone : undefined };
 
-  if (op === "AGE" || op === "DATE_DIFF") {
+  if (isDateOperation(op)) {
     return { ...next, source: keep(draft.source), reference: keep(draft.reference) };
   }
 
@@ -264,6 +275,7 @@ export function validateDraft(draft: FormulaDraft, fields: readonly CalculableFi
 
   switch (draft.op) {
     case "AGE":
+    case "YEARS_MONTHS":
     case "DATE_DIFF": {
       push(fieldProblem(draft.op === "AGE" ? "Campo origen" : "Fecha inicial", draft.source, draft.op, fields));
 
@@ -330,6 +342,7 @@ export function validateDraft(draft: FormulaDraft, fields: readonly CalculableFi
 export function buildFormula(draft: FormulaDraft): EditableFormula {
   switch (draft.op) {
     case "AGE":
+    case "YEARS_MONTHS":
     case "DATE_DIFF": {
       const args: FieldOperand[] = [{ field: draft.source }];
 
@@ -371,6 +384,7 @@ export function resultTypeOf(draft: FormulaDraft, fields: readonly CalculableFie
     case "DATE_DIFF":
       return "INT64";
 
+    case "YEARS_MONTHS":
     case "CONCAT":
       return "STRING";
 
@@ -417,7 +431,7 @@ export function formulaSummary(formula: CalculatedFormula, nameOf: (campoId: str
     return `${label}: ${text}`;
   }
 
-  if (formula.op === "AGE" || formula.op === "DATE_DIFF") {
+  if (formula.op === "AGE" || formula.op === "YEARS_MONTHS" || formula.op === "DATE_DIFF") {
     const [first, second] = formula.args;
 
     return `${label}: ${nameOf(first.field)}${second ? ` → ${nameOf(second.field)}` : " → hoy"}`;
