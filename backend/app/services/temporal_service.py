@@ -587,11 +587,21 @@ class TemporalService:
     def all_versions(self, ctx: dict) -> list[dict]:
         return [dict(row.items()) for row in self._query(ctx, f"SELECT * FROM {ctx['table']}", []).result()]
 
+    def sync_guard_plan(self, ctx: dict):
+        """Plan de guardas para actualizar con un archivo. Un catalogo en modo protegido escribe bajo su control; con llave o con referencias la actualizacion por archivo aun no
+        comprueba esa integridad, asi que se rechaza (tambien en la revision previa)."""
+
+        guard_plan = reference_guard.involved_plan(ctx["catalog"])
+
+        if guard_plan is not None and (guard_plan.key is not None or guard_plan.refs or guard_plan.incoming):
+            raise vig.TemporalRejection(vig.TEMPORAL_IMPORT_NOT_SUPPORTED)
+
+        return guard_plan
+
     def sync_entities(self, ctx: dict, plan: dict, user: str) -> None:
         """Escribe el plan de `historic_sync.plan_sync` en UNA transaccion (todo o nada)."""
 
-        if reference_guard.involved_plan(ctx["catalog"]) is not None:
-            raise vig.TemporalRejection(vig.TEMPORAL_IMPORT_NOT_SUPPORTED)
+        guard_plan = self.sync_guard_plan(ctx)
 
         if not (plan["rows"] or plan["closes"] or plan["fixes"]):
             return
@@ -627,7 +637,8 @@ class TemporalService:
             ctx["table"], columns, [quote_column(f["nombre_campo"]) for f in ctx["keys"]], self._lock_table(),
             has_rows=bool(plan["rows"]), has_closes=bool(plan["closes"]), has_fixes=bool(plan["fixes"]),
         )
-        self._execute_script(ctx, sql, params, operation=OP_IMPORT_INSERT)
+        guard = reference_guard.guard_historic(guard_plan, sql) if guard_plan is not None else None
+        self._execute_script(ctx, guard.text() if guard else sql, params, operation=OP_IMPORT_INSERT, guard=guard)
 
     def _execute_script(self, ctx: dict, sql: str, params: list, operation: str | None = None, guard=None) -> None:
         def run():

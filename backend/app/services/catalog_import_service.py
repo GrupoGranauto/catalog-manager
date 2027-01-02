@@ -804,6 +804,8 @@ class CatalogImportService:
         if not ctx["keys"]:
             raise rejection(catalog_vigencia.TEMPORAL_CONFIGURATION_INVALID, "El catálogo no tiene clave de negocio configurada: defínela antes de importar.")
 
+        temporal_service.sync_guard_plan(ctx)          # lo que rechazaria la escritura se dice ya en la revision previa
+
         if mapping is None:
             raise HTTPException(status_code=400, detail="Asigna las columnas del archivo a los campos del catálogo.")
 
