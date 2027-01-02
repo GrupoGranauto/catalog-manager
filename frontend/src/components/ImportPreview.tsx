@@ -1,5 +1,7 @@
 // Piezas del importador avanzado: columnas elegidas, muestra de datos y resultado de la revision. Sin llamadas a la API.
 
+import { CalendarClock, Equal, Minus, Pencil, Plus, RotateCcw } from "lucide-react";
+
 import Alert from "@/components/ui/Alert";
 import MoveButtons from "@/components/ui/MoveButtons";
 import StatCard from "@/components/ui/StatCard";
@@ -12,6 +14,8 @@ import { columnProblem, SYNC_LABELS, type ImportColumn, type ImportValidation, t
 
 const CONTROL = "rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60";
 
+const SYNC_ICONS = { alta: Plus, cambio: CalendarClock, correccion: Pencil, reingreso: RotateCcw, baja: Minus, sin_cambios: Equal };
+
 // Lo que haria (o hizo) una actualizacion de un historico con el archivo.
 export function SyncSummary({ detail }: { detail: SyncDetail }) {
   const kinds = Object.keys(SYNC_LABELS) as (SyncKind | "sin_cambios")[];
@@ -20,12 +24,12 @@ export function SyncSummary({ detail }: { detail: SyncDetail }) {
     <div data-sync-summary className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {kinds.map((kind) => (
-          <StatCard key={kind} label={SYNC_LABELS[kind]} value={detail.cuentas[kind]} tone={kind === "baja" ? "warning" : kind === "alta" ? "success" : "primary"} />
+          <StatCard key={kind} label={SYNC_LABELS[kind]} value={detail.cuentas[kind]} tone={kind === "baja" ? "warning" : kind === "alta" ? "success" : "primary"} icon={SYNC_ICONS[kind]} />
         ))}
       </div>
 
       {detail.filas.length > 0 && (
-        <div className="relative max-h-80 overflow-auto rounded-lg border border-line">
+        <div className="relative max-h-[min(20rem,26dvh)] overflow-auto rounded-lg border border-line">
           <table className={tableCompactClass}>
             <thead>
               <tr>
